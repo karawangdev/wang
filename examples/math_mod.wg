@@ -1,0 +1,17 @@
+// Reusable module imported by v08_demo.wg
+struct Point {
+    x: f64
+    y: f64
+}
+
+fn manhattan(p: Point) -> f64 {
+    var ax = p.x
+    var ay = p.y
+    if ax < 0.0 {
+        ax = -ax
+    }
+    if ay < 0.0 {
+        ay = -ay
+    }
+    return ax + ay
+}

@@ -1,6 +1,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,10 +11,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "0.7.0"
+#define WANG_VERSION "0.8.0"
 
 /* ============================================================
- * Memory Helpers
+ * Memory & Path Helpers
  * ============================================================ */
 
 static void *xmalloc(size_t sz) {
@@ -62,6 +63,27 @@ static char *read_file(const char *path) {
     return buf;
 }
 
+static char *dir_of(const char *path) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) return xstrdup(".");
+    if (slash == path) return xstrdup("/");
+    return xstrndup(path, (size_t)(slash - path));
+}
+
+static char *join_path(const char *dir, const char *rel) {
+    if (rel[0] == '/') return xstrdup(rel);
+    size_t dl = strlen(dir), rl = strlen(rel);
+    char *out = xmalloc(dl + rl + 2);
+    sprintf(out, "%s/%s", dir, rel);
+    return out;
+}
+
+static char *unquote_str(const char *quoted) {
+    size_t l = strlen(quoted);
+    if (l < 2) return xstrdup("");
+    return xstrndup(quoted + 1, l - 2);
+}
+
 /* ============================================================
  * Types
  * ============================================================ */
@@ -72,33 +94,51 @@ typedef enum {
     TY_F64,
     TY_BOOL,
     TY_STR,
+    TY_STRUCT,
+    TY_ARRAY,
     TY_UNKNOWN
 } TypeKind;
 
-static const char *type_name(TypeKind t) {
-    switch (t) {
-        case TY_VOID: return "void";
-        case TY_I64: return "i64";
-        case TY_F64: return "f64";
-        case TY_BOOL: return "bool";
-        case TY_STR: return "str";
-        default: return "unknown";
-    }
+typedef struct {
+    TypeKind kind;
+    int id;         /* struct index when TY_STRUCT */
+    TypeKind elem;  /* element kind when TY_ARRAY */
+    int elem_id;    /* element struct index when TY_ARRAY of TY_STRUCT */
+} Type;
+
+static Type ty_prim(TypeKind k) {
+    return (Type){ k, -1, TY_UNKNOWN, -1 };
 }
 
-static const char *c_type_name(TypeKind t) {
-    switch (t) {
-        case TY_VOID: return "void";
-        case TY_I64: return "long long";
-        case TY_F64: return "double";
-        case TY_BOOL: return "bool";
-        case TY_STR: return "const char *";
-        default: return "long long";
-    }
+static Type ty_struct(int id) {
+    return (Type){ TY_STRUCT, id, TY_UNKNOWN, -1 };
 }
 
-static bool is_numeric(TypeKind t) {
-    return t == TY_I64 || t == TY_F64;
+static Type ty_array(Type elem) {
+    return (Type){ TY_ARRAY, -1, elem.kind, elem.id };
+}
+
+static Type ty_elem(Type arr) {
+    return (Type){ arr.elem, arr.elem_id, TY_UNKNOWN, -1 };
+}
+
+static bool ty_is_num(Type t) {
+    return t.kind == TY_I64 || t.kind == TY_F64;
+}
+
+static bool ty_eq(Type a, Type b) {
+    if (a.kind != b.kind) return false;
+    if (a.kind == TY_STRUCT) return a.id == b.id;
+    if (a.kind == TY_ARRAY) return a.elem == b.elem && a.elem_id == b.elem_id;
+    return true;
+}
+
+static bool ty_compat(Type expected, Type actual) {
+    if (expected.kind == TY_UNKNOWN || actual.kind == TY_UNKNOWN) return true;
+    if (ty_eq(expected, actual)) return true;
+    if (expected.kind == TY_F64 && actual.kind == TY_I64) return true;
+    if (expected.kind == TY_ARRAY && actual.kind == TY_ARRAY && actual.elem == TY_UNKNOWN) return true;
+    return false;
 }
 
 /* ============================================================
@@ -113,11 +153,15 @@ typedef enum {
     TOK_STR,
     /* keywords */
     TOK_FN,
+    TOK_STRUCT,
+    TOK_IMPORT,
     TOK_LET,
     TOK_VAR,
     TOK_IF,
     TOK_ELSE,
     TOK_WHILE,
+    TOK_FOR,
+    TOK_IN,
     TOK_RETURN,
     TOK_BREAK,
     TOK_CONTINUE,
@@ -128,8 +172,12 @@ typedef enum {
     TOK_RPAREN,
     TOK_LBRACE,
     TOK_RBRACE,
+    TOK_LBRACKET,
+    TOK_RBRACKET,
     TOK_COMMA,
     TOK_COLON,
+    TOK_DOT,
+    TOK_DOTDOT,
     TOK_ARROW,
     TOK_SEMI,
     /* operators */
@@ -177,11 +225,15 @@ static bool is_hex(char c) {
 
 static TokenKind keyword_kind(const char *s, size_t n) {
     if (n == 2 && strncmp(s, "fn", 2) == 0) return TOK_FN;
+    if (n == 6 && strncmp(s, "struct", 6) == 0) return TOK_STRUCT;
+    if (n == 6 && strncmp(s, "import", 6) == 0) return TOK_IMPORT;
     if (n == 3 && strncmp(s, "let", 3) == 0) return TOK_LET;
     if (n == 3 && strncmp(s, "var", 3) == 0) return TOK_VAR;
     if (n == 2 && strncmp(s, "if", 2) == 0) return TOK_IF;
     if (n == 4 && strncmp(s, "else", 4) == 0) return TOK_ELSE;
     if (n == 5 && strncmp(s, "while", 5) == 0) return TOK_WHILE;
+    if (n == 3 && strncmp(s, "for", 3) == 0) return TOK_FOR;
+    if (n == 2 && strncmp(s, "in", 2) == 0) return TOK_IN;
     if (n == 6 && strncmp(s, "return", 6) == 0) return TOK_RETURN;
     if (n == 5 && strncmp(s, "break", 5) == 0) return TOK_BREAK;
     if (n == 8 && strncmp(s, "continue", 8) == 0) return TOK_CONTINUE;
@@ -219,7 +271,6 @@ static bool lex_source(const char *src, const char *path, TokenVec *out) {
 
         int sl = line, sc = col;
 
-        /* String literal with escape & \xNN validation */
         if (c == '"') {
             size_t start = i;
             i++; col++;
@@ -260,7 +311,6 @@ static bool lex_source(const char *src, const char *path, TokenVec *out) {
             continue;
         }
 
-        /* Numbers (i64 / f64) */
         if (isdigit((unsigned char)c)) {
             size_t start = i;
             bool is_float = false;
@@ -274,18 +324,16 @@ static bool lex_source(const char *src, const char *path, TokenVec *out) {
             continue;
         }
 
-        /* Identifiers & keywords */
         if (isalpha((unsigned char)c) || c == '_') {
             size_t start = i;
             while (isalnum((unsigned char)src[i]) || src[i] == '_') { i++; col++; }
             size_t n = i - start;
-            TokenKind kk = keyword_kind(src + start, n);
-            tok_push(out, (Token){ kk, xstrndup(src + start, n), sl, sc });
+            tok_push(out, (Token){ keyword_kind(src + start, n), xstrndup(src + start, n), sl, sc });
             continue;
         }
 
-        /* Two-char operators */
         char nx = src[i + 1];
+        if (c == '.' && nx == '.') { tok_push(out, (Token){ TOK_DOTDOT, xstrdup(".."), sl, sc }); i += 2; col += 2; continue; }
         if (c == '-' && nx == '>') { tok_push(out, (Token){ TOK_ARROW, xstrdup("->"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '=' && nx == '=') { tok_push(out, (Token){ TOK_EQ, xstrdup("=="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '!' && nx == '=') { tok_push(out, (Token){ TOK_NE, xstrdup("!="), sl, sc }); i += 2; col += 2; continue; }
@@ -294,15 +342,17 @@ static bool lex_source(const char *src, const char *path, TokenVec *out) {
         if (c == '&' && nx == '&') { tok_push(out, (Token){ TOK_AND, xstrdup("&&"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '|' && nx == '|') { tok_push(out, (Token){ TOK_OR, xstrdup("||"), sl, sc }); i += 2; col += 2; continue; }
 
-        /* Single-char tokens */
         TokenKind sk = TOK_EOF;
         switch (c) {
             case '(': sk = TOK_LPAREN; break;
             case ')': sk = TOK_RPAREN; break;
             case '{': sk = TOK_LBRACE; break;
             case '}': sk = TOK_RBRACE; break;
+            case '[': sk = TOK_LBRACKET; break;
+            case ']': sk = TOK_RBRACKET; break;
             case ',': sk = TOK_COMMA; break;
             case ':': sk = TOK_COLON; break;
+            case '.': sk = TOK_DOT; break;
             case ';': sk = TOK_SEMI; break;
             case '=': sk = TOK_ASSIGN; break;
             case '+': sk = TOK_PLUS; break;
@@ -336,6 +386,12 @@ static void tokvec_free(TokenVec *v) {
  * AST
  * ============================================================ */
 
+typedef struct {
+    char *type_name;      /* base type name (e.g., "i64", "Point") */
+    bool is_array;
+    Type resolved;
+} TypeRef;
+
 typedef enum {
     EXPR_INT = 0,
     EXPR_FLOAT,
@@ -344,28 +400,42 @@ typedef enum {
     EXPR_VAR,
     EXPR_UNARY,
     EXPR_BINARY,
-    EXPR_CALL
+    EXPR_CALL,
+    EXPR_FIELD,
+    EXPR_INDEX,
+    EXPR_ARRAY,
+    EXPR_STRUCT_LIT
 } ExprKind;
 
 typedef struct Expr Expr;
+
+typedef struct {
+    char *name;
+    Expr *expr;
+} FieldInit;
+
 struct Expr {
     ExprKind kind;
-    TypeKind ty;
+    Type ty;
     int line, col;
-    char *text;      /* literal raw text, var name, or callee name */
-    TokenKind op;    /* unary / binary operator */
-    Expr *left;      /* unary operand or binary lhs */
-    Expr *right;     /* binary rhs */
-    Expr **args;     /* call arguments */
+    char *text;          /* literal text, var, callee, field, or struct name */
+    TokenKind op;
+    Expr *left;          /* unary operand, binary lhs, field/index base */
+    Expr *right;         /* binary rhs, index expr */
+    Expr **args;         /* call args or array literal elements */
     size_t argc;
+    FieldInit *fields;   /* struct literal initializers */
+    size_t field_count;
 };
 
 typedef enum {
     STMT_LET = 0,
     STMT_VAR,
-    STMT_ASSIGN,
+    STMT_ASSIGN,         /* var = expr, field = expr, or arr[i] = expr */
     STMT_IF,
     STMT_WHILE,
+    STMT_FOR_RANGE,
+    STMT_FOR_EACH,
     STMT_RETURN,
     STMT_BREAK,
     STMT_CONTINUE,
@@ -385,18 +455,35 @@ struct Stmt {
     StmtKind kind;
     int line, col;
     char *name;
-    TypeKind decl_ty;   /* TY_UNKNOWN if inferred */
+    TypeRef decl_ty_ref;
     bool has_decl_ty;
-    Expr *expr;         /* init, rhs, cond, return value, or expr stmt */
+    Type resolved_ty;
+    Expr *target;        /* lvalue for STMT_ASSIGN */
+    Expr *expr;          /* init, rhs, cond, return expr, range start, or iter array */
+    Expr *expr2;         /* range end for STMT_FOR_RANGE */
+    int temp_id;         /* unique suffix for loop temps */
     Block then_blk;
-    Stmt *else_if;      /* optional else-if statement */
+    Stmt *else_if;
     Block else_blk;
     bool has_else;
 };
 
 typedef struct {
     char *name;
-    TypeKind ty;
+    TypeRef ty_ref;
+} FieldDecl;
+
+typedef struct {
+    char *name;
+    FieldDecl *fields;
+    size_t field_count;
+    int line, col;
+    char *path;
+} StructDecl;
+
+typedef struct {
+    char *name;
+    TypeRef ty_ref;
     bool has_ty;
 } Param;
 
@@ -404,16 +491,25 @@ typedef struct {
     char *name;
     Param *params;
     size_t param_count;
-    TypeKind ret_ty;
+    TypeRef ret_ref;
     bool has_ret_ty;
+    Type ret_ty;
     Block body;
     int line, col;
+    char *path;
 } FnDecl;
 
 typedef struct {
+    StructDecl **structs;
+    size_t struct_len, struct_cap;
     FnDecl **fns;
-    size_t len;
-    size_t cap;
+    size_t fn_len, fn_cap;
+    char **loaded_paths;
+    size_t loaded_len, loaded_cap;
+    /* array element types used in program (for C99 typedef emission) */
+    Type *arr_types;
+    size_t arr_len, arr_cap;
+    int next_temp;
 } Program;
 
 static void block_push(Block *b, Stmt *s) {
@@ -424,18 +520,53 @@ static void block_push(Block *b, Stmt *s) {
     b->stmts[b->len++] = s;
 }
 
-static void prog_push(Program *p, FnDecl *fn) {
-    if (p->len == p->cap) {
-        p->cap = p->cap ? p->cap * 2 : 8;
-        p->fns = xrealloc(p->fns, p->cap * sizeof(FnDecl *));
+static void prog_add_struct(Program *p, StructDecl *st) {
+    if (p->struct_len == p->struct_cap) {
+        p->struct_cap = p->struct_cap ? p->struct_cap * 2 : 8;
+        p->structs = xrealloc(p->structs, p->struct_cap * sizeof(StructDecl *));
     }
-    p->fns[p->len++] = fn;
+    p->structs[p->struct_len++] = st;
+}
+
+static void prog_add_fn(Program *p, FnDecl *fn) {
+    if (p->fn_len == p->fn_cap) {
+        p->fn_cap = p->fn_cap ? p->fn_cap * 2 : 8;
+        p->fns = xrealloc(p->fns, p->fn_cap * sizeof(FnDecl *));
+    }
+    p->fns[p->fn_len++] = fn;
+}
+
+static bool prog_has_loaded(const Program *p, const char *canon) {
+    for (size_t i = 0; i < p->loaded_len; i++) {
+        if (strcmp(p->loaded_paths[i], canon) == 0) return true;
+    }
+    return false;
+}
+
+static void prog_mark_loaded(Program *p, const char *canon) {
+    if (p->loaded_len == p->loaded_cap) {
+        p->loaded_cap = p->loaded_cap ? p->loaded_cap * 2 : 8;
+        p->loaded_paths = xrealloc(p->loaded_paths, p->loaded_cap * sizeof(char *));
+    }
+    p->loaded_paths[p->loaded_len++] = xstrdup(canon);
+}
+
+static void prog_register_arr_elem(Program *p, Type elem) {
+    if (elem.kind == TY_UNKNOWN || elem.kind == TY_VOID || elem.kind == TY_ARRAY) return;
+    for (size_t i = 0; i < p->arr_len; i++) {
+        if (ty_eq(p->arr_types[i], elem)) return;
+    }
+    if (p->arr_len == p->arr_cap) {
+        p->arr_cap = p->arr_cap ? p->arr_cap * 2 : 8;
+        p->arr_types = xrealloc(p->arr_types, p->arr_cap * sizeof(Type));
+    }
+    p->arr_types[p->arr_len++] = elem;
 }
 
 static Expr *new_expr(ExprKind k, int line, int col) {
     Expr *e = xcalloc(1, sizeof(Expr));
     e->kind = k;
-    e->ty = TY_UNKNOWN;
+    e->ty = ty_prim(TY_UNKNOWN);
     e->line = line;
     e->col = col;
     return e;
@@ -444,20 +575,54 @@ static Expr *new_expr(ExprKind k, int line, int col) {
 static Stmt *new_stmt(StmtKind k, int line, int col) {
     Stmt *s = xcalloc(1, sizeof(Stmt));
     s->kind = k;
-    s->decl_ty = TY_UNKNOWN;
+    s->resolved_ty = ty_prim(TY_UNKNOWN);
     s->line = line;
     s->col = col;
     return s;
 }
 
+static int find_struct_idx(const Program *p, const char *name) {
+    for (size_t i = 0; i < p->struct_len; i++) {
+        if (strcmp(p->structs[i]->name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static FnDecl *find_fn(const Program *p, const char *name) {
+    for (size_t i = 0; i < p->fn_len; i++) {
+        if (strcmp(p->fns[i]->name, name) == 0) return p->fns[i];
+    }
+    return NULL;
+}
+
+static const char *type_str_buf(Type t, char *buf, size_t bsz, const Program *p) {
+    switch (t.kind) {
+        case TY_VOID: return "void";
+        case TY_I64: return "i64";
+        case TY_F64: return "f64";
+        case TY_BOOL: return "bool";
+        case TY_STR: return "str";
+        case TY_STRUCT:
+            return (t.id >= 0 && (size_t)t.id < p->struct_len) ? p->structs[t.id]->name : "struct";
+        case TY_ARRAY: {
+            char eb[64];
+            Type e = ty_elem(t);
+            snprintf(buf, bsz, "[%s]", type_str_buf(e, eb, sizeof(eb), p));
+            return buf;
+        }
+        default: return "unknown";
+    }
+}
+
 /* ============================================================
- * Parser
+ * Parser (with recursive module import)
  * ============================================================ */
 
 typedef struct {
     const TokenVec *toks;
     const char *path;
     size_t pos;
+    bool allow_struct_lit;
     bool had_error;
 } Parser;
 
@@ -491,93 +656,169 @@ static bool p_expect(Parser *p, TokenKind k, const char *msg) {
     return false;
 }
 
-static TypeKind parse_type(Parser *p) {
+static TypeRef parse_type_ref(Parser *p) {
+    TypeRef r;
+    memset(&r, 0, sizeof(r));
+    r.resolved = ty_prim(TY_UNKNOWN);
+    if (p_match(p, TOK_LBRACKET)) {
+        r.is_array = true;
+        const Token *t = p_peek(p);
+        if (t->kind != TOK_IDENT) {
+            p_error(p, t, "expected element type name inside '[...]'");
+            return r;
+        }
+        p_next(p);
+        r.type_name = xstrdup(t->text);
+        p_expect(p, TOK_RBRACKET, "expected ']' after array element type");
+        return r;
+    }
     const Token *t = p_peek(p);
     if (t->kind != TOK_IDENT) {
-        p_error(p, t, "expected type name (i64, f64, bool, str, void)");
-        return TY_UNKNOWN;
+        p_error(p, t, "expected type name (i64, f64, bool, str, void, [T], or struct)");
+        return r;
     }
     p_next(p);
-    if (strcmp(t->text, "i64") == 0 || strcmp(t->text, "int") == 0) return TY_I64;
-    if (strcmp(t->text, "f64") == 0 || strcmp(t->text, "float") == 0) return TY_F64;
-    if (strcmp(t->text, "bool") == 0) return TY_BOOL;
-    if (strcmp(t->text, "str") == 0) return TY_STR;
-    if (strcmp(t->text, "void") == 0) return TY_VOID;
-    p_error(p, t, "unknown type name (supported: i64, f64, bool, str, void)");
-    return TY_UNKNOWN;
+    r.type_name = xstrdup(t->text);
+    return r;
 }
 
 static Expr *parse_expr(Parser *p, int min_prec);
 
+static Expr *parse_postfix(Parser *p, Expr *base) {
+    while (!p->had_error) {
+        if (p_match(p, TOK_DOT)) {
+            const Token *fn = p_peek(p);
+            if (fn->kind != TOK_IDENT) {
+                p_error(p, fn, "expected field name after '.'");
+                return base;
+            }
+            p_next(p);
+            Expr *fe = new_expr(EXPR_FIELD, fn->line, fn->col);
+            fe->text = xstrdup(fn->text);
+            fe->left = base;
+            base = fe;
+        } else if (p_match(p, TOK_LBRACKET)) {
+            bool prev = p->allow_struct_lit;
+            p->allow_struct_lit = true;
+            Expr *idx = parse_expr(p, 0);
+            p->allow_struct_lit = prev;
+            p_expect(p, TOK_RBRACKET, "expected ']' after index");
+            Expr *ie = new_expr(EXPR_INDEX, base->line, base->col);
+            ie->left = base;
+            ie->right = idx;
+            base = ie;
+        } else {
+            break;
+        }
+    }
+    return base;
+}
+
 static Expr *parse_primary(Parser *p) {
     const Token *t = p_peek(p);
+    Expr *base = NULL;
+
     if (t->kind == TOK_INT) {
         p_next(p);
-        Expr *e = new_expr(EXPR_INT, t->line, t->col);
-        e->text = xstrdup(t->text);
-        e->ty = TY_I64;
-        return e;
-    }
-    if (t->kind == TOK_FLOAT) {
+        base = new_expr(EXPR_INT, t->line, t->col);
+        base->text = xstrdup(t->text);
+        base->ty = ty_prim(TY_I64);
+    } else if (t->kind == TOK_FLOAT) {
         p_next(p);
-        Expr *e = new_expr(EXPR_FLOAT, t->line, t->col);
-        e->text = xstrdup(t->text);
-        e->ty = TY_F64;
-        return e;
-    }
-    if (t->kind == TOK_TRUE || t->kind == TOK_FALSE) {
+        base = new_expr(EXPR_FLOAT, t->line, t->col);
+        base->text = xstrdup(t->text);
+        base->ty = ty_prim(TY_F64);
+    } else if (t->kind == TOK_TRUE || t->kind == TOK_FALSE) {
         p_next(p);
-        Expr *e = new_expr(EXPR_BOOL, t->line, t->col);
-        e->text = xstrdup(t->text);
-        e->ty = TY_BOOL;
-        return e;
-    }
-    if (t->kind == TOK_STR) {
+        base = new_expr(EXPR_BOOL, t->line, t->col);
+        base->text = xstrdup(t->text);
+        base->ty = ty_prim(TY_BOOL);
+    } else if (t->kind == TOK_STR) {
         p_next(p);
-        Expr *e = new_expr(EXPR_STR, t->line, t->col);
-        e->text = xstrdup(t->text);
-        e->ty = TY_STR;
-        return e;
-    }
-    if (t->kind == TOK_MINUS || t->kind == TOK_BANG) {
+        base = new_expr(EXPR_STR, t->line, t->col);
+        base->text = xstrdup(t->text);
+        base->ty = ty_prim(TY_STR);
+    } else if (t->kind == TOK_LBRACKET) {
         p_next(p);
-        Expr *e = new_expr(EXPR_UNARY, t->line, t->col);
-        e->op = t->kind;
-        e->left = parse_primary(p);
-        return e;
-    }
-    if (t->kind == TOK_LPAREN) {
+        base = new_expr(EXPR_ARRAY, t->line, t->col);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = true;
+        size_t cap = 0;
+        while (!p->had_error && p_peek(p)->kind != TOK_RBRACKET && p_peek(p)->kind != TOK_EOF) {
+            Expr *elem = parse_expr(p, 0);
+            if (base->argc == cap) {
+                cap = cap ? cap * 2 : 4;
+                base->args = xrealloc(base->args, cap * sizeof(Expr *));
+            }
+            base->args[base->argc++] = elem;
+            if (!p_match(p, TOK_COMMA)) break;
+        }
+        p->allow_struct_lit = prev;
+        p_expect(p, TOK_RBRACKET, "expected ']' after array literal");
+    } else if (t->kind == TOK_MINUS || t->kind == TOK_BANG) {
         p_next(p);
-        Expr *e = parse_expr(p, 0);
+        base = new_expr(EXPR_UNARY, t->line, t->col);
+        base->op = t->kind;
+        base->left = parse_primary(p);
+        return base;
+    } else if (t->kind == TOK_LPAREN) {
+        p_next(p);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = true;
+        base = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
         p_expect(p, TOK_RPAREN, "expected ')'");
-        return e;
-    }
-    if (t->kind == TOK_IDENT) {
+    } else if (t->kind == TOK_IDENT) {
         p_next(p);
         if (p_match(p, TOK_LPAREN)) {
-            Expr *e = new_expr(EXPR_CALL, t->line, t->col);
-            e->text = xstrdup(t->text);
+            base = new_expr(EXPR_CALL, t->line, t->col);
+            base->text = xstrdup(t->text);
+            bool prev = p->allow_struct_lit;
+            p->allow_struct_lit = true;
             size_t cap = 0;
-            if (p_peek(p)->kind != TOK_RPAREN) {
-                for (;;) {
-                    Expr *arg = parse_expr(p, 0);
-                    if (e->argc == cap) {
-                        cap = cap ? cap * 2 : 4;
-                        e->args = xrealloc(e->args, cap * sizeof(Expr *));
-                    }
-                    e->args[e->argc++] = arg;
-                    if (!p_match(p, TOK_COMMA)) break;
+            while (!p->had_error && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+                Expr *arg = parse_expr(p, 0);
+                if (base->argc == cap) {
+                    cap = cap ? cap * 2 : 4;
+                    base->args = xrealloc(base->args, cap * sizeof(Expr *));
                 }
+                base->args[base->argc++] = arg;
+                if (!p_match(p, TOK_COMMA)) break;
             }
+            p->allow_struct_lit = prev;
             p_expect(p, TOK_RPAREN, "expected ')' after arguments");
-            return e;
+        } else if (p->allow_struct_lit && p_peek(p)->kind == TOK_LBRACE) {
+            p_next(p); /* '{' */
+            base = new_expr(EXPR_STRUCT_LIT, t->line, t->col);
+            base->text = xstrdup(t->text);
+            size_t fcap = 0;
+            while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+                const Token *fn = p_peek(p);
+                if (fn->kind != TOK_IDENT) {
+                    p_error(p, fn, "expected field name in struct literal");
+                    break;
+                }
+                p_next(p);
+                p_expect(p, TOK_COLON, "expected ':' after field name");
+                Expr *fv = parse_expr(p, 0);
+                if (base->field_count == fcap) {
+                    fcap = fcap ? fcap * 2 : 4;
+                    base->fields = xrealloc(base->fields, fcap * sizeof(FieldInit));
+                }
+                base->fields[base->field_count++] = (FieldInit){ xstrdup(fn->text), fv };
+                if (!p_match(p, TOK_COMMA)) break;
+            }
+            p_expect(p, TOK_RBRACE, "expected '}' after struct literal");
+        } else {
+            base = new_expr(EXPR_VAR, t->line, t->col);
+            base->text = xstrdup(t->text);
         }
-        Expr *e = new_expr(EXPR_VAR, t->line, t->col);
-        e->text = xstrdup(t->text);
-        return e;
+    } else {
+        p_error(p, t, "expected expression");
+        return new_expr(EXPR_INT, t->line, t->col);
     }
-    p_error(p, t, "expected expression");
-    return new_expr(EXPR_INT, t->line, t->col);
+
+    return parse_postfix(p, base);
 }
 
 static int prec_of(TokenKind k) {
@@ -619,17 +860,17 @@ static Expr *parse_expr(Parser *p, int min_prec) {
 static Block parse_block(Parser *p);
 
 static Stmt *parse_if(Parser *p) {
-    const Token *t = p_next(p); /* consumes 'if' */
+    const Token *t = p_next(p);
     Stmt *s = new_stmt(STMT_IF, t->line, t->col);
+    bool prev = p->allow_struct_lit;
+    p->allow_struct_lit = false;
     s->expr = parse_expr(p, 0);
+    p->allow_struct_lit = prev;
     s->then_blk = parse_block(p);
     if (p_match(p, TOK_ELSE)) {
         s->has_else = true;
-        if (p_peek(p)->kind == TOK_IF) {
-            s->else_if = parse_if(p);
-        } else {
-            s->else_blk = parse_block(p);
-        }
+        if (p_peek(p)->kind == TOK_IF) s->else_if = parse_if(p);
+        else s->else_blk = parse_block(p);
     }
     return s;
 }
@@ -650,7 +891,7 @@ static Stmt *parse_stmt(Parser *p) {
         Stmt *s = new_stmt(is_var ? STMT_VAR : STMT_LET, t->line, t->col);
         s->name = xstrdup(name->text);
         if (p_match(p, TOK_COLON)) {
-            s->decl_ty = parse_type(p);
+            s->decl_ty_ref = parse_type_ref(p);
             s->has_decl_ty = true;
         }
         p_expect(p, TOK_ASSIGN, "expected '=' in variable declaration");
@@ -658,13 +899,43 @@ static Stmt *parse_stmt(Parser *p) {
         p_match(p, TOK_SEMI);
         return s;
     }
-    if (t->kind == TOK_IF) {
-        return parse_if(p);
-    }
+    if (t->kind == TOK_IF) return parse_if(p);
     if (t->kind == TOK_WHILE) {
         p_next(p);
         Stmt *s = new_stmt(STMT_WHILE, t->line, t->col);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
         s->expr = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
+        s->then_blk = parse_block(p);
+        return s;
+    }
+    if (t->kind == TOK_FOR) {
+        p_next(p);
+        const Token *vn = p_peek(p);
+        if (vn->kind != TOK_IDENT) {
+            p_error(p, vn, "expected loop variable name after 'for'");
+            return new_stmt(STMT_BREAK, t->line, t->col);
+        }
+        p_next(p);
+        p_expect(p, TOK_IN, "expected 'in' in for loop");
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
+        Expr *first = parse_expr(p, 0);
+        if (p_match(p, TOK_DOTDOT)) {
+            Expr *end_e = parse_expr(p, 0);
+            p->allow_struct_lit = prev;
+            Stmt *s = new_stmt(STMT_FOR_RANGE, t->line, t->col);
+            s->name = xstrdup(vn->text);
+            s->expr = first;
+            s->expr2 = end_e;
+            s->then_blk = parse_block(p);
+            return s;
+        }
+        p->allow_struct_lit = prev;
+        Stmt *s = new_stmt(STMT_FOR_EACH, t->line, t->col);
+        s->name = xstrdup(vn->text);
+        s->expr = first;
         s->then_blk = parse_block(p);
         return s;
     }
@@ -672,38 +943,27 @@ static Stmt *parse_stmt(Parser *p) {
         p_next(p);
         Stmt *s = new_stmt(STMT_RETURN, t->line, t->col);
         if (p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_SEMI && p_peek(p)->kind != TOK_EOF) {
-            if (p_peek(p)->line == t->line) {
-                s->expr = parse_expr(p, 0);
-            }
+            if (p_peek(p)->line == t->line) s->expr = parse_expr(p, 0);
         }
         p_match(p, TOK_SEMI);
         return s;
     }
-    if (t->kind == TOK_BREAK) {
-        p_next(p);
-        p_match(p, TOK_SEMI);
-        return new_stmt(STMT_BREAK, t->line, t->col);
-    }
-    if (t->kind == TOK_CONTINUE) {
-        p_next(p);
-        p_match(p, TOK_SEMI);
-        return new_stmt(STMT_CONTINUE, t->line, t->col);
-    }
+    if (t->kind == TOK_BREAK) { p_next(p); p_match(p, TOK_SEMI); return new_stmt(STMT_BREAK, t->line, t->col); }
+    if (t->kind == TOK_CONTINUE) { p_next(p); p_match(p, TOK_SEMI); return new_stmt(STMT_CONTINUE, t->line, t->col); }
 
-    /* Assignment or expression statement */
-    if (t->kind == TOK_IDENT && p->pos + 1 < p->toks->len && p->toks->data[p->pos + 1].kind == TOK_ASSIGN) {
-        const Token *name = p_next(p);
-        p_next(p); /* '=' */
-        Stmt *s = new_stmt(STMT_ASSIGN, name->line, name->col);
-        s->name = xstrdup(name->text);
-        s->expr = parse_expr(p, 0);
+    /* Expression OR assignment (var = rhs, p.x = rhs, arr[i] = rhs) */
+    Expr *lhs = parse_expr(p, 0);
+    if (p_match(p, TOK_ASSIGN)) {
+        Expr *rhs = parse_expr(p, 0);
         p_match(p, TOK_SEMI);
+        Stmt *s = new_stmt(STMT_ASSIGN, lhs->line, lhs->col);
+        s->target = lhs;
+        s->expr = rhs;
         return s;
     }
-
-    Stmt *s = new_stmt(STMT_EXPR, t->line, t->col);
-    s->expr = parse_expr(p, 0);
     p_match(p, TOK_SEMI);
+    Stmt *s = new_stmt(STMT_EXPR, lhs->line, lhs->col);
+    s->expr = lhs;
     return s;
 }
 
@@ -718,8 +978,46 @@ static Block parse_block(Parser *p) {
     return b;
 }
 
+static StructDecl *parse_struct(Parser *p) {
+    const Token *st_tok = p_next(p); /* 'struct' */
+    const Token *name = p_peek(p);
+    if (name->kind != TOK_IDENT) {
+        p_error(p, name, "expected struct name");
+        return NULL;
+    }
+    p_next(p);
+    StructDecl *sd = xcalloc(1, sizeof(StructDecl));
+    sd->name = xstrdup(name->text);
+    sd->line = st_tok->line;
+    sd->col = st_tok->col;
+    sd->path = xstrdup(p->path);
+
+    if (!p_expect(p, TOK_LBRACE, "expected '{' after struct name")) return sd;
+    size_t fcap = 0;
+    while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+        if (p_match(p, TOK_COMMA) || p_match(p, TOK_SEMI)) continue;
+        const Token *fn = p_peek(p);
+        if (fn->kind != TOK_IDENT) {
+            p_error(p, fn, "expected field name in struct declaration");
+            break;
+        }
+        p_next(p);
+        p_expect(p, TOK_COLON, "expected ':' after struct field name");
+        TypeRef tr = parse_type_ref(p);
+        if (sd->field_count == fcap) {
+            fcap = fcap ? fcap * 2 : 4;
+            sd->fields = xrealloc(sd->fields, fcap * sizeof(FieldDecl));
+        }
+        sd->fields[sd->field_count++] = (FieldDecl){ xstrdup(fn->text), tr };
+        p_match(p, TOK_COMMA);
+        p_match(p, TOK_SEMI);
+    }
+    p_expect(p, TOK_RBRACE, "expected '}' after struct declaration");
+    return sd;
+}
+
 static FnDecl *parse_fn(Parser *p) {
-    const Token *ft = p_next(p); /* consumes 'fn' */
+    const Token *ft = p_next(p); /* 'fn' */
     const Token *name = p_peek(p);
     if (name->kind != TOK_IDENT) {
         p_error(p, name, "expected function name");
@@ -728,56 +1026,98 @@ static FnDecl *parse_fn(Parser *p) {
     p_next(p);
     FnDecl *fn = xcalloc(1, sizeof(FnDecl));
     fn->name = xstrdup(name->text);
-    fn->ret_ty = TY_VOID;
+    fn->ret_ty = ty_prim(TY_VOID);
     fn->line = ft->line;
     fn->col = ft->col;
+    fn->path = xstrdup(p->path);
 
     if (!p_expect(p, TOK_LPAREN, "expected '(' after function name")) return fn;
     size_t pcap = 0;
-    if (p_peek(p)->kind != TOK_RPAREN) {
-        for (;;) {
-            const Token *pn = p_peek(p);
-            if (pn->kind != TOK_IDENT) {
-                p_error(p, pn, "expected parameter name");
-                return fn;
-            }
-            p_next(p);
-            Param pr;
-            pr.name = xstrdup(pn->text);
-            pr.ty = TY_I64; /* default for untyped params (backward-compat with fib.wg) */
-            pr.has_ty = false;
-            if (p_match(p, TOK_COLON)) {
-                pr.ty = parse_type(p);
-                pr.has_ty = true;
-            }
-            if (fn->param_count == pcap) {
-                pcap = pcap ? pcap * 2 : 4;
-                fn->params = xrealloc(fn->params, pcap * sizeof(Param));
-            }
-            fn->params[fn->param_count++] = pr;
-            if (!p_match(p, TOK_COMMA)) break;
+    while (!p->had_error && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+        const Token *pn = p_peek(p);
+        if (pn->kind != TOK_IDENT) {
+            p_error(p, pn, "expected parameter name");
+            return fn;
         }
+        p_next(p);
+        Param pr;
+        memset(&pr, 0, sizeof(pr));
+        pr.name = xstrdup(pn->text);
+        if (p_match(p, TOK_COLON)) {
+            pr.ty_ref = parse_type_ref(p);
+            pr.has_ty = true;
+        } else {
+            pr.ty_ref.type_name = xstrdup("i64");
+            pr.ty_ref.resolved = ty_prim(TY_I64);
+        }
+        if (fn->param_count == pcap) {
+            pcap = pcap ? pcap * 2 : 4;
+            fn->params = xrealloc(fn->params, pcap * sizeof(Param));
+        }
+        fn->params[fn->param_count++] = pr;
+        if (!p_match(p, TOK_COMMA)) break;
     }
     p_expect(p, TOK_RPAREN, "expected ')' after parameters");
     if (p_match(p, TOK_ARROW)) {
-        fn->ret_ty = parse_type(p);
+        fn->ret_ref = parse_type_ref(p);
         fn->has_ret_ty = true;
     }
     fn->body = parse_block(p);
     return fn;
 }
 
-static bool parse_program(const TokenVec *toks, const char *path, Program *prog) {
-    memset(prog, 0, sizeof(*prog));
-    Parser p = { toks, path, 0, false };
+static bool load_module(const char *path, Program *prog) {
+    char real_buf[PATH_MAX];
+    const char *canon = realpath(path, real_buf);
+    if (!canon) {
+        fprintf(stderr, "error[W0202]: cannot resolve module '%s'\n", path);
+        return false;
+    }
+    if (prog_has_loaded(prog, canon)) return true;
+    prog_mark_loaded(prog, canon);
+
+    char *src = read_file(canon);
+    if (!src) return false;
+
+    TokenVec toks;
+    if (!lex_source(src, path, &toks)) {
+        tokvec_free(&toks);
+        free(src);
+        return false;
+    }
+    free(src);
+
+    char *base_dir = dir_of(canon);
+    Parser p = { &toks, path, 0, true, false };
     while (!p.had_error && p_peek(&p)->kind != TOK_EOF) {
-        if (p_peek(&p)->kind != TOK_FN) {
-            p_error(&p, p_peek(&p), "expected 'fn' declaration at top level");
+        if (p_match(&p, TOK_IMPORT)) {
+            const Token *imp = p_peek(&p);
+            if (imp->kind != TOK_STR) {
+                p_error(&p, imp, "expected module path string after 'import'");
+                break;
+            }
+            p_next(&p);
+            p_match(&p, TOK_SEMI);
+            char *rel = unquote_str(imp->text);
+            char *full = join_path(base_dir, rel);
+            free(rel);
+            bool ok = load_module(full, prog);
+            free(full);
+            if (!ok) { p.had_error = true; break; }
+        } else if (p_peek(&p)->kind == TOK_STRUCT) {
+            StructDecl *sd = parse_struct(&p);
+            if (sd) prog_add_struct(prog, sd);
+        } else if (p_peek(&p)->kind == TOK_FN) {
+            FnDecl *fn = parse_fn(&p);
+            if (fn) prog_add_fn(prog, fn);
+        } else {
+            p_error(&p, p_peek(&p), "expected 'import', 'struct', or 'fn' at top level");
             break;
         }
-        FnDecl *fn = parse_fn(&p);
-        if (fn) prog_push(prog, fn);
     }
+
+    free(base_dir);
+    tokvec_free(&toks);
     return !p.had_error;
 }
 
@@ -793,6 +1133,7 @@ typedef struct {
     bool use_fs_io;
     bool use_str_contains;
     bool use_str_len;
+    bool use_str_ops;
     bool use_count_lines;
     bool use_find_dir;
     bool use_grep;
@@ -804,26 +1145,32 @@ typedef struct {
     size_t argc;
     TypeKind args[4];
     TypeKind ret;
-    bool is_print;
+    bool is_poly;
 } BuiltinSig;
 
 static const BuiltinSig g_builtins[] = {
-    { "print",          1, { TY_UNKNOWN }, TY_VOID, true },
-    { "print_num",      1, { TY_I64 }, TY_VOID, false },
-    { "args_count",     0, { 0 }, TY_I64, false },
-    { "arg",            1, { TY_I64 }, TY_STR, false },
-    { "env_get",        1, { TY_STR }, TY_STR, false },
-    { "fs_exists",      1, { TY_STR }, TY_BOOL, false },
-    { "fs_is_dir",      1, { TY_STR }, TY_BOOL, false },
-    { "fs_write",       2, { TY_STR, TY_STR }, TY_BOOL, false },
-    { "fs_append",      2, { TY_STR, TY_STR }, TY_BOOL, false },
-    { "str_contains",   2, { TY_STR, TY_STR }, TY_BOOL, false },
-    { "str_len",        1, { TY_STR }, TY_I64, false },
-    { "fs_count_lines", 1, { TY_STR }, TY_I64, false },
-    { "fs_find_dir",    1, { TY_STR }, TY_I64, false },
-    { "wgrep_file",     2, { TY_STR, TY_STR }, TY_I64, false },
-    { "wgrep_dir",      2, { TY_STR, TY_STR }, TY_I64, false },
-    { "wgrep_auto",     2, { TY_STR, TY_STR }, TY_I64, false },
+    { "print",           1, { TY_UNKNOWN }, TY_VOID, true },
+    { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
+    { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
+    { "print_num",       1, { TY_I64 }, TY_VOID, false },
+    { "args_count",      0, { 0 }, TY_I64, false },
+    { "arg",             1, { TY_I64 }, TY_STR, false },
+    { "env_get",         1, { TY_STR }, TY_STR, false },
+    { "fs_exists",       1, { TY_STR }, TY_BOOL, false },
+    { "fs_is_dir",       1, { TY_STR }, TY_BOOL, false },
+    { "fs_write",        2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "fs_append",       2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_len",         1, { TY_STR }, TY_I64, false },
+    { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_ends_with",   2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_trim",        1, { TY_STR }, TY_STR, false },
+    { "str_replace",     3, { TY_STR, TY_STR, TY_STR }, TY_STR, false },
+    { "fs_count_lines",  1, { TY_STR }, TY_I64, false },
+    { "fs_find_dir",     1, { TY_STR }, TY_I64, false },
+    { "wgrep_file",      2, { TY_STR, TY_STR }, TY_I64, false },
+    { "wgrep_dir",       2, { TY_STR, TY_STR }, TY_I64, false },
+    { "wgrep_auto",      2, { TY_STR, TY_STR }, TY_I64, false },
 };
 static const size_t g_builtin_count = sizeof(g_builtins) / sizeof(g_builtins[0]);
 
@@ -842,30 +1189,29 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
+    else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
+             strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
     else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
     else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
     else if (strcmp(name, "wgrep_file") == 0) { n->use_grep = true; n->use_fs = true; }
     else if (strcmp(name, "wgrep_dir") == 0 || strcmp(name, "wgrep_auto") == 0) {
-        n->use_grep = true;
-        n->use_pthread = true;
-        n->use_fs = true;
+        n->use_grep = true; n->use_pthread = true; n->use_fs = true;
     }
 }
 
 typedef struct {
     const char *name;
-    TypeKind ty;
+    Type ty;
     bool is_mut;
     int depth;
 } Sym;
 
 typedef struct {
     const char *path;
-    const Program *prog;
+    Program *prog;
     RuntimeNeeds *needs;
     Sym *syms;
-    size_t sym_len;
-    size_t sym_cap;
+    size_t sym_len, sym_cap;
     int scope_depth;
     int loop_depth;
     FnDecl *cur_fn;
@@ -877,6 +1223,34 @@ static void c_error(Checker *c, const char *code, int line, int col, const char 
     c->had_error = true;
 }
 
+static Type resolve_type_ref(Checker *c, TypeRef *r, int line, int col) {
+    if (!r->type_name) return ty_prim(TY_UNKNOWN);
+    Type base;
+    if (strcmp(r->type_name, "i64") == 0 || strcmp(r->type_name, "int") == 0) base = ty_prim(TY_I64);
+    else if (strcmp(r->type_name, "f64") == 0 || strcmp(r->type_name, "float") == 0) base = ty_prim(TY_F64);
+    else if (strcmp(r->type_name, "bool") == 0) base = ty_prim(TY_BOOL);
+    else if (strcmp(r->type_name, "str") == 0) base = ty_prim(TY_STR);
+    else if (strcmp(r->type_name, "void") == 0) base = ty_prim(TY_VOID);
+    else {
+        int si = find_struct_idx(c->prog, r->type_name);
+        if (si < 0) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "unknown type '%s'", r->type_name);
+            c_error(c, "W0301", line, col, msg);
+            base = ty_prim(TY_UNKNOWN);
+        } else {
+            base = ty_struct(si);
+        }
+    }
+    if (r->is_array) {
+        prog_register_arr_elem(c->prog, base);
+        r->resolved = ty_array(base);
+    } else {
+        r->resolved = base;
+    }
+    return r->resolved;
+}
+
 static Sym *sym_lookup(Checker *c, const char *name) {
     for (size_t i = c->sym_len; i > 0; i--) {
         if (strcmp(c->syms[i - 1].name, name) == 0) return &c->syms[i - 1];
@@ -884,7 +1258,7 @@ static Sym *sym_lookup(Checker *c, const char *name) {
     return NULL;
 }
 
-static void sym_push(Checker *c, const char *name, TypeKind ty, bool is_mut, int line, int col) {
+static void sym_push(Checker *c, const char *name, Type ty, bool is_mut, int line, int col) {
     for (size_t i = c->sym_len; i > 0; i--) {
         if (c->syms[i - 1].depth < c->scope_depth) break;
         if (strcmp(c->syms[i - 1].name, name) == 0) {
@@ -902,17 +1276,15 @@ static void sym_push(Checker *c, const char *name, TypeKind ty, bool is_mut, int
 }
 
 static void scope_pop(Checker *c) {
-    while (c->sym_len > 0 && c->syms[c->sym_len - 1].depth == c->scope_depth) {
-        c->sym_len--;
-    }
+    while (c->sym_len > 0 && c->syms[c->sym_len - 1].depth == c->scope_depth) c->sym_len--;
     c->scope_depth--;
 }
 
-static FnDecl *find_fn(const Program *prog, const char *name) {
-    for (size_t i = 0; i < prog->len; i++) {
-        if (strcmp(prog->fns[i]->name, name) == 0) return prog->fns[i];
-    }
-    return NULL;
+static bool base_is_mut(Checker *c, const Expr *e) {
+    while (e->kind == EXPR_FIELD || e->kind == EXPR_INDEX) e = e->left;
+    if (e->kind != EXPR_VAR) return false;
+    Sym *s = sym_lookup(c, e->text);
+    return s ? s->is_mut : false;
 }
 
 static bool block_has_return_expr(const Block *b) {
@@ -927,81 +1299,149 @@ static bool block_has_return_expr(const Block *b) {
             }
             if (s->has_else && !s->else_if && block_has_return_expr(&s->else_blk)) return true;
         }
-        if (s->kind == STMT_WHILE && block_has_return_expr(&s->then_blk)) return true;
+        if ((s->kind == STMT_WHILE || s->kind == STMT_FOR_RANGE || s->kind == STMT_FOR_EACH) &&
+            block_has_return_expr(&s->then_blk)) return true;
     }
     return false;
 }
 
-static bool types_compat(TypeKind expected, TypeKind actual) {
-    if (expected == TY_UNKNOWN || actual == TY_UNKNOWN) return true;
-    if (expected == actual) return true;
-    if (expected == TY_F64 && actual == TY_I64) return true;
-    return false;
+static int find_field_idx(const StructDecl *sd, const char *name) {
+    for (size_t i = 0; i < sd->field_count; i++) {
+        if (strcmp(sd->fields[i].name, name) == 0) return (int)i;
+    }
+    return -1;
 }
 
-static TypeKind check_expr(Checker *c, Expr *e) {
+static Type check_expr(Checker *c, Expr *e) {
     switch (e->kind) {
-        case EXPR_INT:   return e->ty = TY_I64;
-        case EXPR_FLOAT: return e->ty = TY_F64;
-        case EXPR_BOOL:  return e->ty = TY_BOOL;
-        case EXPR_STR:   return e->ty = TY_STR;
+        case EXPR_INT:   return e->ty = ty_prim(TY_I64);
+        case EXPR_FLOAT: return e->ty = ty_prim(TY_F64);
+        case EXPR_BOOL:  return e->ty = ty_prim(TY_BOOL);
+        case EXPR_STR:   return e->ty = ty_prim(TY_STR);
         case EXPR_VAR: {
             Sym *s = sym_lookup(c, e->text);
             if (!s) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "undefined variable '%s'", e->text);
                 c_error(c, "W0302", e->line, e->col, msg);
-                return e->ty = TY_UNKNOWN;
+                return e->ty = ty_prim(TY_UNKNOWN);
             }
             return e->ty = s->ty;
         }
-        case EXPR_UNARY: {
-            TypeKind inner = check_expr(c, e->left);
-            if (e->op == TOK_MINUS) {
-                if (!is_numeric(inner) && inner != TY_UNKNOWN) {
-                    c_error(c, "W0301", e->line, e->col, "unary '-' requires i64 or f64");
+        case EXPR_ARRAY: {
+            if (e->argc == 0) return e->ty = ty_array(ty_prim(TY_UNKNOWN));
+            Type elem = check_expr(c, e->args[0]);
+            for (size_t i = 1; i < e->argc; i++) {
+                Type et = check_expr(c, e->args[i]);
+                if (elem.kind == TY_I64 && et.kind == TY_F64) elem = ty_prim(TY_F64);
+                else if (!ty_compat(elem, et)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "array element %zu expects %s, got %s",
+                             i + 1, type_str_buf(elem, b1, sizeof(b1), c->prog),
+                             type_str_buf(et, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
                 }
+            }
+            prog_register_arr_elem(c->prog, elem);
+            return e->ty = ty_array(elem);
+        }
+        case EXPR_STRUCT_LIT: {
+            int si = find_struct_idx(c->prog, e->text);
+            if (si < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown struct '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            const StructDecl *sd = c->prog->structs[si];
+            for (size_t i = 0; i < e->field_count; i++) {
+                Type vt = check_expr(c, e->fields[i].expr);
+                int fi = find_field_idx(sd, e->fields[i].name);
+                if (fi < 0) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "struct '%s' has no field '%s'", sd->name, e->fields[i].name);
+                    c_error(c, "W0302", e->fields[i].expr->line, e->fields[i].expr->col, msg);
+                } else if (!ty_compat(sd->fields[fi].ty_ref.resolved, vt)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "field '%s.%s' expects %s, got %s",
+                             sd->name, e->fields[i].name,
+                             type_str_buf(sd->fields[fi].ty_ref.resolved, b1, sizeof(b1), c->prog),
+                             type_str_buf(vt, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->fields[i].expr->line, e->fields[i].expr->col, msg);
+                }
+            }
+            return e->ty = ty_struct(si);
+        }
+        case EXPR_FIELD: {
+            Type bt = check_expr(c, e->left);
+            if (bt.kind != TY_STRUCT) {
+                if (bt.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "field access requires a struct value");
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            const StructDecl *sd = c->prog->structs[bt.id];
+            int fi = find_field_idx(sd, e->text);
+            if (fi < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "struct '%s' has no field '%s'", sd->name, e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = sd->fields[fi].ty_ref.resolved;
+        }
+        case EXPR_INDEX: {
+            Type bt = check_expr(c, e->left);
+            Type it = check_expr(c, e->right);
+            if (it.kind != TY_I64 && it.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", e->right->line, e->right->col, "array index must be i64");
+            }
+            if (bt.kind != TY_ARRAY) {
+                if (bt.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "indexing requires an array value");
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = ty_elem(bt);
+        }
+        case EXPR_UNARY: {
+            Type inner = check_expr(c, e->left);
+            if (e->op == TOK_MINUS) {
+                if (!ty_is_num(inner) && inner.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "unary '-' requires i64 or f64");
                 return e->ty = inner;
             }
             if (e->op == TOK_BANG) {
-                if (inner != TY_BOOL && inner != TY_UNKNOWN) {
-                    c_error(c, "W0301", e->line, e->col, "unary '!' requires bool");
-                }
-                return e->ty = TY_BOOL;
+                if (inner.kind != TY_BOOL && inner.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "unary '!' requires bool");
+                return e->ty = ty_prim(TY_BOOL);
             }
-            return e->ty = TY_UNKNOWN;
+            return e->ty = ty_prim(TY_UNKNOWN);
         }
         case EXPR_BINARY: {
-            TypeKind lt = check_expr(c, e->left);
-            TypeKind rt = check_expr(c, e->right);
+            Type lt = check_expr(c, e->left);
+            Type rt = check_expr(c, e->right);
             if (e->op == TOK_AND || e->op == TOK_OR) {
-                if ((lt != TY_BOOL && lt != TY_UNKNOWN) || (rt != TY_BOOL && rt != TY_UNKNOWN)) {
+                if ((lt.kind != TY_BOOL && lt.kind != TY_UNKNOWN) || (rt.kind != TY_BOOL && rt.kind != TY_UNKNOWN)) {
                     c_error(c, "W0301", e->line, e->col, "logical operators '&&'/'||' require bool operands");
                 }
-                return e->ty = TY_BOOL;
+                return e->ty = ty_prim(TY_BOOL);
             }
             if (e->op == TOK_EQ || e->op == TOK_NE) {
-                if (lt != rt && !(is_numeric(lt) && is_numeric(rt)) && lt != TY_UNKNOWN && rt != TY_UNKNOWN) {
+                if (!ty_eq(lt, rt) && !(ty_is_num(lt) && ty_is_num(rt)) && lt.kind != TY_UNKNOWN && rt.kind != TY_UNKNOWN) {
                     c_error(c, "W0301", e->line, e->col, "cannot compare mismatched types");
                 }
-                return e->ty = TY_BOOL;
+                return e->ty = ty_prim(TY_BOOL);
             }
             if (e->op == TOK_LT || e->op == TOK_LE || e->op == TOK_GT || e->op == TOK_GE) {
-                if ((!is_numeric(lt) && lt != TY_UNKNOWN) || (!is_numeric(rt) && rt != TY_UNKNOWN)) {
+                if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
                     c_error(c, "W0301", e->line, e->col, "ordering comparison requires numeric operands");
                 }
-                return e->ty = TY_BOOL;
+                return e->ty = ty_prim(TY_BOOL);
             }
-            /* arithmetic */
-            if ((!is_numeric(lt) && lt != TY_UNKNOWN) || (!is_numeric(rt) && rt != TY_UNKNOWN)) {
+            if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
                 c_error(c, "W0301", e->line, e->col, "arithmetic operator requires numeric operands");
-                return e->ty = TY_UNKNOWN;
+                return e->ty = ty_prim(TY_UNKNOWN);
             }
-            if (e->op == TOK_PERCENT && (lt == TY_F64 || rt == TY_F64)) {
+            if (e->op == TOK_PERCENT && (lt.kind == TY_F64 || rt.kind == TY_F64)) {
                 c_error(c, "W0301", e->line, e->col, "'%' operator requires i64 operands");
-                return e->ty = TY_I64;
+                return e->ty = ty_prim(TY_I64);
             }
-            return e->ty = (lt == TY_F64 || rt == TY_F64) ? TY_F64 : TY_I64;
+            return e->ty = (lt.kind == TY_F64 || rt.kind == TY_F64) ? ty_prim(TY_F64) : ty_prim(TY_I64);
         }
         case EXPR_CALL: {
             const BuiltinSig *b = find_builtin(e->text);
@@ -1011,29 +1451,62 @@ static TypeKind check_expr(Checker *c, Expr *e) {
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' expects %zu argument(s), got %zu", b->name, b->argc, e->argc);
                     c_error(c, "W0303", e->line, e->col, msg);
-                    return e->ty = b->ret;
+                    return e->ty = ty_prim(b->ret);
+                }
+                if (strcmp(e->text, "print") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind == TY_VOID || at.kind == TY_STRUCT || at.kind == TY_ARRAY) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "print() supports i64, f64, bool, str");
+                    }
+                    return e->ty = ty_prim(TY_VOID);
+                }
+                if (strcmp(e->text, "len") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_STR && at.kind != TY_ARRAY && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "len() requires str or array");
+                    }
+                    return e->ty = ty_prim(TY_I64);
+                }
+                if (strcmp(e->text, "push") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    Type vt = check_expr(c, e->args[1]);
+                    if (at.kind != TY_ARRAY) {
+                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "push() requires an array");
+                        return e->ty = ty_prim(TY_VOID);
+                    }
+                    if (!base_is_mut(c, e->args[0])) {
+                        c_error(c, "W0304", e->args[0]->line, e->args[0]->col, "cannot push() to immutable array (declare with 'var')");
+                    }
+                    Type el = ty_elem(at);
+                    if (!ty_compat(el, vt)) {
+                        char b1[64], b2[64], msg[256];
+                        snprintf(msg, sizeof(msg), "push() expects %s, got %s",
+                                 type_str_buf(el, b1, sizeof(b1), c->prog),
+                                 type_str_buf(vt, b2, sizeof(b2), c->prog));
+                        c_error(c, "W0301", e->args[1]->line, e->args[1]->col, msg);
+                    }
+                    prog_register_arr_elem(c->prog, el);
+                    return e->ty = ty_prim(TY_VOID);
                 }
                 for (size_t i = 0; i < e->argc; i++) {
-                    TypeKind at = check_expr(c, e->args[i]);
-                    if (b->is_print) {
-                        if (at == TY_VOID) {
-                            c_error(c, "W0301", e->args[i]->line, e->args[i]->col, "cannot print void expression");
-                        }
-                    } else if (!types_compat(b->args[i], at)) {
-                        char msg[256];
+                    Type at = check_expr(c, e->args[i]);
+                    if (!ty_compat(ty_prim(b->args[i]), at)) {
+                        char b2[64], msg[256];
                         snprintf(msg, sizeof(msg), "argument %zu of '%s' expects %s, got %s",
-                                 i + 1, b->name, type_name(b->args[i]), type_name(at));
+                                 i + 1, b->name,
+                                 type_str_buf(ty_prim(b->args[i]), b2, sizeof(b2), c->prog),
+                                 type_str_buf(at, b2, sizeof(b2), c->prog));
                         c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
                     }
                 }
-                return e->ty = b->ret;
+                return e->ty = ty_prim(b->ret);
             }
             FnDecl *fn = find_fn(c->prog, e->text);
             if (!fn) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "undefined function '%s'", e->text);
                 c_error(c, "W0302", e->line, e->col, msg);
-                return e->ty = TY_UNKNOWN;
+                return e->ty = ty_prim(TY_UNKNOWN);
             }
             if (e->argc != fn->param_count) {
                 char msg[256];
@@ -1042,18 +1515,20 @@ static TypeKind check_expr(Checker *c, Expr *e) {
                 return e->ty = fn->ret_ty;
             }
             for (size_t i = 0; i < e->argc; i++) {
-                TypeKind at = check_expr(c, e->args[i]);
-                if (!types_compat(fn->params[i].ty, at)) {
-                    char msg[256];
+                Type at = check_expr(c, e->args[i]);
+                if (!ty_compat(fn->params[i].ty_ref.resolved, at)) {
+                    char b1[64], b2[64], msg[256];
                     snprintf(msg, sizeof(msg), "argument %zu of '%s' expects %s, got %s",
-                             i + 1, fn->name, type_name(fn->params[i].ty), type_name(at));
+                             i + 1, fn->name,
+                             type_str_buf(fn->params[i].ty_ref.resolved, b1, sizeof(b1), c->prog),
+                             type_str_buf(at, b2, sizeof(b2), c->prog));
                     c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
                 }
             }
             return e->ty = fn->ret_ty;
         }
     }
-    return e->ty = TY_UNKNOWN;
+    return e->ty = ty_prim(TY_UNKNOWN);
 }
 
 static void check_block(Checker *c, Block *b);
@@ -1062,83 +1537,114 @@ static void check_stmt(Checker *c, Stmt *s) {
     switch (s->kind) {
         case STMT_LET:
         case STMT_VAR: {
-            TypeKind init_ty = check_expr(c, s->expr);
-            TypeKind final_ty = s->has_decl_ty ? s->decl_ty : init_ty;
-            if (s->has_decl_ty && !types_compat(s->decl_ty, init_ty)) {
-                char msg[256];
+            Type init_ty = check_expr(c, s->expr);
+            Type final_ty = s->has_decl_ty ? resolve_type_ref(c, &s->decl_ty_ref, s->line, s->col) : init_ty;
+            if (s->has_decl_ty && !ty_compat(final_ty, init_ty)) {
+                char b1[64], b2[64], msg[256];
                 snprintf(msg, sizeof(msg), "variable '%s' expects %s, got %s",
-                         s->name, type_name(s->decl_ty), type_name(init_ty));
+                         s->name, type_str_buf(final_ty, b1, sizeof(b1), c->prog),
+                         type_str_buf(init_ty, b2, sizeof(b2), c->prog));
                 c_error(c, "W0301", s->line, s->col, msg);
             }
-            if (final_ty == TY_VOID) {
+            if (final_ty.kind == TY_VOID) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "variable '%s' cannot have type void", s->name);
                 c_error(c, "W0301", s->line, s->col, msg);
             }
-            s->decl_ty = final_ty;
+            if (final_ty.kind == TY_ARRAY && final_ty.elem == TY_UNKNOWN) {
+                c_error(c, "W0301", s->line, s->col, "empty array literal requires explicit type annotation (e.g. var xs: [i64] = [])");
+            }
+            s->resolved_ty = final_ty;
             sym_push(c, s->name, final_ty, s->kind == STMT_VAR, s->line, s->col);
             break;
         }
         case STMT_ASSIGN: {
-            Sym *sym = sym_lookup(c, s->name);
-            TypeKind rhs_ty = check_expr(c, s->expr);
-            if (!sym) {
-                char msg[256];
-                snprintf(msg, sizeof(msg), "undefined variable '%s'", s->name);
-                c_error(c, "W0302", s->line, s->col, msg);
+            Type lt = check_expr(c, s->target);
+            Type rt = check_expr(c, s->expr);
+            if (s->target->kind != EXPR_VAR && s->target->kind != EXPR_FIELD && s->target->kind != EXPR_INDEX) {
+                c_error(c, "W0304", s->line, s->col, "invalid assignment target");
                 break;
             }
-            if (!sym->is_mut) {
-                char msg[256];
-                snprintf(msg, sizeof(msg), "cannot reassign immutable variable '%s' (declare with 'var')", s->name);
-                c_error(c, "W0304", s->line, s->col, msg);
+            if (!base_is_mut(c, s->target)) {
+                c_error(c, "W0304", s->line, s->col, "cannot reassign immutable variable/field/element (declare with 'var')");
             }
-            if (!types_compat(sym->ty, rhs_ty)) {
-                char msg[256];
-                snprintf(msg, sizeof(msg), "cannot assign %s to '%s' of type %s",
-                         type_name(rhs_ty), s->name, type_name(sym->ty));
+            if (!ty_compat(lt, rt)) {
+                char b1[64], b2[64], msg[256];
+                snprintf(msg, sizeof(msg), "cannot assign %s to target of type %s",
+                         type_str_buf(rt, b1, sizeof(b1), c->prog),
+                         type_str_buf(lt, b2, sizeof(b2), c->prog));
                 c_error(c, "W0301", s->line, s->col, msg);
             }
             break;
         }
         case STMT_IF: {
-            TypeKind ct = check_expr(c, s->expr);
-            if (ct != TY_BOOL && ct != TY_UNKNOWN) {
-                c_error(c, "W0301", s->expr->line, s->expr->col, "'if' condition must be bool");
-            }
+            Type ct = check_expr(c, s->expr);
+            if (ct.kind != TY_BOOL && ct.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'if' condition must be bool");
             check_block(c, &s->then_blk);
             if (s->else_if) check_stmt(c, s->else_if);
             else if (s->has_else) check_block(c, &s->else_blk);
             break;
         }
         case STMT_WHILE: {
-            TypeKind ct = check_expr(c, s->expr);
-            if (ct != TY_BOOL && ct != TY_UNKNOWN) {
-                c_error(c, "W0301", s->expr->line, s->expr->col, "'while' condition must be bool");
-            }
+            Type ct = check_expr(c, s->expr);
+            if (ct.kind != TY_BOOL && ct.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'while' condition must be bool");
             c->loop_depth++;
             check_block(c, &s->then_blk);
             c->loop_depth--;
             break;
         }
+        case STMT_FOR_RANGE: {
+            Type st = check_expr(c, s->expr);
+            Type et = check_expr(c, s->expr2);
+            if ((st.kind != TY_I64 && st.kind != TY_UNKNOWN) || (et.kind != TY_I64 && et.kind != TY_UNKNOWN)) {
+                c_error(c, "W0301", s->line, s->col, "range bounds in 'for i in a..b' must be i64");
+            }
+            s->temp_id = c->prog->next_temp++;
+            c->scope_depth++;
+            sym_push(c, s->name, ty_prim(TY_I64), false, s->line, s->col);
+            c->loop_depth++;
+            for (size_t i = 0; i < s->then_blk.len; i++) check_stmt(c, s->then_blk.stmts[i]);
+            c->loop_depth--;
+            scope_pop(c);
+            break;
+        }
+        case STMT_FOR_EACH: {
+            Type at = check_expr(c, s->expr);
+            Type el = ty_prim(TY_UNKNOWN);
+            if (at.kind != TY_ARRAY) {
+                if (at.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'for x in expr' requires an array");
+            } else {
+                el = ty_elem(at);
+            }
+            s->resolved_ty = el;
+            s->temp_id = c->prog->next_temp++;
+            c->scope_depth++;
+            sym_push(c, s->name, el, false, s->line, s->col);
+            c->loop_depth++;
+            for (size_t i = 0; i < s->then_blk.len; i++) check_stmt(c, s->then_blk.stmts[i]);
+            c->loop_depth--;
+            scope_pop(c);
+            break;
+        }
         case STMT_RETURN: {
             bool is_main = (strcmp(c->cur_fn->name, "main") == 0);
             if (s->expr) {
-                TypeKind rt = check_expr(c, s->expr);
+                Type rt = check_expr(c, s->expr);
                 if (is_main) {
-                    if (rt != TY_I64 && rt != TY_UNKNOWN) {
+                    if (rt.kind != TY_I64 && rt.kind != TY_UNKNOWN) {
                         c_error(c, "W0301", s->line, s->col, "'main' return value must be i64 exit code");
                     }
-                } else if (!types_compat(c->cur_fn->ret_ty, rt)) {
-                    char msg[256];
+                } else if (!ty_compat(c->cur_fn->ret_ty, rt)) {
+                    char b1[64], b2[64], msg[256];
                     snprintf(msg, sizeof(msg), "function '%s' returns %s, got %s",
-                             c->cur_fn->name, type_name(c->cur_fn->ret_ty), type_name(rt));
+                             c->cur_fn->name, type_str_buf(c->cur_fn->ret_ty, b1, sizeof(b1), c->prog),
+                             type_str_buf(rt, b2, sizeof(b2), c->prog));
                     c_error(c, "W0301", s->line, s->col, msg);
                 }
-            } else if (!is_main && c->cur_fn->ret_ty != TY_VOID) {
-                char msg[256];
+            } else if (!is_main && c->cur_fn->ret_ty.kind != TY_VOID) {
+                char b1[64], msg[256];
                 snprintf(msg, sizeof(msg), "function '%s' expects return value of type %s",
-                         c->cur_fn->name, type_name(c->cur_fn->ret_ty));
+                         c->cur_fn->name, type_str_buf(c->cur_fn->ret_ty, b1, sizeof(b1), c->prog));
                 c_error(c, "W0301", s->line, s->col, msg);
             }
             break;
@@ -1162,22 +1668,48 @@ static void check_block(Checker *c, Block *b) {
     scope_pop(c);
 }
 
-static bool check_program(const Program *prog, const char *path, RuntimeNeeds *needs) {
+static bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs) {
     memset(needs, 0, sizeof(*needs));
     Checker c = { 0 };
-    c.path = path;
+    c.path = root_path;
     c.prog = prog;
     c.needs = needs;
 
-    /* Pre-pass: infer untyped return types & check duplicate fn names */
+    /* Check duplicate structs */
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(prog->structs[j]->name, prog->structs[i]->name) == 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "duplicate struct '%s'", prog->structs[i]->name);
+                c.path = prog->structs[i]->path;
+                c_error(&c, "W0303", prog->structs[i]->line, prog->structs[i]->col, msg);
+            }
+        }
+    }
+    /* Resolve struct field types */
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        StructDecl *sd = prog->structs[i];
+        c.path = sd->path;
+        for (size_t f = 0; f < sd->field_count; f++) {
+            resolve_type_ref(&c, &sd->fields[f].ty_ref, sd->line, sd->col);
+        }
+    }
+
+    /* Pre-pass: resolve function signatures & check duplicate names */
     bool has_main = false;
-    for (size_t i = 0; i < prog->len; i++) {
+    for (size_t i = 0; i < prog->fn_len; i++) {
         FnDecl *fn = prog->fns[i];
+        c.path = fn->path;
+        for (size_t p = 0; p < fn->param_count; p++) {
+            resolve_type_ref(&c, &fn->params[p].ty_ref, fn->line, fn->col);
+        }
         if (strcmp(fn->name, "main") == 0) {
             has_main = true;
-            fn->ret_ty = TY_I64;
-        } else if (!fn->has_ret_ty) {
-            fn->ret_ty = block_has_return_expr(&fn->body) ? TY_I64 : TY_VOID;
+            fn->ret_ty = ty_prim(TY_I64);
+        } else if (fn->has_ret_ty) {
+            fn->ret_ty = resolve_type_ref(&c, &fn->ret_ref, fn->line, fn->col);
+        } else {
+            fn->ret_ty = block_has_return_expr(&fn->body) ? ty_prim(TY_I64) : ty_prim(TY_VOID);
         }
         for (size_t j = 0; j < i; j++) {
             if (strcmp(prog->fns[j]->name, fn->name) == 0) {
@@ -1188,17 +1720,20 @@ static bool check_program(const Program *prog, const char *path, RuntimeNeeds *n
         }
     }
     if (!has_main) {
+        c.path = root_path;
         c_error(&c, "W0302", 1, 1, "missing required 'fn main()'");
     }
 
-    for (size_t i = 0; i < prog->len; i++) {
+    /* Check function bodies */
+    for (size_t i = 0; i < prog->fn_len; i++) {
         FnDecl *fn = prog->fns[i];
+        c.path = fn->path;
         c.cur_fn = fn;
         c.sym_len = 0;
         c.scope_depth = 1;
         c.loop_depth = 0;
         for (size_t p = 0; p < fn->param_count; p++) {
-            sym_push(&c, fn->params[p].name, fn->params[p].ty, false, fn->line, fn->col);
+            sym_push(&c, fn->params[p].name, fn->params[p].ty_ref.resolved, false, fn->line, fn->col);
         }
         check_block(&c, &fn->body);
     }
@@ -1208,8 +1743,40 @@ static bool check_program(const Program *prog, const char *path, RuntimeNeeds *n
 }
 
 /* ============================================================
- * C99 Runtime & AST Codegen
+ * C99 Codegen
  * ============================================================ */
+
+static const char *elem_tag(Type t, char *buf, size_t bsz, const Program *p) {
+    switch (t.kind) {
+        case TY_I64: return "i64";
+        case TY_F64: return "f64";
+        case TY_BOOL: return "bool";
+        case TY_STR: return "str";
+        case TY_STRUCT:
+            snprintf(buf, bsz, "st_%s", p->structs[t.id]->name);
+            return buf;
+        default: return "i64";
+    }
+}
+
+static const char *c_type(Type t, char *buf, size_t bsz, const Program *p) {
+    switch (t.kind) {
+        case TY_VOID: return "void";
+        case TY_I64: return "long long";
+        case TY_F64: return "double";
+        case TY_BOOL: return "bool";
+        case TY_STR: return "const char *";
+        case TY_STRUCT:
+            snprintf(buf, bsz, "wg_st_%s", p->structs[t.id]->name);
+            return buf;
+        case TY_ARRAY: {
+            char tb[64];
+            snprintf(buf, bsz, "wg_arr_%s", elem_tag(ty_elem(t), tb, sizeof(tb), p));
+            return buf;
+        }
+        default: return "long long";
+    }
+}
 
 static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
     fprintf(out, "/* Generated by wangc v%s (Wang -> C99) */\n", WANG_VERSION);
@@ -1244,6 +1811,28 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
     }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");
+    }
+    if (n->use_str_ops) {
+        fprintf(out, "static bool str_starts_with(const char *s, const char *p) { if (!s || !p) return false; size_t pl = strlen(p); return strncmp(s, p, pl) == 0; }\n");
+        fprintf(out, "static bool str_ends_with(const char *s, const char *suf) { if (!s || !suf) return false; size_t sl = strlen(s), xl = strlen(suf); return sl >= xl && strcmp(s + sl - xl, suf) == 0; }\n");
+        fprintf(out, "static const char *str_trim(const char *s) {\n");
+        fprintf(out, "    if (!s) return \"\";\n");
+        fprintf(out, "    while (*s == ' ' || *s == '\\t' || *s == '\\r' || *s == '\\n') s++;\n");
+        fprintf(out, "    size_t l = strlen(s);\n");
+        fprintf(out, "    while (l > 0 && (s[l-1] == ' ' || s[l-1] == '\\t' || s[l-1] == '\\r' || s[l-1] == '\\n')) l--;\n");
+        fprintf(out, "    char *o = malloc(l + 1); memcpy(o, s, l); o[l] = '\\0'; return o;\n}\n");
+        fprintf(out, "static const char *str_replace(const char *s, const char *from, const char *to) {\n");
+        fprintf(out, "    if (!s || !from || !to || !*from) return s ? s : \"\";\n");
+        fprintf(out, "    size_t fl = strlen(from), tl = strlen(to), cap = strlen(s) + 32, len = 0;\n");
+        fprintf(out, "    char *o = malloc(cap); const char *p = s;\n");
+        fprintf(out, "    while (*p) {\n");
+        fprintf(out, "        const char *hit = strstr(p, from);\n");
+        fprintf(out, "        size_t chunk = hit ? (size_t)(hit - p) : strlen(p);\n");
+        fprintf(out, "        if (len + chunk + tl + 1 > cap) { while (len + chunk + tl + 1 > cap) cap *= 2; o = realloc(o, cap); }\n");
+        fprintf(out, "        memcpy(o + len, p, chunk); len += chunk;\n");
+        fprintf(out, "        if (!hit) break;\n");
+        fprintf(out, "        memcpy(o + len, to, tl); len += tl; p = hit + fl;\n");
+        fprintf(out, "    }\n    o[len] = '\\0'; return o;\n}\n");
     }
     if (n->use_count_lines) {
         fprintf(out, "static long long fs_count_lines(const char *path) {\n");
@@ -1393,7 +1982,7 @@ static void emit_indent(FILE *out, int indent) {
     for (int i = 0; i < indent; i++) fputs("    ", out);
 }
 
-static void emit_expr(FILE *out, const Expr *e) {
+static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
     switch (e->kind) {
         case EXPR_INT:
         case EXPR_FLOAT:
@@ -1404,119 +1993,175 @@ static void emit_expr(FILE *out, const Expr *e) {
         case EXPR_VAR:
             fprintf(out, "wg_v_%s", e->text);
             break;
+        case EXPR_FIELD:
+            emit_expr(out, e->left, prog);
+            fprintf(out, ".%s", e->text);
+            break;
+        case EXPR_INDEX:
+            emit_expr(out, e->left, prog);
+            fputs(".data[(size_t)(", out);
+            emit_expr(out, e->right, prog);
+            fputs(")]", out);
+            break;
+        case EXPR_ARRAY: {
+            char tb[64], eb[64];
+            if (e->argc == 0) {
+                fputs("{0}", out);
+                break;
+            }
+            Type el = ty_elem(e->ty);
+            const char *tag = elem_tag(el, tb, sizeof(tb), prog);
+            const char *ect = c_type(el, eb, sizeof(eb), prog);
+            fprintf(out, "wg_from_%s(%zu, (%s%s[]){", tag, e->argc, el.kind == TY_STR ? "" : "const ", ect);
+            for (size_t i = 0; i < e->argc; i++) {
+                if (i > 0) fputs(", ", out);
+                emit_expr(out, e->args[i], prog);
+            }
+            fputs("})", out);
+            break;
+        }
+        case EXPR_STRUCT_LIT: {
+            fprintf(out, "(wg_st_%s){", e->text);
+            for (size_t i = 0; i < e->field_count; i++) {
+                if (i > 0) fputs(", ", out);
+                fprintf(out, ".%s = ", e->fields[i].name);
+                emit_expr(out, e->fields[i].expr, prog);
+            }
+            fputc('}', out);
+            break;
+        }
         case EXPR_UNARY:
             fprintf(out, "(%s(", op_str(e->op));
-            emit_expr(out, e->left);
+            emit_expr(out, e->left, prog);
             fputs("))", out);
             break;
         case EXPR_BINARY:
-            if ((e->op == TOK_EQ || e->op == TOK_NE) && e->left->ty == TY_STR && e->right->ty == TY_STR) {
-                fprintf(out, "(strcmp(");
-                emit_expr(out, e->left);
+            if ((e->op == TOK_EQ || e->op == TOK_NE) && e->left->ty.kind == TY_STR && e->right->ty.kind == TY_STR) {
+                fputs("(strcmp(", out);
+                emit_expr(out, e->left, prog);
                 fputs(", ", out);
-                emit_expr(out, e->right);
+                emit_expr(out, e->right, prog);
                 fprintf(out, ") %s 0)", e->op == TOK_EQ ? "==" : "!=");
             } else {
                 fputc('(', out);
-                emit_expr(out, e->left);
+                emit_expr(out, e->left, prog);
                 fprintf(out, " %s ", op_str(e->op));
-                emit_expr(out, e->right);
+                emit_expr(out, e->right, prog);
                 fputc(')', out);
             }
             break;
         case EXPR_CALL:
             if (strcmp(e->text, "print") == 0) {
-                TypeKind at = e->argc > 0 ? e->args[0]->ty : TY_STR;
+                TypeKind at = e->args[0]->ty.kind;
                 if (at == TY_I64) {
                     fputs("printf(\"%lld\\n\", (long long)(", out);
-                    emit_expr(out, e->args[0]);
+                    emit_expr(out, e->args[0], prog);
                     fputs("))", out);
                 } else if (at == TY_F64) {
                     fputs("printf(\"%g\\n\", (double)(", out);
-                    emit_expr(out, e->args[0]);
+                    emit_expr(out, e->args[0], prog);
                     fputs("))", out);
                 } else if (at == TY_BOOL) {
                     fputs("printf(\"%s\\n\", (", out);
-                    emit_expr(out, e->args[0]);
+                    emit_expr(out, e->args[0], prog);
                     fputs(") ? \"true\" : \"false\")", out);
                 } else {
                     fputs("printf(\"%s\\n\", ", out);
-                    emit_expr(out, e->args[0]);
+                    emit_expr(out, e->args[0], prog);
                     fputc(')', out);
                 }
                 break;
             }
-            if (find_builtin(e->text)) {
-                fprintf(out, "%s(", e->text);
-            } else {
-                fprintf(out, "wg_fn_%s(", e->text);
+            if (strcmp(e->text, "len") == 0) {
+                if (e->args[0]->ty.kind == TY_STR) {
+                    fputs("((long long)strlen(", out);
+                    emit_expr(out, e->args[0], prog);
+                    fputs("))", out);
+                } else {
+                    fputs("((long long)(", out);
+                    emit_expr(out, e->args[0], prog);
+                    fputs(".len))", out);
+                }
+                break;
             }
+            if (strcmp(e->text, "push") == 0) {
+                char tb[64];
+                const char *tag = elem_tag(ty_elem(e->args[0]->ty), tb, sizeof(tb), prog);
+                fprintf(out, "wg_push_%s(&(", tag);
+                emit_expr(out, e->args[0], prog);
+                fputs("), ", out);
+                emit_expr(out, e->args[1], prog);
+                fputc(')', out);
+                break;
+            }
+            if (find_builtin(e->text)) fprintf(out, "%s(", e->text);
+            else fprintf(out, "wg_fn_%s(", e->text);
             for (size_t i = 0; i < e->argc; i++) {
                 if (i > 0) fputs(", ", out);
-                emit_expr(out, e->args[i]);
+                emit_expr(out, e->args[i], prog);
             }
             fputc(')', out);
             break;
     }
 }
 
-static void emit_block(FILE *out, const Block *b, int indent, bool is_main);
+static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog);
 
-static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main) {
+static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const Program *prog) {
+    char tb[64];
     emit_indent(out, indent);
     switch (s->kind) {
         case STMT_LET:
-            if (s->decl_ty == TY_STR) {
+            if (s->resolved_ty.kind == TY_STR) {
                 fprintf(out, "const char *const wg_v_%s = ", s->name);
             } else {
-                fprintf(out, "const %s wg_v_%s = ", c_type_name(s->decl_ty), s->name);
+                fprintf(out, "const %s wg_v_%s = ", c_type(s->resolved_ty, tb, sizeof(tb), prog), s->name);
             }
-            emit_expr(out, s->expr);
+            emit_expr(out, s->expr, prog);
             fputs(";\n", out);
             break;
         case STMT_VAR:
-            fprintf(out, "%s wg_v_%s = ", c_type_name(s->decl_ty), s->name);
-            emit_expr(out, s->expr);
+            fprintf(out, "%s wg_v_%s = ", c_type(s->resolved_ty, tb, sizeof(tb), prog), s->name);
+            emit_expr(out, s->expr, prog);
             fputs(";\n", out);
             break;
         case STMT_ASSIGN:
-            fprintf(out, "wg_v_%s = ", s->name);
-            emit_expr(out, s->expr);
+            emit_expr(out, s->target, prog);
+            fputs(" = ", out);
+            emit_expr(out, s->expr, prog);
             fputs(";\n", out);
             break;
         case STMT_IF:
             fputs("if (", out);
-            emit_expr(out, s->expr);
+            emit_expr(out, s->expr, prog);
             fputs(") {\n", out);
-            emit_block(out, &s->then_blk, indent + 1, is_main);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
             emit_indent(out, indent);
             if (s->else_if) {
-                fputs("} else ", out);
-                /* emit else-if without leading indent */
                 const Stmt *ei = s->else_if;
-                fputs("if (", out);
-                emit_expr(out, ei->expr);
+                fputs("} else if (", out);
+                emit_expr(out, ei->expr, prog);
                 fputs(") {\n", out);
-                emit_block(out, &ei->then_blk, indent + 1, is_main);
+                emit_block(out, &ei->then_blk, indent + 1, is_main, prog);
                 const Stmt *cur = ei;
                 while (cur->else_if) {
                     cur = cur->else_if;
                     emit_indent(out, indent);
                     fputs("} else if (", out);
-                    emit_expr(out, cur->expr);
+                    emit_expr(out, cur->expr, prog);
                     fputs(") {\n", out);
-                    emit_block(out, &cur->then_blk, indent + 1, is_main);
+                    emit_block(out, &cur->then_blk, indent + 1, is_main, prog);
                 }
                 if (cur->has_else) {
                     emit_indent(out, indent);
                     fputs("} else {\n", out);
-                    emit_block(out, &cur->else_blk, indent + 1, is_main);
+                    emit_block(out, &cur->else_blk, indent + 1, is_main, prog);
                 }
                 emit_indent(out, indent);
                 fputs("}\n", out);
             } else if (s->has_else) {
                 fputs("} else {\n", out);
-                emit_block(out, &s->else_blk, indent + 1, is_main);
+                emit_block(out, &s->else_blk, indent + 1, is_main, prog);
                 emit_indent(out, indent);
                 fputs("}\n", out);
             } else {
@@ -1525,19 +2170,52 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main) {
             break;
         case STMT_WHILE:
             fputs("while (", out);
-            emit_expr(out, s->expr);
+            emit_expr(out, s->expr, prog);
             fputs(") {\n", out);
-            emit_block(out, &s->then_blk, indent + 1, is_main);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
             emit_indent(out, indent);
             fputs("}\n", out);
             break;
+        case STMT_FOR_RANGE:
+            fprintf(out, "for (long long wg_v_%s = (", s->name);
+            emit_expr(out, s->expr, prog);
+            fprintf(out, "), wg_end_%d = (", s->temp_id);
+            emit_expr(out, s->expr2, prog);
+            fprintf(out, "); wg_v_%s < wg_end_%d; wg_v_%s++) {\n", s->name, s->temp_id, s->name);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
+            emit_indent(out, indent);
+            fputs("}\n", out);
+            break;
+        case STMT_FOR_EACH: {
+            char ab[64], eb[64];
+            fputs("{\n", out);
+            emit_indent(out, indent + 1);
+            fprintf(out, "%s wg_it_%d = (", c_type(s->expr->ty, ab, sizeof(ab), prog), s->temp_id);
+            emit_expr(out, s->expr, prog);
+            fputs(");\n", out);
+            emit_indent(out, indent + 1);
+            fprintf(out, "for (size_t wg_idx_%d = 0; wg_idx_%d < wg_it_%d.len; wg_idx_%d++) {\n",
+                    s->temp_id, s->temp_id, s->temp_id, s->temp_id);
+            emit_indent(out, indent + 2);
+            if (s->resolved_ty.kind == TY_STR) {
+                fprintf(out, "const char *const wg_v_%s = wg_it_%d.data[wg_idx_%d];\n",
+                        s->name, s->temp_id, s->temp_id);
+            } else {
+                fprintf(out, "const %s wg_v_%s = wg_it_%d.data[wg_idx_%d];\n",
+                        c_type(s->resolved_ty, eb, sizeof(eb), prog), s->name, s->temp_id, s->temp_id);
+            }
+            emit_block(out, &s->then_blk, indent + 2, is_main, prog);
+            emit_indent(out, indent + 1);
+            fputs("}\n", out);
+            emit_indent(out, indent);
+            fputs("}\n", out);
+            break;
+        }
         case STMT_RETURN:
             if (s->expr) {
-                if (is_main) fputs("return (int)(", out);
-                else fputs("return ", out);
-                emit_expr(out, s->expr);
-                if (is_main) fputs(");\n", out);
-                else fputs(";\n", out);
+                fputs(is_main ? "return (int)(" : "return ", out);
+                emit_expr(out, s->expr, prog);
+                fputs(is_main ? ");\n" : ";\n", out);
             } else {
                 fputs(is_main ? "return 0;\n" : "return;\n", out);
             }
@@ -1549,52 +2227,83 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main) {
             fputs("continue;\n", out);
             break;
         case STMT_EXPR:
-            emit_expr(out, s->expr);
+            emit_expr(out, s->expr, prog);
             fputs(";\n", out);
             break;
     }
 }
 
-static void emit_block(FILE *out, const Block *b, int indent, bool is_main) {
-    for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main);
+static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog) {
+    for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main, prog);
 }
 
 static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs) {
     emit_runtime(out, needs);
 
-    /* Forward declarations for user functions (any call order allowed) */
-    for (size_t i = 0; i < prog->len; i++) {
+    /* Struct typedefs */
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        const StructDecl *sd = prog->structs[i];
+        fputs("typedef struct {\n", out);
+        for (size_t f = 0; f < sd->field_count; f++) {
+            char tb[64];
+            fprintf(out, "    %s %s;\n", c_type(sd->fields[f].ty_ref.resolved, tb, sizeof(tb), prog), sd->fields[f].name);
+        }
+        fprintf(out, "} wg_st_%s;\n\n", sd->name);
+    }
+
+    /* Dynamic array typedefs & helpers */
+    for (size_t i = 0; i < prog->arr_len; i++) {
+        char tb[64], eb[64];
+        Type el = prog->arr_types[i];
+        const char *tag = elem_tag(el, tb, sizeof(tb), prog);
+        const char *ect = c_type(el, eb, sizeof(eb), prog);
+        fprintf(out, "typedef struct { %s *data; size_t len, cap; } wg_arr_%s;\n", ect, tag);
+        fprintf(out, "static inline wg_arr_%s wg_from_%s(size_t n, %s%s *items) {\n", tag, tag, el.kind == TY_STR ? "" : "const ", ect);
+        fprintf(out, "    wg_arr_%s a = {0};\n", tag);
+        fprintf(out, "    if (n > 0) { a.cap = n; a.len = n; a.data = malloc(n * sizeof(*a.data)); memcpy(a.data, items, n * sizeof(*a.data)); }\n");
+        fprintf(out, "    return a;\n}\n");
+        fprintf(out, "static inline void wg_push_%s(wg_arr_%s *a, %s v) {\n", tag, tag, ect);
+        fprintf(out, "    if (a->len == a->cap) { a->cap = a->cap ? a->cap * 2 : 8; a->data = realloc(a->data, a->cap * sizeof(*a->data)); }\n");
+        fprintf(out, "    a->data[a->len++] = v;\n}\n\n");
+    }
+
+    /* Forward declarations */
+    for (size_t i = 0; i < prog->fn_len; i++) {
         const FnDecl *fn = prog->fns[i];
         if (strcmp(fn->name, "main") == 0) continue;
-        fprintf(out, "static %s wg_fn_%s(", c_type_name(fn->ret_ty), fn->name);
+        char rb[64];
+        fprintf(out, "static %s wg_fn_%s(", c_type(fn->ret_ty, rb, sizeof(rb), prog), fn->name);
         if (fn->param_count == 0) fputs("void", out);
         for (size_t p = 0; p < fn->param_count; p++) {
+            char pb[64];
             if (p > 0) fputs(", ", out);
-            fprintf(out, "%s wg_v_%s", c_type_name(fn->params[p].ty), fn->params[p].name);
+            fprintf(out, "%s wg_v_%s", c_type(fn->params[p].ty_ref.resolved, pb, sizeof(pb), prog), fn->params[p].name);
         }
         fputs(");\n", out);
     }
-    if (prog->len > 1) fputc('\n', out);
+    if (prog->fn_len > 1) fputc('\n', out);
 
     /* Function definitions */
-    for (size_t i = 0; i < prog->len; i++) {
+    for (size_t i = 0; i < prog->fn_len; i++) {
         const FnDecl *fn = prog->fns[i];
         bool is_main = (strcmp(fn->name, "main") == 0);
         if (is_main) {
             fputs("int main(int argc, char **argv) {\n", out);
             if (needs->use_args) fputs("    wg_argc = argc; wg_argv = argv;\n", out);
             else fputs("    (void)argc; (void)argv;\n", out);
-            emit_block(out, &fn->body, 1, true);
+            emit_block(out, &fn->body, 1, true, prog);
             fputs("    return 0;\n}\n\n", out);
         } else {
-            fprintf(out, "static %s wg_fn_%s(", c_type_name(fn->ret_ty), fn->name);
+            char rb[64];
+            fprintf(out, "static %s wg_fn_%s(", c_type(fn->ret_ty, rb, sizeof(rb), prog), fn->name);
             if (fn->param_count == 0) fputs("void", out);
             for (size_t p = 0; p < fn->param_count; p++) {
+                char pb[64];
                 if (p > 0) fputs(", ", out);
-                fprintf(out, "%s wg_v_%s", c_type_name(fn->params[p].ty), fn->params[p].name);
+                fprintf(out, "%s wg_v_%s", c_type(fn->params[p].ty_ref.resolved, pb, sizeof(pb), prog), fn->params[p].name);
             }
             fputs(") {\n", out);
-            emit_block(out, &fn->body, 1, false);
+            emit_block(out, &fn->body, 1, false, prog);
             fputs("}\n\n", out);
         }
     }
@@ -1611,6 +2320,11 @@ static void free_expr(Expr *e) {
     free_expr(e->right);
     for (size_t i = 0; i < e->argc; i++) free_expr(e->args[i]);
     free(e->args);
+    for (size_t i = 0; i < e->field_count; i++) {
+        free(e->fields[i].name);
+        free_expr(e->fields[i].expr);
+    }
+    free(e->fields);
     free(e);
 }
 
@@ -1619,7 +2333,10 @@ static void free_block(Block *b);
 static void free_stmt(Stmt *s) {
     if (!s) return;
     free(s->name);
+    free(s->decl_ty_ref.type_name);
+    free_expr(s->target);
     free_expr(s->expr);
+    free_expr(s->expr2);
     free_block(&s->then_blk);
     free_stmt(s->else_if);
     free_block(&s->else_blk);
@@ -1632,15 +2349,35 @@ static void free_block(Block *b) {
 }
 
 static void free_program(Program *p) {
-    for (size_t i = 0; i < p->len; i++) {
+    for (size_t i = 0; i < p->struct_len; i++) {
+        StructDecl *sd = p->structs[i];
+        free(sd->name);
+        free(sd->path);
+        for (size_t f = 0; f < sd->field_count; f++) {
+            free(sd->fields[f].name);
+            free(sd->fields[f].ty_ref.type_name);
+        }
+        free(sd->fields);
+        free(sd);
+    }
+    free(p->structs);
+    for (size_t i = 0; i < p->fn_len; i++) {
         FnDecl *fn = p->fns[i];
         free(fn->name);
-        for (size_t j = 0; j < fn->param_count; j++) free(fn->params[j].name);
+        free(fn->path);
+        free(fn->ret_ref.type_name);
+        for (size_t j = 0; j < fn->param_count; j++) {
+            free(fn->params[j].name);
+            free(fn->params[j].ty_ref.type_name);
+        }
         free(fn->params);
         free_block(&fn->body);
         free(fn);
     }
     free(p->fns);
+    for (size_t i = 0; i < p->loaded_len; i++) free(p->loaded_paths[i]);
+    free(p->loaded_paths);
+    free(p->arr_types);
 }
 
 /* ============================================================
@@ -1681,7 +2418,7 @@ int main(int argc, char **argv) {
         printf("wangc v%s - Wang (.wg) general-purpose -> C99 compiler\n\n", WANG_VERSION);
         printf("Usage:\n");
         printf("  wangc doctor                     Check local toolchain\n");
-        printf("  wangc check <file.wg>            Lex, parse & type-check\n");
+        printf("  wangc check <file.wg>            Lex, parse, resolve imports & type-check\n");
         printf("  wangc emit-c <file.wg>           Emit standalone C99\n");
         printf("  wangc build <file.wg> -o <out>   Compile to native binary\n");
         printf("  wangc run <file.wg> [args...]    Compile and run immediately\n");
@@ -1705,24 +2442,13 @@ int main(int argc, char **argv) {
     }
 
     const char *input = argv[2];
-    char *src = read_file(input);
-    if (!src) return 1;
-
-    TokenVec toks;
-    if (!lex_source(src, input, &toks)) {
-        tokvec_free(&toks);
-        free(src);
-        return 1;
-    }
-    free(src);
-
     Program prog;
-    if (!parse_program(&toks, input, &prog)) {
+    memset(&prog, 0, sizeof(prog));
+
+    if (!load_module(input, &prog)) {
         free_program(&prog);
-        tokvec_free(&toks);
         return 1;
     }
-    tokvec_free(&toks);
 
     RuntimeNeeds needs;
     if (!check_program(&prog, input, &needs)) {
