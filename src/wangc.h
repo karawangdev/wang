@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.9.0"
+#define WANG_VERSION "1.10.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -99,7 +99,8 @@ typedef enum {
     TOK_GE,
     TOK_AND,
     TOK_OR,
-    TOK_BANG
+    TOK_BANG,
+    TOK_QUESTION
 } TokenKind;
 
 typedef struct {
@@ -135,7 +136,9 @@ typedef enum {
     EXPR_INDEX,
     EXPR_ARRAY,
     EXPR_STRUCT_LIT,
-    EXPR_ENUM_LIT
+    EXPR_ENUM_LIT,
+    EXPR_MATCH,
+    EXPR_TRY
 } ExprKind;
 
 typedef struct Expr Expr;
@@ -145,18 +148,26 @@ typedef struct {
     Expr *expr;
 } FieldInit;
 
+typedef struct MatchArm MatchArm;
+
 struct Expr {
     ExprKind kind;
     Type ty;
     int line, col;
     char *text;          /* literal text, var, callee, field, or struct name */
     TokenKind op;
-    Expr *left;          /* unary operand, binary lhs, field/index base */
+    Expr *left;          /* unary operand, binary lhs, field/index base, match subj, try operand */
     Expr *right;         /* binary rhs, index expr */
     Expr **args;         /* call args or array literal elements */
     size_t argc;
     FieldInit *fields;   /* struct literal initializers */
     size_t field_count;
+    MatchArm *arms;      /* match expression arms */
+    size_t arm_count;
+    int temp_id;         /* unique suffix for EXPR_MATCH / EXPR_TRY temps */
+    int ok_idx;          /* EXPR_TRY: success variant index */
+    int err_idx;         /* EXPR_TRY: error variant index on operand enum */
+    int ret_err_idx;     /* EXPR_TRY: error variant index on enclosing fn return enum */
 };
 
 typedef enum {
@@ -183,15 +194,18 @@ struct Block {
     size_t cap;
 };
 
-typedef struct {
+struct MatchArm {
     bool is_wildcard;
     char *enum_name;
     char *variant_name;
+    char *bind_name;
+    Type bind_ty;
     int enum_id;
     int variant_idx;
     Block body;
+    Expr *expr;
     int line, col;
-} MatchArm;
+};
 
 struct Stmt {
     StmtKind kind;
@@ -234,6 +248,8 @@ typedef struct {
 typedef struct {
     char *name;
     char **variants;
+    bool *has_payload;
+    TypeRef *payload_refs;
     size_t variant_count;
     int line, col;
     char *path;
@@ -342,6 +358,7 @@ void prog_register_arr_elem(Program *p, Type elem);
 int find_struct_idx(const Program *p, const char *name);
 int find_enum_idx(const Program *p, const char *name);
 int find_variant_idx(const EnumDecl *en, const char *name);
+bool enum_has_payloads(const EnumDecl *ed);
 FnDecl *find_fn(const Program *p, const char *name);
 const char *type_str_buf(Type t, char *buf, size_t bsz, const Program *p);
 bool load_module(const char *path, Program *prog);

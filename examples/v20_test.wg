@@ -1,0 +1,51 @@
+enum Result {
+    Ok(i64),
+    Err(str),
+}
+
+enum Option {
+    Some(str),
+    None,
+}
+
+fn safe_div(a: i64, b: i64) -> Result {
+    if b == 0 {
+        return Result::Err("division by zero")
+    }
+    return Result::Ok(a / b)
+}
+
+fn find_flag(args: [str], prefix: str) -> Option {
+    for a in args {
+        if str_starts_with(a, prefix) {
+            return Option::Some(str_sub(a, len(prefix), len(a)))
+        }
+    }
+    return Option::None
+}
+
+fn test_result_ok() {
+    match safe_div(42, 6) {
+        Result::Ok(v) => assert(v == 7, "42 / 6 == 7"),
+        Result::Err(_) => assert(false, "unexpected error"),
+    }
+}
+
+fn test_result_err() {
+    match safe_div(10, 0) {
+        Result::Ok(_) => assert(false, "expected error"),
+        Result::Err(msg) => assert(msg == "division by zero", "err message"),
+    }
+}
+
+fn test_option() {
+    let args = ["--mode=fast", "--verbose"]
+    match find_flag(args, "--mode=") {
+        Option::Some(val) => assert(val == "fast", "flag value"),
+        Option::None => assert(false, "expected flag"),
+    }
+    match find_flag(args, "--missing=") {
+        Option::Some(_) => assert(false, "expected none"),
+        Option::None => assert(true, "none ok"),
+    }
+}

@@ -45,6 +45,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_str_case) fprintf(out, "#include <ctype.h>\n");
     if (n->use_fs || n->use_count_lines) fprintf(out, "#include <sys/stat.h>\n");
     if (n->use_count_lines || n->use_grep) fprintf(out, "#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n");
+    if (n->use_grep) fprintf(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n#include <arm_neon.h>\n#endif\n");
     if (n->use_find_dir || n->use_find_files || n->use_grep) fprintf(out, "#include <dirent.h>\n");
     if (n->use_pthread) fprintf(out, "#include <pthread.h>\n");
     if (n->use_time) fprintf(out, "#include <sys/time.h>\n");
@@ -369,93 +370,194 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "    return fs_find_dir_rec(dir);\n}\n");
     }
     if (n->use_grep) {
-        fprintf(out, "static bool wg_is_binary_ext(const char *nm) {\n");
-        fprintf(out, "    const char *dot = strrchr(nm, '.'); if (!dot) return false;\n");
+        fprintf(out, "static bool wg_is_binary_ext(const char *nm, size_t nlen) {\n");
+        fprintf(out, "    const char *dot = NULL;\n");
+        fprintf(out, "    for (size_t i = nlen; i > 0; i--) { if (nm[i - 1] == '.') { dot = nm + i - 1; break; } }\n");
+        fprintf(out, "    if (!dot) return false;\n");
         fprintf(out, "    static const char *exts[] = {\".o\",\".a\",\".so\",\".dylib\",\".png\",\".jpg\",\".jpeg\",\".gif\",\".webp\",\".pdf\",\".zip\",\".tar\",\".gz\",\".xz\",\".wasm\",\".bin\",\".exe\",\".class\",\".pyc\",NULL};\n");
         fprintf(out, "    for (int i = 0; exts[i]; i++) if (strcmp(dot, exts[i]) == 0) return true;\n");
         fprintf(out, "    return false;\n}\n");
         fprintf(out, "typedef struct { char *data; size_t len, cap; } wg_buf_t;\n");
-        fprintf(out, "static void wg_buf_append(wg_buf_t *b, const char *s, size_t len) {\n");
+        fprintf(out, "static inline void wg_buf_append(wg_buf_t *b, const char *s, size_t len) {\n");
         fprintf(out, "    if (b->len + len > b->cap) {\n");
-        fprintf(out, "        size_t nc = b->cap ? b->cap * 2 : 16384;\n");
+        fprintf(out, "        size_t nc = b->cap ? b->cap * 2 : 32768;\n");
         fprintf(out, "        while (nc < b->len + len) nc *= 2;\n");
         fprintf(out, "        b->data = realloc(b->data, nc); b->cap = nc;\n    }\n");
         fprintf(out, "    memcpy(b->data + b->len, s, len); b->len += len;\n}\n");
-        fprintf(out, "static long long wgrep_file_ex(const char *path, const char *pat, size_t pl, bool tty, wg_buf_t *out) {\n");
+        fprintf(out, "static inline void wg_buf_u64(wg_buf_t *b, long long v) {\n");
+        fprintf(out, "    char tmp[24]; int k = 0;\n");
+        fprintf(out, "    unsigned long long uv = (unsigned long long)v;\n");
+        fprintf(out, "    do { tmp[k++] = (char)('0' + (uv %% 10)); uv /= 10; } while (uv);\n");
+        fprintf(out, "    if (b->len + (size_t)k > b->cap) { size_t nc = b->cap ? b->cap * 2 : 32768; while (nc < b->len + (size_t)k) nc *= 2; b->data = realloc(b->data, nc); b->cap = nc; }\n");
+        fprintf(out, "    while (k > 0) b->data[b->len++] = tmp[--k];\n}\n");
+        fprintf(out, "static inline void wg_write_all(int fd, const char *s, size_t len) {\n");
+        fprintf(out, "    size_t off = 0;\n");
+        fprintf(out, "    while (off < len) { ssize_t w = write(fd, s + off, len - off); if (w <= 0) break; off += (size_t)w; }\n}\n");
+        fprintf(out, "static inline const unsigned char *wg_find_pat(const unsigned char *buf, size_t len, const char *pat, size_t pl) {\n");
+        fprintf(out, "    if (pl == 0 || len < pl) return NULL;\n");
+        fprintf(out, "    unsigned char c0 = (unsigned char)pat[0];\n");
+        fprintf(out, "    if (pl == 1) return memchr(buf, c0, len);\n");
+        fprintf(out, "    unsigned char c_last = (unsigned char)pat[pl - 1];\n");
+        fprintf(out, "    const unsigned char *p = buf, *end = buf + len - pl + 1;\n");
+        fprintf(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n");
+        fprintf(out, "    uint8x16_t v0 = vdupq_n_u8(c0);\n");
+        fprintf(out, "    uint8x16_t v1 = vdupq_n_u8(c_last);\n");
+        fprintf(out, "    while (p + 16 <= end) {\n");
+        fprintf(out, "        uint8x16_t eq0 = vceqq_u8(vld1q_u8(p), v0);\n");
+        fprintf(out, "        uint8x16_t eq1 = vceqq_u8(vld1q_u8(p + pl - 1), v1);\n");
+        fprintf(out, "        uint8x16_t both = vandq_u8(eq0, eq1);\n");
+        fprintf(out, "        uint64_t lo = vgetq_lane_u64(vreinterpretq_u64_u8(both), 0);\n");
+        fprintf(out, "        uint64_t hi = vgetq_lane_u64(vreinterpretq_u64_u8(both), 1);\n");
+        fprintf(out, "        if (lo | hi) {\n");
+        fprintf(out, "            if (lo) {\n");
+        fprintf(out, "                for (size_t k = 0; k < 8; k++) {\n");
+        fprintf(out, "                    if (p[k] == c0 && p[k + pl - 1] == c_last && (pl == 2 || memcmp(p + k + 1, pat + 1, pl - 2) == 0)) return p + k;\n");
+        fprintf(out, "                }\n            }\n");
+        fprintf(out, "            if (hi) {\n");
+        fprintf(out, "                for (size_t k = 8; k < 16; k++) {\n");
+        fprintf(out, "                    if (p[k] == c0 && p[k + pl - 1] == c_last && (pl == 2 || memcmp(p + k + 1, pat + 1, pl - 2) == 0)) return p + k;\n");
+        fprintf(out, "                }\n            }\n        }\n");
+        fprintf(out, "        p += 16;\n    }\n");
+        fprintf(out, "#endif\n");
+        fprintf(out, "    while (p < end) {\n");
+        fprintf(out, "        p = memchr(p, c0, (size_t)(end - p));\n");
+        fprintf(out, "        if (!p) return NULL;\n");
+        fprintf(out, "        if (p[pl - 1] == c_last && (pl == 2 || memcmp(p + 1, pat + 1, pl - 2) == 0)) return p;\n");
+        fprintf(out, "        p++;\n    }\n    return NULL;\n}\n");
+        fprintf(out, "static inline long wg_count_nl(const unsigned char *p, const unsigned char *end) {\n");
+        fprintf(out, "    long c = 0;\n");
+        fprintf(out, "    while (p < end) { const unsigned char *nl = memchr(p, '\\n', (size_t)(end - p)); if (!nl) break; c++; p = nl + 1; }\n");
+        fprintf(out, "    return c;\n}\n");
+        fprintf(out, "static long long wgrep_mem(const char *path, size_t path_len, const unsigned char *data, size_t sz, const char *pat, size_t pl, bool tty, wg_buf_t *out) {\n");
+        fprintf(out, "    size_t probe = sz < 512 ? sz : 512;\n");
+        fprintf(out, "    if (memchr(data, '\\0', probe)) return 0;\n");
+        fprintf(out, "    const unsigned char *end = data + sz;\n");
+        fprintf(out, "    const unsigned char *m = wg_find_pat(data, sz, pat, pl);\n");
+        fprintf(out, "    if (!m) return 0;\n");
+        fprintf(out, "    long long hits = 0;\n");
+        fprintf(out, "    const unsigned char *cur = data;\n");
+        fprintf(out, "    long ln = 1;\n");
+        fprintf(out, "    while (m) {\n");
+        fprintf(out, "        const unsigned char *ls = m;\n");
+        fprintf(out, "        while (ls > cur && ls[-1] != '\\n') ls--;\n");
+        fprintf(out, "        ln += wg_count_nl(cur, ls);\n");
+        fprintf(out, "        const unsigned char *nl = memchr(m, '\\n', (size_t)(end - m));\n");
+        fprintf(out, "        const unsigned char *le = nl ? nl : end;\n");
+        fprintf(out, "        size_t print_ll = (size_t)(le - ls);\n");
+        fprintf(out, "        if (print_ll > 0 && ls[print_ll - 1] == '\\r') print_ll--;\n");
+        fprintf(out, "        if (out) {\n");
+        fprintf(out, "            if (tty) wg_buf_append(out, \"\\x1b[35m\", 5);\n");
+        fprintf(out, "            wg_buf_append(out, path, path_len);\n");
+        fprintf(out, "            if (tty) wg_buf_append(out, \"\\x1b[0m:\\x1b[32m\", 10); else wg_buf_append(out, \":\", 1);\n");
+        fprintf(out, "            wg_buf_u64(out, ln);\n");
+        fprintf(out, "            if (tty) wg_buf_append(out, \"\\x1b[0m: \", 6); else wg_buf_append(out, \": \", 2);\n");
+        fprintf(out, "            wg_buf_append(out, (const char *)ls, print_ll);\n");
+        fprintf(out, "            wg_buf_append(out, \"\\n\", 1);\n");
+        fprintf(out, "        } else {\n");
+        fprintf(out, "            if (tty) fprintf(stdout, \"\\x1b[35m%%s\\x1b[0m:\\x1b[32m%%ld\\x1b[0m: \", path, ln);\n");
+        fprintf(out, "            else fprintf(stdout, \"%%s:%%ld: \", path, ln);\n");
+        fprintf(out, "            fwrite(ls, 1, print_ll, stdout); fputc('\\n', stdout);\n");
+        fprintf(out, "        }\n");
+        fprintf(out, "        hits++;\n");
+        fprintf(out, "        cur = nl ? nl + 1 : end;\n");
+        fprintf(out, "        ln++;\n");
+        fprintf(out, "        if (cur >= end) break;\n");
+        fprintf(out, "        m = wg_find_pat(cur, (size_t)(end - cur), pat, pl);\n");
+        fprintf(out, "    }\n");
+        fprintf(out, "    return hits;\n}\n");
+        fprintf(out, "static long long wgrep_file_ex(int dfd, const char *rel, const char *path, size_t path_len, const char *pat, size_t pl, bool tty, wg_buf_t *out, unsigned char *rbuf, size_t rbuf_sz) {\n");
         fprintf(out, "    if (pl == 0) return 0;\n");
-        fprintf(out, "    int fd = open(path, O_RDONLY); if (fd < 0) return 0;\n");
+        fprintf(out, "    int fd = (dfd >= 0) ? openat(dfd, rel, O_RDONLY) : open(path, O_RDONLY);\n");
+        fprintf(out, "    if (fd < 0) return 0;\n");
+        fprintf(out, "    if (rbuf && rbuf_sz > 0) {\n");
+        fprintf(out, "        ssize_t r = read(fd, rbuf, rbuf_sz);\n");
+        fprintf(out, "        if (r <= 0) { close(fd); return 0; }\n");
+        fprintf(out, "        if ((size_t)r < rbuf_sz) {\n");
+        fprintf(out, "            close(fd);\n");
+        fprintf(out, "            return wgrep_mem(path, path_len, rbuf, (size_t)r, pat, pl, tty, out);\n");
+        fprintf(out, "        }\n    }\n");
         fprintf(out, "    struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; }\n");
         fprintf(out, "    size_t sz = (size_t)st.st_size;\n");
         fprintf(out, "    unsigned char *data = mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0);\n");
         fprintf(out, "    if (data == MAP_FAILED) { close(fd); return 0; }\n");
         fprintf(out, "    if (sz >= (1u << 20)) madvise(data, sz, MADV_SEQUENTIAL);\n");
-        fprintf(out, "    size_t probe = sz < 4096 ? sz : 4096;\n");
-        fprintf(out, "    if (memchr(data, '\\0', probe)) { munmap(data, sz); close(fd); return 0; }\n");
-        fprintf(out, "    if (!memmem(data, sz, pat, pl)) { munmap(data, sz); close(fd); return 0; }\n");
-        fprintf(out, "    const unsigned char *p = data, *end = data + sz; long ln = 1; long long hits = 0;\n");
-        fprintf(out, "    char hdr[4224];\n");
-        fprintf(out, "    while (p < end) {\n");
-        fprintf(out, "        const unsigned char *nl = memchr(p, '\\n', (size_t)(end - p));\n");
-        fprintf(out, "        size_t ll = nl ? (size_t)(nl - p) : (size_t)(end - p);\n");
-        fprintf(out, "        size_t print_ll = (ll > 0 && p[ll - 1] == '\\r') ? ll - 1 : ll;\n");
-        fprintf(out, "        if (memmem(p, ll, pat, pl)) {\n");
-        fprintf(out, "            int hl = tty ? snprintf(hdr, sizeof(hdr), \"\\x1b[35m%%s\\x1b[0m:\\x1b[32m%%ld\\x1b[0m: \", path, ln)\n");
-        fprintf(out, "                         : snprintf(hdr, sizeof(hdr), \"%%s:%%ld: \", path, ln);\n");
-        fprintf(out, "            if (hl > 0) {\n");
-        fprintf(out, "                if (out) { wg_buf_append(out, hdr, (size_t)hl); wg_buf_append(out, (const char *)p, print_ll); wg_buf_append(out, \"\\n\", 1); }\n");
-        fprintf(out, "                else { fwrite(hdr, 1, (size_t)hl, stdout); fwrite(p, 1, print_ll, stdout); fputc('\\n', stdout); }\n            }\n");
-        fprintf(out, "            hits++;\n        }\n        p = nl ? nl + 1 : end; ln++;\n    }\n");
+        fprintf(out, "    long long hits = wgrep_mem(path, path_len, data, sz, pat, pl, tty, out);\n");
         fprintf(out, "    munmap(data, sz); close(fd); return hits;\n}\n");
         fprintf(out, "static long long wgrep_file(const char *path, const char *pat) {\n");
-        fprintf(out, "    return wgrep_file_ex(path, pat, strlen(pat), isatty(STDOUT_FILENO), NULL);\n}\n");
+        fprintf(out, "    unsigned char rbuf[65536];\n");
+        fprintf(out, "    return wgrep_file_ex(-1, path, path, strlen(path), pat, strlen(pat), isatty(STDOUT_FILENO), NULL, rbuf, sizeof(rbuf));\n}\n");
     }
     if (n->use_pthread) {
-        fprintf(out, "typedef struct { char **paths; size_t count, cap, next; const char *pat; size_t pl; bool tty; pthread_mutex_t mu, out_mu; } wg_q_t;\n");
-        fprintf(out, "static void wg_q_push(wg_q_t *q, const char *p) {\n");
-        fprintf(out, "    if (q->count == q->cap) { q->cap = q->cap ? q->cap * 2 : 256; q->paths = realloc(q->paths, q->cap * sizeof(char *)); }\n");
-        fprintf(out, "    q->paths[q->count++] = strdup(p);\n}\n");
-        fprintf(out, "static void wg_collect(wg_q_t *q, const char *dir) {\n");
+        fprintf(out, "typedef struct { char **dirs; size_t dir_head, dir_tail, dir_cap; int active; const char *pat; size_t pl; bool tty; long long total_files; pthread_mutex_t dir_mu, out_mu; pthread_cond_t dir_cv; } wg_q_t;\n");
+        fprintf(out, "static void wg_dirs_push(char ***arr, size_t *len, size_t *cap, const char *p, size_t plen) {\n");
+        fprintf(out, "    if (*len == *cap) { *cap = *cap ? *cap * 2 : 64; *arr = realloc(*arr, *cap * sizeof(char *)); }\n");
+        fprintf(out, "    char *cp = malloc(plen + 1); memcpy(cp, p, plen + 1); (*arr)[(*len)++] = cp;\n}\n");
+        fprintf(out, "static void wg_scan_dir(wg_q_t *q, const char *dir, wg_buf_t *buf, unsigned char *rbuf, size_t rbuf_sz, bool parallel) {\n");
         fprintf(out, "    DIR *d = opendir(dir); if (!d) return;\n");
-        fprintf(out, "    struct dirent *ent; char path[4096];\n");
+        fprintf(out, "    int dfd = dirfd(d);\n");
+        fprintf(out, "    size_t dlen = strlen(dir); if (dlen + 2 >= 4096) { closedir(d); return; }\n");
+        fprintf(out, "    char path[4096]; memcpy(path, dir, dlen); path[dlen] = '/';\n");
+        fprintf(out, "    char **sub = NULL; size_t sub_len = 0, sub_cap = 0; long long fcnt = 0;\n");
+        fprintf(out, "    struct dirent *ent;\n");
         fprintf(out, "    while ((ent = readdir(d))) {\n");
         fprintf(out, "        const char *nm = ent->d_name;\n");
         fprintf(out, "        if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue;\n");
-        fprintf(out, "        snprintf(path, sizeof(path), \"%%s/%%s\", dir, nm);\n");
+        fprintf(out, "        size_t nlen = strlen(nm); if (dlen + 1 + nlen >= sizeof(path)) continue;\n");
+        fprintf(out, "        memcpy(path + dlen + 1, nm, nlen + 1);\n");
+        fprintf(out, "        size_t plen = dlen + 1 + nlen;\n");
         fprintf(out, "        bool is_d = (ent->d_type == DT_DIR);\n");
         fprintf(out, "        if (ent->d_type == DT_UNKNOWN) is_d = fs_is_dir(path);\n");
-        fprintf(out, "        if (is_d) wg_collect(q, path);\n");
-        fprintf(out, "        else if (!wg_is_binary_ext(nm)) wg_q_push(q, path);\n");
-        fprintf(out, "    }\n    closedir(d);\n}\n");
+        fprintf(out, "        if (is_d) {\n");
+        fprintf(out, "            if (parallel) wg_dirs_push(&sub, &sub_len, &sub_cap, path, plen);\n");
+        fprintf(out, "            else wg_scan_dir(q, path, buf, rbuf, rbuf_sz, false);\n");
+        fprintf(out, "        } else if (!wg_is_binary_ext(nm, nlen)) {\n");
+        fprintf(out, "            fcnt++;\n");
+        fprintf(out, "            wgrep_file_ex(dfd, nm, path, plen, q->pat, q->pl, q->tty, buf, rbuf, rbuf_sz);\n");
+        fprintf(out, "            if (parallel && buf->len >= 65536) {\n");
+        fprintf(out, "                pthread_mutex_lock(&q->out_mu); wg_write_all(STDOUT_FILENO, buf->data, buf->len); pthread_mutex_unlock(&q->out_mu); buf->len = 0;\n            }\n        }\n    }\n");
+        fprintf(out, "    closedir(d);\n");
+        fprintf(out, "    if (fcnt > 0) __atomic_add_fetch(&q->total_files, fcnt, __ATOMIC_RELAXED);\n");
+        fprintf(out, "    if (parallel && sub_len > 0) {\n");
+        fprintf(out, "        pthread_mutex_lock(&q->dir_mu);\n");
+        fprintf(out, "        for (size_t i = 0; i < sub_len; i++) {\n");
+        fprintf(out, "            if (q->dir_tail == q->dir_cap) { q->dir_cap = q->dir_cap ? q->dir_cap * 2 : 128; q->dirs = realloc(q->dirs, q->dir_cap * sizeof(char *)); }\n");
+        fprintf(out, "            q->dirs[q->dir_tail++] = sub[i];\n        }\n");
+        fprintf(out, "        pthread_cond_broadcast(&q->dir_cv);\n");
+        fprintf(out, "        pthread_mutex_unlock(&q->dir_mu);\n");
+        fprintf(out, "    }\n    free(sub);\n}\n");
         fprintf(out, "static void *wg_worker(void *arg) {\n");
         fprintf(out, "    wg_q_t *q = (wg_q_t *)arg; wg_buf_t buf = {0};\n");
+        fprintf(out, "    unsigned char *rbuf = malloc(65536);\n");
         fprintf(out, "    for (;;) {\n");
-        fprintf(out, "        pthread_mutex_lock(&q->mu);\n");
-        fprintf(out, "        size_t start = q->next, end = start + 16; if (end > q->count) end = q->count; q->next = end;\n");
-        fprintf(out, "        pthread_mutex_unlock(&q->mu);\n");
-        fprintf(out, "        if (start >= end) break;\n");
-        fprintf(out, "        for (size_t i = start; i < end; i++) wgrep_file_ex(q->paths[i], q->pat, q->pl, q->tty, &buf);\n");
-        fprintf(out, "        if (buf.len >= 32768) {\n");
-        fprintf(out, "            pthread_mutex_lock(&q->out_mu); fwrite(buf.data, 1, buf.len, stdout); pthread_mutex_unlock(&q->out_mu); buf.len = 0;\n        }\n    }\n");
-        fprintf(out, "    if (buf.len > 0) { pthread_mutex_lock(&q->out_mu); fwrite(buf.data, 1, buf.len, stdout); pthread_mutex_unlock(&q->out_mu); }\n");
-        fprintf(out, "    free(buf.data); return NULL;\n}\n");
+        fprintf(out, "        pthread_mutex_lock(&q->dir_mu);\n");
+        fprintf(out, "        while (q->dir_head == q->dir_tail && q->active > 0) pthread_cond_wait(&q->dir_cv, &q->dir_mu);\n");
+        fprintf(out, "        if (q->dir_head == q->dir_tail && q->active == 0) { pthread_cond_broadcast(&q->dir_cv); pthread_mutex_unlock(&q->dir_mu); break; }\n");
+        fprintf(out, "        char *dpath = q->dirs[q->dir_head++]; q->active++;\n");
+        fprintf(out, "        pthread_mutex_unlock(&q->dir_mu);\n");
+        fprintf(out, "        wg_scan_dir(q, dpath, &buf, rbuf, 65536, true);\n");
+        fprintf(out, "        free(dpath);\n");
+        fprintf(out, "        pthread_mutex_lock(&q->dir_mu);\n");
+        fprintf(out, "        q->active--;\n");
+        fprintf(out, "        if (q->dir_head < q->dir_tail || q->active == 0) pthread_cond_broadcast(&q->dir_cv);\n");
+        fprintf(out, "        pthread_mutex_unlock(&q->dir_mu);\n    }\n");
+        fprintf(out, "    if (buf.len > 0) { pthread_mutex_lock(&q->out_mu); wg_write_all(STDOUT_FILENO, buf.data, buf.len); pthread_mutex_unlock(&q->out_mu); }\n");
+        fprintf(out, "    free(buf.data); free(rbuf); return NULL;\n}\n");
         fprintf(out, "static long long wgrep_dir(const char *dir, const char *pat) {\n");
-        fprintf(out, "    static char outbuf[65536]; setvbuf(stdout, outbuf, _IOFBF, sizeof(outbuf));\n");
         fprintf(out, "    wg_q_t q; memset(&q, 0, sizeof(q)); q.pat = pat; q.pl = strlen(pat); q.tty = isatty(STDOUT_FILENO);\n");
-        fprintf(out, "    pthread_mutex_init(&q.mu, NULL); pthread_mutex_init(&q.out_mu, NULL);\n");
-        fprintf(out, "    wg_collect(&q, dir);\n");
-        fprintf(out, "    if (q.count > 16) {\n");
-        fprintf(out, "        pthread_t th[8];\n");
-        fprintf(out, "        for (int i = 0; i < 8; i++) pthread_create(&th[i], NULL, wg_worker, &q);\n");
-        fprintf(out, "        for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);\n");
-        fprintf(out, "    } else {\n");
-        fprintf(out, "        wg_buf_t buf = {0};\n");
-        fprintf(out, "        for (size_t i = 0; i < q.count; i++) wgrep_file_ex(q.paths[i], q.pat, q.pl, q.tty, &buf);\n");
-        fprintf(out, "        if (buf.len > 0) fwrite(buf.data, 1, buf.len, stdout);\n");
-        fprintf(out, "        free(buf.data);\n    }\n");
+        fprintf(out, "    pthread_mutex_init(&q.dir_mu, NULL); pthread_mutex_init(&q.out_mu, NULL); pthread_cond_init(&q.dir_cv, NULL);\n");
+        fprintf(out, "    wg_buf_t root_buf = {0}; unsigned char rbuf[65536];\n");
+        fprintf(out, "    wg_scan_dir(&q, dir, &root_buf, rbuf, sizeof(rbuf), true);\n");
+        fprintf(out, "    if (root_buf.len > 0) wg_write_all(STDOUT_FILENO, root_buf.data, root_buf.len);\n");
+        fprintf(out, "    free(root_buf.data);\n");
+        fprintf(out, "    if (q.dir_tail > 0) {\n");
+        fprintf(out, "        long nc = sysconf(_SC_NPROCESSORS_ONLN); int nth = (int)(nc > 0 ? nc : 4); if (nth < 2) nth = 2; if (nth > 16) nth = 16;\n");
+        fprintf(out, "        pthread_t th[16];\n");
+        fprintf(out, "        for (int i = 0; i < nth; i++) pthread_create(&th[i], NULL, wg_worker, &q);\n");
+        fprintf(out, "        for (int i = 0; i < nth; i++) pthread_join(th[i], NULL);\n");
+        fprintf(out, "    }\n");
         fprintf(out, "    fflush(stdout);\n");
-        fprintf(out, "    for (size_t i = 0; i < q.count; i++) free(q.paths[i]);\n");
-        fprintf(out, "    free(q.paths);\n    pthread_mutex_destroy(&q.mu); pthread_mutex_destroy(&q.out_mu);\n");
-        fprintf(out, "    return (long long)q.count;\n}\n");
+        fprintf(out, "    free(q.dirs);\n    pthread_mutex_destroy(&q.dir_mu); pthread_mutex_destroy(&q.out_mu); pthread_cond_destroy(&q.dir_cv);\n");
+        fprintf(out, "    return q.total_files;\n}\n");
         fprintf(out, "static long long wgrep_auto(const char *path, const char *pat) {\n");
         fprintf(out, "    struct stat st; if (stat(path, &st) != 0) return -1;\n");
         fprintf(out, "    return S_ISDIR(st.st_mode) ? wgrep_dir(path, pat) : wgrep_file(path, pat);\n}\n");
@@ -599,8 +701,28 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             fputc('}', out);
             break;
         }
-        case EXPR_ENUM_LIT:
-            fprintf(out, "WG_E_%s_%s", e->text, e->right->text);
+        case EXPR_ENUM_LIT: {
+            int ei = find_enum_idx(prog, e->text);
+            if (ei >= 0 && enum_has_payloads(prog->enums[ei])) {
+                const EnumDecl *ed = prog->enums[ei];
+                int vi = find_variant_idx(ed, e->right->text);
+                if (e->argc == 1 && vi >= 0) {
+                    fprintf(out, "((wg_en_%s){ .tag = WG_E_%s_%s, .data.v_%d = ", e->text, e->text, e->right->text, vi);
+                    emit_expr(out, e->args[0], prog);
+                    fputs(" })", out);
+                } else {
+                    fprintf(out, "((wg_en_%s){ .tag = WG_E_%s_%s })", e->text, e->text, e->right->text);
+                }
+            } else {
+                fprintf(out, "WG_E_%s_%s", e->text, e->right->text);
+            }
+            break;
+        }
+        case EXPR_MATCH:
+            fprintf(out, "wg_me_%d", e->temp_id);
+            break;
+        case EXPR_TRY:
+            fprintf(out, "wg_try_%d.data.v_%d", e->temp_id, e->ok_idx);
             break;
         case EXPR_UNARY:
             fprintf(out, "(%s(", op_str(e->op));
@@ -754,10 +876,112 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
     }
 }
 
-static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog);
+static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn);
 
-static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const Program *prog) {
+static bool has_pre_expr(const Expr *e) {
+    if (!e) return false;
+    if (e->kind == EXPR_MATCH || e->kind == EXPR_TRY) return true;
+    if (has_pre_expr(e->left) || has_pre_expr(e->right)) return true;
+    for (size_t i = 0; i < e->argc; i++) {
+        if (has_pre_expr(e->args[i])) return true;
+    }
+    for (size_t i = 0; i < e->field_count; i++) {
+        if (has_pre_expr(e->fields[i].expr)) return true;
+    }
+    return false;
+}
+
+static void emit_pre_expr(FILE *out, const Expr *e, int indent, const Program *prog, const FnDecl *cur_fn) {
+    if (!e) return;
+    emit_pre_expr(out, e->left, indent, prog, cur_fn);
+    emit_pre_expr(out, e->right, indent, prog, cur_fn);
+    for (size_t i = 0; i < e->argc; i++) emit_pre_expr(out, e->args[i], indent, prog, cur_fn);
+    for (size_t i = 0; i < e->field_count; i++) emit_pre_expr(out, e->fields[i].expr, indent, prog, cur_fn);
+
+    if (e->kind == EXPR_TRY) {
+        const EnumDecl *en = prog->enums[e->left->ty.id];
+        const EnumDecl *ret_en = (cur_fn && cur_fn->ret_ty.kind == TY_ENUM) ? prog->enums[cur_fn->ret_ty.id] : NULL;
+        emit_indent(out, indent);
+        fprintf(out, "wg_en_%s wg_try_%d = (", en->name, e->temp_id);
+        emit_expr(out, e->left, prog);
+        fputs(");\n", out);
+        if (ret_en && e->ret_err_idx >= 0) {
+            emit_indent(out, indent);
+            fprintf(out, "if (wg_try_%d.tag != WG_E_%s_%s) { return ((wg_en_%s){ .tag = WG_E_%s_%s",
+                    e->temp_id, en->name, en->variants[e->ok_idx],
+                    ret_en->name, ret_en->name, ret_en->variants[e->ret_err_idx]);
+            if (ret_en->has_payload && ret_en->has_payload[e->ret_err_idx]) {
+                fprintf(out, ", .data.v_%d = wg_try_%d.data.v_%d", e->ret_err_idx, e->temp_id, e->err_idx);
+            }
+            fputs(" }); }\n", out);
+        }
+    } else if (e->kind == EXPR_MATCH) {
+        char rb[64], sb[64];
+        bool tagged = (e->left->ty.kind == TY_ENUM && enum_has_payloads(prog->enums[e->left->ty.id]));
+        emit_indent(out, indent);
+        fprintf(out, "%s wg_me_%d;\n", c_type(e->ty, rb, sizeof(rb), prog), e->temp_id);
+        emit_indent(out, indent);
+        fputs("{\n", out);
+        emit_indent(out, indent + 1);
+        fprintf(out, "%s wg_m_%d = (", c_type(e->left->ty, sb, sizeof(sb), prog), e->temp_id);
+        emit_expr(out, e->left, prog);
+        fputs(");\n", out);
+        emit_indent(out, indent + 1);
+        fprintf(out, tagged ? "switch (wg_m_%d.tag) {\n" : "switch (wg_m_%d) {\n", e->temp_id);
+        for (size_t i = 0; i < e->arm_count; i++) {
+            const MatchArm *arm = &e->arms[i];
+            emit_indent(out, indent + 2);
+            if (arm->is_wildcard) fputs("default: {\n", out);
+            else fprintf(out, "case WG_E_%s_%s: {\n", arm->enum_name, arm->variant_name);
+            if (tagged && arm->bind_name && strcmp(arm->bind_name, "_") != 0 && arm->variant_idx >= 0) {
+                char bt[64];
+                emit_indent(out, indent + 3);
+                if (arm->bind_ty.kind == TY_STR) {
+                    fprintf(out, "const char *const wg_v_%s = wg_m_%d.data.v_%d;\n",
+                            arm->bind_name, e->temp_id, arm->variant_idx);
+                } else {
+                    fprintf(out, "const %s wg_v_%s = wg_m_%d.data.v_%d;\n",
+                            c_type(arm->bind_ty, bt, sizeof(bt), prog),
+                            arm->bind_name, e->temp_id, arm->variant_idx);
+                }
+            }
+            emit_pre_expr(out, arm->expr, indent + 3, prog, cur_fn);
+            emit_indent(out, indent + 3);
+            fprintf(out, "wg_me_%d = (", e->temp_id);
+            emit_expr(out, arm->expr, prog);
+            fputs(");\n", out);
+            emit_indent(out, indent + 3);
+            fputs("break;\n", out);
+            emit_indent(out, indent + 2);
+            fputs("}\n", out);
+        }
+        emit_indent(out, indent + 1);
+        fputs("}\n", out);
+        emit_indent(out, indent);
+        fputs("}\n", out);
+    }
+}
+
+static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn) {
     char tb[64];
+    switch (s->kind) {
+        case STMT_LET: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_VAR: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_ASSIGN:
+            emit_pre_expr(out, s->target, indent, prog, cur_fn);
+            emit_pre_expr(out, s->expr, indent, prog, cur_fn);
+            break;
+        case STMT_IF: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_FOR_RANGE:
+            emit_pre_expr(out, s->expr, indent, prog, cur_fn);
+            emit_pre_expr(out, s->expr2, indent, prog, cur_fn);
+            break;
+        case STMT_FOR_EACH: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_MATCH: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_RETURN: if (s->expr) emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        case STMT_EXPR: emit_pre_expr(out, s->expr, indent, prog, cur_fn); break;
+        default: break;
+    }
     emit_indent(out, indent);
     switch (s->kind) {
         case STMT_LET:
@@ -784,33 +1008,49 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fputs("if (", out);
             emit_expr(out, s->expr, prog);
             fputs(") {\n", out);
-            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
             emit_indent(out, indent);
-            if (s->else_if) {
+            if (s->else_if && has_pre_expr(s->else_if->expr)) {
+                fputs("} else {\n", out);
+                emit_stmt(out, s->else_if, indent + 1, is_main, prog, cur_fn);
+                emit_indent(out, indent);
+                fputs("}\n", out);
+            } else if (s->else_if) {
                 const Stmt *ei = s->else_if;
                 fputs("} else if (", out);
                 emit_expr(out, ei->expr, prog);
                 fputs(") {\n", out);
-                emit_block(out, &ei->then_blk, indent + 1, is_main, prog);
+                emit_block(out, &ei->then_blk, indent + 1, is_main, prog, cur_fn);
                 const Stmt *cur = ei;
                 while (cur->else_if) {
+                    if (has_pre_expr(cur->else_if->expr)) {
+                        emit_indent(out, indent);
+                        fputs("} else {\n", out);
+                        emit_stmt(out, cur->else_if, indent + 1, is_main, prog, cur_fn);
+                        emit_indent(out, indent);
+                        fputs("}\n", out);
+                        cur = NULL;
+                        break;
+                    }
                     cur = cur->else_if;
                     emit_indent(out, indent);
                     fputs("} else if (", out);
                     emit_expr(out, cur->expr, prog);
                     fputs(") {\n", out);
-                    emit_block(out, &cur->then_blk, indent + 1, is_main, prog);
+                    emit_block(out, &cur->then_blk, indent + 1, is_main, prog, cur_fn);
                 }
-                if (cur->has_else) {
+                if (cur) {
+                    if (cur->has_else) {
+                        emit_indent(out, indent);
+                        fputs("} else {\n", out);
+                        emit_block(out, &cur->else_blk, indent + 1, is_main, prog, cur_fn);
+                    }
                     emit_indent(out, indent);
-                    fputs("} else {\n", out);
-                    emit_block(out, &cur->else_blk, indent + 1, is_main, prog);
+                    fputs("}\n", out);
                 }
-                emit_indent(out, indent);
-                fputs("}\n", out);
             } else if (s->has_else) {
                 fputs("} else {\n", out);
-                emit_block(out, &s->else_blk, indent + 1, is_main, prog);
+                emit_block(out, &s->else_blk, indent + 1, is_main, prog, cur_fn);
                 emit_indent(out, indent);
                 fputs("}\n", out);
             } else {
@@ -821,7 +1061,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fputs("while (", out);
             emit_expr(out, s->expr, prog);
             fputs(") {\n", out);
-            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
             emit_indent(out, indent);
             fputs("}\n", out);
             break;
@@ -831,7 +1071,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fprintf(out, "), wg_end_%d = (", s->temp_id);
             emit_expr(out, s->expr2, prog);
             fprintf(out, "); wg_v_%s < wg_end_%d; wg_v_%s++) {\n", s->name, s->temp_id, s->name);
-            emit_block(out, &s->then_blk, indent + 1, is_main, prog);
+            emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
             emit_indent(out, indent);
             fputs("}\n", out);
             break;
@@ -853,7 +1093,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
                 fprintf(out, "const %s wg_v_%s = wg_it_%d.data[wg_idx_%d];\n",
                         c_type(s->resolved_ty, eb, sizeof(eb), prog), s->name, s->temp_id, s->temp_id);
             }
-            emit_block(out, &s->then_blk, indent + 2, is_main, prog);
+            emit_block(out, &s->then_blk, indent + 2, is_main, prog, cur_fn);
             emit_indent(out, indent + 1);
             fputs("}\n", out);
             emit_indent(out, indent);
@@ -862,19 +1102,32 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
         }
         case STMT_MATCH: {
             char tb2[64];
+            bool tagged = (s->expr->ty.kind == TY_ENUM && enum_has_payloads(prog->enums[s->expr->ty.id]));
             fputs("{\n", out);
             emit_indent(out, indent + 1);
             fprintf(out, "%s wg_m_%d = (", c_type(s->expr->ty, tb2, sizeof(tb2), prog), s->temp_id);
             emit_expr(out, s->expr, prog);
             fputs(");\n", out);
             emit_indent(out, indent + 1);
-            fprintf(out, "switch (wg_m_%d) {\n", s->temp_id);
+            fprintf(out, tagged ? "switch (wg_m_%d.tag) {\n" : "switch (wg_m_%d) {\n", s->temp_id);
             for (size_t i = 0; i < s->arm_count; i++) {
                 const MatchArm *arm = &s->arms[i];
                 emit_indent(out, indent + 2);
                 if (arm->is_wildcard) fputs("default: {\n", out);
                 else fprintf(out, "case WG_E_%s_%s: {\n", arm->enum_name, arm->variant_name);
-                emit_block(out, &arm->body, indent + 3, is_main, prog);
+                if (tagged && arm->bind_name && strcmp(arm->bind_name, "_") != 0 && arm->variant_idx >= 0) {
+                    char bt[64];
+                    emit_indent(out, indent + 3);
+                    if (arm->bind_ty.kind == TY_STR) {
+                        fprintf(out, "const char *const wg_v_%s = wg_m_%d.data.v_%d;\n",
+                                arm->bind_name, s->temp_id, arm->variant_idx);
+                    } else {
+                        fprintf(out, "const %s wg_v_%s = wg_m_%d.data.v_%d;\n",
+                                c_type(arm->bind_ty, bt, sizeof(bt), prog),
+                                arm->bind_name, s->temp_id, arm->variant_idx);
+                    }
+                }
+                emit_block(out, &arm->body, indent + 3, is_main, prog, cur_fn);
                 emit_indent(out, indent + 3);
                 fputs("break;\n", out);
                 emit_indent(out, indent + 2);
@@ -908,32 +1161,87 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
     }
 }
 
-static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog) {
-    for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main, prog);
+static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn) {
+    for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main, prog, cur_fn);
 }
 
 void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test, bool test_json, const char *source_path) {
     emit_runtime(out, needs, is_test, test_json);
 
-    /* Enum typedefs */
+    /* Simple enum typedefs & tagged enum variant constants */
     for (size_t i = 0; i < prog->enum_len; i++) {
         const EnumDecl *ed = prog->enums[i];
-        fputs("typedef enum {\n", out);
-        for (size_t v = 0; v < ed->variant_count; v++) {
-            fprintf(out, "    WG_E_%s_%s = %zu,\n", ed->name, ed->variants[v], v);
+        if (!enum_has_payloads(ed)) {
+            fputs("typedef enum {\n", out);
+            for (size_t v = 0; v < ed->variant_count; v++) {
+                fprintf(out, "    WG_E_%s_%s = %zu,\n", ed->name, ed->variants[v], v);
+            }
+            fprintf(out, "} wg_en_%s;\n\n", ed->name);
+        } else {
+            fputs("enum {\n", out);
+            for (size_t v = 0; v < ed->variant_count; v++) {
+                fprintf(out, "    WG_E_%s_%s = %zu,\n", ed->name, ed->variants[v], v);
+            }
+            fputs("};\n\n", out);
         }
-        fprintf(out, "} wg_en_%s;\n\n", ed->name);
     }
 
-    /* Struct typedefs */
-    for (size_t i = 0; i < prog->struct_len; i++) {
-        const StructDecl *sd = prog->structs[i];
-        fputs("typedef struct {\n", out);
-        for (size_t f = 0; f < sd->field_count; f++) {
-            char tb[64];
-            fprintf(out, "    %s %s;\n", c_type(sd->fields[f].ty_ref.resolved, tb, sizeof(tb), prog), sd->fields[f].name);
+    /* Emit structs and tagged enum structs in dependency order */
+    {
+        bool *st_done = prog->struct_len ? calloc(prog->struct_len, sizeof(bool)) : NULL;
+        bool *en_done = prog->enum_len ? calloc(prog->enum_len, sizeof(bool)) : NULL;
+        for (size_t i = 0; i < prog->enum_len; i++) {
+            if (!enum_has_payloads(prog->enums[i])) en_done[i] = true;
         }
-        fprintf(out, "} wg_st_%s;\n\n", sd->name);
+        size_t total = prog->struct_len + prog->enum_len;
+        for (size_t pass = 0; pass <= total; pass++) {
+            bool progress = false;
+            for (size_t i = 0; i < prog->struct_len; i++) {
+                if (st_done[i]) continue;
+                const StructDecl *sd = prog->structs[i];
+                bool ready = true;
+                for (size_t f = 0; f < sd->field_count; f++) {
+                    Type ft = sd->fields[f].ty_ref.resolved;
+                    if (ft.kind == TY_STRUCT && !st_done[ft.id]) ready = false;
+                    if (ft.kind == TY_ENUM && !en_done[ft.id]) ready = false;
+                }
+                if (!ready && pass < total) continue;
+                fputs("typedef struct {\n", out);
+                for (size_t f = 0; f < sd->field_count; f++) {
+                    char tb[64];
+                    fprintf(out, "    %s %s;\n", c_type(sd->fields[f].ty_ref.resolved, tb, sizeof(tb), prog), sd->fields[f].name);
+                }
+                fprintf(out, "} wg_st_%s;\n\n", sd->name);
+                st_done[i] = true;
+                progress = true;
+            }
+            for (size_t i = 0; i < prog->enum_len; i++) {
+                if (en_done[i]) continue;
+                const EnumDecl *ed = prog->enums[i];
+                bool ready = true;
+                for (size_t v = 0; v < ed->variant_count; v++) {
+                    if (ed->has_payload && ed->has_payload[v]) {
+                        Type pt = ed->payload_refs[v].resolved;
+                        if (pt.kind == TY_STRUCT && !st_done[pt.id]) ready = false;
+                        if (pt.kind == TY_ENUM && !en_done[pt.id]) ready = false;
+                    }
+                }
+                if (!ready && pass < total) continue;
+                fputs("typedef struct {\n    int tag;\n    union {\n", out);
+                for (size_t v = 0; v < ed->variant_count; v++) {
+                    if (ed->has_payload && ed->has_payload[v]) {
+                        char tb[64];
+                        fprintf(out, "        %s v_%zu;\n", c_type(ed->payload_refs[v].resolved, tb, sizeof(tb), prog), v);
+                    }
+                }
+                fprintf(out, "    } data;\n} wg_en_%s;\n\n", ed->name);
+                en_done[i] = true;
+                progress = true;
+            }
+            if (!progress) break;
+        }
+        free(st_done);
+        free(en_done);
     }
 
     /* Dynamic array typedefs & helpers */
@@ -1092,7 +1400,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
             fputs("    atexit(wg_arena_free);\n", out);
             if (needs->use_args) fputs("    wg_argc = argc; wg_argv = argv;\n", out);
             else fputs("    (void)argc; (void)argv;\n", out);
-            emit_block(out, &fn->body, 1, true, prog);
+            emit_block(out, &fn->body, 1, true, prog, fn);
             fputs("    return 0;\n}\n\n", out);
         } else {
             char rb[64];
@@ -1104,7 +1412,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
                 fprintf(out, "%s wg_v_%s", c_type(fn->params[p].ty_ref.resolved, pb, sizeof(pb), prog), fn->params[p].name);
             }
             fputs(") {\n", out);
-            emit_block(out, &fn->body, 1, false, prog);
+            emit_block(out, &fn->body, 1, false, prog, fn);
             fputs("}\n\n", out);
         }
     }

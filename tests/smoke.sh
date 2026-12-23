@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-echo "[1/52] wangc --version..."
-./wangc --version | grep -q "wangc 1.9.0"
+echo "[1/57] wangc --version..."
+./wangc --version | grep -q "wangc 1.10.0"
 
 echo "[2/52] wangc doctor..."
 ./wangc doctor | grep -q "cc"
@@ -333,4 +333,155 @@ fi
 ./wangc fmt --check /tmp/wang_fmtdir
 rm -rf /tmp/wang_fmtdir
 
-echo "All 52 Wang v1.9.0 smoke tests passed!"
+echo "[53/55] Testing tagged enums (Result/Option, struct payload, match binding, outline)..."
+cat << 'EOF' > /tmp/wang_tagged.wg
+struct User { name: str, age: i64 }
+enum Res { Ok(User), Err(str) }
+enum Opt { Some(i64), None }
+
+fn parse_user(ok: bool) -> Res {
+    if ok {
+        return Res::Ok(User { name: "Ada", age: 36 })
+    }
+    return Res::Err("not found")
+}
+
+fn maybe_num(has: bool) -> Opt {
+    if has { return Opt::Some(42) }
+    return Opt::None
+}
+
+fn main() {
+    match parse_user(true) {
+        Res::Ok(u) => print(f"user={u.name}:{u.age}"),
+        Res::Err(e) => print(f"err={e}"),
+    }
+    match parse_user(false) {
+        Res::Ok(_) => print("unexpected"),
+        Res::Err(e) => print(f"err={e}"),
+    }
+    match maybe_num(true) {
+        Opt::Some(n) => print(f"num={n}"),
+        Opt::None => print("none"),
+    }
+    match maybe_num(false) {
+        Opt::Some(_) => print("unexpected"),
+        Opt::None => print("none"),
+    }
+}
+EOF
+TOUT=$(./wangc run /tmp/wang_tagged.wg)
+echo "$TOUT" | grep -q "^user=Ada:36$"
+echo "$TOUT" | grep -q "^err=not found$"
+echo "$TOUT" | grep -q "^num=42$"
+echo "$TOUT" | grep -q "^none$"
+./wangc outline --json /tmp/wang_tagged.wg | python3 -c 'import json,sys; d=json.load(sys.stdin); e=[x for x in d["enums"] if x["name"]=="Res"][0]; assert "Ok(User)" in e["variants"] and "Err(str)" in e["variants"]'
+rm -f /tmp/wang_tagged.wg
+
+echo "[54/55] Testing tagged enum diagnostics (W0301/W0303)..."
+printf 'enum R { Ok(i64), Err(str) }\nfn main() { let _x = R::Ok }\n' > /tmp/wang_te1.wg
+./wangc check /tmp/wang_te1.wg 2>&1 | grep -q "W0303"
+printf 'enum R { Ok(i64), None }\nfn main() { let _x = R::None(1) }\n' > /tmp/wang_te2.wg
+./wangc check /tmp/wang_te2.wg 2>&1 | grep -q "W0303"
+printf 'enum R { Ok(i64), Err(str) }\nfn main() { let _x = R::Ok("bad") }\n' > /tmp/wang_te3.wg
+./wangc check /tmp/wang_te3.wg 2>&1 | grep -q "W0301"
+printf 'enum R { Ok(i64), Err(str) }\nfn main() {\n    let r = R::Ok(1)\n    match r { R::Ok => print("a"), R::Err(e) => print(e) }\n}\n' > /tmp/wang_te4.wg
+./wangc check /tmp/wang_te4.wg 2>&1 | grep -q "W0303"
+printf 'enum R { Ok(i64), Err(str) }\nfn main() {\n    let a = R::Ok(1)\n    let b = R::Ok(2)\n    if a == b { print("eq") }\n}\n' > /tmp/wang_te5.wg
+./wangc check /tmp/wang_te5.wg 2>&1 | grep -q "W0301"
+rm -f /tmp/wang_te1.wg /tmp/wang_te2.wg /tmp/wang_te3.wg /tmp/wang_te4.wg /tmp/wang_te5.wg
+
+echo "[55/55] Testing array of tagged enums..."
+cat << 'EOF' > /tmp/wang_te_arr.wg
+enum Opt { Some(str), None }
+fn main() {
+    var xs: [Opt] = [Opt::Some("alpha"), Opt::None]
+    push(xs, Opt::Some("beta"))
+    assert(len(xs) == 3, "len")
+    match xs[2] {
+        Opt::Some(v) => assert(v == "beta", "val"),
+        Opt::None => assert(false, "none"),
+    }
+}
+EOF
+./wangc run /tmp/wang_te_arr.wg
+rm -f /tmp/wang_te_arr.wg
+
+echo "[56/57] Testing match expressions (let/return, diagnostics W0301/W0305)..."
+cat << 'EOF' > /tmp/wang_mexpr.wg
+enum Opt { Some(i64), None }
+
+fn unwrap_or(o: Opt, fallback: i64) -> i64 {
+    return match o {
+        Opt::Some(v) => v,
+        Opt::None => fallback,
+    }
+}
+
+fn main() {
+    let a = match Opt::Some(21) {
+        Opt::Some(x) => x * 2,
+        Opt::None => 0,
+    }
+    assert(a == 42, "match expr a")
+    assert(unwrap_or(Opt::None, 99) == 99, "match expr return")
+}
+EOF
+./wangc run /tmp/wang_mexpr.wg
+printf 'enum Opt { Some(i64), None }\nfn main() { let _x = match Opt::Some(1) { Opt::Some(v) => v, Opt::None => "bad" } }\n' > /tmp/wang_mexpr_bad1.wg
+./wangc check /tmp/wang_mexpr_bad1.wg 2>&1 | grep -q "W0301"
+printf 'enum Opt { Some(i64), None }\nfn main() { let _x = match Opt::Some(1) { Opt::Some(v) => v } }\n' > /tmp/wang_mexpr_bad2.wg
+./wangc check /tmp/wang_mexpr_bad2.wg 2>&1 | grep -q "W0305"
+rm -f /tmp/wang_mexpr.wg /tmp/wang_mexpr_bad1.wg /tmp/wang_mexpr_bad2.wg
+
+echo "[57/57] Testing '?' error propagation operator (Result & Option)..."
+cat << 'EOF' > /tmp/wang_try.wg
+enum ResI { Ok(i64), Err(str) }
+enum ResS { Ok(str), Err(str) }
+enum Opt { Some(i64), None }
+
+fn div_i(a: i64, b: i64) -> ResI {
+    if b == 0 { return ResI::Err("div0") }
+    return ResI::Ok(a / b)
+}
+
+fn compute(a: i64, b: i64, c: i64) -> ResS {
+    let x = div_i(a, b)?
+    let y = div_i(x, c)?
+    return ResS::Ok(f"res={y}")
+}
+
+fn opt_double(o: Opt) -> Opt {
+    let v = o?
+    return Opt::Some(v * 2)
+}
+
+fn main() {
+    let r1 = match compute(100, 5, 2) {
+        ResS::Ok(s) => s,
+        ResS::Err(e) => e,
+    }
+    assert(r1 == "res=10", "try ok")
+    let r2 = match compute(100, 0, 2) {
+        ResS::Ok(s) => s,
+        ResS::Err(e) => e,
+    }
+    assert(r2 == "div0", "try err")
+    let o1 = match opt_double(Opt::Some(7)) {
+        Opt::Some(v) => v,
+        Opt::None => -1,
+    }
+    assert(o1 == 14, "opt try some")
+    let o2 = match opt_double(Opt::None) {
+        Opt::Some(v) => v,
+        Opt::None => -1,
+    }
+    assert(o2 == -1, "opt try none")
+}
+EOF
+./wangc run /tmp/wang_try.wg
+printf 'enum R { Ok(i64), Err(str) }\nfn main() { let _x = R::Ok(1)? }\n' > /tmp/wang_try_bad.wg
+./wangc check /tmp/wang_try_bad.wg 2>&1 | grep -q "W0301"
+rm -f /tmp/wang_try.wg /tmp/wang_try_bad.wg
+
+echo "All 57 Wang v1.10.0 smoke tests passed!"

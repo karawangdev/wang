@@ -178,6 +178,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
             case '<': sk = TOK_LT; break;
             case '>': sk = TOK_GT; break;
             case '!': sk = TOK_BANG; break;
+            case '?': sk = TOK_QUESTION; break;
             default: {
                 char msg[64];
                 snprintf(msg, sizeof(msg), "unexpected character '%c'", c);

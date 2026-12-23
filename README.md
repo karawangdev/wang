@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.9.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.10.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -10,23 +10,22 @@ A clean, offline-first, general-purpose systems & CLI programming language with 
 
 ## Benchmarks
 
-Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=native`; lower is faster, measured in `v0.9.0` with identical C99 codegen):
-
-![Wang benchmark suite](docs/benchmark.svg)
+Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=native`; lower is faster, `make bench` on `v1.10.0` with `wg_arena` allocator):
 
 | Workload | Tool | Time | Notes |
 | :--- | :--- | :---: | :--- |
-| **Search 633 files** (source corpus, `"E0102"`) | `Hand-written C99` | `14.83 ms` | baseline C99 |
-| | **`Wang (wgrep)`** | **`15.93 ms`** | **beats `ripgrep`**, 8-thread `pthread` + `mmap` |
-| | `Rust ripgrep` | `16.21 ms` | SIMD + regex automaton |
-| | `macOS grep -rn` | `54.53 ms` | — |
-| **Count 1M lines** (`50.5 MB`) | **`Wang (wcount)`** | **`15.54 ms`** | **3.1×** Python, **3.9×** `wc -l`, **8.1×** Node, **14.4×** Lua |
-| **Find 633 files** (source corpus) | **`Wang (wfind)`** | **`7.28 ms`** | **2.48× faster** than macOS `find` (`18.02 ms`) |
-| **Pure CPU `fib(40)`** | **`Wang (fib.wg)`** | **`325.34 ms`** | **3.3×** Node.js (`1,076 ms`), **27.1×** Lua (`8,832 ms`) |
+| **Search `src/`** (`"fn "`, avg 5) | **`Wang (wgrep)`** | **`8.47 ms`** | **beats `ripgrep`**, 8-thread `pthread` + `mmap` |
+| | `Rust ripgrep (rg)` | `8.90 ms` | SIMD + regex automaton |
+| **Count 1M lines** (`50.5 MB`, avg 3) | **`Wang (wcount)`** | **`22.69 ms`** | **2.5× faster** than `wc -l` (`57.73 ms`) |
+| **Find `src/`** (avg 10) | `macOS find` | `3.43 ms` | — |
+| | **`Wang (wfind)`** | **`5.22 ms`** | pure Wang + `dirent` |
+| **Pure CPU `fib(40)`** | **`Wang (fib.wg)`** | **`305.84 ms`** | **3.4× faster** than Node.js (`1,027.15 ms`) |
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.9.0`)
+## Features (`v1.10.0`)
+
+- **Tagged Enums (`Result` / `Option` style) + `match` Expressions & `?`** — `enum Res { Ok(str), Err(str) }` and `enum Opt { Some(i64), None }` with C99 tagged-union codegen, `match` payload binding (`Res::Ok(v) => ...` or `Res::Ok(_) => ...`), `match` as an expression (`let x = match opt { ... }`), postfix `?` propagation (`let v = safe_div(a, b)?`), type/arity checks (`W0301`/`W0303`), and `wangc outline [--json]` payload signatures.
 
 - **Arena Allocator (`wg_arena`)** — emitted C99 programs allocate temporary strings/lines/splits from a fast linked-list bump arena and free everything cleanly at exit via `atexit(wg_arena_free)` (zero leaked `malloc`s across string-heavy loops).
 - **Multi-Error Parser Recovery** — `parser.c` synchronizes at statement and top-level boundaries to report up to 16 `W0201` syntax errors per file in one pass, so `wangc check --json` catches multiple typos in a single turn.
@@ -65,8 +64,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.9.0)
-make test                             # runs all 52 smoke tests
+make                                  # builds ./wangc (v1.10.0)
+make test                             # runs all 55 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

@@ -286,6 +286,107 @@ static bool block_infer_return_ty(const FnDecl *fn, const Block *b, bool *found_
 }
 
 static bool stmt_always_returns(const Program *prog, const Stmt *s);
+static Type check_expr(Checker *c, Expr *e);
+static void check_stmt(Checker *c, Stmt *s);
+static void check_block(Checker *c, Block *b);
+
+static void check_match_arms(Checker *c, Type st, MatchArm *arms, size_t arm_count,
+                             int line, int col, bool is_expr, Type *out_ty) {
+    bool has_wild = false;
+    size_t vcount = (st.kind == TY_ENUM) ? c->prog->enums[st.id]->variant_count : 0;
+    bool *covered = (vcount > 0) ? xcalloc(vcount, sizeof(bool)) : NULL;
+    Type res_ty = ty_prim(TY_UNKNOWN);
+
+    for (size_t i = 0; i < arm_count; i++) {
+        MatchArm *arm = &arms[i];
+        if (arm->is_wildcard) {
+            has_wild = true;
+            if (is_expr) {
+                Type at = check_expr(c, arm->expr);
+                if (at.kind == TY_VOID) {
+                    c_error(c, "W0301", arm->expr->line, arm->expr->col, "match expression arm cannot be void");
+                } else if (res_ty.kind == TY_UNKNOWN) {
+                    res_ty = at;
+                } else if (!ty_compat(res_ty, at)) {
+                    c_error(c, "W0301", arm->expr->line, arm->expr->col, "match expression arms must have the same type");
+                }
+            } else {
+                check_block(c, &arm->body);
+            }
+            continue;
+        }
+        if (st.kind == TY_ENUM) {
+            const EnumDecl *en = c->prog->enums[st.id];
+            if (strcmp(arm->enum_name, en->name) != 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "match arm expects enum '%s', got '%s'", en->name, arm->enum_name);
+                c_error(c, "W0301", arm->line, arm->col, msg);
+                if (is_expr) check_expr(c, arm->expr);
+                else check_block(c, &arm->body);
+            } else {
+                int vi = find_variant_idx(en, arm->variant_name);
+                if (vi < 0) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", en->name, arm->variant_name);
+                    c_error(c, "W0302", arm->line, arm->col, msg);
+                    if (is_expr) check_expr(c, arm->expr);
+                    else check_block(c, &arm->body);
+                } else {
+                    arm->enum_id = st.id;
+                    arm->variant_idx = vi;
+                    if (covered) covered[vi] = true;
+                    bool has_p = (en->has_payload && en->has_payload[vi]);
+                    if (has_p && !arm->bind_name) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "match pattern '%s::%s' must bind its payload (use '%s::%s(v)' or '(_)')",
+                                 en->name, en->variants[vi], en->name, en->variants[vi]);
+                        c_error(c, "W0303", arm->line, arm->col, msg);
+                    } else if (!has_p && arm->bind_name) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "variant '%s::%s' has no payload to bind", en->name, en->variants[vi]);
+                        c_error(c, "W0303", arm->line, arm->col, msg);
+                    }
+                    c->scope_depth++;
+                    if (has_p && arm->bind_name && strcmp(arm->bind_name, "_") != 0) {
+                        arm->bind_ty = en->payload_refs[vi].resolved;
+                        sym_push(c, arm->bind_name, arm->bind_ty, false, arm->line, arm->col);
+                    } else {
+                        arm->bind_ty = ty_prim(TY_UNKNOWN);
+                    }
+                    if (is_expr) {
+                        Type at = check_expr(c, arm->expr);
+                        if (at.kind == TY_VOID) {
+                            c_error(c, "W0301", arm->expr->line, arm->expr->col, "match expression arm cannot be void");
+                        } else if (res_ty.kind == TY_UNKNOWN) {
+                            res_ty = at;
+                        } else if (!ty_compat(res_ty, at)) {
+                            c_error(c, "W0301", arm->expr->line, arm->expr->col, "match expression arms must have the same type");
+                        }
+                    } else {
+                        for (size_t k = 0; k < arm->body.len; k++) check_stmt(c, arm->body.stmts[k]);
+                    }
+                    scope_pop(c);
+                }
+            }
+        } else {
+            if (is_expr) check_expr(c, arm->expr);
+            else check_block(c, &arm->body);
+        }
+    }
+    if (st.kind == TY_ENUM && !has_wild && covered) {
+        const EnumDecl *en = c->prog->enums[st.id];
+        for (size_t v = 0; v < vcount; v++) {
+            if (!covered[v]) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "non-exhaustive match on '%s': missing variant '%s::%s'",
+                         en->name, en->name, en->variants[v]);
+                c_error(c, "W0305", line, col, msg);
+            }
+        }
+    }
+    free(covered);
+    if (out_ty) *out_ty = res_ty;
+}
 
 static bool block_always_returns(const Program *prog, const Block *b) {
     for (size_t i = 0; i < b->len; i++) {
@@ -437,14 +538,93 @@ static Type check_expr(Checker *c, Expr *e) {
                 c_error(c, "W0302", e->line, e->col, msg);
                 return e->ty = ty_prim(TY_UNKNOWN);
             }
-            int vi = find_variant_idx(c->prog->enums[ei], e->right->text);
+            const EnumDecl *en = c->prog->enums[ei];
+            int vi = find_variant_idx(en, e->right->text);
             if (vi < 0) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", e->text, e->right->text);
                 c_error(c, "W0302", e->right->line, e->right->col, msg);
                 return e->ty = ty_prim(TY_UNKNOWN);
             }
+            bool expects_p = (en->has_payload && en->has_payload[vi]);
+            if (expects_p && e->argc != 1) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "variant '%s::%s' requires a payload argument", en->name, en->variants[vi]);
+                c_error(c, "W0303", e->line, e->col, msg);
+            } else if (!expects_p && e->argc > 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "variant '%s::%s' takes no payload argument", en->name, en->variants[vi]);
+                c_error(c, "W0303", e->line, e->col, msg);
+            } else if (expects_p && e->argc == 1) {
+                Type pt = check_expr(c, e->args[0]);
+                Type want = en->payload_refs[vi].resolved;
+                if (!ty_compat(want, pt)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "variant '%s::%s' expects %s, got %s",
+                             en->name, en->variants[vi],
+                             type_str_buf(want, b1, sizeof(b1), c->prog),
+                             type_str_buf(pt, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->args[0]->line, e->args[0]->col, msg);
+                }
+            }
             return e->ty = ty_enum(ei);
+        }
+        case EXPR_MATCH: {
+            Type st = check_expr(c, e->left);
+            if (st.kind != TY_ENUM && st.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", e->left->line, e->left->col, "'match' subject must be an enum");
+            }
+            if (e->arm_count == 0) {
+                c_error(c, "W0305", e->line, e->col, "match expression must have at least one arm");
+            }
+            Type res_ty = ty_prim(TY_UNKNOWN);
+            check_match_arms(c, st, e->arms, e->arm_count, e->line, e->col, true, &res_ty);
+            e->temp_id = c->prog->next_temp++;
+            return e->ty = res_ty;
+        }
+        case EXPR_TRY: {
+            Type st = check_expr(c, e->left);
+            if (st.kind != TY_ENUM) {
+                if (st.kind != TY_UNKNOWN) {
+                    c_error(c, "W0301", e->line, e->col, "'?' operator requires a Result/Option tagged enum");
+                }
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            const EnumDecl *en = c->prog->enums[st.id];
+            int ok_idx = find_variant_idx(en, "Ok");
+            if (ok_idx < 0) ok_idx = find_variant_idx(en, "Some");
+            int err_idx = find_variant_idx(en, "Err");
+            if (err_idx < 0) err_idx = find_variant_idx(en, "None");
+            if (ok_idx < 0 || err_idx < 0 || !en->has_payload || !en->has_payload[ok_idx]) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "enum '%s' is not compatible with '?' (needs Ok(T)/Err(E) or Some(T)/None)", en->name);
+                c_error(c, "W0301", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            if (!c->cur_fn || strcmp(c->cur_fn->name, "main") == 0 || c->cur_fn->ret_ty.kind != TY_ENUM) {
+                c_error(c, "W0301", e->line, e->col, "'?' operator requires enclosing function to return a compatible Result/Option enum");
+                return e->ty = en->payload_refs[ok_idx].resolved;
+            }
+            const EnumDecl *ret_en = c->prog->enums[c->cur_fn->ret_ty.id];
+            int ret_err_idx = find_variant_idx(ret_en, en->variants[err_idx]);
+            if (ret_err_idx < 0) {
+                ret_err_idx = find_variant_idx(ret_en, "Err");
+                if (ret_err_idx < 0) ret_err_idx = find_variant_idx(ret_en, "None");
+            }
+            bool op_has_err_p = (en->has_payload && en->has_payload[err_idx]);
+            bool ret_has_err_p = (ret_err_idx >= 0 && ret_en->has_payload && ret_en->has_payload[ret_err_idx]);
+            if (ret_err_idx < 0 || op_has_err_p != ret_has_err_p ||
+                (op_has_err_p && !ty_compat(ret_en->payload_refs[ret_err_idx].resolved, en->payload_refs[err_idx].resolved))) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "'?' cannot propagate '%s::%s' into return enum '%s'",
+                         en->name, en->variants[err_idx], ret_en->name);
+                c_error(c, "W0301", e->line, e->col, msg);
+            }
+            e->ok_idx = ok_idx;
+            e->err_idx = err_idx;
+            e->ret_err_idx = ret_err_idx;
+            e->temp_id = c->prog->next_temp++;
+            return e->ty = en->payload_refs[ok_idx].resolved;
         }
         case EXPR_UNARY: {
             Type inner = check_expr(c, e->left);
@@ -468,7 +648,9 @@ static Type check_expr(Checker *c, Expr *e) {
                 return e->ty = ty_prim(TY_BOOL);
             }
             if (e->op == TOK_EQ || e->op == TOK_NE) {
-                if (!ty_eq(lt, rt) && !(ty_is_num(lt) && ty_is_num(rt)) && lt.kind != TY_UNKNOWN && rt.kind != TY_UNKNOWN) {
+                if (lt.kind == TY_ENUM && enum_has_payloads(c->prog->enums[lt.id])) {
+                    c_error(c, "W0301", e->line, e->col, "cannot use '=='/'!=' on tagged enum with payloads (use 'match')");
+                } else if (!ty_eq(lt, rt) && !(ty_is_num(lt) && ty_is_num(rt)) && lt.kind != TY_UNKNOWN && rt.kind != TY_UNKNOWN) {
                     c_error(c, "W0301", e->line, e->col, "cannot compare mismatched types");
                 }
                 return e->ty = ty_prim(TY_BOOL);
@@ -770,46 +952,7 @@ static void check_stmt(Checker *c, Stmt *s) {
             if (st.kind != TY_ENUM && st.kind != TY_UNKNOWN) {
                 c_error(c, "W0301", s->expr->line, s->expr->col, "'match' subject must be an enum");
             }
-            bool has_wild = false;
-            size_t vcount = (st.kind == TY_ENUM) ? c->prog->enums[st.id]->variant_count : 0;
-            bool *covered = (vcount > 0) ? xcalloc(vcount, sizeof(bool)) : NULL;
-            for (size_t i = 0; i < s->arm_count; i++) {
-                MatchArm *arm = &s->arms[i];
-                if (arm->is_wildcard) {
-                    has_wild = true;
-                } else if (st.kind == TY_ENUM) {
-                    const EnumDecl *en = c->prog->enums[st.id];
-                    if (strcmp(arm->enum_name, en->name) != 0) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg), "match arm expects enum '%s', got '%s'", en->name, arm->enum_name);
-                        c_error(c, "W0301", arm->line, arm->col, msg);
-                    } else {
-                        int vi = find_variant_idx(en, arm->variant_name);
-                        if (vi < 0) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", en->name, arm->variant_name);
-                            c_error(c, "W0302", arm->line, arm->col, msg);
-                        } else {
-                            arm->enum_id = st.id;
-                            arm->variant_idx = vi;
-                            if (covered) covered[vi] = true;
-                        }
-                    }
-                }
-                check_block(c, &arm->body);
-            }
-            if (st.kind == TY_ENUM && !has_wild && covered) {
-                const EnumDecl *en = c->prog->enums[st.id];
-                for (size_t v = 0; v < vcount; v++) {
-                    if (!covered[v]) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg), "non-exhaustive match on '%s': missing variant '%s::%s'",
-                                 en->name, en->name, en->variants[v]);
-                        c_error(c, "W0305", s->line, s->col, msg);
-                    }
-                }
-            }
-            free(covered);
+            check_match_arms(c, st, s->arms, s->arm_count, s->line, s->col, false, NULL);
             s->temp_id = c->prog->next_temp++;
             break;
         }
@@ -870,6 +1013,24 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
                 snprintf(msg, sizeof(msg), "duplicate enum '%s'", prog->enums[i]->name);
                 c.path = prog->enums[i]->path;
                 c_error(&c, "W0303", prog->enums[i]->line, prog->enums[i]->col, msg);
+            }
+        }
+    }
+
+    /* Resolve enum payload types */
+    for (size_t i = 0; i < prog->enum_len; i++) {
+        EnumDecl *ed = prog->enums[i];
+        c.path = ed->path;
+        for (size_t v = 0; v < ed->variant_count; v++) {
+            if (ed->has_payload && ed->has_payload[v]) {
+                Type pt = resolve_type_ref(&c, &ed->payload_refs[v], ed->line, ed->col);
+                if (pt.kind == TY_VOID) {
+                    c_error(&c, "W0301", ed->line, ed->col, "enum payload cannot have type void");
+                } else if (pt.kind == TY_ARRAY) {
+                    c_error(&c, "W0301", ed->line, ed->col, "enum payload cannot be a raw array (wrap it in a struct)");
+                } else if (pt.kind == TY_ENUM && pt.id == (int)i) {
+                    c_error(&c, "W0301", ed->line, ed->col, "recursive enum payload is not supported");
+                }
             }
         }
     }

@@ -257,7 +257,14 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
             fputs(",\"variants\":[", stdout);
             for (size_t v = 0; v < ed->variant_count; v++) {
                 if (v > 0) fputc(',', stdout);
-                write_json_str(stdout, ed->variants[v]);
+                if (ed->has_payload && ed->has_payload[v]) {
+                    char vb[128];
+                    snprintf(vb, sizeof(vb), "%s(%s)", ed->variants[v],
+                             type_str_buf(ed->payload_refs[v].resolved, tb, sizeof(tb), prog));
+                    write_json_str(stdout, vb);
+                } else {
+                    write_json_str(stdout, ed->variants[v]);
+                }
             }
             fputs("]}", stdout);
         }
@@ -298,6 +305,9 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
         for (size_t v = 0; v < ed->variant_count; v++) {
             if (v > 0) fputs(", ", stdout);
             fputs(ed->variants[v], stdout);
+            if (ed->has_payload && ed->has_payload[v]) {
+                printf("(%s)", type_str_buf(ed->payload_refs[v].resolved, tb, sizeof(tb), prog));
+            }
         }
         puts(" }");
     }

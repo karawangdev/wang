@@ -98,6 +98,14 @@ int find_variant_idx(const EnumDecl *en, const char *name) {
     return -1;
 }
 
+bool enum_has_payloads(const EnumDecl *ed) {
+    if (!ed || !ed->has_payload) return false;
+    for (size_t i = 0; i < ed->variant_count; i++) {
+        if (ed->has_payload[i]) return true;
+    }
+    return false;
+}
+
 FnDecl *find_fn(const Program *p, const char *name) {
     for (size_t i = 0; i < p->fn_len; i++) {
         if (strcmp(p->fns[i]->name, name) == 0) return p->fns[i];
@@ -271,6 +279,10 @@ static Expr *parse_postfix(Parser *p, Expr *base) {
             ie->left = base;
             ie->right = idx;
             base = ie;
+        } else if (p_match(p, TOK_QUESTION)) {
+            Expr *te = new_expr(EXPR_TRY, p_peek(p)->line, p_peek(p)->col);
+            te->left = base;
+            base = te;
         } else {
             break;
         }
@@ -374,6 +386,47 @@ static Expr *parse_fstr(Parser *p, const Token *t) {
     return e;
 }
 
+static Expr *parse_expr(Parser *p, int min_prec);
+
+static bool parse_match_pattern(Parser *p, MatchArm *arm) {
+    memset(arm, 0, sizeof(*arm));
+    arm->enum_id = -1;
+    arm->variant_idx = -1;
+    const Token *pt = p_peek(p);
+    arm->line = pt->line;
+    arm->col = pt->col;
+    if (pt->kind == TOK_IDENT && strcmp(pt->text, "_") == 0) {
+        p_next(p);
+        arm->is_wildcard = true;
+        return true;
+    }
+    if (pt->kind != TOK_IDENT) {
+        p_error(p, pt, "expected enum pattern 'Enum::Variant' or '_'");
+        return false;
+    }
+    p_next(p);
+    arm->enum_name = xstrdup(pt->text);
+    p_expect(p, TOK_DCOLON, "expected '::' in match enum pattern");
+    const Token *vn = p_peek(p);
+    if (vn->kind != TOK_IDENT) {
+        p_error(p, vn, "expected variant name in match pattern");
+        return false;
+    }
+    p_next(p);
+    arm->variant_name = xstrdup(vn->text);
+    if (p_match(p, TOK_LPAREN)) {
+        const Token *bn = p_peek(p);
+        if (bn->kind != TOK_IDENT) {
+            p_error(p, bn, "expected binding name in enum match pattern");
+            return false;
+        }
+        p_next(p);
+        arm->bind_name = xstrdup(bn->text);
+        p_expect(p, TOK_RPAREN, "expected ')' after enum match binding");
+    }
+    return true;
+}
+
 static Expr *parse_primary(Parser *p) {
     const Token *t = p_peek(p);
     Expr *base = NULL;
@@ -431,6 +484,34 @@ static Expr *parse_primary(Parser *p) {
         base = parse_expr(p, 0);
         p->allow_struct_lit = prev;
         p_expect(p, TOK_RPAREN, "expected ')'");
+    } else if (t->kind == TOK_MATCH) {
+        p_next(p);
+        base = new_expr(EXPR_MATCH, t->line, t->col);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
+        base->left = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
+        p_expect(p, TOK_LBRACE, "expected '{' after match expression");
+        size_t acap = 0;
+        while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+            if (p_match(p, TOK_COMMA) || p_match(p, TOK_SEMI)) continue;
+            MatchArm arm;
+            if (!parse_match_pattern(p, &arm)) {
+                free(arm.enum_name);
+                free(arm.variant_name);
+                free(arm.bind_name);
+                break;
+            }
+            p_expect(p, TOK_FAT_ARROW, "expected '=>' after match pattern");
+            arm.expr = parse_expr(p, 0);
+            p_match(p, TOK_COMMA);
+            if (base->arm_count == acap) {
+                acap = acap ? acap * 2 : 4;
+                base->arms = xrealloc(base->arms, acap * sizeof(MatchArm));
+            }
+            base->arms[base->arm_count++] = arm;
+        }
+        p_expect(p, TOK_RBRACE, "expected '}' after match expression");
     } else if (t->kind == TOK_IDENT) {
         p_next(p);
         if (p_match(p, TOK_LPAREN)) {
@@ -483,6 +564,16 @@ static Expr *parse_primary(Parser *p) {
             base->text = xstrdup(t->text);
             base->right = new_expr(EXPR_VAR, vn->line, vn->col);
             base->right->text = xstrdup(vn->text);
+            if (p_match(p, TOK_LPAREN)) {
+                bool prev = p->allow_struct_lit;
+                p->allow_struct_lit = true;
+                Expr *pv = parse_expr(p, 0);
+                p->allow_struct_lit = prev;
+                p_expect(p, TOK_RPAREN, "expected ')' after enum payload");
+                base->args = xmalloc(sizeof(Expr *));
+                base->args[0] = pv;
+                base->argc = 1;
+            }
         } else {
             base = new_expr(EXPR_VAR, t->line, t->col);
             base->text = xstrdup(t->text);
@@ -625,28 +716,10 @@ static Stmt *parse_stmt(Parser *p) {
         while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
             if (p_match(p, TOK_COMMA) || p_match(p, TOK_SEMI)) continue;
             MatchArm arm;
-            memset(&arm, 0, sizeof(arm));
-            arm.enum_id = -1;
-            arm.variant_idx = -1;
-            const Token *pt = p_peek(p);
-            arm.line = pt->line;
-            arm.col = pt->col;
-            if (pt->kind == TOK_IDENT && strcmp(pt->text, "_") == 0) {
-                p_next(p);
-                arm.is_wildcard = true;
-            } else if (pt->kind == TOK_IDENT) {
-                p_next(p);
-                arm.enum_name = xstrdup(pt->text);
-                p_expect(p, TOK_DCOLON, "expected '::' in match enum pattern");
-                const Token *vn = p_peek(p);
-                if (vn->kind != TOK_IDENT) {
-                    p_error(p, vn, "expected variant name in match pattern");
-                    break;
-                }
-                p_next(p);
-                arm.variant_name = xstrdup(vn->text);
-            } else {
-                p_error(p, pt, "expected enum pattern 'Enum::Variant' or '_'");
+            if (!parse_match_pattern(p, &arm)) {
+                free(arm.enum_name);
+                free(arm.variant_name);
+                free(arm.bind_name);
                 break;
             }
             p_expect(p, TOK_FAT_ARROW, "expected '=>' after match pattern");
@@ -886,8 +959,19 @@ bool load_module(const char *path, Program *prog) {
                 if (ed->variant_count == vcap) {
                     vcap = vcap ? vcap * 2 : 4;
                     ed->variants = xrealloc(ed->variants, vcap * sizeof(char *));
+                    ed->has_payload = xrealloc(ed->has_payload, vcap * sizeof(bool));
+                    ed->payload_refs = xrealloc(ed->payload_refs, vcap * sizeof(TypeRef));
                 }
-                ed->variants[ed->variant_count++] = xstrdup(vn->text);
+                size_t vi = ed->variant_count++;
+                ed->variants[vi] = xstrdup(vn->text);
+                ed->has_payload[vi] = false;
+                memset(&ed->payload_refs[vi], 0, sizeof(TypeRef));
+                ed->payload_refs[vi].resolved = ty_prim(TY_UNKNOWN);
+                if (p_match(&p, TOK_LPAREN)) {
+                    ed->has_payload[vi] = true;
+                    ed->payload_refs[vi] = parse_type_ref(&p);
+                    p_expect(&p, TOK_RPAREN, "expected ')' after enum payload type");
+                }
                 p_match(&p, TOK_COMMA);
                 p_match(&p, TOK_SEMI);
             }
@@ -922,6 +1006,13 @@ static void free_expr(Expr *e) {
         free_expr(e->fields[i].expr);
     }
     free(e->fields);
+    for (size_t i = 0; i < e->arm_count; i++) {
+        free(e->arms[i].enum_name);
+        free(e->arms[i].variant_name);
+        free(e->arms[i].bind_name);
+        free_expr(e->arms[i].expr);
+    }
+    free(e->arms);
     free(e);
 }
 
@@ -940,6 +1031,7 @@ static void free_stmt(Stmt *s) {
     for (size_t i = 0; i < s->arm_count; i++) {
         free(s->arms[i].enum_name);
         free(s->arms[i].variant_name);
+        free(s->arms[i].bind_name);
         free_block(&s->arms[i].body);
     }
     free(s->arms);
@@ -968,8 +1060,13 @@ void free_program(Program *p) {
         EnumDecl *ed = p->enums[i];
         free(ed->name);
         free(ed->path);
-        for (size_t v = 0; v < ed->variant_count; v++) free(ed->variants[v]);
+        for (size_t v = 0; v < ed->variant_count; v++) {
+            free(ed->variants[v]);
+            if (ed->payload_refs) free(ed->payload_refs[v].type_name);
+        }
         free(ed->variants);
+        free(ed->has_payload);
+        free(ed->payload_refs);
         free(ed);
     }
     free(p->enums);

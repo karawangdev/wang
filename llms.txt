@@ -1,4 +1,4 @@
-# Wang (.wg) v1.9.0 — AI Reference
+# Wang (.wg) v1.10.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -17,7 +17,7 @@
 ## Types
 - Primitives: `i64` (alias `int`), `f64` (alias `float`), `bool`, `str`, `void`
 - Arrays: `[T]` (e.g. `[i64]`, `[str]`, `[Point]`) — bounds-checked on read & write
-- User types: `struct Name { field: T }`, `enum Name { A, B }`
+- User types: `struct Name { field: T }`, `enum Name { A, B }`, tagged `enum Res { Ok(T), Err(str) }` (no recursive/raw-array payload)
 
 ## Syntax (Minimal)
 - Comments: `// line` and `/* block */`
@@ -27,7 +27,7 @@
 - Functions: `fn add(a: i64, b: i64) -> i64 { return a + b }` (untyped params default `i64`; return type inferred from first `return` if omitted)
 - Entry/Tests: `fn main() { ... }`, `fn test_name() { assert(cond, "msg") }`
 - Control flow: `if cond { ... } else if cond { ... } else { ... }`, `while cond { ... }`, `for i in 0..n { ... }`, `for x in arr { ... }`, `break`, `continue`
-- Enums/match: `let s = Status::Ok`; `match s { Status::Ok => ..., _ => ... }` (must be exhaustive)
+- Enums/match/`?`: `let s = Status::Ok`, `let r = Res::Ok(v)`; `let x = match r { Res::Ok(v) => v, Res::Err(_) => 0 }`; `let v = parse(s)?` (propagates `Err`/`None` to enclosing fn returning compatible enum)
 - Strings: `"hi\n\t\"\\\0\x1b"`; interpolation `f"n={x} ok={flag}"` (`{{`/`}}` literal braces); concat with `+` or `+=`; compare `==`/`!=`
 - Struct lit: `Point { x: 1, y: 2 }` (not directly after `if`/`while`/`for`/`match` condition)
 - Array lit: `[1, 2, 3]`, empty typed `var xs: [i64] = []`

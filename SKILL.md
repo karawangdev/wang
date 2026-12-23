@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.9.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.10.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -30,7 +30,7 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - `W0202` — fix relative `import "./file.wg"` path.
 - `W0301` — match declared types; convert explicitly with `i64_to_str`, `f64_to_str`, `str_to_i64`, `str_to_f64`.
 - `W0302` — define missing var/fn/struct/enum/variant or add `fn main()`.
-- `W0303` — check arity or duplicate name.
+- `W0303` — check arity, duplicate name, or tagged-enum payload constructor/binding.
 - `W0304` — change `let` to `var` before `=`, `+=`, `-=`, `*=`, `/=`, or `push()`; keep `break`/`continue` inside loops.
 - `W0305` — cover every enum variant in `match` or add `_ => ...`.
 - `W0306` — add `return` on every branch (or change return type to `void`).
@@ -41,7 +41,7 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - **Bounds checking is automatic**: `arr[i]` exits cleanly on negative or out-of-range index.
 - **Validate numeric input** with `str_is_i64(s)` / `str_is_f64(s)` before `str_to_i64(s)` / `str_to_f64(s)`.
 - **No implicit int->str**: prefer `f"n={n}"` (or `i64_to_str(n)` with `+`/`+=`).
-- **No nested arrays** (`[[i64]]` not supported); use a `struct` wrapping `[i64]` instead.
+- **Tagged enums, `match` expressions & `?`**: `enum Res { Ok(T), Err(str) }` — bind payloads in `match` (`Res::Ok(v) => ...` or `Res::Ok(_) => ...`), use `match` as an expression (`let x = match r { ... }`), and propagate errors with postfix `?` (`let v = f()?`); use `match` instead of `==`/`!=`.
 - **Tests**: functions named `fn test_*()` run automatically via `wangc test [--json] file.wg`; `--json` runs all tests even after an assertion failure.
 - **Runtime safety**: array bounds checking, `i64` division/modulo-by-zero checks, and an automatic bump arena (`wg_arena_free` at exit) are enabled automatically.
 - **Formatting**: run `wangc fmt --check .` (supports directories recursively) before committing.
