@@ -1,0 +1,40 @@
+// Regression tests for Wang v1.8.0 (str_upper/lower/index_of, fs_mkdir/remove, tombstone map_del)
+fn test_str_case_and_index() {
+    assert(str_upper("wang 1.8") == "WANG 1.8", "str_upper failed")
+    assert(str_lower("HeLLo-WG") == "hello-wg", "str_lower failed")
+    assert(str_index_of("abcdef", "cd") == 2, "str_index_of hit failed")
+    assert(str_index_of("abcdef", "zz") == -1, "str_index_of miss failed")
+}
+
+fn test_fs_mkdir_and_remove() {
+    let dir = "/tmp/wang_v18_dir"
+    let file = f"{dir}/note.txt"
+    assert(fs_mkdir(dir), "fs_mkdir failed")
+    assert(fs_mkdir(dir), "fs_mkdir existing dir should succeed")
+    assert(fs_write(file, "ok"), "fs_write failed")
+    assert(fs_exists(file), "written file should exist")
+    assert(fs_remove(file), "fs_remove file failed")
+    assert(!fs_exists(file), "removed file should not exist")
+    assert(fs_remove(dir), "fs_remove empty dir failed")
+}
+
+fn test_map_del_tombstones() {
+    let m = map_new()
+    for i in 0..40 {
+        map_set_i64(m, f"k{i}", i)
+    }
+    assert(map_len(m) == 40, "expected 40 entries")
+    assert(map_del(m, "k10"), "map_del k10 failed")
+    assert(!map_del(m, "k10"), "second map_del k10 should return false")
+    assert(!map_has(m, "k10"), "deleted key should be absent")
+    assert(map_len(m) == 39, f"expected 39 entries, got {map_len(m)}")
+    for i in 0..40 {
+        if i != 10 {
+            assert(map_has(m, f"k{i}"), f"probe broken for k{i}")
+            assert(map_get_i64(m, f"k{i}") == i, f"value mismatch for k{i}")
+        }
+    }
+    map_set_i64(m, "k10", 999)
+    assert(map_get_i64(m, "k10") == 999 && map_len(m) == 40, "reinsert into tombstone failed")
+    assert(len(map_keys(m)) == 40, "map_keys must exclude tombstones")
+}

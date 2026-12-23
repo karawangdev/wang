@@ -119,7 +119,7 @@ static bool g_diag_json = false;
 static DiagEntry *g_diags = NULL;
 static size_t g_diag_len = 0, g_diag_cap = 0;
 
-static void write_json_str(FILE *out, const char *s) {
+void write_json_str(FILE *out, const char *s) {
     fputc('"', out);
     for (const char *p = s ? s : ""; *p; p++) {
         unsigned char c = (unsigned char)*p;

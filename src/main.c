@@ -192,6 +192,92 @@ static int cmd_fmt(int argc, char **argv) {
     return 0;
 }
 
+static void print_outline(const Program *prog, const char *entry, bool json_mode) {
+    char tb[64];
+    if (json_mode) {
+        fputs("{\"file\":", stdout);
+        write_json_str(stdout, entry);
+        fputs(",\"structs\":[", stdout);
+        for (size_t i = 0; i < prog->struct_len; i++) {
+            const StructDecl *sd = prog->structs[i];
+            if (i > 0) fputc(',', stdout);
+            fputs("{\"name\":", stdout);
+            write_json_str(stdout, sd->name);
+            fputs(",\"fields\":[", stdout);
+            for (size_t f = 0; f < sd->field_count; f++) {
+                if (f > 0) fputc(',', stdout);
+                fputs("{\"name\":", stdout);
+                write_json_str(stdout, sd->fields[f].name);
+                fputs(",\"type\":", stdout);
+                write_json_str(stdout, type_str_buf(sd->fields[f].ty_ref.resolved, tb, sizeof(tb), prog));
+                fputc('}', stdout);
+            }
+            fputs("]}", stdout);
+        }
+        fputs("],\"enums\":[", stdout);
+        for (size_t i = 0; i < prog->enum_len; i++) {
+            const EnumDecl *ed = prog->enums[i];
+            if (i > 0) fputc(',', stdout);
+            fputs("{\"name\":", stdout);
+            write_json_str(stdout, ed->name);
+            fputs(",\"variants\":[", stdout);
+            for (size_t v = 0; v < ed->variant_count; v++) {
+                if (v > 0) fputc(',', stdout);
+                write_json_str(stdout, ed->variants[v]);
+            }
+            fputs("]}", stdout);
+        }
+        fputs("],\"fns\":[", stdout);
+        for (size_t i = 0; i < prog->fn_len; i++) {
+            const FnDecl *fn = prog->fns[i];
+            if (i > 0) fputc(',', stdout);
+            fputs("{\"name\":", stdout);
+            write_json_str(stdout, fn->name);
+            fputs(",\"params\":[", stdout);
+            for (size_t p = 0; p < fn->param_count; p++) {
+                if (p > 0) fputc(',', stdout);
+                fputs("{\"name\":", stdout);
+                write_json_str(stdout, fn->params[p].name);
+                fputs(",\"type\":", stdout);
+                write_json_str(stdout, type_str_buf(fn->params[p].ty_ref.resolved, tb, sizeof(tb), prog));
+                fputc('}', stdout);
+            }
+            fputs("],\"ret\":", stdout);
+            write_json_str(stdout, type_str_buf(fn->ret_ty, tb, sizeof(tb), prog));
+            fputc('}', stdout);
+        }
+        fputs("]}\n", stdout);
+        return;
+    }
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        const StructDecl *sd = prog->structs[i];
+        printf("struct %s { ", sd->name);
+        for (size_t f = 0; f < sd->field_count; f++) {
+            if (f > 0) fputs(", ", stdout);
+            printf("%s: %s", sd->fields[f].name, type_str_buf(sd->fields[f].ty_ref.resolved, tb, sizeof(tb), prog));
+        }
+        puts(" }");
+    }
+    for (size_t i = 0; i < prog->enum_len; i++) {
+        const EnumDecl *ed = prog->enums[i];
+        printf("enum %s { ", ed->name);
+        for (size_t v = 0; v < ed->variant_count; v++) {
+            if (v > 0) fputs(", ", stdout);
+            fputs(ed->variants[v], stdout);
+        }
+        puts(" }");
+    }
+    for (size_t i = 0; i < prog->fn_len; i++) {
+        const FnDecl *fn = prog->fns[i];
+        printf("fn %s(", fn->name);
+        for (size_t p = 0; p < fn->param_count; p++) {
+            if (p > 0) fputs(", ", stdout);
+            printf("%s: %s", fn->params[p].name, type_str_buf(fn->params[p].ty_ref.resolved, tb, sizeof(tb), prog));
+        }
+        printf(") -> %s\n", type_str_buf(fn->ret_ty, tb, sizeof(tb), prog));
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
         printf("wangc v%s - Wang (.wg) general-purpose -> C99 compiler\n\n", WANG_VERSION);
@@ -200,6 +286,7 @@ int main(int argc, char **argv) {
         printf("  wangc doctor                         Check local toolchain\n");
         printf("  wangc fmt [--check|--stdout] [file]  Format Wang source code\n");
         printf("  wangc check [--json] [file.wg]       Lex, parse, resolve imports & type-check\n");
+        printf("  wangc outline [--json] [file.wg]     Print compact signatures (no bodies)\n");
         printf("  wangc emit-c [file.wg]               Emit standalone C99\n");
         printf("  wangc build [file.wg] -o <out>       Compile to native binary\n");
         printf("  wangc run [file.wg] [args...]        Compile and run immediately\n");
@@ -229,9 +316,10 @@ int main(int argc, char **argv) {
 
     bool json_mode = false;
     bool is_test = (strcmp(cmd, "test") == 0);
+    bool is_outline = (strcmp(cmd, "outline") == 0);
     const char *input = NULL;
     int arg_start = 3;
-    if (strcmp(cmd, "check") == 0 || is_test) {
+    if (strcmp(cmd, "check") == 0 || is_test || is_outline) {
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--json") == 0) json_mode = true;
             else if (!input && argv[i][0] != '-') input = argv[i];
@@ -272,11 +360,18 @@ int main(int argc, char **argv) {
     }
 
     RuntimeNeeds needs;
-    if (!check_program(&prog, input, &needs, is_test)) {
+    if (!check_program(&prog, input, &needs, is_test || is_outline)) {
         if (json_mode) diag_flush_json(input, false);
         free_program(&prog);
         free(toml_entry);
         return 1;
+    }
+
+    if (is_outline) {
+        print_outline(&prog, input, json_mode);
+        free_program(&prog);
+        free(toml_entry);
+        return 0;
     }
 
     if (strcmp(cmd, "check") == 0) {

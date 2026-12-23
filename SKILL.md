@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.7.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.8.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -8,6 +8,7 @@ description: Write, check, format, test, and build Wang (.wg) programs efficient
 Read `llms.txt` if you need the full built-in list. Follow this compact loop to minimize tokens and round-trips.
 
 ## 1-Turn Agent Workflow
+0. Inspect an existing codebase cheaply with `wangc outline [--json] entry.wg` (signatures only, no bodies).
 1. Write minimal `.wg` code (prefer inference, `f"n={x}"` interpolation, `+=`/`-=`/`*=`/`/=`/`%=`, `for x in arr`, `str_join`, pure `fs_read_lines`/`fs_find_files`/`fs_count_lines`).
 2. Verify with structured diagnostics:
    ```sh

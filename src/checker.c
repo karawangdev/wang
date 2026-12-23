@@ -19,6 +19,8 @@ static const BuiltinSig g_builtins[] = {
     { "fs_read",         1, { TY_STR }, TY_STR, false },
     { "fs_write",        2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "fs_append",       2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "fs_mkdir",        1, { TY_STR }, TY_BOOL, false },
+    { "fs_remove",       1, { TY_STR }, TY_BOOL, false },
     { "str_sub",         3, { TY_STR, TY_I64, TY_I64 }, TY_STR, false },
     { "i64_to_str",      1, { TY_I64 }, TY_STR, false },
     { "f64_to_str",      1, { TY_F64 }, TY_STR, false },
@@ -36,6 +38,7 @@ static const BuiltinSig g_builtins[] = {
     { "map_set_i64",     3, { TY_I64, TY_STR, TY_I64 }, TY_VOID, false },
     { "map_get_i64",     2, { TY_I64, TY_STR }, TY_I64, false },
     { "map_has",         2, { TY_I64, TY_STR }, TY_BOOL, false },
+    { "map_del",         2, { TY_I64, TY_STR }, TY_BOOL, false },
     { "map_len",         1, { TY_I64 }, TY_I64, false },
     { "map_keys",        1, { TY_I64 }, TY_ARRAY, false },
     { "json_escape",     1, { TY_STR }, TY_STR, false },
@@ -46,6 +49,9 @@ static const BuiltinSig g_builtins[] = {
     { "str_ends_with",   2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_trim",        1, { TY_STR }, TY_STR, false },
     { "str_replace",     3, { TY_STR, TY_STR, TY_STR }, TY_STR, false },
+    { "str_upper",       1, { TY_STR }, TY_STR, false },
+    { "str_lower",       1, { TY_STR }, TY_STR, false },
+    { "str_index_of",    2, { TY_STR, TY_STR }, TY_I64, false },
     { "fs_count_lines",  1, { TY_STR }, TY_I64, false },
     { "fs_find_dir",     1, { TY_STR }, TY_I64, false },
     { "fs_find_files",   1, { TY_STR }, TY_ARRAY, false },
@@ -69,6 +75,7 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "fs_exists") == 0 || strcmp(name, "fs_is_dir") == 0) n->use_fs = true;
     else if (strcmp(name, "fs_read") == 0) n->use_fs_read = true;
     else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
+    else if (strcmp(name, "fs_mkdir") == 0 || strcmp(name, "fs_remove") == 0) { n->use_fs_ops = true; n->use_fs = true; }
     else if (strcmp(name, "i64_to_str") == 0 || strcmp(name, "f64_to_str") == 0 || strcmp(name, "str_sub") == 0) n->use_conv = true;
     else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0 ||
              strcmp(name, "str_is_i64") == 0 || strcmp(name, "str_is_f64") == 0) n->use_parse = true;
@@ -76,12 +83,14 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
     else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
     else if (strcmp(name, "map_keys") == 0) { n->use_map = true; n->use_map_keys = true; }
+    else if (strcmp(name, "map_del") == 0) { n->use_map = true; n->use_map_del = true; }
     else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
     else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
              strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
+    else if (strcmp(name, "str_upper") == 0 || strcmp(name, "str_lower") == 0 || strcmp(name, "str_index_of") == 0) n->use_str_case = true;
     else if (strcmp(name, "str_split") == 0) n->use_str_split = true;
     else if (strcmp(name, "str_join") == 0) n->use_str_join = true;
     else if (strcmp(name, "fs_read_lines") == 0) { n->use_fs_read_lines = true; n->use_fs_read = true; }

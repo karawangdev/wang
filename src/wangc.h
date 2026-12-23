@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.7.0"
+#define WANG_VERSION "1.8.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -272,6 +272,7 @@ typedef struct {
     bool use_env;
     bool use_fs;
     bool use_fs_io;
+    bool use_fs_ops;
     bool use_fs_read;
     bool use_conv;
     bool use_parse;
@@ -279,11 +280,13 @@ typedef struct {
     bool use_os;
     bool use_proc_exec;
     bool use_map;
+    bool use_map_del;
     bool use_map_keys;
     bool use_json;
     bool use_str_contains;
     bool use_str_len;
     bool use_str_ops;
+    bool use_str_case;
     bool use_str_cat;
     bool use_str_split;
     bool use_str_join;
@@ -327,6 +330,7 @@ void diag_set_json(bool enabled);
 bool diag_is_json(void);
 void diag_emit(const char *code, const char *path, int line, int col, const char *msg);
 void diag_flush_json(const char *path, bool ok);
+void write_json_str(FILE *out, const char *s);
 
 /* lexer.c */
 bool lex_source(const char *src, const char *path, TokenVec *out);
