@@ -1,0 +1,20 @@
+// Wang v1.0.0 showcase: fs_read, str_split, str_sub, i64_to_str, f64_to_str
+fn main() {
+    let raw = fs_read("wang.toml")
+    if raw == "" {
+        print("no wang.toml in cwd, running standalone demo")
+    }
+    let lines = str_split("alpha:beta:gamma", ":")
+    let count_msg = "parts=" + i64_to_str(len(lines))
+    print(count_msg)
+
+    let pi_msg = "pi=" + f64_to_str(3.14)
+    print(pi_msg)
+
+    let sub = str_sub("Wang Language", 0, 4)
+    print(sub)
+
+    assert(count_msg == "parts=3", "expected parts=3")
+    assert(pi_msg == "pi=3.14", "expected pi=3.14")
+    assert(sub == "Wang", "expected Wang")
+}

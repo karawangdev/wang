@@ -1,12 +1,14 @@
 # Wang (`.wg`)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v0.9.0`, **104 KB** binary).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.0.0`).
 
-## Benchmarks (`v0.9.0`)
+> **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
 
-Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=native`; lower is faster):
+## Benchmarks
 
-![Wang v0.9.0 benchmark suite](docs/benchmark.svg)
+Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=native`; lower is faster, measured in `v0.9.0` with identical C99 codegen):
+
+![Wang benchmark suite](docs/benchmark.svg)
 
 | Workload | Tool | Time | Notes |
 | :--- | :--- | :---: | :--- |
@@ -21,28 +23,29 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v0.9.0`)
+## Features (`v1.0.0`)
 
 - **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0305`.
+- **Project Tooling** — `wangc init [dir]` (`wang.toml`, `src/main.wg`, `tests/main_test.wg`), automatic `wang.toml` entry resolution, `wangc fmt [--check|--stdout]`, `wangc test`, and `wangc doctor`.
 - **Exhaustive `enum` & `match`** — `enum Status { Ok, Warn, Err }`, `Status::Ok`, `match s { ... _ => ... }`, rejecting missing variants with `W0305`.
 - **Modules & Data Structures** — `import "./mod.wg"` (canonical dedup, circular-import safe), `struct` literals/mutation, and dynamic `[T]` arrays with `len()`, `push()`, indexing, and `arr[i] = v`.
-- **Control Flow & Built-in Test Runner** — `let` vs `var` immutability checks, typed functions with forward calls, `if / else if / else`, `while`, `for i in a..b`, `for x in arr`, `break`, `continue`, polymorphic `print()`, `assert()`, and `wangc test <file.wg>`.
-- **String & CLI Stdlib** — `str + str` concatenation, `str_split`, `str_trim`, `str_replace`, `str_starts_with`, `str_ends_with`, `str_contains`, `str_len`, `args_count`, `arg`, `env_get`, `fs_exists`, `fs_is_dir`, `fs_write`, `fs_append`, `fs_count_lines`, `fs_find_dir`, and thread-safe `wgrep_file`/`wgrep_dir`/`wgrep_auto`.
+- **Control Flow & Safety** — `let` vs `var` immutability checks, typed functions with forward calls, `if / else if / else`, `while`, `for i in a..b`, `for x in arr`, `break`, `continue`, polymorphic `print()`, and `assert()`.
+- **String, Conversion & CLI Stdlib** — `str + str`, `str_split`, `str_sub`, `str_trim`, `str_replace`, `str_starts_with`, `str_ends_with`, `str_contains`, `str_len`, `i64_to_str`, `f64_to_str`, `args_count`, `arg`, `env_get`, `fs_read`, `fs_exists`, `fs_is_dir`, `fs_write`, `fs_append`, `fs_count_lines`, `fs_find_dir`, and thread-safe `wgrep_file`/`wgrep_dir`/`wgrep_auto`.
 - **Single C99 Native Backend** — selective runtime emission (**33–34 KB** output binaries) with `\xNN`/`\x1b` ANSI escapes supported from day one.
 
 ## Quick Start
 
 ```bash
-make                                  # builds ./wangc (v0.9.0)
-make test                             # runs all 17 smoke tests
+make                                  # builds ./wangc (v1.0.0)
+make test                             # runs all 21 smoke tests
+make install                          # installs wangc to ~/.local/bin
 
-./wangc doctor                        # check local toolchain
-./wangc check examples/v09_demo.wg    # lex, parse, resolve imports & type-check
-./wangc run examples/v09_demo.wg      # run enum, match, str_split, str+
-./wangc test examples/v09_test.wg     # run unit tests (no fn main needed)
-./wangc run examples/v08_demo.wg      # run struct, array, for-in, str helpers
-./wangc emit-c examples/v09_demo.wg   # inspect generated C99
-./wangc build examples/wgrep.wg -o wgrep
+wangc init my_app                     # scaffold wang.toml, src/main.wg, tests/main_test.wg
+cd my_app
+wangc check                           # uses wang.toml entry
+wangc run                             # compiles & runs src/main.wg
+wangc test tests/main_test.wg         # runs fn test_*() functions
+wangc fmt --check src/main.wg         # verifies canonical formatting
 ```
 
 ## Diagnostics

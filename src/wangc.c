@@ -11,7 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "0.9.0"
+#define WANG_VERSION "1.0.0"
 
 /* ============================================================
  * Memory & Path Helpers
@@ -1288,6 +1288,8 @@ typedef struct {
     bool use_env;
     bool use_fs;
     bool use_fs_io;
+    bool use_fs_read;
+    bool use_conv;
     bool use_str_contains;
     bool use_str_len;
     bool use_str_ops;
@@ -1320,8 +1322,12 @@ static const BuiltinSig g_builtins[] = {
     { "env_get",         1, { TY_STR }, TY_STR, false },
     { "fs_exists",       1, { TY_STR }, TY_BOOL, false },
     { "fs_is_dir",       1, { TY_STR }, TY_BOOL, false },
+    { "fs_read",         1, { TY_STR }, TY_STR, false },
     { "fs_write",        2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "fs_append",       2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_sub",         3, { TY_STR, TY_I64, TY_I64 }, TY_STR, false },
+    { "i64_to_str",      1, { TY_I64 }, TY_STR, false },
+    { "f64_to_str",      1, { TY_F64 }, TY_STR, false },
     { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_len",         1, { TY_STR }, TY_I64, false },
     { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
@@ -1348,7 +1354,9 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "print_num") == 0) n->use_print_num = true;
     else if (strcmp(name, "env_get") == 0) n->use_env = true;
     else if (strcmp(name, "fs_exists") == 0 || strcmp(name, "fs_is_dir") == 0) n->use_fs = true;
+    else if (strcmp(name, "fs_read") == 0) n->use_fs_read = true;
     else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
+    else if (strcmp(name, "i64_to_str") == 0 || strcmp(name, "f64_to_str") == 0 || strcmp(name, "str_sub") == 0) n->use_conv = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
@@ -2089,6 +2097,21 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
         fprintf(out, "static void wg_assert(bool cond, const char *msg) {\n");
         fprintf(out, "    if (!cond) { fprintf(stderr, \"FAIL: %%s\\n\", msg ? msg : \"assertion failed\"); exit(1); }\n}\n");
     }
+    if (n->use_fs_read) {
+        fprintf(out, "static const char *fs_read(const char *p) {\n");
+        fprintf(out, "    FILE *f = fopen(p, \"rb\"); if (!f) return \"\";\n");
+        fprintf(out, "    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);\n");
+        fprintf(out, "    if (sz < 0) { fclose(f); return \"\"; }\n");
+        fprintf(out, "    char *b = malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b;\n}\n");
+    }
+    if (n->use_conv) {
+        fprintf(out, "static const char *i64_to_str(long long v) { char *b = malloc(32); snprintf(b, 32, \"%%lld\", v); return b; }\n");
+        fprintf(out, "static const char *f64_to_str(double v) { char *b = malloc(64); snprintf(b, 64, \"%%g\", v); return b; }\n");
+        fprintf(out, "static const char *str_sub(const char *s, long long st, long long en) {\n");
+        fprintf(out, "    if (!s) return \"\"; long long l = (long long)strlen(s);\n");
+        fprintf(out, "    if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\";\n");
+        fprintf(out, "    size_t n = (size_t)(en - st); char *b = malloc(n + 1); memcpy(b, s + st, n); b[n] = '\\0'; return b;\n}\n");
+    }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");
     }
@@ -2801,16 +2824,168 @@ static bool tool_exists(const char *name) {
     return found;
 }
 
+static char *read_wang_toml_entry(void) {
+    FILE *f = fopen("wang.toml", "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); return NULL; }
+    char *txt = xmalloc((size_t)sz + 1);
+    size_t nr = fread(txt, 1, (size_t)sz, f);
+    txt[nr] = '\0';
+    fclose(f);
+    char *save = NULL;
+    char *entry = NULL;
+    for (char *ln = strtok_r(txt, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+        while (*ln == ' ' || *ln == '\t') ln++;
+        if (strncmp(ln, "entry", 5) == 0) {
+            char *eq = strchr(ln, '=');
+            if (!eq) continue;
+            char *q1 = strchr(eq + 1, '"');
+            if (!q1) continue;
+            char *q2 = strchr(q1 + 1, '"');
+            if (!q2) continue;
+            entry = xstrndup(q1 + 1, (size_t)(q2 - q1 - 1));
+            break;
+        }
+    }
+    free(txt);
+    return entry;
+}
+
+static char *format_wang(const char *src) {
+    size_t cap = strlen(src) + 256, len = 0;
+    char *out = xmalloc(cap);
+    int indent = 0;
+    const char *p = src;
+    while (*p) {
+        const char *ls = p;
+        while (*p && *p != '\n') p++;
+        const char *le = p;
+        if (*p == '\n') p++;
+        while (ls < le && (*ls == ' ' || *ls == '\t' || *ls == '\r')) ls++;
+        while (le > ls && (le[-1] == ' ' || le[-1] == '\t' || le[-1] == '\r')) le--;
+        size_t ll = (size_t)(le - ls);
+        if (ll == 0) {
+            if (len + 2 > cap) { cap *= 2; out = xrealloc(out, cap); }
+            out[len++] = '\n';
+            continue;
+        }
+        int cur_ind = indent;
+        if (ls[0] == '}' && cur_ind > 0) cur_ind--;
+        size_t pad = (size_t)cur_ind * 4;
+        if (len + pad + ll + 2 > cap) { while (len + pad + ll + 2 > cap) cap *= 2; out = xrealloc(out, cap); }
+        memset(out + len, ' ', pad);
+        len += pad;
+        memcpy(out + len, ls, ll);
+        len += ll;
+        out[len++] = '\n';
+
+        bool in_str = false;
+        for (size_t i = 0; i < ll; i++) {
+            char c = ls[i];
+            if (!in_str && c == '/' && i + 1 < ll && ls[i + 1] == '/') break;
+            if (in_str && c == '\\' && i + 1 < ll) { i++; continue; }
+            if (c == '"') { in_str = !in_str; continue; }
+            if (in_str) continue;
+            if (c == '{') indent++;
+            else if (c == '}' && indent > 0) indent--;
+        }
+    }
+    out[len] = '\0';
+    return out;
+}
+
+static int cmd_init(const char *dir) {
+    char p_src[1024], p_tests[1024], p_toml[1024], p_main[1024], p_test[1024];
+    if (strcmp(dir, ".") != 0) mkdir(dir, 0755);
+    snprintf(p_src, sizeof(p_src), "%s/src", dir);
+    snprintf(p_tests, sizeof(p_tests), "%s/tests", dir);
+    mkdir(p_src, 0755);
+    mkdir(p_tests, 0755);
+    snprintf(p_toml, sizeof(p_toml), "%s/wang.toml", dir);
+    snprintf(p_main, sizeof(p_main), "%s/src/main.wg", dir);
+    snprintf(p_test, sizeof(p_test), "%s/tests/main_test.wg", dir);
+
+    FILE *f = fopen(p_toml, "w");
+    if (!f) { perror(p_toml); return 1; }
+    fprintf(f, "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"src/main.wg\"\n");
+    fclose(f);
+
+    f = fopen(p_main, "w");
+    if (!f) { perror(p_main); return 1; }
+    fprintf(f, "fn greet(name: str) -> str {\n    return \"Hello, \" + name + \"!\"\n}\n\nfn main() {\n    print(greet(\"Wang\"))\n}\n");
+    fclose(f);
+
+    f = fopen(p_test, "w");
+    if (!f) { perror(p_test); return 1; }
+    fprintf(f, "import \"../src/main.wg\"\n\nfn test_greet() {\n    assert(greet(\"Wang\") == \"Hello, Wang!\", \"greet mismatch\")\n}\n");
+    fclose(f);
+
+    printf("Initialized Wang project in %s\n", dir);
+    return 0;
+}
+
+static int cmd_fmt(int argc, char **argv) {
+    bool check_only = false, to_stdout = false;
+    const char *path = NULL;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--check") == 0) check_only = true;
+        else if (strcmp(argv[i], "--stdout") == 0) to_stdout = true;
+        else if (!path) path = argv[i];
+    }
+    char *toml_entry = NULL;
+    if (!path) {
+        toml_entry = read_wang_toml_entry();
+        path = toml_entry;
+    }
+    if (!path) { fprintf(stderr, "error: missing file for fmt\n"); return 1; }
+    char *src = read_file(path);
+    if (!src) { free(toml_entry); return 1; }
+    char *formatted = format_wang(src);
+    bool same = (strcmp(src, formatted) == 0);
+    free(src);
+    if (to_stdout) {
+        fputs(formatted, stdout);
+        free(formatted);
+        free(toml_entry);
+        return 0;
+    }
+    if (check_only) {
+        free(formatted);
+        if (!same) {
+            fprintf(stderr, "fmt: %s needs formatting\n", path);
+            free(toml_entry);
+            return 1;
+        }
+        free(toml_entry);
+        return 0;
+    }
+    if (!same) {
+        FILE *f = fopen(path, "w");
+        if (!f) { perror(path); free(formatted); free(toml_entry); return 1; }
+        fputs(formatted, f);
+        fclose(f);
+    }
+    free(formatted);
+    printf("Formatted: %s\n", path);
+    free(toml_entry);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
         printf("wangc v%s - Wang (.wg) general-purpose -> C99 compiler\n\n", WANG_VERSION);
         printf("Usage:\n");
-        printf("  wangc doctor                     Check local toolchain\n");
-        printf("  wangc check <file.wg>            Lex, parse, resolve imports & type-check\n");
-        printf("  wangc emit-c <file.wg>           Emit standalone C99\n");
-        printf("  wangc build <file.wg> -o <out>   Compile to native binary\n");
-        printf("  wangc run <file.wg> [args...]    Compile and run immediately\n");
-        printf("  wangc test <file.wg>             Run all fn test_*() functions\n");
+        printf("  wangc init [dir]                     Scaffold wang.toml, src/main.wg, tests/main_test.wg\n");
+        printf("  wangc doctor                         Check local toolchain\n");
+        printf("  wangc fmt [--check|--stdout] [file]  Format Wang source code\n");
+        printf("  wangc check [file.wg]                Lex, parse, resolve imports & type-check\n");
+        printf("  wangc emit-c [file.wg]               Emit standalone C99\n");
+        printf("  wangc build [file.wg] -o <out>       Compile to native binary\n");
+        printf("  wangc run [file.wg] [args...]        Compile and run immediately\n");
+        printf("  wangc test [file.wg]                 Run all fn test_*() functions\n");
         return argc < 2 ? 1 : 0;
     }
 
@@ -2825,17 +3000,38 @@ int main(int argc, char **argv) {
         printf("  git : %s\n", tool_exists("git") ? "OK" : "MISSING");
         return 0;
     }
-    if (argc < 3) {
-        fprintf(stderr, "error: missing input .wg file\n");
+    if (strcmp(cmd, "init") == 0) {
+        return cmd_init(argc >= 3 ? argv[2] : ".");
+    }
+
+    char *toml_entry = NULL;
+    if (strcmp(cmd, "fmt") == 0) {
+        return cmd_fmt(argc, argv);
+    }
+
+    const char *input = NULL;
+    int arg_start = 3;
+    if (argc >= 3 && argv[2][0] != '-') {
+        input = argv[2];
+    } else {
+        toml_entry = read_wang_toml_entry();
+        if (toml_entry) {
+            input = toml_entry;
+            arg_start = 2;
+        }
+    }
+    if (!input) {
+        fprintf(stderr, "error: missing input .wg file (and no wang.toml entry found)\n");
+        free(toml_entry);
         return 1;
     }
 
-    const char *input = argv[2];
     Program prog;
     memset(&prog, 0, sizeof(prog));
 
     if (!load_module(input, &prog)) {
         free_program(&prog);
+        free(toml_entry);
         return 1;
     }
 
@@ -2843,17 +3039,20 @@ int main(int argc, char **argv) {
     RuntimeNeeds needs;
     if (!check_program(&prog, input, &needs, is_test)) {
         free_program(&prog);
+        free(toml_entry);
         return 1;
     }
 
     if (strcmp(cmd, "check") == 0) {
         printf("OK: %s\n", input);
         free_program(&prog);
+        free(toml_entry);
         return 0;
     }
     if (strcmp(cmd, "emit-c") == 0) {
         emit_program(&prog, stdout, &needs, false);
         free_program(&prog);
+        free(toml_entry);
         return 0;
     }
     if (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0 || is_test) {
@@ -2862,11 +3061,11 @@ int main(int argc, char **argv) {
         const char *out_bin = "a.out";
         if (is_run) {
             int bfd = mkstemp(out_tmp);
-            if (bfd < 0) { perror("mkstemp"); free_program(&prog); return 1; }
+            if (bfd < 0) { perror("mkstemp"); free_program(&prog); free(toml_entry); return 1; }
             close(bfd);
             out_bin = out_tmp;
         } else {
-            for (int i = 3; i < argc - 1; i++) {
+            for (int i = arg_start; i < argc - 1; i++) {
                 if (strcmp(argv[i], "-o") == 0) out_bin = argv[i + 1];
             }
         }
@@ -2877,6 +3076,7 @@ int main(int argc, char **argv) {
             perror("mkstemps");
             if (is_run) remove(out_tmp);
             free_program(&prog);
+            free(toml_entry);
             return 1;
         }
         FILE *f = fdopen(cfd, "w");
@@ -2885,11 +3085,13 @@ int main(int argc, char **argv) {
             remove(tmp_c);
             if (is_run) remove(out_tmp);
             free_program(&prog);
+            free(toml_entry);
             return 1;
         }
         emit_program(&prog, f, &needs, is_test);
         fclose(f);
         free_program(&prog);
+        free(toml_entry);
 
         char *cc_argv[9];
         int ci = 0;
@@ -2910,10 +3112,11 @@ int main(int argc, char **argv) {
         }
 
         if (is_run) {
-            int extra = is_test ? 0 : (argc - 3);
+            int extra = is_test ? 0 : (argc - arg_start);
+            if (extra < 0) extra = 0;
             char **r_argv = xmalloc((size_t)(extra + 2) * sizeof(char *));
             r_argv[0] = (char *)out_bin;
-            for (int i = 0; i < extra; i++) r_argv[i + 1] = argv[3 + i];
+            for (int i = 0; i < extra; i++) r_argv[i + 1] = argv[arg_start + i];
             r_argv[extra + 1] = NULL;
             rc = run_proc(r_argv);
             free(r_argv);
@@ -2925,6 +3128,7 @@ int main(int argc, char **argv) {
     }
 
     free_program(&prog);
+    free(toml_entry);
     fprintf(stderr, "error: unknown command '%s'\n", cmd);
     return 1;
 }
