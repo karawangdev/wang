@@ -1,0 +1,32 @@
+// Unit tests for Wang v1.1.0 stdlib (run with: wangc test examples/v11_test.wg)
+fn test_map_str_and_i64() {
+    let m = map_new()
+    map_set_str(m, "lang", "Wang")
+    map_set_i64(m, "ver", 11)
+    assert(map_has(m, "lang"), "expected key 'lang'")
+    assert(!map_has(m, "missing"), "did not expect 'missing'")
+    assert(map_get_str(m, "lang") == "Wang", "lang mismatch")
+    assert(map_get_i64(m, "ver") == 11, "ver mismatch")
+    assert(map_len(m) == 2, "expected 2 keys")
+}
+
+fn test_parse_numbers() {
+    assert(str_to_i64("42") + 8 == 50, "str_to_i64 mismatch")
+    assert(str_to_i64("-7") == -7, "negative str_to_i64 mismatch")
+    let f = str_to_f64("3.5") * 2.0
+    assert(f == 7.0, "str_to_f64 mismatch")
+}
+
+fn test_json_helpers() {
+    let j = "{\"name\": \"Wang\", \"ver\": 11, \"ok\": true}"
+    assert(json_get(j, "name") == "Wang", "json_get name mismatch")
+    assert(json_get(j, "ver") == "11", "json_get ver mismatch")
+    assert(json_get(j, "ok") == "true", "json_get ok mismatch")
+    assert(json_escape("a\"b") == "a\\\"b", "json_escape mismatch")
+}
+
+fn test_time_and_proc() {
+    assert(time_ms() > 0, "time_ms should be positive")
+    let out = proc_run("echo wang_ok")
+    assert(out == "wang_ok", "proc_run mismatch")
+}

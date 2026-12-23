@@ -11,7 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.0.0"
+#define WANG_VERSION "1.1.0"
 
 /* ============================================================
  * Memory & Path Helpers
@@ -1290,6 +1290,11 @@ typedef struct {
     bool use_fs_io;
     bool use_fs_read;
     bool use_conv;
+    bool use_parse;
+    bool use_time;
+    bool use_os;
+    bool use_map;
+    bool use_json;
     bool use_str_contains;
     bool use_str_len;
     bool use_str_ops;
@@ -1328,6 +1333,20 @@ static const BuiltinSig g_builtins[] = {
     { "str_sub",         3, { TY_STR, TY_I64, TY_I64 }, TY_STR, false },
     { "i64_to_str",      1, { TY_I64 }, TY_STR, false },
     { "f64_to_str",      1, { TY_F64 }, TY_STR, false },
+    { "str_to_i64",      1, { TY_STR }, TY_I64, false },
+    { "str_to_f64",      1, { TY_STR }, TY_F64, false },
+    { "time_ms",         0, { 0 }, TY_I64, false },
+    { "os_exit",         1, { TY_I64 }, TY_VOID, false },
+    { "proc_run",        1, { TY_STR }, TY_STR, false },
+    { "map_new",         0, { 0 }, TY_I64, false },
+    { "map_set_str",     3, { TY_I64, TY_STR, TY_STR }, TY_VOID, false },
+    { "map_get_str",     2, { TY_I64, TY_STR }, TY_STR, false },
+    { "map_set_i64",     3, { TY_I64, TY_STR, TY_I64 }, TY_VOID, false },
+    { "map_get_i64",     2, { TY_I64, TY_STR }, TY_I64, false },
+    { "map_has",         2, { TY_I64, TY_STR }, TY_BOOL, false },
+    { "map_len",         1, { TY_I64 }, TY_I64, false },
+    { "json_escape",     1, { TY_STR }, TY_STR, false },
+    { "json_get",        2, { TY_STR, TY_STR }, TY_STR, false },
     { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_len",         1, { TY_STR }, TY_I64, false },
     { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
@@ -1357,6 +1376,11 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "fs_read") == 0) n->use_fs_read = true;
     else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
     else if (strcmp(name, "i64_to_str") == 0 || strcmp(name, "f64_to_str") == 0 || strcmp(name, "str_sub") == 0) n->use_conv = true;
+    else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0) n->use_parse = true;
+    else if (strcmp(name, "time_ms") == 0) n->use_time = true;
+    else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
+    else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
+    else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
@@ -2063,6 +2087,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
     if (n->use_count_lines || n->use_grep) fprintf(out, "#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n");
     if (n->use_find_dir || n->use_grep) fprintf(out, "#include <dirent.h>\n");
     if (n->use_pthread) fprintf(out, "#include <pthread.h>\n");
+    if (n->use_time) fprintf(out, "#include <sys/time.h>\n");
     fprintf(out, "\n");
 
     if (n->use_args) {
@@ -2111,6 +2136,84 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
         fprintf(out, "    if (!s) return \"\"; long long l = (long long)strlen(s);\n");
         fprintf(out, "    if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\";\n");
         fprintf(out, "    size_t n = (size_t)(en - st); char *b = malloc(n + 1); memcpy(b, s + st, n); b[n] = '\\0'; return b;\n}\n");
+    }
+    if (n->use_parse) {
+        fprintf(out, "static long long str_to_i64(const char *s) { return s ? strtoll(s, NULL, 10) : 0; }\n");
+        fprintf(out, "static double str_to_f64(const char *s) { return s ? strtod(s, NULL) : 0.0; }\n");
+    }
+    if (n->use_time) {
+        fprintf(out, "static long long time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }\n");
+    }
+    if (n->use_os) {
+        fprintf(out, "static void os_exit(long long code) { exit((int)code); }\n");
+        fprintf(out, "static const char *proc_run(const char *cmd) {\n");
+        fprintf(out, "    if (!cmd) return \"\";\n");
+        fprintf(out, "    FILE *p = popen(cmd, \"r\"); if (!p) return \"\";\n");
+        fprintf(out, "    size_t cap = 4096, len = 0; char *buf = malloc(cap);\n");
+        fprintf(out, "    for (;;) {\n");
+        fprintf(out, "        if (len + 1024 > cap) { cap *= 2; buf = realloc(buf, cap); }\n");
+        fprintf(out, "        size_t nr = fread(buf + len, 1, cap - len - 1, p); len += nr;\n");
+        fprintf(out, "        if (nr == 0) break;\n");
+        fprintf(out, "    }\n    pclose(p); buf[len] = '\\0';\n");
+        fprintf(out, "    while (len > 0 && (buf[len-1] == '\\n' || buf[len-1] == '\\r')) buf[--len] = '\\0';\n");
+        fprintf(out, "    return buf;\n}\n");
+    }
+    if (n->use_map) {
+        fprintf(out, "typedef struct { char *key; char *sv; long long iv; bool used; } wg_me_t;\n");
+        fprintf(out, "typedef struct { wg_me_t *slots; size_t cap, len; } wg_map_t;\n");
+        fprintf(out, "static wg_map_t *wg_maps = NULL; static size_t wg_map_cnt = 0, wg_map_cap = 0;\n");
+        fprintf(out, "static unsigned long long wg_hash(const char *s) {\n");
+        fprintf(out, "    unsigned long long h = 1469598103934665603ULL;\n");
+        fprintf(out, "    while (*s) { h ^= (unsigned char)*s++; h *= 1099511628211ULL; }\n    return h;\n}\n");
+        fprintf(out, "static long long map_new(void) {\n");
+        fprintf(out, "    if (wg_map_cnt == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 8; wg_maps = realloc(wg_maps, wg_map_cap * sizeof(wg_map_t)); }\n");
+        fprintf(out, "    wg_map_t *m = &wg_maps[wg_map_cnt]; m->cap = 32; m->len = 0; m->slots = calloc(m->cap, sizeof(wg_me_t));\n");
+        fprintf(out, "    return (long long)wg_map_cnt++;\n}\n");
+        fprintf(out, "static wg_me_t *wg_map_slot(wg_map_t *m, const char *k, bool insert) {\n");
+        fprintf(out, "    if (insert && (m->len + 1) * 2 >= m->cap) {\n");
+        fprintf(out, "        size_t nc = m->cap * 2; wg_me_t *ns = calloc(nc, sizeof(wg_me_t));\n");
+        fprintf(out, "        for (size_t i = 0; i < m->cap; i++) {\n");
+        fprintf(out, "            if (!m->slots[i].used) continue;\n");
+        fprintf(out, "            size_t idx = (size_t)(wg_hash(m->slots[i].key) %% nc);\n");
+        fprintf(out, "            while (ns[idx].used) idx = (idx + 1) %% nc;\n");
+        fprintf(out, "            ns[idx] = m->slots[i];\n        }\n");
+        fprintf(out, "        free(m->slots); m->slots = ns; m->cap = nc;\n    }\n");
+        fprintf(out, "    size_t idx = (size_t)(wg_hash(k) %% m->cap);\n");
+        fprintf(out, "    for (size_t i = 0; i < m->cap; i++) {\n");
+        fprintf(out, "        wg_me_t *e = &m->slots[(idx + i) %% m->cap];\n");
+        fprintf(out, "        if (!e->used) {\n");
+        fprintf(out, "            if (!insert) return NULL;\n");
+        fprintf(out, "            e->used = true; e->key = strdup(k); e->sv = NULL; e->iv = 0; m->len++; return e;\n        }\n");
+        fprintf(out, "        if (strcmp(e->key, k) == 0) return e;\n    }\n    return NULL;\n}\n");
+        fprintf(out, "static void map_set_str(long long id, const char *k, const char *v) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return; wg_me_t *e = wg_map_slot(&wg_maps[id], k, true); free(e->sv); e->sv = strdup(v ? v : \"\"); }\n");
+        fprintf(out, "static const char *map_get_str(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return \"\"; wg_me_t *e = wg_map_slot(&wg_maps[id], k, false); return (e && e->sv) ? e->sv : \"\"; }\n");
+        fprintf(out, "static void map_set_i64(long long id, const char *k, long long v) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return; wg_me_t *e = wg_map_slot(&wg_maps[id], k, true); e->iv = v; }\n");
+        fprintf(out, "static long long map_get_i64(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return 0; wg_me_t *e = wg_map_slot(&wg_maps[id], k, false); return e ? e->iv : 0; }\n");
+        fprintf(out, "static bool map_has(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return false; return wg_map_slot(&wg_maps[id], k, false) != NULL; }\n");
+        fprintf(out, "static long long map_len(long long id) { if (id < 0 || (size_t)id >= wg_map_cnt) return 0; return (long long)wg_maps[id].len; }\n");
+    }
+    if (n->use_json) {
+        fprintf(out, "static const char *json_escape(const char *s) {\n");
+        fprintf(out, "    if (!s) return \"\";\n");
+        fprintf(out, "    size_t cap = strlen(s) * 2 + 16, len = 0; char *o = malloc(cap);\n");
+        fprintf(out, "    for (const char *p = s; *p; p++) {\n");
+        fprintf(out, "        unsigned char c = (unsigned char)*p;\n");
+        fprintf(out, "        if (c == '\"' || c == '\\\\') { o[len++] = '\\\\'; o[len++] = (char)c; }\n");
+        fprintf(out, "        else if (c == '\\n') { o[len++] = '\\\\'; o[len++] = 'n'; }\n");
+        fprintf(out, "        else if (c == '\\r') { o[len++] = '\\\\'; o[len++] = 'r'; }\n");
+        fprintf(out, "        else if (c == '\\t') { o[len++] = '\\\\'; o[len++] = 't'; }\n");
+        fprintf(out, "        else o[len++] = (char)c;\n    }\n    o[len] = '\\0'; return o;\n}\n");
+        fprintf(out, "static const char *json_get(const char *json, const char *key) {\n");
+        fprintf(out, "    if (!json || !key) return \"\";\n");
+        fprintf(out, "    size_t kl = strlen(key); char *pat = malloc(kl + 3); sprintf(pat, \"\\\"%%s\\\"\", key);\n");
+        fprintf(out, "    const char *p = strstr(json, pat); free(pat); if (!p) return \"\";\n");
+        fprintf(out, "    p = strchr(p + kl + 2, ':'); if (!p) return \"\"; p++;\n");
+        fprintf(out, "    while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++;\n");
+        fprintf(out, "    if (*p == '\"') {\n");
+        fprintf(out, "        p++; const char *st = p; while (*p && !(*p == '\"' && p[-1] != '\\\\')) p++;\n");
+        fprintf(out, "        size_t l = (size_t)(p - st); char *o = malloc(l + 1); memcpy(o, st, l); o[l] = '\\0'; return o;\n    }\n");
+        fprintf(out, "    const char *st = p; while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\\n' && *p != '\\r' && *p != '\\t') p++;\n");
+        fprintf(out, "    size_t l = (size_t)(p - st); char *o = malloc(l + 1); memcpy(o, st, l); o[l] = '\\0'; return o;\n}\n");
     }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");

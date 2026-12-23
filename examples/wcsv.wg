@@ -1,0 +1,32 @@
+// wcsv - Pure Wang v1.1 CSV & word/category aggregator using Hash Map + JSON output
+fn main() {
+    let t0 = time_ms()
+    let data = "kopi,15000\nteh,8000\nkopi,20000\nroti,12000\nteh,10000"
+    let rows = str_split(data, "\n")
+    let totals = map_new()
+    var keys: [str] = []
+
+    for row in rows {
+        let cols = str_split(row, ",")
+        if len(cols) < 2 {
+            continue
+        }
+        let item = str_trim(cols[0])
+        let price = str_to_i64(str_trim(cols[1]))
+        if !map_has(totals, item) {
+            push(keys, item)
+            map_set_i64(totals, item, price)
+        } else {
+            let prev = map_get_i64(totals, item)
+            map_set_i64(totals, item, prev + price)
+        }
+    }
+
+    print("items=" + i64_to_str(map_len(totals)))
+    for k in keys {
+        let v = map_get_i64(totals, k)
+        print("{\"" + json_escape(k) + "\":" + i64_to_str(v) + "}")
+    }
+    let dt = time_ms() - t0
+    print("elapsed_ms=" + i64_to_str(dt))
+}
