@@ -1,0 +1,43 @@
+// wuniq - Pure Wang order-preserving duplicate line filter & counter
+// Usage: wuniq [file] [--count] [--only-dupes]
+
+fn main() {
+    let pos = args_pos()
+    var lines: [str] = []
+    if len(pos) > 0 {
+        if !fs_exists(pos[0]) {
+            eprint(f"wuniq: file not found: {pos[0]}")
+            os_exit(1)
+        }
+        lines = fs_read_lines(pos[0])
+    } else {
+        let raw = read_all_stdin()
+        if raw != "" {
+            lines = str_split(raw, "\n")
+        }
+    }
+
+    let show_count = arg_has("--count")
+    let only_dupes = arg_has("--only-dupes")
+    let counts = map_new()
+    var order: [str] = []
+
+    for line in lines {
+        if !map_has(counts, line) {
+            push(order, line)
+        }
+        let _c = map_inc(counts, line)
+    }
+
+    for k in order {
+        let c = map_get_i64(counts, k)
+        if only_dupes && c < 2 {
+            continue
+        }
+        if show_count {
+            print(f"{c}\t{k}")
+        } else {
+            print(k)
+        }
+    }
+}

@@ -1,0 +1,86 @@
+// wdu - Pure Wang disk usage summary by file extension & largest files
+// Usage: wdu [dir] [--top N]
+
+fn fmt_size(bytes: i64) -> str {
+    if bytes >= 1048576 {
+        return f"{bytes / 1048576}M"
+    }
+    if bytes >= 1024 {
+        return f"{bytes / 1024}K"
+    }
+    f"{bytes}B"
+}
+
+fn main() {
+    let pos = args_pos()
+    var dir = "."
+    if len(pos) > 0 {
+        dir = pos[0]
+    }
+    let top_s = arg_val("--top", "8")
+    var top_n = 8
+    if str_is_i64(top_s) {
+        top_n = str_to_i64(top_s)
+    }
+
+    let files = fs_find_files(dir)
+    let ext_bytes = map_new()
+    let ext_cnt = map_new()
+    var total = 0
+
+    for f in files {
+        let sz = fs_size(f)
+        if sz < 0 {
+            continue
+        }
+        total += sz
+        var ext = path_ext(f)
+        if ext == "" {
+            ext = "(no ext)"
+        }
+        let prev = map_get_or(ext_bytes, ext, 0)
+        map_set_i64(ext_bytes, ext, prev + sz)
+        let _c = map_inc(ext_cnt, ext)
+    }
+
+    print(f"Total: {fmt_size(total)} across {len(files)} files")
+    let max_bar = 24
+    let all_exts = map_keys(ext_bytes)
+    let used = map_new()
+    var rank = 0
+    while rank < top_n && rank < len(all_exts) {
+        var be = ""
+        var bv = -1
+        for e in all_exts {
+            if map_has(used, e) {
+                continue
+            }
+            let v = map_get_i64(ext_bytes, e)
+            if v > bv {
+                bv = v
+                be = e
+            }
+        }
+        if be == "" {
+            break
+        }
+        map_set_i64(used, be, 1)
+        var blen = 1
+        if total > 0 {
+            blen = (bv * max_bar) / total
+        }
+        if blen < 1 {
+            blen = 1
+        }
+        var bar = ""
+        var j = 0
+        while j < blen {
+            bar += "#"
+            j += 1
+        }
+        let cnt = map_get_i64(ext_cnt, be)
+        let sz_s = fmt_size(bv)
+        print(f"  {sz_s}\t{bar}\t{be} ({cnt})")
+        rank += 1
+    }
+}

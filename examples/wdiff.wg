@@ -1,0 +1,66 @@
+// wdiff - Pure Wang line-by-line file diff (auto ANSI colors on TTY)
+// Usage: wdiff <file_a> <file_b>
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 2 {
+        eprint("usage: wdiff <file_a> <file_b>")
+        os_exit(1)
+    }
+    let pa = pos[0]
+    let pb = pos[1]
+    if !fs_exists(pa) {
+        eprint(f"wdiff: file not found: {pa}")
+        os_exit(1)
+    }
+    if !fs_exists(pb) {
+        eprint(f"wdiff: file not found: {pb}")
+        os_exit(1)
+    }
+
+    let la = fs_read_lines(pa)
+    let lb = fs_read_lines(pb)
+    var max_len = len(la)
+    if len(lb) > max_len {
+        max_len = len(lb)
+    }
+    let use_color = is_tty_stdout()
+    var diffs = 0
+
+    var i = 0
+    while i < max_len {
+        var sa = ""
+        var sb = ""
+        let has_a = i < len(la)
+        let has_b = i < len(lb)
+        if has_a {
+            sa = la[i]
+        }
+        if has_b {
+            sb = lb[i]
+        }
+        if has_a != has_b || sa != sb {
+            diffs += 1
+            let ln = i + 1
+            if has_a {
+                if use_color {
+                    print(f"\x1b[31m- {ln}: {sa}\x1b[0m")
+                } else {
+                    print(f"- {ln}: {sa}")
+                }
+            }
+            if has_b {
+                if use_color {
+                    print(f"\x1b[32m+ {ln}: {sb}\x1b[0m")
+                } else {
+                    print(f"+ {ln}: {sb}")
+                }
+            }
+        }
+        i += 1
+    }
+
+    if diffs > 0 {
+        os_exit(1)
+    }
+}

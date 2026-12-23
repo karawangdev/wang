@@ -1,0 +1,59 @@
+// wtask - Pure Wang mini task runner (like a tiny just/make)
+// Usage: wtask <task> [--file tasks.txt]   (format per line: name: cmd arg1 arg2)
+
+fn main() {
+    let pos = args_pos()
+    let cfg = arg_val("--file", "tasks.txt")
+    if !fs_exists(cfg) {
+        eprint(f"wtask: task file not found: {cfg}")
+        os_exit(1)
+    }
+
+    let lines = fs_read_lines(cfg)
+    let tasks = map_new()
+    var names: [str] = []
+
+    for line in lines {
+        let t = line |> str_trim
+        if t == "" || str_starts_with(t, "#") {
+            continue
+        }
+        let col = str_index_of(t, ":")
+        if col <= 0 {
+            continue
+        }
+        let name = t[..col] |> str_trim
+        let cmd = t[col + 1..] |> str_trim
+        if name != "" && cmd != "" {
+            if !map_has(tasks, name) {
+                push(names, name)
+            }
+            map_set_str(tasks, name, cmd)
+        }
+    }
+
+    if len(pos) < 1 {
+        print("Available tasks:")
+        for n in names |> sort_str {
+            print(f"  {n}: {map_get_str(tasks, n)}")
+        }
+        return
+    }
+
+    let target = pos[0]
+    if !map_has(tasks, target) {
+        eprint(f"wtask: unknown task: {target}")
+        os_exit(1)
+    }
+    let cmd_str = map_get_str(tasks, target)
+    let argv = str_split(cmd_str, " ")
+    let t0 = time_ms()
+    print(f"==> {target}: {cmd_str}")
+    let rc = proc_status(argv)
+    let dt = time_ms() - t0
+    if rc != 0 {
+        eprint(f"FAIL: {target} exited {rc} ({dt} ms)")
+        os_exit(rc)
+    }
+    print(f"OK: {target} ({dt} ms)")
+}

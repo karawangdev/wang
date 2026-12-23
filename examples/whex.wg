@@ -1,0 +1,86 @@
+// whex - Pure Wang NUL-safe binary hex dump (mini xxd)
+// Usage: whex <file> [--limit N]
+
+fn hex_digit(v: i64) -> str {
+    let digits = "0123456789abcdef"
+    digits[v..v + 1]
+}
+
+fn byte_hex(b: i64) -> str {
+    let hi = (b / 16) % 16
+    let lo = b % 16
+    hex_digit(hi) + hex_digit(lo)
+}
+
+fn offset_hex(off: i64) -> str {
+    var out = ""
+    var v = off
+    var i = 0
+    while i < 8 {
+        let nib = v % 16
+        out = hex_digit(nib) + out
+        v /= 16
+        i += 1
+    }
+    out
+}
+
+fn byte_ascii(b: i64) -> str {
+    if b >= 32 && b <= 126 {
+        let tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+        let idx = b - 32
+        return tbl[idx..idx + 1]
+    }
+    "."
+}
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: whex <file> [--limit N]")
+        os_exit(1)
+    }
+    if !fs_exists(pos[0]) {
+        eprint(f"whex: file not found: {pos[0]}")
+        os_exit(1)
+    }
+    let lim_s = arg_val("--limit", "256")
+    var limit = 256
+    if str_is_i64(lim_s) {
+        limit = str_to_i64(lim_s)
+    }
+
+    let bytes = fs_read_bytes(pos[0])
+    var total = len(bytes)
+    if limit > 0 && limit < total {
+        total = limit
+    }
+    let use_color = is_tty_stdout()
+
+    var off = 0
+    while off < total {
+        var hex_col = ""
+        var asc_col = ""
+        var i = 0
+        while i < 16 {
+            if off + i < total {
+                let b = bytes[off + i]
+                hex_col += byte_hex(b) + " "
+                asc_col += byte_ascii(b)
+            } else {
+                hex_col += "   "
+            }
+            if i == 7 {
+                hex_col += " "
+            }
+            i += 1
+        }
+        let off_s = offset_hex(off)
+        if use_color {
+            print(f"\x1b[36m{off_s}\x1b[0m: {hex_col} |{asc_col}|")
+        } else {
+            print(f"{off_s}: {hex_col} |{asc_col}|")
+        }
+        off += 16
+    }
+}

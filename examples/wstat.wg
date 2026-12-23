@@ -1,0 +1,100 @@
+// wstat - Pure Wang text statistics & top-N word frequency with ASCII bar chart
+// Usage: wstat [file] [--top N]
+
+fn is_sep(ch: str) -> bool {
+    ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "\"" || ch == "'"
+}
+
+fn main() {
+    let pos = args_pos()
+    var raw = ""
+    if len(pos) > 0 {
+        if !fs_exists(pos[0]) {
+            eprint(f"wstat: file not found: {pos[0]}")
+            os_exit(1)
+        }
+        raw = fs_read(pos[0])
+    } else {
+        raw = read_all_stdin()
+    }
+    let top_s = arg_val("--top", "5")
+    var top_n = 5
+    if str_is_i64(top_s) {
+        top_n = str_to_i64(top_s)
+    }
+
+    let lines = str_split(raw, "\n")
+    var n_lines = len(lines)
+    if raw == "" {
+        n_lines = 0
+    } else if n_lines > 0 && lines[n_lines - 1] == "" {
+        n_lines -= 1
+    }
+    let n_bytes = len(raw)
+    let counts = map_new()
+    var n_words = 0
+
+    for line in lines {
+        let lower = line |> str_lower |> str_trim
+        if lower == "" {
+            continue
+        }
+        let tokens = str_split(lower, " ")
+        for tok in tokens {
+            let w = tok |> str_trim
+            if w == "" {
+                continue
+            }
+            n_words += 1
+            let _c = map_inc(counts, w)
+        }
+    }
+
+    print(f"lines={n_lines}  words={n_words}  bytes={n_bytes}  unique={map_len(counts)}")
+    let bar_max = term_width() - 28
+    var max_bar = 20
+    if bar_max > 8 && bar_max < 40 {
+        max_bar = bar_max
+    }
+
+    let all_keys = map_keys(counts)
+    let used = map_new()
+    var best_first = 0
+    var rank = 0
+    while rank < top_n && rank < len(all_keys) {
+        var bk = ""
+        var bv = -1
+        for k in all_keys {
+            if map_has(used, k) {
+                continue
+            }
+            let v = map_get_i64(counts, k)
+            if v > bv {
+                bv = v
+                bk = k
+            }
+        }
+        if bk == "" {
+            break
+        }
+        if rank == 0 {
+            best_first = bv
+        }
+        map_set_i64(used, bk, 1)
+        var blen = 1
+        if best_first > 0 {
+            blen = (bv * max_bar) / best_first
+        }
+        if blen < 1 {
+            blen = 1
+        }
+        var bar = ""
+        var j = 0
+        while j < blen {
+            bar += "#"
+            j += 1
+        }
+        print(f"  {bv}  {bar}  {bk}")
+        rank += 1
+    }
+}
