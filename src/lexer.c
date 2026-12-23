@@ -53,7 +53,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
                 i++;
             }
             if (!src[i]) {
-                fprintf(stderr, "error[W0103] %s:%d:%d: unterminated block comment\n", path, line, col);
+                diag_emit("W0103", path, line, col, "unterminated block comment");
                 return false;
             }
             i += 2; col += 2;
@@ -73,21 +73,23 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
                     break;
                 }
                 if (src[i] == '\n') {
-                    fprintf(stderr, "error[W0102] %s:%d:%d: unterminated string literal before newline\n", path, sl, sc);
+                    diag_emit("W0102", path, sl, sc, "unterminated string literal before newline");
                     return false;
                 }
                 if (src[i] == '\\') {
                     char nx = src[i + 1];
                     if (nx == 'x') {
                         if (!is_hex(src[i + 2]) || !is_hex(src[i + 3])) {
-                            fprintf(stderr, "error[W0102] %s:%d:%d: invalid hex escape (expected \\xNN)\n", path, line, col);
+                            diag_emit("W0102", path, line, col, "invalid hex escape (expected \\xNN)");
                             return false;
                         }
                         i += 4; col += 4;
                     } else if (nx == '"' || nx == '\\' || nx == 'n' || nx == 't' || nx == 'r' || nx == '0') {
                         i += 2; col += 2;
                     } else {
-                        fprintf(stderr, "error[W0102] %s:%d:%d: unknown escape '\\%c'\n", path, line, col, nx ? nx : '?');
+                        char msg[64];
+                        snprintf(msg, sizeof(msg), "unknown escape '\\%c'", nx ? nx : '?');
+                        diag_emit("W0102", path, line, col, msg);
                         return false;
                     }
                 } else {
@@ -95,7 +97,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
                 }
             }
             if (!closed) {
-                fprintf(stderr, "error[W0102] %s:%d:%d: unterminated string literal\n", path, sl, sc);
+                diag_emit("W0102", path, sl, sc, "unterminated string literal");
                 return false;
             }
             tok_push(out, (Token){ TOK_STR, xstrndup(src + start, i - start), sl, sc });
@@ -134,6 +136,10 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
         if (c == '>' && nx == '=') { tok_push(out, (Token){ TOK_GE, xstrdup(">="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '&' && nx == '&') { tok_push(out, (Token){ TOK_AND, xstrdup("&&"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '|' && nx == '|') { tok_push(out, (Token){ TOK_OR, xstrdup("||"), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '+' && nx == '=') { tok_push(out, (Token){ TOK_PLUS_EQ, xstrdup("+="), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '-' && nx == '=') { tok_push(out, (Token){ TOK_MINUS_EQ, xstrdup("-="), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '*' && nx == '=') { tok_push(out, (Token){ TOK_STAR_EQ, xstrdup("*="), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '/' && nx == '=') { tok_push(out, (Token){ TOK_SLASH_EQ, xstrdup("/="), sl, sc }); i += 2; col += 2; continue; }
 
         TokenKind sk = TOK_EOF;
         switch (c) {
@@ -156,9 +162,12 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
             case '<': sk = TOK_LT; break;
             case '>': sk = TOK_GT; break;
             case '!': sk = TOK_BANG; break;
-            default:
-                fprintf(stderr, "error[W0103] %s:%d:%d: unexpected character '%c'\n", path, sl, sc, c);
+            default: {
+                char msg[64];
+                snprintf(msg, sizeof(msg), "unexpected character '%c'", c);
+                diag_emit("W0103", path, sl, sc, msg);
                 return false;
+            }
         }
         tok_push(out, (Token){ sk, xstrndup(src + i, 1), sl, sc });
         i++; col++;

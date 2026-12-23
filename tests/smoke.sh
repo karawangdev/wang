@@ -1,52 +1,52 @@
 #!/bin/sh
 set -eu
 
-echo "[1/28] wangc --version..."
-./wangc --version | grep -q "wangc 1.4.0"
+echo "[1/34] wangc --version..."
+./wangc --version | grep -q "wangc 1.5.0"
 
-echo "[2/28] wangc doctor..."
+echo "[2/34] wangc doctor..."
 ./wangc doctor | grep -q "cc"
 
-echo "[3/28] wangc check entry examples..."
+echo "[3/34] wangc check entry examples..."
 for f in examples/hello.wg examples/ansi_cli.wg examples/wgrep.wg examples/wcount.wg examples/wfind.wg examples/fib.wg examples/typed_demo.wg examples/v08_demo.wg examples/v09_demo.wg examples/v10_demo.wg examples/wcsv.wg; do
     ./wangc check "$f" | grep -q "OK:"
 done
 
-echo "[4/28] wangc run examples/hello.wg..."
+echo "[4/34] wangc run examples/hello.wg..."
 ./wangc run examples/hello.wg | grep -q "Answer verified."
 
-echo "[5/28] wangc run examples/ansi_cli.wg (\\x1b ANSI escape)..."
+echo "[5/34] wangc run examples/ansi_cli.wg (\\x1b ANSI escape)..."
 ./wangc run examples/ansi_cli.wg | grep -q "OK"
 
-echo "[6/28] wangc build & run examples/wgrep.wg (file & recursive dir)..."
+echo "[6/34] wangc build & run examples/wgrep.wg (file & recursive dir)..."
 ./wangc build examples/wgrep.wg -o wgrep
 ./wgrep "Answer" examples/hello.wg | grep -q "Answer verified."
 ./wgrep "ANSI" examples | grep -q "ansi_cli.wg"
 rm -f wgrep
 
-echo "[7/28] wangc build & run examples/wcount.wg..."
+echo "[7/34] wangc build & run examples/wcount.wg..."
 ./wangc build examples/wcount.wg -o wcount
 ./wcount examples/hello.wg | grep -q "^12 "
 rm -f wcount
 
-echo "[8/28] wangc build & run examples/wfind.wg..."
+echo "[8/34] wangc build & run examples/wfind.wg..."
 ./wangc build examples/wfind.wg -o wfind
 ./wfind examples | grep -q "examples/hello.wg"
 rm -f wfind
 
-echo "[9/28] wangc build examples/fib.wg..."
+echo "[9/34] wangc build examples/fib.wg..."
 ./wangc build examples/fib.wg -o fib
 test -x fib
 rm -f fib
 
-echo "[10/28] wangc run examples/typed_demo.wg..."
+echo "[10/34] wangc run examples/typed_demo.wg..."
 OUT=$(./wangc run examples/typed_demo.wg)
 echo "$OUT" | grep -q "Hello, Wang!"
 echo "$OUT" | grep -q "17.5"
 echo "$OUT" | grep -q "^30$"
 echo "$OUT" | grep -q "^true$"
 
-echo "[11/28] wangc run examples/v08_demo.wg..."
+echo "[11/34] wangc run examples/v08_demo.wg..."
 OUT8=$(./wangc run examples/v08_demo.wg)
 echo "$OUT8" | grep -q "^10$"
 echo "$OUT8" | grep -q "^95$"
@@ -56,22 +56,22 @@ echo "$OUT8" | grep -q "^halo$"
 echo "$OUT8" | grep -q "^wang-v0.8$"
 echo "$OUT8" | grep -q "^true$"
 
-echo "[12/28] wangc run examples/v09_demo.wg (enum, match, str_split, str+)..."
+echo "[12/34] wangc run examples/v09_demo.wg (enum, match, str_split, str+)..."
 OUT9=$(./wangc run examples/v09_demo.wg)
 echo "$OUT9" | grep -q "^status=OK$"
 echo "$OUT9" | grep -q "^3$"
 echo "$OUT9" | grep -q "^item: beta$"
 
-echo "[13/28] wangc test examples/v09_test.wg..."
+echo "[13/34] wangc test examples/v09_test.wg..."
 ./wangc test examples/v09_test.wg | grep -q "3/3 tests passed!"
 
-echo "[14/28] wangc run examples/v10_demo.wg (fs_read, str_sub, i64_to_str, f64_to_str)..."
+echo "[14/34] wangc run examples/v10_demo.wg (fs_read, str_sub, i64_to_str, f64_to_str)..."
 OUT10=$(./wangc run examples/v10_demo.wg)
 echo "$OUT10" | grep -q "^parts=3$"
 echo "$OUT10" | grep -q "^pi=3.14$"
 echo "$OUT10" | grep -q "^Wang$"
 
-echo "[15/28] wangc init + wang.toml zero-arg check/run/test..."
+echo "[15/34] wangc init + wang.toml zero-arg check/run/test..."
 rm -rf /tmp/wang_proj_test
 ./wangc init /tmp/wang_proj_test | grep -q "Initialized"
 WANGC="$(pwd)/wangc"
@@ -80,7 +80,7 @@ WANGC="$(pwd)/wangc"
 (cd /tmp/wang_proj_test && "$WANGC" test tests/main_test.wg | grep -q "1/1 tests passed!")
 rm -rf /tmp/wang_proj_test
 
-echo "[16/28] wangc fmt (--check & in-place)..."
+echo "[16/34] wangc fmt (--check & in-place)..."
 printf 'fn main() {\nprint("hi")\n}\n' > /tmp/wang_unfmt.wg
 if ./wangc fmt --check /tmp/wang_unfmt.wg 2>/dev/null; then
     echo "expected fmt --check to fail on unformatted file"
@@ -90,14 +90,14 @@ fi
 ./wangc fmt --check /tmp/wang_unfmt.wg
 rm -f /tmp/wang_unfmt.wg
 
-echo "[17/28] Testing W0102 & W0201 diagnostics..."
+echo "[17/34] Testing W0102 & W0201 diagnostics..."
 printf 'fn main() {\n    print("\\xZZ")\n}\n' > /tmp/wang_bad_esc.wg
 ./wangc check /tmp/wang_bad_esc.wg 2>&1 | grep -q "W0102"
 printf 'fn main() {\n    print("oops")\n' > /tmp/wang_bad_brace.wg
 ./wangc check /tmp/wang_bad_brace.wg 2>&1 | grep -q "W0201"
 rm -f /tmp/wang_bad_esc.wg /tmp/wang_bad_brace.wg
 
-echo "[18/28] Testing W0301-W0304 diagnostics..."
+echo "[18/34] Testing W0301-W0304 diagnostics..."
 printf 'fn main() {\n    let x: i64 = "nope"\n}\n' > /tmp/wang_t1.wg
 ./wangc check /tmp/wang_t1.wg 2>&1 | grep -q "W0301"
 printf 'fn main() {\n    print(missing_var)\n}\n' > /tmp/wang_t2.wg
@@ -112,51 +112,95 @@ printf 'fn main() {\n    let xs = [1, 2]\n    push(xs, 3)\n}\n' > /tmp/wang_t6.w
 ./wangc check /tmp/wang_t6.wg 2>&1 | grep -q "W0304"
 rm -f /tmp/wang_t1.wg /tmp/wang_t2.wg /tmp/wang_t3.wg /tmp/wang_t4.wg /tmp/wang_t5.wg /tmp/wang_t6.wg
 
-echo "[19/28] Testing W0305 non-exhaustive match diagnostic..."
+echo "[19/34] Testing W0305 non-exhaustive match diagnostic..."
 printf 'enum E { A, B }\nfn main() {\n    let x = E::A\n    match x { E::A => print("a") }\n}\n' > /tmp/wang_t7.wg
 ./wangc check /tmp/wang_t7.wg 2>&1 | grep -q "W0305"
 rm -f /tmp/wang_t7.wg
 
-echo "[20/28] Testing W0202 missing import diagnostic..."
+echo "[20/34] Testing W0202 missing import diagnostic..."
 printf 'import "./no_such_module.wg"\nfn main() {}\n' > /tmp/wang_bad_imp.wg
 ./wangc check /tmp/wang_bad_imp.wg 2>&1 | grep -q "W0202"
 rm -f /tmp/wang_bad_imp.wg
 
-echo "[21/28] Checking wangc fmt --check on all examples/*.wg..."
+echo "[21/34] Checking wangc fmt --check on all examples/*.wg..."
 for f in examples/*.wg; do
     ./wangc fmt --check "$f"
 done
 
-echo "[22/28] wangc test examples/v11_test.wg (map, parse, json, time, proc_run)..."
+echo "[22/34] wangc test examples/v11_test.wg (map, parse, json, time, proc_run)..."
 ./wangc test examples/v11_test.wg | grep -q "4/4 tests passed!"
 
-echo "[23/28] wangc run examples/wcsv.wg (pure-Wang CSV aggregator)..."
+echo "[23/34] wangc run examples/wcsv.wg (pure-Wang CSV aggregator)..."
 OUTCSV=$(./wangc run examples/wcsv.wg)
 echo "$OUTCSV" | grep -q "^items=3$"
 echo "$OUTCSV" | grep -q '"kopi":35000'
 echo "$OUTCSV" | grep -q '"teh":18000'
 
-echo "[24/28] Testing W0306 missing return diagnostic..."
+echo "[24/34] Testing W0306 missing return diagnostic..."
 printf 'fn maybe(x: i64) -> i64 {\n    if x > 0 {\n        return 1\n    }\n}\nfn main() {}\n' > /tmp/wang_ret.wg
 ./wangc check /tmp/wang_ret.wg 2>&1 | grep -q "W0306"
 rm -f /tmp/wang_ret.wg
 
-echo "[25/28] Testing exhaustive if/else & match return passes..."
+echo "[25/34] Testing exhaustive if/else & match return passes..."
 printf 'enum E { A, B }\nfn f(e: E) -> i64 {\n    match e {\n        E::A => return 1,\n        E::B => return 2,\n    }\n}\nfn main() { print(f(E::B)) }\n' > /tmp/wang_ret_ok.wg
 ./wangc run /tmp/wang_ret_ok.wg | grep -q "^2$"
 rm -f /tmp/wang_ret_ok.wg
 
-echo "[26/28] Testing wangc fmt ignores braces inside /* ... */ block comments..."
+echo "[26/34] Testing wangc fmt ignores braces inside /* ... */ block comments..."
 printf 'fn main() {\n    /* {\n    fake brace\n    */\n    print("ok")\n}\n' > /tmp/wang_bc.wg
 ./wangc fmt --check /tmp/wang_bc.wg
 rm -f /tmp/wang_bc.wg
 
-echo "[27/28] wangc test examples/v14_test.wg (inference, pure fs_count_lines, JSON, parse, proc_exec)..."
+echo "[27/34] wangc test examples/v14_test.wg (inference, pure fs_count_lines, JSON, parse, proc_exec)..."
 ./wangc test examples/v14_test.wg | grep -q "5/5 tests passed!"
 
-echo "[28/28] Verifying pure fs_count_lines has no stdout side effect..."
+echo "[28/34] Verifying pure fs_count_lines has no stdout side effect..."
 printf 'fn main() {\n    let n = fs_count_lines("examples/hello.wg")\n    assert(n == 12, "bad count")\n}\n' > /tmp/wang_pure.wg
 test -z "$(./wangc run /tmp/wang_pure.wg)"
 rm -f /tmp/wang_pure.wg
 
-echo "All 28 Wang v1.4.0 smoke tests passed!"
+echo "[29/34] wangc test examples/v15_test.wg (compound assign, fs_find_files, json_escape, bounds)..."
+./wangc test examples/v15_test.wg | grep -q "4/4 tests passed!"
+
+echo "[30/34] Verifying pure fs_find_files has no stdout side effect..."
+printf 'fn main() {\n    let fs = fs_find_files("examples")\n    assert(len(fs) >= 5, "too few")\n}\n' > /tmp/wang_ff_pure.wg
+test -z "$(./wangc run /tmp/wang_ff_pure.wg)"
+rm -f /tmp/wang_ff_pure.wg
+
+echo "[31/34] Testing compound assign W0304 immutability check..."
+printf 'fn main() {\n    let x = 1\n    x += 2\n}\n' > /tmp/wang_imp_mut.wg
+./wangc check /tmp/wang_imp_mut.wg 2>&1 | grep -q "W0304"
+rm -f /tmp/wang_imp_mut.wg
+
+echo "[32/34] Testing wangc check --json (valid & error JSON)..."
+./wangc check --json examples/hello.wg | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True and d["diagnostics"]==[]'
+printf 'fn main() {\n    let x: i64 = "bad"\n}\n' > /tmp/wang_jerr.wg
+set +e
+JOUT=$(./wangc check --json /tmp/wang_jerr.wg)
+JRC=$?
+set -e
+test "$JRC" -ne 0
+echo "$JOUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and len(d["diagnostics"])==1 and d["diagnostics"][0]["code"]=="W0301" and d["diagnostics"][0]["line"]==2'
+rm -f /tmp/wang_jerr.wg
+
+echo "[33/34] Testing array bounds checking (out-of-range & negative index)..."
+printf 'fn main() {\n    let xs = [1, 2]\n    print(xs[5])\n}\n' > /tmp/wang_oob1.wg
+if ./wangc run /tmp/wang_oob1.wg 2>/tmp/wang_oob1.err; then
+    echo "expected out-of-bounds read to fail"
+    exit 1
+fi
+grep -q "out of bounds" /tmp/wang_oob1.err
+printf 'fn main() {\n    let xs = [1, 2]\n    print(xs[-1])\n}\n' > /tmp/wang_oob2.wg
+if ./wangc run /tmp/wang_oob2.wg 2>/tmp/wang_oob2.err; then
+    echo "expected negative index read to fail"
+    exit 1
+fi
+grep -q "out of bounds" /tmp/wang_oob2.err
+rm -f /tmp/wang_oob1.wg /tmp/wang_oob1.err /tmp/wang_oob2.wg /tmp/wang_oob2.err
+
+echo "[34/34] Testing llms.txt & SKILL.md exist and remain compact..."
+test -f llms.txt && test -f SKILL.md
+test "$(wc -l < llms.txt)" -le 120
+test "$(wc -l < SKILL.md)" -le 120
+
+echo "All 34 Wang v1.5.0 smoke tests passed!"

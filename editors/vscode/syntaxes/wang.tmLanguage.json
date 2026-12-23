@@ -49,7 +49,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.wang",
-          "match": "\\b(print|print_num|assert|len|push|args_count|arg|env_get|os_exit|time_ms|proc_run|proc_exec|fs_read|fs_write|fs_append|fs_exists|fs_is_dir|fs_count_lines|fs_find_dir|str_len|str_contains|str_starts_with|str_ends_with|str_trim|str_replace|str_split|str_sub|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_has|map_len|json_get|json_escape|wgrep_file|wgrep_dir|wgrep_auto)\\b"
+          "match": "\\b(print|print_num|assert|len|push|args_count|arg|env_get|os_exit|time_ms|proc_run|proc_exec|fs_read|fs_write|fs_append|fs_exists|fs_is_dir|fs_count_lines|fs_find_dir|fs_find_files|str_len|str_contains|str_starts_with|str_ends_with|str_trim|str_replace|str_split|str_sub|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_has|map_len|json_get|json_escape|wgrep_file|wgrep_dir|wgrep_auto)\\b"
         }
       ]
     },
@@ -60,7 +60,7 @@
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\.\\.|==|!=|<=|>=|&&|\\|\\||[=+\\-*/%<>!])" }
+        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|[=+\\-*/%<>!])" }
       ]
     }
   }

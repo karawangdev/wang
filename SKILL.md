@@ -1,0 +1,55 @@
+---
+name: wang-lang
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.5.0.
+---
+
+# Wang (.wg) Coding Skill
+
+Read `llms.txt` if you need the full built-in list. Follow this compact loop to minimize tokens and round-trips.
+
+## 1-Turn Agent Workflow
+1. Write minimal `.wg` code (prefer inference, `+=`/`-=`/`*=`/`/=`, `for x in arr`, pure `fs_find_files`/`fs_count_lines`).
+2. Verify with structured diagnostics:
+   ```sh
+   wangc check --json path/to/file.wg
+   ```
+   Output:
+   - Pass (exit 0): `{"ok":true,"file":"...","diagnostics":[]}`
+   - Fail (exit 1): `{"ok":false,"file":"...","diagnostics":[{"code":"W0301","file":"...","line":4,"col":9,"message":"..."}]}`
+3. Fix strictly by `code` + `line` + `col` (see table below).
+4. Format and run tests:
+   ```sh
+   wangc fmt path/to/file.wg && wangc test path/to/test.wg
+   ```
+
+## Common Fix Map
+- `W0102` — valid escapes are `\n \t \r \\ \" \0 \xNN` (2 hex digits).
+- `W0103` — remove invalid char or close `/* ... */`.
+- `W0201` — check braces/parens; struct literals cannot sit directly after `if`/`while`/`for`/`match` headers.
+- `W0202` — fix relative `import "./file.wg"` path.
+- `W0301` — match declared types; convert explicitly with `i64_to_str`, `f64_to_str`, `str_to_i64`, `str_to_f64`.
+- `W0302` — define missing var/fn/struct/enum/variant or add `fn main()`.
+- `W0303` — check arity or duplicate name.
+- `W0304` — change `let` to `var` before `=`, `+=`, `-=`, `*=`, `/=`, or `push()`; keep `break`/`continue` inside loops.
+- `W0305` — cover every enum variant in `match` or add `_ => ...`.
+- `W0306` — add `return` on every branch (or change return type to `void`).
+
+## Safety & Gotchas
+- **Prefer `proc_exec(["cmd", "arg"])`** over `proc_run("cmd arg")` (no shell injection).
+- **Prefer pure queries**: `fs_count_lines(path)` and `fs_find_files(dir)` return data with no stdout side effect.
+- **Bounds checking is automatic**: `arr[i]` exits cleanly on negative or out-of-range index.
+- **Validate numeric input** with `str_is_i64(s)` / `str_is_f64(s)` before `str_to_i64(s)` / `str_to_f64(s)`.
+- **No implicit int->str**: use `i64_to_str(n)` when concatenating with `+` or `+=`.
+- **No nested arrays** (`[[i64]]` not supported); use a `struct` wrapping `[i64]` instead.
+- **Tests**: functions named `fn test_*()` are executed automatically by `wangc test file.wg`.
+- **Formatting**: run `wangc fmt --check file.wg` before committing.
+
+## Minimal Test Template
+```wang
+fn test_basic() {
+    var acc = 10
+    acc += 5
+    acc *= 2
+    assert(acc == 30, "compound assign")
+}
+```

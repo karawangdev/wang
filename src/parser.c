@@ -153,10 +153,35 @@ static bool p_match(Parser *p, TokenKind k) {
 
 static void p_error(Parser *p, const Token *t, const char *msg) {
     if (!p->had_error) {
-        fprintf(stderr, "error[W0201] %s:%d:%d: %s (found '%s')\n",
-                p->path, t->line, t->col, msg, t->kind == TOK_EOF ? "EOF" : t->text);
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s (found '%s')", msg, t->kind == TOK_EOF ? "EOF" : t->text);
+        diag_emit("W0201", p->path, t->line, t->col, buf);
         p->had_error = true;
     }
+}
+
+static Expr *clone_expr(const Expr *e) {
+    if (!e) return NULL;
+    Expr *c = new_expr(e->kind, e->line, e->col);
+    c->ty = e->ty;
+    c->text = e->text ? xstrdup(e->text) : NULL;
+    c->op = e->op;
+    c->left = clone_expr(e->left);
+    c->right = clone_expr(e->right);
+    if (e->argc > 0) {
+        c->args = xmalloc(e->argc * sizeof(Expr *));
+        c->argc = e->argc;
+        for (size_t i = 0; i < e->argc; i++) c->args[i] = clone_expr(e->args[i]);
+    }
+    if (e->field_count > 0) {
+        c->fields = xmalloc(e->field_count * sizeof(FieldInit));
+        c->field_count = e->field_count;
+        for (size_t i = 0; i < e->field_count; i++) {
+            c->fields[i].name = xstrdup(e->fields[i].name);
+            c->fields[i].expr = clone_expr(e->fields[i].expr);
+        }
+    }
+    return c;
 }
 
 static bool p_expect(Parser *p, TokenKind k, const char *msg) {
@@ -523,14 +548,32 @@ static Stmt *parse_stmt(Parser *p) {
     if (t->kind == TOK_BREAK) { p_next(p); p_match(p, TOK_SEMI); return new_stmt(STMT_BREAK, t->line, t->col); }
     if (t->kind == TOK_CONTINUE) { p_next(p); p_match(p, TOK_SEMI); return new_stmt(STMT_CONTINUE, t->line, t->col); }
 
-    /* Expression OR assignment (var = rhs, p.x = rhs, arr[i] = rhs) */
+    /* Expression OR assignment (var = rhs, p.x = rhs, arr[i] = rhs, +=, -=, *=, /=) */
     Expr *lhs = parse_expr(p, 0);
-    if (p_match(p, TOK_ASSIGN)) {
+    TokenKind pk = p_peek(p)->kind;
+    if (pk == TOK_ASSIGN) {
+        p_next(p);
         Expr *rhs = parse_expr(p, 0);
         p_match(p, TOK_SEMI);
         Stmt *s = new_stmt(STMT_ASSIGN, lhs->line, lhs->col);
         s->target = lhs;
         s->expr = rhs;
+        return s;
+    }
+    if (pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_STAR_EQ || pk == TOK_SLASH_EQ) {
+        const Token *opt = p_next(p);
+        TokenKind bop = (pk == TOK_PLUS_EQ) ? TOK_PLUS :
+                        (pk == TOK_MINUS_EQ) ? TOK_MINUS :
+                        (pk == TOK_STAR_EQ) ? TOK_STAR : TOK_SLASH;
+        Expr *rhs = parse_expr(p, 0);
+        p_match(p, TOK_SEMI);
+        Expr *bin = new_expr(EXPR_BINARY, opt->line, opt->col);
+        bin->op = bop;
+        bin->left = clone_expr(lhs);
+        bin->right = rhs;
+        Stmt *s = new_stmt(STMT_ASSIGN, lhs->line, lhs->col);
+        s->target = lhs;
+        s->expr = bin;
         return s;
     }
     p_match(p, TOK_SEMI);
@@ -642,7 +685,9 @@ bool load_module(const char *path, Program *prog) {
     char real_buf[PATH_MAX];
     const char *canon = realpath(path, real_buf);
     if (!canon) {
-        fprintf(stderr, "error[W0202]: cannot resolve module '%s'\n", path);
+        char msg[512];
+        snprintf(msg, sizeof(msg), "cannot resolve module '%s'", path);
+        diag_emit("W0202", path, 0, 0, msg);
         return false;
     }
     if (prog_has_loaded(prog, canon)) return true;

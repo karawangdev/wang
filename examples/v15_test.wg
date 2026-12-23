@@ -1,0 +1,50 @@
+// Regression tests for Wang v1.5.0 (AI-friendly & safe ergonomics)
+struct Counter {
+    val: i64
+}
+
+fn test_compound_assign() {
+    var x = 10
+    x += 5
+    x -= 3
+    x *= 4
+    x /= 6
+    assert(x == 8, "var compound assign failed")
+
+    var s = "wang"
+    s += "-v1.5"
+    assert(s == "wang-v1.5", "str += failed")
+
+    var c = Counter { val: 20 }
+    c.val += 7
+    assert(c.val == 27, "struct field += failed")
+
+    var xs = [1, 2, 3]
+    xs[1] += 10
+    assert(xs[1] == 12, "array element += failed")
+}
+
+fn test_fs_find_files_pure() {
+    let files = fs_find_files("examples")
+    assert(len(files) >= 5, "expected at least 5 files in examples/")
+    var found = false
+    for f in files {
+        if str_ends_with(f, "hello.wg") {
+            found = true
+        }
+    }
+    assert(found, "expected examples/hello.wg in fs_find_files output")
+}
+
+fn test_json_escape_control_chars() {
+    let esc = json_escape("a\x01b\x1fc\"\\\n\r\t")
+    assert(str_contains(esc, "\\u0001"), "control char 0x01 not escaped")
+    assert(str_contains(esc, "\\u001f"), "control char 0x1f not escaped")
+    assert(str_contains(esc, "\\\"\\\\\\n\\r\\t"), "standard escapes missing")
+}
+
+fn test_array_bounds_valid_and_temp() {
+    let xs = [10, 20, 30]
+    assert(xs[0] == 10 && xs[2] == 30, "valid array index failed")
+    assert(str_split("alpha,beta,gamma", ",")[1] == "beta", "temp array index failed")
+}

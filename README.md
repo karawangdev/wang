@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.4.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.5.0`).
+
+> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
 > **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
 
@@ -25,9 +27,14 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.4.0`)
+## Features (`v1.5.0`)
 
-- **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0305`.
+- **AI-Friendly Tooling** — `wangc check --json [file.wg]` outputs single-line structured JSON diagnostics (`ok`, `file`, `diagnostics[{code,file,line,col,message}]`), paired with ultra-compact [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md).
+- **Compound Assignment** — `+=`, `-=`, `*=`, `/=` for `var` variables, struct fields, array elements, and `str += "..."` concatenation (inherits `W0301`/`W0304` checks).
+- **Safe Array Bounds Checking** — every `arr[i]` read and write checks `0 <= i < len` (including non-lvalue calls like `str_split(...)[i]`) and exits cleanly instead of silent UB/segfault.
+- **Pure `fs_find_files(dir) -> [str]`** — returns a dynamic array of file paths without printing to stdout (keeps `fs_find_dir` for fast streaming).
+- **Hardened `json_escape`** — escapes all control characters `< 0x20` as `\u00XX` with dynamic buffer growth.
+- **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0306`.
 - **Project Tooling** — `wangc init [dir]` (`wang.toml`, `src/main.wg`, `tests/main_test.wg`), automatic `wang.toml` entry resolution, `wangc fmt [--check|--stdout]`, `wangc test`, and `wangc doctor`.
 - **Exhaustive `enum` & `match`** — `enum Status { Ok, Warn, Err }`, `Status::Ok`, `match s { ... _ => ... }`, rejecting missing variants with `W0305`.
 - **Exhaustive Return Checking (`W0306`) & Improved Inference** — all non-`void` control paths (including `if/else` chains and exhaustive `match`) must return a value, preventing C99 missing-return UB. Untyped functions now infer `i64`, `f64`, `bool`, `str`, and `[str]` returns.
@@ -49,8 +56,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.4.0)
-make test                             # runs all 28 smoke tests
+make                                  # builds ./wangc (v1.5.0)
+make test                             # runs all 34 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

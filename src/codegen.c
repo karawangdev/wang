@@ -43,7 +43,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
     fprintf(out, "#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
     if (n->use_fs || n->use_count_lines) fprintf(out, "#include <sys/stat.h>\n");
     if (n->use_count_lines || n->use_grep) fprintf(out, "#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n");
-    if (n->use_find_dir || n->use_grep) fprintf(out, "#include <dirent.h>\n");
+    if (n->use_find_dir || n->use_find_files || n->use_grep) fprintf(out, "#include <dirent.h>\n");
     if (n->use_pthread) fprintf(out, "#include <pthread.h>\n");
     if (n->use_time) fprintf(out, "#include <sys/time.h>\n");
     if (n->use_parse) fprintf(out, "#include <errno.h>\n");
@@ -186,10 +186,12 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
         fprintf(out, "    size_t cap = strlen(s) * 2 + 16, len = 0; char *o = malloc(cap);\n");
         fprintf(out, "    for (const char *p = s; *p; p++) {\n");
         fprintf(out, "        unsigned char c = (unsigned char)*p;\n");
+        fprintf(out, "        if (len + 8 >= cap) { cap *= 2; o = realloc(o, cap); }\n");
         fprintf(out, "        if (c == '\"' || c == '\\\\') { o[len++] = '\\\\'; o[len++] = (char)c; }\n");
         fprintf(out, "        else if (c == '\\n') { o[len++] = '\\\\'; o[len++] = 'n'; }\n");
         fprintf(out, "        else if (c == '\\r') { o[len++] = '\\\\'; o[len++] = 'r'; }\n");
         fprintf(out, "        else if (c == '\\t') { o[len++] = '\\\\'; o[len++] = 't'; }\n");
+        fprintf(out, "        else if (c < 0x20) { len += (size_t)snprintf(o + len, 7, \"\\\\u%%04x\", c); }\n");
         fprintf(out, "        else o[len++] = (char)c;\n    }\n    o[len] = '\\0'; return o;\n}\n");
         fprintf(out, "static const char *wg_json_ws(const char *p) { while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++; return p; }\n");
         fprintf(out, "static char *wg_json_parse_str(const char **pp) {\n");
@@ -411,13 +413,30 @@ static void emit_indent(FILE *out, int indent) {
     for (int i = 0; i < indent; i++) fputs("    ", out);
 }
 
+static void emit_c_str(FILE *out, const char *s) {
+    for (size_t i = 0; s[i]; i++) {
+        if (s[i] == '\\' && s[i + 1] == 'x' && s[i + 2] && s[i + 3]) {
+            fwrite(s + i, 1, 4, out);
+            i += 3;
+            if (isxdigit((unsigned char)s[i + 1])) fputs("\"\"", out);
+        } else if (s[i] == '\\' && s[i + 1]) {
+            fwrite(s + i, 1, 2, out);
+            i += 1;
+        } else {
+            fputc(s[i], out);
+        }
+    }
+}
+
 static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
     switch (e->kind) {
         case EXPR_INT:
         case EXPR_FLOAT:
         case EXPR_BOOL:
-        case EXPR_STR:
             fputs(e->text, out);
+            break;
+        case EXPR_STR:
+            emit_c_str(out, e->text);
             break;
         case EXPR_VAR:
             fprintf(out, "wg_v_%s", e->text);
@@ -427,10 +446,22 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             fprintf(out, ".%s", e->text);
             break;
         case EXPR_INDEX:
-            emit_expr(out, e->left, prog);
-            fputs(".data[(size_t)(", out);
-            emit_expr(out, e->right, prog);
-            fputs(")]", out);
+            if (e->left->kind == EXPR_VAR || e->left->kind == EXPR_FIELD) {
+                emit_expr(out, e->left, prog);
+                fputs(".data[wg_chk_idx(", out);
+                emit_expr(out, e->left, prog);
+                fputs(".len, ", out);
+                emit_expr(out, e->right, prog);
+                fputs(")]", out);
+            } else {
+                char tb[64];
+                const char *tag = elem_tag(ty_elem(e->left->ty), tb, sizeof(tb), prog);
+                fprintf(out, "wg_get_%s(", tag);
+                emit_expr(out, e->left, prog);
+                fputs(", ", out);
+                emit_expr(out, e->right, prog);
+                fputc(')', out);
+            }
             break;
         case EXPR_ARRAY: {
             char tb[64], eb[64];
@@ -542,6 +573,12 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             }
             if (strcmp(e->text, "proc_exec") == 0) {
                 fputs("wg_proc_exec(", out);
+                emit_expr(out, e->args[0], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "fs_find_files") == 0) {
+                fputs("wg_fs_find_files(", out);
                 emit_expr(out, e->args[0], prog);
                 fputc(')', out);
                 break;
@@ -748,6 +785,12 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
     }
 
     /* Dynamic array typedefs & helpers */
+    if (prog->arr_len > 0) {
+        fprintf(out, "static inline size_t wg_chk_idx(size_t len, long long idx) {\n");
+        fprintf(out, "    if (idx < 0 || (size_t)idx >= len) {\n");
+        fprintf(out, "        fprintf(stderr, \"error: array index %%lld out of bounds (len=%%zu)\\n\", idx, len);\n");
+        fprintf(out, "        exit(1);\n    }\n    return (size_t)idx;\n}\n\n");
+    }
     for (size_t i = 0; i < prog->arr_len; i++) {
         char tb[64], eb[64];
         Type el = prog->arr_types[i];
@@ -760,7 +803,26 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "    return a;\n}\n");
         fprintf(out, "static inline void wg_push_%s(wg_arr_%s *a, %s v) {\n", tag, tag, ect);
         fprintf(out, "    if (a->len == a->cap) { a->cap = a->cap ? a->cap * 2 : 8; a->data = realloc(a->data, a->cap * sizeof(*a->data)); }\n");
-        fprintf(out, "    a->data[a->len++] = v;\n}\n\n");
+        fprintf(out, "    a->data[a->len++] = v;\n}\n");
+        fprintf(out, "static inline %s wg_get_%s(wg_arr_%s a, long long idx) {\n", ect, tag, tag);
+        fprintf(out, "    return a.data[wg_chk_idx(a.len, idx)];\n}\n\n");
+    }
+
+    if (needs->use_find_files) {
+        fprintf(out, "static void wg_fs_find_files_rec(const char *dir, wg_arr_str *out) {\n");
+        fprintf(out, "    DIR *d = opendir(dir); if (!d) return;\n");
+        fprintf(out, "    struct dirent *ent; char path[4096];\n");
+        fprintf(out, "    while ((ent = readdir(d))) {\n");
+        fprintf(out, "        const char *nm = ent->d_name;\n");
+        fprintf(out, "        if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue;\n");
+        fprintf(out, "        snprintf(path, sizeof(path), \"%%s/%%s\", dir, nm);\n");
+        fprintf(out, "        bool is_d = (ent->d_type == DT_DIR);\n");
+        fprintf(out, "        if (ent->d_type == DT_UNKNOWN) is_d = fs_is_dir(path);\n");
+        fprintf(out, "        if (is_d) wg_fs_find_files_rec(path, out);\n");
+        fprintf(out, "        else wg_push_str(out, strdup(path));\n");
+        fprintf(out, "    }\n    closedir(d);\n}\n");
+        fprintf(out, "static wg_arr_str wg_fs_find_files(const char *dir) {\n");
+        fprintf(out, "    wg_arr_str out = {0}; wg_fs_find_files_rec(dir, &out); return out;\n}\n\n");
     }
 
     if (needs->use_proc_exec) {

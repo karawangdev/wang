@@ -107,3 +107,84 @@ bool ty_compat(Type expected, Type actual) {
     return false;
 }
 
+typedef struct {
+    char *code;
+    char *path;
+    int line;
+    int col;
+    char *msg;
+} DiagEntry;
+
+static bool g_diag_json = false;
+static DiagEntry *g_diags = NULL;
+static size_t g_diag_len = 0, g_diag_cap = 0;
+
+static void write_json_str(FILE *out, const char *s) {
+    fputc('"', out);
+    for (const char *p = s ? s : ""; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\') { fputc('\\', out); fputc((char)c, out); }
+        else if (c == '\n') fputs("\\n", out);
+        else if (c == '\r') fputs("\\r", out);
+        else if (c == '\t') fputs("\\t", out);
+        else if (c < 0x20) fprintf(out, "\\u%04x", c);
+        else fputc((char)c, out);
+    }
+    fputc('"', out);
+}
+
+void diag_set_json(bool enabled) {
+    g_diag_json = enabled;
+}
+
+bool diag_is_json(void) {
+    return g_diag_json;
+}
+
+void diag_emit(const char *code, const char *path, int line, int col, const char *msg) {
+    if (!g_diag_json) {
+        if (line > 0) {
+            fprintf(stderr, "error[%s] %s:%d:%d: %s\n", code, path ? path : "", line, col, msg);
+        } else {
+            fprintf(stderr, "error[%s]: %s\n", code, msg);
+        }
+        return;
+    }
+    if (g_diag_len == g_diag_cap) {
+        g_diag_cap = g_diag_cap ? g_diag_cap * 2 : 8;
+        g_diags = xrealloc(g_diags, g_diag_cap * sizeof(DiagEntry));
+    }
+    g_diags[g_diag_len++] = (DiagEntry){
+        xstrdup(code ? code : ""),
+        xstrdup(path ? path : ""),
+        line,
+        col,
+        xstrdup(msg ? msg : "")
+    };
+}
+
+void diag_flush_json(const char *path, bool ok) {
+    fputs("{\"ok\":", stdout);
+    fputs(ok ? "true" : "false", stdout);
+    fputs(",\"file\":", stdout);
+    write_json_str(stdout, path ? path : "");
+    fputs(",\"diagnostics\":[", stdout);
+    for (size_t i = 0; i < g_diag_len; i++) {
+        if (i > 0) fputc(',', stdout);
+        fputs("{\"code\":", stdout);
+        write_json_str(stdout, g_diags[i].code);
+        fputs(",\"file\":", stdout);
+        write_json_str(stdout, g_diags[i].path);
+        fprintf(stdout, ",\"line\":%d,\"col\":%d,\"message\":", g_diags[i].line, g_diags[i].col);
+        write_json_str(stdout, g_diags[i].msg);
+        fputc('}', stdout);
+        free(g_diags[i].code);
+        free(g_diags[i].path);
+        free(g_diags[i].msg);
+    }
+    fputs("]}\n", stdout);
+    free(g_diags);
+    g_diags = NULL;
+    g_diag_len = g_diag_cap = 0;
+}
+

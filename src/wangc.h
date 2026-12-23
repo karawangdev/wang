@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.4.0"
+#define WANG_VERSION "1.5.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -80,6 +80,10 @@ typedef enum {
     TOK_SEMI,
     /* operators */
     TOK_ASSIGN,
+    TOK_PLUS_EQ,
+    TOK_MINUS_EQ,
+    TOK_STAR_EQ,
+    TOK_SLASH_EQ,
     TOK_PLUS,
     TOK_MINUS,
     TOK_STAR,
@@ -281,6 +285,7 @@ typedef struct {
     bool use_assert;
     bool use_count_lines;
     bool use_find_dir;
+    bool use_find_files;
     bool use_grep;
     bool use_pthread;
 } RuntimeNeeds;
@@ -311,6 +316,10 @@ Type ty_elem(Type arr);
 bool ty_is_num(Type t);
 bool ty_eq(Type a, Type b);
 bool ty_compat(Type expected, Type actual);
+void diag_set_json(bool enabled);
+bool diag_is_json(void);
+void diag_emit(const char *code, const char *path, int line, int col, const char *msg);
+void diag_flush_json(const char *path, bool ok);
 
 /* lexer.c */
 bool lex_source(const char *src, const char *path, TokenVec *out);

@@ -199,7 +199,7 @@ int main(int argc, char **argv) {
         printf("  wangc init [dir]                     Scaffold wang.toml, src/main.wg, tests/main_test.wg\n");
         printf("  wangc doctor                         Check local toolchain\n");
         printf("  wangc fmt [--check|--stdout] [file]  Format Wang source code\n");
-        printf("  wangc check [file.wg]                Lex, parse, resolve imports & type-check\n");
+        printf("  wangc check [--json] [file.wg]       Lex, parse, resolve imports & type-check\n");
         printf("  wangc emit-c [file.wg]               Emit standalone C99\n");
         printf("  wangc build [file.wg] -o <out>       Compile to native binary\n");
         printf("  wangc run [file.wg] [args...]        Compile and run immediately\n");
@@ -227,9 +227,20 @@ int main(int argc, char **argv) {
         return cmd_fmt(argc, argv);
     }
 
+    bool json_mode = false;
     const char *input = NULL;
     int arg_start = 3;
-    if (argc >= 3 && argv[2][0] != '-') {
+    if (strcmp(cmd, "check") == 0) {
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--json") == 0) json_mode = true;
+            else if (!input && argv[i][0] != '-') input = argv[i];
+        }
+        diag_set_json(json_mode);
+        if (!input) {
+            toml_entry = read_wang_toml_entry();
+            if (toml_entry) input = toml_entry;
+        }
+    } else if (argc >= 3 && argv[2][0] != '-') {
         input = argv[2];
     } else {
         toml_entry = read_wang_toml_entry();
@@ -239,7 +250,12 @@ int main(int argc, char **argv) {
         }
     }
     if (!input) {
-        fprintf(stderr, "error: missing input .wg file (and no wang.toml entry found)\n");
+        if (json_mode) {
+            diag_emit("W0202", "", 0, 0, "missing input .wg file (and no wang.toml entry found)");
+            diag_flush_json("", false);
+        } else {
+            fprintf(stderr, "error: missing input .wg file (and no wang.toml entry found)\n");
+        }
         free(toml_entry);
         return 1;
     }
@@ -248,6 +264,7 @@ int main(int argc, char **argv) {
     memset(&prog, 0, sizeof(prog));
 
     if (!load_module(input, &prog)) {
+        if (json_mode) diag_flush_json(input, false);
         free_program(&prog);
         free(toml_entry);
         return 1;
@@ -256,13 +273,15 @@ int main(int argc, char **argv) {
     bool is_test = (strcmp(cmd, "test") == 0);
     RuntimeNeeds needs;
     if (!check_program(&prog, input, &needs, is_test)) {
+        if (json_mode) diag_flush_json(input, false);
         free_program(&prog);
         free(toml_entry);
         return 1;
     }
 
     if (strcmp(cmd, "check") == 0) {
-        printf("OK: %s\n", input);
+        if (json_mode) diag_flush_json(input, true);
+        else printf("OK: %s\n", input);
         free_program(&prog);
         free(toml_entry);
         return 0;

@@ -43,6 +43,7 @@ static const BuiltinSig g_builtins[] = {
     { "str_replace",     3, { TY_STR, TY_STR, TY_STR }, TY_STR, false },
     { "fs_count_lines",  1, { TY_STR }, TY_I64, false },
     { "fs_find_dir",     1, { TY_STR }, TY_I64, false },
+    { "fs_find_files",   1, { TY_STR }, TY_ARRAY, false },
     { "wgrep_file",      2, { TY_STR, TY_STR }, TY_I64, false },
     { "wgrep_dir",       2, { TY_STR, TY_STR }, TY_I64, false },
     { "wgrep_auto",      2, { TY_STR, TY_STR }, TY_I64, false },
@@ -79,6 +80,7 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "assert") == 0) n->use_assert = true;
     else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
     else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
+    else if (strcmp(name, "fs_find_files") == 0) { n->use_find_files = true; n->use_fs = true; }
     else if (strcmp(name, "wgrep_file") == 0) { n->use_grep = true; n->use_fs = true; }
     else if (strcmp(name, "wgrep_dir") == 0 || strcmp(name, "wgrep_auto") == 0) {
         n->use_grep = true; n->use_pthread = true; n->use_fs = true;
@@ -105,7 +107,7 @@ typedef struct {
 } Checker;
 
 static void c_error(Checker *c, const char *code, int line, int col, const char *msg) {
-    fprintf(stderr, "error[%s] %s:%d:%d: %s\n", code, c->path, line, col, msg);
+    diag_emit(code, c->path, line, col, msg);
     c->had_error = true;
 }
 
@@ -502,6 +504,14 @@ static Type check_expr(Checker *c, Expr *e) {
                     }
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
                     return e->ty = ty_prim(TY_STR);
+                }
+                if (strcmp(e->text, "fs_find_files") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_find_files() expects str");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
                 }
                 if (strcmp(e->text, "str_split") == 0) {
                     for (size_t i = 0; i < 2; i++) {
