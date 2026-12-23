@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.10.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.11.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -23,7 +23,10 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.10.0`)
+## Features (`v1.11.0`)
+
+- **`defer` & `if let`** — Go/Zig-style LIFO `defer <stmt>` / `defer { ... }` (runs on block exit, `return`, and `?` early return) and Rust-style `if let Enum::Variant(v) = expr { ... } else { ... }`.
+- **`wgrep` Turbo** — `ARM NEON` 2-byte SIMD prefilter, `openat()`, `fstat`-skip `read()` for files `< 64 KB`, direct `write()`, and dynamic worker count (`9.14 ms` vs `ripgrep` `14.58 ms` on a multi-hundred-file repo, **35 KB** binary).
 
 - **Tagged Enums (`Result` / `Option` style) + `match` Expressions & `?`** — `enum Res { Ok(str), Err(str) }` and `enum Opt { Some(i64), None }` with C99 tagged-union codegen, `match` payload binding (`Res::Ok(v) => ...` or `Res::Ok(_) => ...`), `match` as an expression (`let x = match opt { ... }`), postfix `?` propagation (`let v = safe_div(a, b)?`), type/arity checks (`W0301`/`W0303`), and `wangc outline [--json]` payload signatures.
 
@@ -64,8 +67,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.10.0)
-make test                             # runs all 55 smoke tests
+make                                  # builds ./wangc (v1.11.0)
+make test                             # runs all 59 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

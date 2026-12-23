@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.10.0"
+#define WANG_VERSION "1.11.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -60,6 +60,7 @@ typedef enum {
     TOK_FOR,
     TOK_IN,
     TOK_RETURN,
+    TOK_DEFER,
     TOK_BREAK,
     TOK_CONTINUE,
     TOK_TRUE,
@@ -180,6 +181,7 @@ typedef enum {
     STMT_FOR_EACH,
     STMT_MATCH,
     STMT_RETURN,
+    STMT_DEFER,
     STMT_BREAK,
     STMT_CONTINUE,
     STMT_EXPR

@@ -626,6 +626,38 @@ static Block parse_block(Parser *p);
 
 static Stmt *parse_if(Parser *p) {
     const Token *t = p_next(p);
+    if (p_match(p, TOK_LET)) {
+        Stmt *ms = new_stmt(STMT_MATCH, t->line, t->col);
+        MatchArm arm;
+        if (!parse_match_pattern(p, &arm)) {
+            free(arm.enum_name);
+            free(arm.variant_name);
+            free(arm.bind_name);
+            return ms;
+        }
+        p_expect(p, TOK_ASSIGN, "expected '=' after 'if let' pattern");
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
+        ms->expr = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
+        arm.body = parse_block(p);
+        MatchArm wild;
+        memset(&wild, 0, sizeof(wild));
+        wild.is_wildcard = true;
+        wild.enum_id = -1;
+        wild.variant_idx = -1;
+        wild.line = t->line;
+        wild.col = t->col;
+        if (p_match(p, TOK_ELSE)) {
+            if (p_peek(p)->kind == TOK_IF) block_push(&wild.body, parse_if(p));
+            else wild.body = parse_block(p);
+        }
+        ms->arms = xmalloc(2 * sizeof(MatchArm));
+        ms->arms[0] = arm;
+        ms->arms[1] = wild;
+        ms->arm_count = 2;
+        return ms;
+    }
     Stmt *s = new_stmt(STMT_IF, t->line, t->col);
     bool prev = p->allow_struct_lit;
     p->allow_struct_lit = false;
@@ -644,6 +676,16 @@ static Stmt *parse_stmt(Parser *p) {
     while (p_match(p, TOK_SEMI)) {}
     const Token *t = p_peek(p);
 
+    if (t->kind == TOK_DEFER) {
+        p_next(p);
+        Stmt *s = new_stmt(STMT_DEFER, t->line, t->col);
+        if (p_peek(p)->kind == TOK_LBRACE) {
+            s->then_blk = parse_block(p);
+        } else {
+            block_push(&s->then_blk, parse_stmt(p));
+        }
+        return s;
+    }
     if (t->kind == TOK_LET || t->kind == TOK_VAR) {
         bool is_var = (t->kind == TOK_VAR);
         p_next(p);

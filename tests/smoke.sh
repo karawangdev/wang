@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-echo "[1/57] wangc --version..."
-./wangc --version | grep -q "wangc 1.10.0"
+echo "[1/59] wangc --version..."
+./wangc --version | grep -q "wangc 1.11.0"
 
 echo "[2/52] wangc doctor..."
 ./wangc doctor | grep -q "cc"
@@ -484,4 +484,65 @@ printf 'enum R { Ok(i64), Err(str) }\nfn main() { let _x = R::Ok(1)? }\n' > /tmp
 ./wangc check /tmp/wang_try_bad.wg 2>&1 | grep -q "W0301"
 rm -f /tmp/wang_try.wg /tmp/wang_try_bad.wg
 
-echo "All 57 Wang v1.10.0 smoke tests passed!"
+echo "[58/59] Testing defer (LIFO, block exit, return value, '?' early return)..."
+cat << 'EOF' > /tmp/wang_defer.wg
+enum Res { Ok(i64), Err(str) }
+
+fn fail_now() -> Res {
+    return Res::Err("boom")
+}
+
+fn run_with_defer(do_fail: bool) -> Res {
+    defer print("d1")
+    defer {
+        print("d2")
+    }
+    if do_fail {
+        let _x = fail_now()?
+    }
+    print("body")
+    return Res::Ok(7)
+}
+
+fn main() {
+    let r1 = run_with_defer(false)
+    match r1 {
+        Res::Ok(v) => assert(v == 7, "ok val"),
+        Res::Err(_) => assert(false, "unexpected"),
+    }
+    print("---")
+    let r2 = run_with_defer(true)
+    match r2 {
+        Res::Ok(_) => assert(false, "expected err"),
+        Res::Err(e) => assert(e == "boom", "err val"),
+    }
+}
+EOF
+DOUT=$(./wangc run /tmp/wang_defer.wg | tr '\n' '|')
+test "$DOUT" = "body|d2|d1|---|d2|d1|"
+rm -f /tmp/wang_defer.wg
+
+echo "[59/59] Testing if let pattern matching (with else & else if)..."
+cat << 'EOF' > /tmp/wang_iflet.wg
+enum Opt { Some(str), None }
+
+fn check_opt(o: Opt) -> str {
+    if let Opt::Some(v) = o {
+        return f"got:{v}"
+    } else {
+        return "empty"
+    }
+}
+
+fn main() {
+    assert(check_opt(Opt::Some("wang")) == "got:wang", "if let some")
+    assert(check_opt(Opt::None) == "empty", "if let none")
+    if let Opt::Some(x) = Opt::Some("ok") {
+        assert(x == "ok", "if let no else")
+    }
+}
+EOF
+./wangc run /tmp/wang_iflet.wg
+rm -f /tmp/wang_iflet.wg
+
+echo "All 59 Wang v1.11.0 smoke tests passed!"

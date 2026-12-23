@@ -878,6 +878,42 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
 
 static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn);
 
+typedef struct {
+    const Stmt **stmts;
+    size_t len;
+    size_t cap;
+} DeferStack;
+
+static DeferStack g_defers = {0};
+
+static void defer_push(const Stmt *s) {
+    if (g_defers.len == g_defers.cap) {
+        g_defers.cap = g_defers.cap ? g_defers.cap * 2 : 8;
+        g_defers.stmts = xrealloc(g_defers.stmts, g_defers.cap * sizeof(const Stmt *));
+    }
+    g_defers.stmts[g_defers.len++] = s;
+}
+
+static void emit_defers_down_to(FILE *out, size_t target, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn) {
+    if (g_defers.len <= target) return;
+    size_t saved_len = g_defers.len;
+    const Stmt **snap = xmalloc((saved_len - target) * sizeof(const Stmt *));
+    size_t cnt = 0;
+    for (size_t i = saved_len; i > target; i--) {
+        snap[cnt++] = g_defers.stmts[i - 1];
+    }
+    g_defers.len = 0;
+    for (size_t i = 0; i < cnt; i++) {
+        emit_indent(out, indent);
+        fputs("{\n", out);
+        emit_block(out, &snap[i]->then_blk, indent + 1, is_main, prog, cur_fn);
+        emit_indent(out, indent);
+        fputs("}\n", out);
+    }
+    g_defers.len = saved_len;
+    free(snap);
+}
+
 static bool has_pre_expr(const Expr *e) {
     if (!e) return false;
     if (e->kind == EXPR_MATCH || e->kind == EXPR_TRY) return true;
@@ -907,13 +943,28 @@ static void emit_pre_expr(FILE *out, const Expr *e, int indent, const Program *p
         fputs(");\n", out);
         if (ret_en && e->ret_err_idx >= 0) {
             emit_indent(out, indent);
-            fprintf(out, "if (wg_try_%d.tag != WG_E_%s_%s) { return ((wg_en_%s){ .tag = WG_E_%s_%s",
-                    e->temp_id, en->name, en->variants[e->ok_idx],
-                    ret_en->name, ret_en->name, ret_en->variants[e->ret_err_idx]);
-            if (ret_en->has_payload && ret_en->has_payload[e->ret_err_idx]) {
-                fprintf(out, ", .data.v_%d = wg_try_%d.data.v_%d", e->ret_err_idx, e->temp_id, e->err_idx);
+            if (g_defers.len > 0) {
+                fprintf(out, "if (wg_try_%d.tag != WG_E_%s_%s) {\n",
+                        e->temp_id, en->name, en->variants[e->ok_idx]);
+                emit_defers_down_to(out, 0, indent + 1, false, prog, cur_fn);
+                emit_indent(out, indent + 1);
+                fprintf(out, "return ((wg_en_%s){ .tag = WG_E_%s_%s",
+                        ret_en->name, ret_en->name, ret_en->variants[e->ret_err_idx]);
+                if (ret_en->has_payload && ret_en->has_payload[e->ret_err_idx]) {
+                    fprintf(out, ", .data.v_%d = wg_try_%d.data.v_%d", e->ret_err_idx, e->temp_id, e->err_idx);
+                }
+                fputs(" });\n", out);
+                emit_indent(out, indent);
+                fputs("}\n", out);
+            } else {
+                fprintf(out, "if (wg_try_%d.tag != WG_E_%s_%s) { return ((wg_en_%s){ .tag = WG_E_%s_%s",
+                        e->temp_id, en->name, en->variants[e->ok_idx],
+                        ret_en->name, ret_en->name, ret_en->variants[e->ret_err_idx]);
+                if (ret_en->has_payload && ret_en->has_payload[e->ret_err_idx]) {
+                    fprintf(out, ", .data.v_%d = wg_try_%d.data.v_%d", e->ret_err_idx, e->temp_id, e->err_idx);
+                }
+                fputs(" }); }\n", out);
             }
-            fputs(" }); }\n", out);
         }
     } else if (e->kind == EXPR_MATCH) {
         char rb[64], sb[64];
@@ -1139,8 +1190,39 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fputs("}\n", out);
             break;
         }
+        case STMT_DEFER:
+            defer_push(s);
+            fputs("/* defer */\n", out);
+            break;
         case STMT_RETURN:
-            if (s->expr) {
+            if (g_defers.len > 0) {
+                if (s->expr) {
+                    char rtb[64];
+                    fputs("{\n", out);
+                    emit_indent(out, indent + 1);
+                    if (is_main) {
+                        fputs("int wg_ret_v = (int)(", out);
+                        emit_expr(out, s->expr, prog);
+                        fputs(");\n", out);
+                    } else {
+                        fprintf(out, "%s wg_ret_v = (", c_type(cur_fn->ret_ty, rtb, sizeof(rtb), prog));
+                        emit_expr(out, s->expr, prog);
+                        fputs(");\n", out);
+                    }
+                    emit_defers_down_to(out, 0, indent + 1, is_main, prog, cur_fn);
+                    emit_indent(out, indent + 1);
+                    fputs("return wg_ret_v;\n", out);
+                    emit_indent(out, indent);
+                    fputs("}\n", out);
+                } else {
+                    fputs("{\n", out);
+                    emit_defers_down_to(out, 0, indent + 1, is_main, prog, cur_fn);
+                    emit_indent(out, indent + 1);
+                    fputs(is_main ? "return 0;\n" : "return;\n", out);
+                    emit_indent(out, indent);
+                    fputs("}\n", out);
+                }
+            } else if (s->expr) {
                 fputs(is_main ? "return (int)(" : "return ", out);
                 emit_expr(out, s->expr, prog);
                 fputs(is_main ? ");\n" : ";\n", out);
@@ -1162,7 +1244,20 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
 }
 
 static void emit_block(FILE *out, const Block *b, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn) {
-    for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main, prog, cur_fn);
+    size_t mark = g_defers.len;
+    bool ended_jump = false;
+    for (size_t i = 0; i < b->len; i++) {
+        emit_stmt(out, b->stmts[i], indent, is_main, prog, cur_fn);
+        StmtKind k = b->stmts[i]->kind;
+        if (k == STMT_RETURN || k == STMT_BREAK || k == STMT_CONTINUE) {
+            ended_jump = true;
+            break;
+        }
+    }
+    if (!ended_jump) {
+        emit_defers_down_to(out, mark, indent, is_main, prog, cur_fn);
+    }
+    g_defers.len = mark;
 }
 
 void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test, bool test_json, const char *source_path) {

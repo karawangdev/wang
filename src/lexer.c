@@ -26,6 +26,7 @@ static TokenKind keyword_kind(const char *s, size_t n) {
     if (n == 3 && strncmp(s, "for", 3) == 0) return TOK_FOR;
     if (n == 2 && strncmp(s, "in", 2) == 0) return TOK_IN;
     if (n == 6 && strncmp(s, "return", 6) == 0) return TOK_RETURN;
+    if (n == 5 && strncmp(s, "defer", 5) == 0) return TOK_DEFER;
     if (n == 5 && strncmp(s, "break", 5) == 0) return TOK_BREAK;
     if (n == 8 && strncmp(s, "continue", 8) == 0) return TOK_CONTINUE;
     if (n == 4 && strncmp(s, "true", 4) == 0) return TOK_TRUE;

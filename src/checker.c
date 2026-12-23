@@ -979,6 +979,9 @@ static void check_stmt(Checker *c, Stmt *s) {
             }
             break;
         }
+        case STMT_DEFER:
+            check_block(c, &s->then_blk);
+            break;
         case STMT_BREAK:
         case STMT_CONTINUE:
             if (c->loop_depth == 0) {
