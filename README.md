@@ -2,11 +2,22 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.0.0`).
+A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.0.0`).
 
-> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
+> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus `wangc outline --json`, `wangc check --json`, and `wangc test --json`.
 
-> **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
+> **v1.0.0+ Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `if let`, `defer`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `outline`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
+
+## Why Wang? (Sweet Spot)
+
+Wang intentionally stays small and focused instead of bundling an HTTP server, database, VM, or GC. It shines when you want **native speed and modern safety in a tiny binary** you can drop anywhere:
+
+- **CLI tools** — fast searchers, line counters, file finders, CSV/JSON processors, log filters (`wgrep`, `wcount`, `wfind`, `wcsv`).
+- **Automation & dev tooling** — replace slow or fragile Bash/Python scripts with statically typed, bounds-checked native code (`proc_exec`, `fs_*`, `json_get`/`json_escape`, `eprint`, `read_line`, `sleep_ms`).
+- **Single-binary utilities** — ship one self-contained **~35 KB** executable with assets baked in at compile time via `embed_file("path")`, zero runtime required.
+- **Built for AI coding agents** — `wangc outline --json` (signature-only repo reading), multi-error `check --json`, and `test --json` cut agent round-trips and tokens.
+
+> **Non-goals:** For web/HTTP/WebSocket backends, embedded databases, heavy async concurrency, or GPU/ML workloads, use a broader platform (e.g. Go, Rust, or Mora).
 
 ## Benchmarks
 
@@ -57,7 +68,7 @@ Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -m
 - **Modules & Data Structures** — `import "./mod.wg"` (canonical dedup, circular-import safe), `struct` literals/mutation, and dynamic `[T]` arrays with `len()`, `push()`, indexing, and `arr[i] = v`.
 - **Control Flow & Safety** — `let` vs `var` immutability checks, typed functions with forward calls, `if / else if / else`, `while`, `for i in a..b`, `for x in arr`, `break`, `continue`, polymorphic `print()`, and `assert()`.
 - **String, Map, JSON, OS & CLI Stdlib** — Hash maps (`map_new`, `map_set_str`/`map_get_str`, `map_set_i64`/`map_get_i64`, `map_has`, `map_len`), number parsing (`str_to_i64`, `str_to_f64`), JSON helpers (`json_get`, `json_escape`), OS/time (`time_ms`, `os_exit`, `proc_run`), `str + str`, `str_split`, `str_sub`, `str_trim`, `str_replace`, `str_starts_with`, `str_ends_with`, `str_contains`, `str_len`, `i64_to_str`, `f64_to_str`, `args_count`, `arg`, `env_get`, `fs_read`, `fs_exists`, `fs_is_dir`, `fs_write`, `fs_append`, `fs_count_lines`, `fs_find_dir`, and thread-safe `wgrep_file`/`wgrep_dir`/`wgrep_auto`.
-- **Single C99 Native Backend** — selective runtime emission (**33–34 KB** output binaries) with `\xNN`/`\x1b` ANSI escapes supported from day one.
+- **Single C99 Native Backend** — selective runtime emission (**~35 KB** output binaries, zero `-Wparentheses-equality` warnings under Apple Clang) with `\xNN`/`\x1b` ANSI escapes supported from day one.
 
 ## Install
 
@@ -97,7 +108,7 @@ src/
 ├── parser.c    # Recursive-descent parser, module loader, and AST free
 ├── checker.c   # Static type checker, builtins, and exhaustiveness checks
 ├── codegen.c   # Selective C99 runtime and AST code generator
-└── main.c      # CLI (init, doctor, fmt, check, emit-c, build, run, test)
+└── main.c      # CLI (init, doctor, fmt, outline, check, emit-c, build, run, test)
 ```
 
 ## Diagnostics
