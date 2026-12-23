@@ -1,0 +1,41 @@
+// Demonstrates Wang v0.7 AST + Type Checker features:
+// typed functions, f64, bool, str, polymorphic print(), else-if, break/continue
+fn greet(name: str) {
+    if name == "Wang" {
+        print("\x1b[32mHello, Wang!\x1b[0m")
+    } else if name == "World" {
+        print("Hello, World!")
+    } else {
+        print("Hello, friend!")
+    }
+}
+
+fn avg2(a: f64, b: f64) -> f64 {
+    return (a + b) / 2.0
+}
+
+fn sum_evens(limit: i64) -> i64 {
+    var i = 0
+    var total = 0
+    while true {
+        i = i + 1
+        if i > limit {
+            break
+        }
+        if i % 2 != 0 {
+            continue
+        }
+        total = total + i
+    }
+    return total
+}
+
+fn main() {
+    greet("Wang")
+    let m: f64 = avg2(10.0, 25.0)
+    print(m)
+    let s = sum_evens(10)
+    print(s)
+    let ok = str_len("wang") == 4 && s == 30
+    print(ok)
+}
