@@ -129,7 +129,10 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "        snprintf(path, sizeof(path), \"%%s/%%s\", dir, n);\n");
     fprintf(out, "        if (fs_is_dir(path)) total += wgrep_dir(path, pat);\n");
     fprintf(out, "        else total += wgrep_file(path, pat);\n");
-    fprintf(out, "    }\n    closedir(d); return total;\n}\n\n");
+    fprintf(out, "    }\n    closedir(d); return total;\n}\n");
+    fprintf(out, "static int wgrep_auto(const char *path, const char *pat) {\n");
+    fprintf(out, "    struct stat st; if (stat(path, &st) != 0) return -1;\n");
+    fprintf(out, "    return S_ISDIR(st.st_mode) ? wgrep_dir(path, pat) : wgrep_file(path, pat);\n}\n\n");
 }
 
 static void emit_c(const char *src, FILE *out) {
@@ -258,7 +261,7 @@ int main(int argc, char **argv) {
         free(src);
 
         char sh_cmd[1024];
-        snprintf(sh_cmd, sizeof(sh_cmd), "cc -O2 %s -o %s", tmp_c, out_bin);
+        snprintf(sh_cmd, sizeof(sh_cmd), "cc -O3 -march=native %s -o %s", tmp_c, out_bin);
         int rc = system(sh_cmd);
         remove(tmp_c);
         if (rc != 0) return 1;

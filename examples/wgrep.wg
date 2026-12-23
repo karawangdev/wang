@@ -1,5 +1,5 @@
-// wgrep - A fast native grep CLI written in Wang (.wg)
-// Supports both single files and recursive directory search with ANSI colors.
+// wgrep - A blazing-fast native grep CLI written in Wang (.wg)
+// Uses single-stat dispatch + zero-copy mmap + auto TTY ANSI colors.
 fn main() {
     if args_count() < 3 {
         print("Usage: wgrep <pattern> <file-or-dir>")
@@ -7,13 +7,5 @@ fn main() {
     }
     let pattern = arg(1)
     let path = arg(2)
-    if !fs_exists(path) {
-        print("\x1b[31merror:\x1b[0m path not found")
-        return 1
-    }
-    if fs_is_dir(path) {
-        wgrep_dir(path, pattern)
-    } else {
-        wgrep_file(path, pattern)
-    }
+    wgrep_auto(path, pattern)
 }
