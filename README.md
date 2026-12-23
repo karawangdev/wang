@@ -16,13 +16,12 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 | Workload | Tool | Time | Notes |
 | :--- | :--- | :---: | :--- |
-| **Search 633 files** (`Mora`, `"E0102"`) | `C99 mrgrep` | `14.83 ms` | hand-written C99 |
+| **Search 633 files** (source corpus, `"E0102"`) | `Hand-written C99` | `14.83 ms` | baseline C99 |
 | | **`Wang (wgrep)`** | **`15.93 ms`** | **beats `ripgrep`**, 8-thread `pthread` + `mmap` |
 | | `Rust ripgrep` | `16.21 ms` | SIMD + regex automaton |
-| | `Mora mora-grep` | `34.38 ms` | single-threaded |
 | | `macOS grep -rn` | `54.53 ms` | — |
 | **Count 1M lines** (`50.5 MB`) | **`Wang (wcount)`** | **`15.54 ms`** | **3.1×** Python, **3.9×** `wc -l`, **8.1×** Node, **14.4×** Lua |
-| **Find 633 files** (`Mora`) | **`Wang (wfind)`** | **`7.28 ms`** | **2.48× faster** than macOS `find` (`18.02 ms`) |
+| **Find 633 files** (source corpus) | **`Wang (wfind)`** | **`7.28 ms`** | **2.48× faster** than macOS `find` (`18.02 ms`) |
 | **Pure CPU `fib(40)`** | **`Wang (fib.wg)`** | **`325.34 ms`** | **3.3×** Node.js (`1,076 ms`), **27.1×** Lua (`8,832 ms`) |
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
