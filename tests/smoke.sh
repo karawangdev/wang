@@ -2,7 +2,7 @@
 set -eu
 
 echo "[1/7] wangc --version..."
-./wangc --version | grep -q "wangc 0.3.0"
+./wangc --version | grep -q "wangc 0.4.0"
 
 echo "[2/6] wangc doctor..."
 ./wangc doctor | grep -q "cc"
