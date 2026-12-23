@@ -1,0 +1,31 @@
+// Unit tests run directly via: wangc test examples/v09_test.wg
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+fn test_enum_match() {
+    let c = Color::Green
+    var hit = false
+    match c {
+        Color::Red => hit = false,
+        Color::Green => hit = true,
+        _ => hit = false,
+    }
+    assert(hit, "expected Color::Green branch")
+}
+
+fn test_str_split_and_concat() {
+    let parts = str_split("a:b:c", ":")
+    assert(len(parts) == 3, "expected 3 parts")
+    assert(parts[0] + "-" + parts[2] == "a-c", "concat mismatch")
+}
+
+fn test_math() {
+    var sum = 0
+    for i in 1..11 {
+        sum = sum + i
+    }
+    assert(sum == 55, "sum 1..10 should be 55")
+}

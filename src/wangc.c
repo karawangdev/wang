@@ -11,7 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "0.8.0"
+#define WANG_VERSION "0.9.0"
 
 /* ============================================================
  * Memory & Path Helpers
@@ -95,15 +95,16 @@ typedef enum {
     TY_BOOL,
     TY_STR,
     TY_STRUCT,
+    TY_ENUM,
     TY_ARRAY,
     TY_UNKNOWN
 } TypeKind;
 
 typedef struct {
     TypeKind kind;
-    int id;         /* struct index when TY_STRUCT */
+    int id;         /* struct or enum index when TY_STRUCT/TY_ENUM */
     TypeKind elem;  /* element kind when TY_ARRAY */
-    int elem_id;    /* element struct index when TY_ARRAY of TY_STRUCT */
+    int elem_id;    /* element struct/enum index when TY_ARRAY */
 } Type;
 
 static Type ty_prim(TypeKind k) {
@@ -112,6 +113,10 @@ static Type ty_prim(TypeKind k) {
 
 static Type ty_struct(int id) {
     return (Type){ TY_STRUCT, id, TY_UNKNOWN, -1 };
+}
+
+static Type ty_enum(int id) {
+    return (Type){ TY_ENUM, id, TY_UNKNOWN, -1 };
 }
 
 static Type ty_array(Type elem) {
@@ -128,7 +133,7 @@ static bool ty_is_num(Type t) {
 
 static bool ty_eq(Type a, Type b) {
     if (a.kind != b.kind) return false;
-    if (a.kind == TY_STRUCT) return a.id == b.id;
+    if (a.kind == TY_STRUCT || a.kind == TY_ENUM) return a.id == b.id;
     if (a.kind == TY_ARRAY) return a.elem == b.elem && a.elem_id == b.elem_id;
     return true;
 }
@@ -154,6 +159,8 @@ typedef enum {
     /* keywords */
     TOK_FN,
     TOK_STRUCT,
+    TOK_ENUM,
+    TOK_MATCH,
     TOK_IMPORT,
     TOK_LET,
     TOK_VAR,
@@ -176,9 +183,11 @@ typedef enum {
     TOK_RBRACKET,
     TOK_COMMA,
     TOK_COLON,
+    TOK_DCOLON,
     TOK_DOT,
     TOK_DOTDOT,
     TOK_ARROW,
+    TOK_FAT_ARROW,
     TOK_SEMI,
     /* operators */
     TOK_ASSIGN,
@@ -226,6 +235,8 @@ static bool is_hex(char c) {
 static TokenKind keyword_kind(const char *s, size_t n) {
     if (n == 2 && strncmp(s, "fn", 2) == 0) return TOK_FN;
     if (n == 6 && strncmp(s, "struct", 6) == 0) return TOK_STRUCT;
+    if (n == 4 && strncmp(s, "enum", 4) == 0) return TOK_ENUM;
+    if (n == 5 && strncmp(s, "match", 5) == 0) return TOK_MATCH;
     if (n == 6 && strncmp(s, "import", 6) == 0) return TOK_IMPORT;
     if (n == 3 && strncmp(s, "let", 3) == 0) return TOK_LET;
     if (n == 3 && strncmp(s, "var", 3) == 0) return TOK_VAR;
@@ -333,6 +344,8 @@ static bool lex_source(const char *src, const char *path, TokenVec *out) {
         }
 
         char nx = src[i + 1];
+        if (c == ':' && nx == ':') { tok_push(out, (Token){ TOK_DCOLON, xstrdup("::"), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '=' && nx == '>') { tok_push(out, (Token){ TOK_FAT_ARROW, xstrdup("=>"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '.' && nx == '.') { tok_push(out, (Token){ TOK_DOTDOT, xstrdup(".."), sl, sc }); i += 2; col += 2; continue; }
         if (c == '-' && nx == '>') { tok_push(out, (Token){ TOK_ARROW, xstrdup("->"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '=' && nx == '=') { tok_push(out, (Token){ TOK_EQ, xstrdup("=="), sl, sc }); i += 2; col += 2; continue; }
@@ -404,7 +417,8 @@ typedef enum {
     EXPR_FIELD,
     EXPR_INDEX,
     EXPR_ARRAY,
-    EXPR_STRUCT_LIT
+    EXPR_STRUCT_LIT,
+    EXPR_ENUM_LIT
 } ExprKind;
 
 typedef struct Expr Expr;
@@ -436,6 +450,7 @@ typedef enum {
     STMT_WHILE,
     STMT_FOR_RANGE,
     STMT_FOR_EACH,
+    STMT_MATCH,
     STMT_RETURN,
     STMT_BREAK,
     STMT_CONTINUE,
@@ -451,6 +466,16 @@ struct Block {
     size_t cap;
 };
 
+typedef struct {
+    bool is_wildcard;
+    char *enum_name;
+    char *variant_name;
+    int enum_id;
+    int variant_idx;
+    Block body;
+    int line, col;
+} MatchArm;
+
 struct Stmt {
     StmtKind kind;
     int line, col;
@@ -459,13 +484,15 @@ struct Stmt {
     bool has_decl_ty;
     Type resolved_ty;
     Expr *target;        /* lvalue for STMT_ASSIGN */
-    Expr *expr;          /* init, rhs, cond, return expr, range start, or iter array */
+    Expr *expr;          /* init, rhs, cond, return expr, range start, iter array, or match subject */
     Expr *expr2;         /* range end for STMT_FOR_RANGE */
-    int temp_id;         /* unique suffix for loop temps */
+    int temp_id;         /* unique suffix for loop/match temps */
     Block then_blk;
     Stmt *else_if;
     Block else_blk;
     bool has_else;
+    MatchArm *arms;
+    size_t arm_count;
 };
 
 typedef struct {
@@ -489,6 +516,14 @@ typedef struct {
 
 typedef struct {
     char *name;
+    char **variants;
+    size_t variant_count;
+    int line, col;
+    char *path;
+} EnumDecl;
+
+typedef struct {
+    char *name;
     Param *params;
     size_t param_count;
     TypeRef ret_ref;
@@ -502,6 +537,8 @@ typedef struct {
 typedef struct {
     StructDecl **structs;
     size_t struct_len, struct_cap;
+    EnumDecl **enums;
+    size_t enum_len, enum_cap;
     FnDecl **fns;
     size_t fn_len, fn_cap;
     char **loaded_paths;
@@ -526,6 +563,14 @@ static void prog_add_struct(Program *p, StructDecl *st) {
         p->structs = xrealloc(p->structs, p->struct_cap * sizeof(StructDecl *));
     }
     p->structs[p->struct_len++] = st;
+}
+
+static void prog_add_enum(Program *p, EnumDecl *en) {
+    if (p->enum_len == p->enum_cap) {
+        p->enum_cap = p->enum_cap ? p->enum_cap * 2 : 8;
+        p->enums = xrealloc(p->enums, p->enum_cap * sizeof(EnumDecl *));
+    }
+    p->enums[p->enum_len++] = en;
 }
 
 static void prog_add_fn(Program *p, FnDecl *fn) {
@@ -588,6 +633,20 @@ static int find_struct_idx(const Program *p, const char *name) {
     return -1;
 }
 
+static int find_enum_idx(const Program *p, const char *name) {
+    for (size_t i = 0; i < p->enum_len; i++) {
+        if (strcmp(p->enums[i]->name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static int find_variant_idx(const EnumDecl *en, const char *name) {
+    for (size_t i = 0; i < en->variant_count; i++) {
+        if (strcmp(en->variants[i], name) == 0) return (int)i;
+    }
+    return -1;
+}
+
 static FnDecl *find_fn(const Program *p, const char *name) {
     for (size_t i = 0; i < p->fn_len; i++) {
         if (strcmp(p->fns[i]->name, name) == 0) return p->fns[i];
@@ -604,6 +663,8 @@ static const char *type_str_buf(Type t, char *buf, size_t bsz, const Program *p)
         case TY_STR: return "str";
         case TY_STRUCT:
             return (t.id >= 0 && (size_t)t.id < p->struct_len) ? p->structs[t.id]->name : "struct";
+        case TY_ENUM:
+            return (t.id >= 0 && (size_t)t.id < p->enum_len) ? p->enums[t.id]->name : "enum";
         case TY_ARRAY: {
             char eb[64];
             Type e = ty_elem(t);
@@ -809,6 +870,17 @@ static Expr *parse_primary(Parser *p) {
                 if (!p_match(p, TOK_COMMA)) break;
             }
             p_expect(p, TOK_RBRACE, "expected '}' after struct literal");
+        } else if (p_match(p, TOK_DCOLON)) {
+            const Token *vn = p_peek(p);
+            if (vn->kind != TOK_IDENT) {
+                p_error(p, vn, "expected enum variant name after '::'");
+                return new_expr(EXPR_INT, t->line, t->col);
+            }
+            p_next(p);
+            base = new_expr(EXPR_ENUM_LIT, t->line, t->col);
+            base->text = xstrdup(t->text);
+            base->right = new_expr(EXPR_VAR, vn->line, vn->col);
+            base->right->text = xstrdup(vn->text);
         } else {
             base = new_expr(EXPR_VAR, t->line, t->col);
             base->text = xstrdup(t->text);
@@ -937,6 +1009,58 @@ static Stmt *parse_stmt(Parser *p) {
         s->name = xstrdup(vn->text);
         s->expr = first;
         s->then_blk = parse_block(p);
+        return s;
+    }
+    if (t->kind == TOK_MATCH) {
+        p_next(p);
+        Stmt *s = new_stmt(STMT_MATCH, t->line, t->col);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
+        s->expr = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
+        p_expect(p, TOK_LBRACE, "expected '{' after match expression");
+        size_t acap = 0;
+        while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+            if (p_match(p, TOK_COMMA) || p_match(p, TOK_SEMI)) continue;
+            MatchArm arm;
+            memset(&arm, 0, sizeof(arm));
+            arm.enum_id = -1;
+            arm.variant_idx = -1;
+            const Token *pt = p_peek(p);
+            arm.line = pt->line;
+            arm.col = pt->col;
+            if (pt->kind == TOK_IDENT && strcmp(pt->text, "_") == 0) {
+                p_next(p);
+                arm.is_wildcard = true;
+            } else if (pt->kind == TOK_IDENT) {
+                p_next(p);
+                arm.enum_name = xstrdup(pt->text);
+                p_expect(p, TOK_DCOLON, "expected '::' in match enum pattern");
+                const Token *vn = p_peek(p);
+                if (vn->kind != TOK_IDENT) {
+                    p_error(p, vn, "expected variant name in match pattern");
+                    break;
+                }
+                p_next(p);
+                arm.variant_name = xstrdup(vn->text);
+            } else {
+                p_error(p, pt, "expected enum pattern 'Enum::Variant' or '_'");
+                break;
+            }
+            p_expect(p, TOK_FAT_ARROW, "expected '=>' after match pattern");
+            if (p_peek(p)->kind == TOK_LBRACE) {
+                arm.body = parse_block(p);
+            } else {
+                block_push(&arm.body, parse_stmt(p));
+            }
+            p_match(p, TOK_COMMA);
+            if (s->arm_count == acap) {
+                acap = acap ? acap * 2 : 4;
+                s->arms = xrealloc(s->arms, acap * sizeof(MatchArm));
+            }
+            s->arms[s->arm_count++] = arm;
+        }
+        p_expect(p, TOK_RBRACE, "expected '}' after match arms");
         return s;
     }
     if (t->kind == TOK_RETURN) {
@@ -1107,11 +1231,44 @@ static bool load_module(const char *path, Program *prog) {
         } else if (p_peek(&p)->kind == TOK_STRUCT) {
             StructDecl *sd = parse_struct(&p);
             if (sd) prog_add_struct(prog, sd);
+        } else if (p_peek(&p)->kind == TOK_ENUM) {
+            const Token *et = p_next(&p);
+            const Token *en = p_peek(&p);
+            if (en->kind != TOK_IDENT) {
+                p_error(&p, en, "expected enum name");
+                break;
+            }
+            p_next(&p);
+            EnumDecl *ed = xcalloc(1, sizeof(EnumDecl));
+            ed->name = xstrdup(en->text);
+            ed->line = et->line;
+            ed->col = et->col;
+            ed->path = xstrdup(path);
+            p_expect(&p, TOK_LBRACE, "expected '{' after enum name");
+            size_t vcap = 0;
+            while (!p.had_error && p_peek(&p)->kind != TOK_RBRACE && p_peek(&p)->kind != TOK_EOF) {
+                if (p_match(&p, TOK_COMMA) || p_match(&p, TOK_SEMI)) continue;
+                const Token *vn = p_peek(&p);
+                if (vn->kind != TOK_IDENT) {
+                    p_error(&p, vn, "expected variant name in enum declaration");
+                    break;
+                }
+                p_next(&p);
+                if (ed->variant_count == vcap) {
+                    vcap = vcap ? vcap * 2 : 4;
+                    ed->variants = xrealloc(ed->variants, vcap * sizeof(char *));
+                }
+                ed->variants[ed->variant_count++] = xstrdup(vn->text);
+                p_match(&p, TOK_COMMA);
+                p_match(&p, TOK_SEMI);
+            }
+            p_expect(&p, TOK_RBRACE, "expected '}' after enum declaration");
+            prog_add_enum(prog, ed);
         } else if (p_peek(&p)->kind == TOK_FN) {
             FnDecl *fn = parse_fn(&p);
             if (fn) prog_add_fn(prog, fn);
         } else {
-            p_error(&p, p_peek(&p), "expected 'import', 'struct', or 'fn' at top level");
+            p_error(&p, p_peek(&p), "expected 'import', 'struct', 'enum', or 'fn' at top level");
             break;
         }
     }
@@ -1134,6 +1291,9 @@ typedef struct {
     bool use_str_contains;
     bool use_str_len;
     bool use_str_ops;
+    bool use_str_cat;
+    bool use_str_split;
+    bool use_assert;
     bool use_count_lines;
     bool use_find_dir;
     bool use_grep;
@@ -1150,8 +1310,10 @@ typedef struct {
 
 static const BuiltinSig g_builtins[] = {
     { "print",           1, { TY_UNKNOWN }, TY_VOID, true },
+    { "assert",          2, { TY_BOOL, TY_STR }, TY_VOID, false },
     { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
     { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
+    { "str_split",       2, { TY_STR, TY_STR }, TY_ARRAY, false },
     { "print_num",       1, { TY_I64 }, TY_VOID, false },
     { "args_count",      0, { 0 }, TY_I64, false },
     { "arg",             1, { TY_I64 }, TY_STR, false },
@@ -1191,6 +1353,8 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
              strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
+    else if (strcmp(name, "str_split") == 0) n->use_str_split = true;
+    else if (strcmp(name, "assert") == 0) n->use_assert = true;
     else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
     else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
     else if (strcmp(name, "wgrep_file") == 0) { n->use_grep = true; n->use_fs = true; }
@@ -1233,13 +1397,18 @@ static Type resolve_type_ref(Checker *c, TypeRef *r, int line, int col) {
     else if (strcmp(r->type_name, "void") == 0) base = ty_prim(TY_VOID);
     else {
         int si = find_struct_idx(c->prog, r->type_name);
-        if (si < 0) {
-            char msg[256];
-            snprintf(msg, sizeof(msg), "unknown type '%s'", r->type_name);
-            c_error(c, "W0301", line, col, msg);
-            base = ty_prim(TY_UNKNOWN);
-        } else {
+        if (si >= 0) {
             base = ty_struct(si);
+        } else {
+            int ei = find_enum_idx(c->prog, r->type_name);
+            if (ei >= 0) {
+                base = ty_enum(ei);
+            } else {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown type '%s'", r->type_name);
+                c_error(c, "W0301", line, col, msg);
+                base = ty_prim(TY_UNKNOWN);
+            }
         }
     }
     if (r->is_array) {
@@ -1400,6 +1569,23 @@ static Type check_expr(Checker *c, Expr *e) {
             }
             return e->ty = ty_elem(bt);
         }
+        case EXPR_ENUM_LIT: {
+            int ei = find_enum_idx(c->prog, e->text);
+            if (ei < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown enum '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            int vi = find_variant_idx(c->prog->enums[ei], e->right->text);
+            if (vi < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", e->text, e->right->text);
+                c_error(c, "W0302", e->right->line, e->right->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = ty_enum(ei);
+        }
         case EXPR_UNARY: {
             Type inner = check_expr(c, e->left);
             if (e->op == TOK_MINUS) {
@@ -1428,10 +1614,18 @@ static Type check_expr(Checker *c, Expr *e) {
                 return e->ty = ty_prim(TY_BOOL);
             }
             if (e->op == TOK_LT || e->op == TOK_LE || e->op == TOK_GT || e->op == TOK_GE) {
-                if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
+                if (e->op == TOK_PLUS && lt.kind == TY_STR && rt.kind == TY_STR) {
+                c->needs->use_str_cat = true;
+                return e->ty = ty_prim(TY_STR);
+            }
+            if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
                     c_error(c, "W0301", e->line, e->col, "ordering comparison requires numeric operands");
                 }
                 return e->ty = ty_prim(TY_BOOL);
+            }
+            if (e->op == TOK_PLUS && lt.kind == TY_STR && rt.kind == TY_STR) {
+                c->needs->use_str_cat = true;
+                return e->ty = ty_prim(TY_STR);
             }
             if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
                 c_error(c, "W0301", e->line, e->col, "arithmetic operator requires numeric operands");
@@ -1466,6 +1660,16 @@ static Type check_expr(Checker *c, Expr *e) {
                         c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "len() requires str or array");
                     }
                     return e->ty = ty_prim(TY_I64);
+                }
+                if (strcmp(e->text, "str_split") == 0) {
+                    for (size_t i = 0; i < 2; i++) {
+                        Type at = check_expr(c, e->args[i]);
+                        if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
+                            c_error(c, "W0301", e->args[i]->line, e->args[i]->col, "str_split() expects str arguments");
+                        }
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
                 }
                 if (strcmp(e->text, "push") == 0) {
                     Type at = check_expr(c, e->args[0]);
@@ -1626,6 +1830,54 @@ static void check_stmt(Checker *c, Stmt *s) {
             scope_pop(c);
             break;
         }
+        case STMT_MATCH: {
+            Type st = check_expr(c, s->expr);
+            if (st.kind != TY_ENUM && st.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", s->expr->line, s->expr->col, "'match' subject must be an enum");
+            }
+            bool has_wild = false;
+            size_t vcount = (st.kind == TY_ENUM) ? c->prog->enums[st.id]->variant_count : 0;
+            bool *covered = (vcount > 0) ? xcalloc(vcount, sizeof(bool)) : NULL;
+            for (size_t i = 0; i < s->arm_count; i++) {
+                MatchArm *arm = &s->arms[i];
+                if (arm->is_wildcard) {
+                    has_wild = true;
+                } else if (st.kind == TY_ENUM) {
+                    const EnumDecl *en = c->prog->enums[st.id];
+                    if (strcmp(arm->enum_name, en->name) != 0) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "match arm expects enum '%s', got '%s'", en->name, arm->enum_name);
+                        c_error(c, "W0301", arm->line, arm->col, msg);
+                    } else {
+                        int vi = find_variant_idx(en, arm->variant_name);
+                        if (vi < 0) {
+                            char msg[256];
+                            snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", en->name, arm->variant_name);
+                            c_error(c, "W0302", arm->line, arm->col, msg);
+                        } else {
+                            arm->enum_id = st.id;
+                            arm->variant_idx = vi;
+                            if (covered) covered[vi] = true;
+                        }
+                    }
+                }
+                check_block(c, &arm->body);
+            }
+            if (st.kind == TY_ENUM && !has_wild && covered) {
+                const EnumDecl *en = c->prog->enums[st.id];
+                for (size_t v = 0; v < vcount; v++) {
+                    if (!covered[v]) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "non-exhaustive match on '%s': missing variant '%s::%s'",
+                                 en->name, en->name, en->variants[v]);
+                        c_error(c, "W0305", s->line, s->col, msg);
+                    }
+                }
+            }
+            free(covered);
+            s->temp_id = c->prog->next_temp++;
+            break;
+        }
         case STMT_RETURN: {
             bool is_main = (strcmp(c->cur_fn->name, "main") == 0);
             if (s->expr) {
@@ -1668,12 +1920,24 @@ static void check_block(Checker *c, Block *b) {
     scope_pop(c);
 }
 
-static bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs) {
+static bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bool is_test) {
     memset(needs, 0, sizeof(*needs));
     Checker c = { 0 };
     c.path = root_path;
     c.prog = prog;
     c.needs = needs;
+
+    /* Check duplicate enums */
+    for (size_t i = 0; i < prog->enum_len; i++) {
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(prog->enums[j]->name, prog->enums[i]->name) == 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "duplicate enum '%s'", prog->enums[i]->name);
+                c.path = prog->enums[i]->path;
+                c_error(&c, "W0303", prog->enums[i]->line, prog->enums[i]->col, msg);
+            }
+        }
+    }
 
     /* Check duplicate structs */
     for (size_t i = 0; i < prog->struct_len; i++) {
@@ -1719,7 +1983,7 @@ static bool check_program(Program *prog, const char *root_path, RuntimeNeeds *ne
             }
         }
     }
-    if (!has_main) {
+    if (!has_main && !is_test) {
         c.path = root_path;
         c_error(&c, "W0302", 1, 1, "missing required 'fn main()'");
     }
@@ -1755,6 +2019,9 @@ static const char *elem_tag(Type t, char *buf, size_t bsz, const Program *p) {
         case TY_STRUCT:
             snprintf(buf, bsz, "st_%s", p->structs[t.id]->name);
             return buf;
+        case TY_ENUM:
+            snprintf(buf, bsz, "en_%s", p->enums[t.id]->name);
+            return buf;
         default: return "i64";
     }
 }
@@ -1768,6 +2035,9 @@ static const char *c_type(Type t, char *buf, size_t bsz, const Program *p) {
         case TY_STR: return "const char *";
         case TY_STRUCT:
             snprintf(buf, bsz, "wg_st_%s", p->structs[t.id]->name);
+            return buf;
+        case TY_ENUM:
+            snprintf(buf, bsz, "wg_en_%s", p->enums[t.id]->name);
             return buf;
         case TY_ARRAY: {
             char tb[64];
@@ -1808,6 +2078,16 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n) {
     }
     if (n->use_str_contains) {
         fprintf(out, "static bool str_contains(const char *h, const char *nd) { return h && nd && strstr(h, nd) != NULL; }\n");
+    }
+    if (n->use_str_cat) {
+        fprintf(out, "static const char *wg_str_cat(const char *a, const char *b) {\n");
+        fprintf(out, "    size_t la = a ? strlen(a) : 0, lb = b ? strlen(b) : 0;\n");
+        fprintf(out, "    char *o = malloc(la + lb + 1);\n");
+        fprintf(out, "    if (la) memcpy(o, a, la); if (lb) memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o;\n}\n");
+    }
+    if (n->use_assert) {
+        fprintf(out, "static void wg_assert(bool cond, const char *msg) {\n");
+        fprintf(out, "    if (!cond) { fprintf(stderr, \"FAIL: %%s\\n\", msg ? msg : \"assertion failed\"); exit(1); }\n}\n");
     }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");
@@ -2030,6 +2310,9 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             fputc('}', out);
             break;
         }
+        case EXPR_ENUM_LIT:
+            fprintf(out, "WG_E_%s_%s", e->text, e->right->text);
+            break;
         case EXPR_UNARY:
             fprintf(out, "(%s(", op_str(e->op));
             emit_expr(out, e->left, prog);
@@ -2042,6 +2325,12 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
                 fputs(", ", out);
                 emit_expr(out, e->right, prog);
                 fprintf(out, ") %s 0)", e->op == TOK_EQ ? "==" : "!=");
+            } else if (e->op == TOK_PLUS && e->left->ty.kind == TY_STR && e->right->ty.kind == TY_STR) {
+                fputs("wg_str_cat(", out);
+                emit_expr(out, e->left, prog);
+                fputs(", ", out);
+                emit_expr(out, e->right, prog);
+                fputc(')', out);
             } else {
                 fputc('(', out);
                 emit_expr(out, e->left, prog);
@@ -2090,6 +2379,22 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
                 fprintf(out, "wg_push_%s(&(", tag);
                 emit_expr(out, e->args[0], prog);
                 fputs("), ", out);
+                emit_expr(out, e->args[1], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "assert") == 0) {
+                fputs("wg_assert(", out);
+                emit_expr(out, e->args[0], prog);
+                fputs(", ", out);
+                emit_expr(out, e->args[1], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "str_split") == 0) {
+                fputs("wg_str_split(", out);
+                emit_expr(out, e->args[0], prog);
+                fputs(", ", out);
                 emit_expr(out, e->args[1], prog);
                 fputc(')', out);
                 break;
@@ -2211,6 +2516,32 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fputs("}\n", out);
             break;
         }
+        case STMT_MATCH: {
+            char tb2[64];
+            fputs("{\n", out);
+            emit_indent(out, indent + 1);
+            fprintf(out, "%s wg_m_%d = (", c_type(s->expr->ty, tb2, sizeof(tb2), prog), s->temp_id);
+            emit_expr(out, s->expr, prog);
+            fputs(");\n", out);
+            emit_indent(out, indent + 1);
+            fprintf(out, "switch (wg_m_%d) {\n", s->temp_id);
+            for (size_t i = 0; i < s->arm_count; i++) {
+                const MatchArm *arm = &s->arms[i];
+                emit_indent(out, indent + 2);
+                if (arm->is_wildcard) fputs("default: {\n", out);
+                else fprintf(out, "case WG_E_%s_%s: {\n", arm->enum_name, arm->variant_name);
+                emit_block(out, &arm->body, indent + 3, is_main, prog);
+                emit_indent(out, indent + 3);
+                fputs("break;\n", out);
+                emit_indent(out, indent + 2);
+                fputs("}\n", out);
+            }
+            emit_indent(out, indent + 1);
+            fputs("}\n", out);
+            emit_indent(out, indent);
+            fputs("}\n", out);
+            break;
+        }
         case STMT_RETURN:
             if (s->expr) {
                 fputs(is_main ? "return (int)(" : "return ", out);
@@ -2237,8 +2568,18 @@ static void emit_block(FILE *out, const Block *b, int indent, bool is_main, cons
     for (size_t i = 0; i < b->len; i++) emit_stmt(out, b->stmts[i], indent, is_main, prog);
 }
 
-static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs) {
+static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test) {
     emit_runtime(out, needs);
+
+    /* Enum typedefs */
+    for (size_t i = 0; i < prog->enum_len; i++) {
+        const EnumDecl *ed = prog->enums[i];
+        fputs("typedef enum {\n", out);
+        for (size_t v = 0; v < ed->variant_count; v++) {
+            fprintf(out, "    WG_E_%s_%s = %zu,\n", ed->name, ed->variants[v], v);
+        }
+        fprintf(out, "} wg_en_%s;\n\n", ed->name);
+    }
 
     /* Struct typedefs */
     for (size_t i = 0; i < prog->struct_len; i++) {
@@ -2267,6 +2608,22 @@ static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *nee
         fprintf(out, "    a->data[a->len++] = v;\n}\n\n");
     }
 
+    if (needs->use_str_split) {
+        fprintf(out, "static wg_arr_str wg_str_split(const char *s, const char *sep) {\n");
+        fprintf(out, "    wg_arr_str a = {0};\n");
+        fprintf(out, "    if (!s) return a;\n");
+        fprintf(out, "    if (!sep || !*sep) { wg_push_str(&a, strdup(s)); return a; }\n");
+        fprintf(out, "    size_t sl = strlen(sep); const char *p = s;\n");
+        fprintf(out, "    for (;;) {\n");
+        fprintf(out, "        const char *hit = strstr(p, sep);\n");
+        fprintf(out, "        size_t len = hit ? (size_t)(hit - p) : strlen(p);\n");
+        fprintf(out, "        char *part = malloc(len + 1); memcpy(part, p, len); part[len] = '\\0';\n");
+        fprintf(out, "        wg_push_str(&a, part);\n");
+        fprintf(out, "        if (!hit) break;\n");
+        fprintf(out, "        p = hit + sl;\n");
+        fprintf(out, "    }\n    return a;\n}\n\n");
+    }
+
     /* Forward declarations */
     for (size_t i = 0; i < prog->fn_len; i++) {
         const FnDecl *fn = prog->fns[i];
@@ -2287,6 +2644,7 @@ static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *nee
     for (size_t i = 0; i < prog->fn_len; i++) {
         const FnDecl *fn = prog->fns[i];
         bool is_main = (strcmp(fn->name, "main") == 0);
+        if (is_main && is_test) continue;
         if (is_main) {
             fputs("int main(int argc, char **argv) {\n", out);
             if (needs->use_args) fputs("    wg_argc = argc; wg_argv = argv;\n", out);
@@ -2306,6 +2664,21 @@ static void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *nee
             emit_block(out, &fn->body, 1, false, prog);
             fputs("}\n\n", out);
         }
+    }
+
+    if (is_test) {
+        size_t tcount = 0;
+        fputs("int main(void) {\n", out);
+        for (size_t i = 0; i < prog->fn_len; i++) {
+            const FnDecl *fn = prog->fns[i];
+            if (strncmp(fn->name, "test_", 5) == 0 && fn->param_count == 0) {
+                fprintf(out, "    wg_fn_%s();\n", fn->name);
+                fprintf(out, "    printf(\"[PASS] %s\\n\");\n", fn->name);
+                tcount++;
+            }
+        }
+        fprintf(out, "    printf(\"%zu/%zu tests passed!\\n\");\n", tcount, tcount);
+        fputs("    return 0;\n}\n\n", out);
     }
 }
 
@@ -2340,6 +2713,12 @@ static void free_stmt(Stmt *s) {
     free_block(&s->then_blk);
     free_stmt(s->else_if);
     free_block(&s->else_blk);
+    for (size_t i = 0; i < s->arm_count; i++) {
+        free(s->arms[i].enum_name);
+        free(s->arms[i].variant_name);
+        free_block(&s->arms[i].body);
+    }
+    free(s->arms);
     free(s);
 }
 
@@ -2361,6 +2740,15 @@ static void free_program(Program *p) {
         free(sd);
     }
     free(p->structs);
+    for (size_t i = 0; i < p->enum_len; i++) {
+        EnumDecl *ed = p->enums[i];
+        free(ed->name);
+        free(ed->path);
+        for (size_t v = 0; v < ed->variant_count; v++) free(ed->variants[v]);
+        free(ed->variants);
+        free(ed);
+    }
+    free(p->enums);
     for (size_t i = 0; i < p->fn_len; i++) {
         FnDecl *fn = p->fns[i];
         free(fn->name);
@@ -2422,6 +2810,7 @@ int main(int argc, char **argv) {
         printf("  wangc emit-c <file.wg>           Emit standalone C99\n");
         printf("  wangc build <file.wg> -o <out>   Compile to native binary\n");
         printf("  wangc run <file.wg> [args...]    Compile and run immediately\n");
+        printf("  wangc test <file.wg>             Run all fn test_*() functions\n");
         return argc < 2 ? 1 : 0;
     }
 
@@ -2450,8 +2839,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    bool is_test = (strcmp(cmd, "test") == 0);
     RuntimeNeeds needs;
-    if (!check_program(&prog, input, &needs)) {
+    if (!check_program(&prog, input, &needs, is_test)) {
         free_program(&prog);
         return 1;
     }
@@ -2462,12 +2852,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(cmd, "emit-c") == 0) {
-        emit_program(&prog, stdout, &needs);
+        emit_program(&prog, stdout, &needs, false);
         free_program(&prog);
         return 0;
     }
-    if (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0) {
-        bool is_run = (strcmp(cmd, "run") == 0);
+    if (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0 || is_test) {
+        bool is_run = (strcmp(cmd, "run") == 0) || is_test;
         char out_tmp[] = "/tmp/wang_bin_XXXXXX";
         const char *out_bin = "a.out";
         if (is_run) {
@@ -2497,7 +2887,7 @@ int main(int argc, char **argv) {
             free_program(&prog);
             return 1;
         }
-        emit_program(&prog, f, &needs);
+        emit_program(&prog, f, &needs, is_test);
         fclose(f);
         free_program(&prog);
 
@@ -2520,7 +2910,7 @@ int main(int argc, char **argv) {
         }
 
         if (is_run) {
-            int extra = argc - 3;
+            int extra = is_test ? 0 : (argc - 3);
             char **r_argv = xmalloc((size_t)(extra + 2) * sizeof(char *));
             r_argv[0] = (char *)out_bin;
             for (int i = 0; i < extra; i++) r_argv[i + 1] = argv[3 + i];

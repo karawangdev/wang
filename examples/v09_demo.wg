@@ -1,0 +1,30 @@
+// Wang v0.9 showcase: enum, exhaustive match, str_split, str + str concatenation
+enum Status {
+    Ok
+    Warn
+    Err
+}
+
+fn describe(s: Status) -> str {
+    match s {
+        Status::Ok => return "OK",
+        Status::Warn => return "WARN",
+        Status::Err => return "ERR",
+    }
+    return "UNKNOWN"
+}
+
+fn main() {
+    let s = Status::Ok
+    let msg = "status=" + describe(s)
+    print(msg)
+
+    let parts = str_split("alpha,beta,gamma", ",")
+    print(len(parts))
+    for p in parts {
+        print("item: " + p)
+    }
+
+    assert(s == Status::Ok, "status should be Ok")
+    assert(len(parts) == 3, "expected 3 CSV items")
+}
