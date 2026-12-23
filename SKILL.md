@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.8.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.9.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -43,7 +43,8 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - **No implicit int->str**: prefer `f"n={n}"` (or `i64_to_str(n)` with `+`/`+=`).
 - **No nested arrays** (`[[i64]]` not supported); use a `struct` wrapping `[i64]` instead.
 - **Tests**: functions named `fn test_*()` run automatically via `wangc test [--json] file.wg`; `--json` runs all tests even after an assertion failure.
-- **Formatting**: run `wangc fmt --check file.wg` before committing.
+- **Runtime safety**: array bounds checking, `i64` division/modulo-by-zero checks, and an automatic bump arena (`wg_arena_free` at exit) are enabled automatically.
+- **Formatting**: run `wangc fmt --check .` (supports directories recursively) before committing.
 
 ## Minimal Test Template
 ```wang

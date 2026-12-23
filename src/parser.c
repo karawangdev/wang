@@ -133,6 +133,8 @@ typedef struct {
     size_t pos;
     bool allow_struct_lit;
     bool had_error;
+    bool panic_mode;
+    int err_count;
 } Parser;
 
 static const Token *p_peek(const Parser *p) {
@@ -152,12 +154,40 @@ static bool p_match(Parser *p, TokenKind k) {
 }
 
 static void p_error(Parser *p, const Token *t, const char *msg) {
-    if (!p->had_error) {
+    p->had_error = true;
+    if (!p->panic_mode && p->err_count < 16) {
         char buf[512];
         snprintf(buf, sizeof(buf), "%s (found '%s')", msg, t->kind == TOK_EOF ? "EOF" : t->text);
         diag_emit("W0201", p->path, t->line, t->col, buf);
-        p->had_error = true;
+        p->err_count++;
+        p->panic_mode = true;
     }
+}
+
+static void p_sync_stmt(Parser *p) {
+    if (p_peek(p)->kind != TOK_EOF && p_peek(p)->kind != TOK_RBRACE) p_next(p);
+    while (p_peek(p)->kind != TOK_EOF) {
+        TokenKind k = p_peek(p)->kind;
+        if (k == TOK_SEMI) { p_next(p); break; }
+        if (k == TOK_LET || k == TOK_VAR || k == TOK_IF || k == TOK_WHILE ||
+            k == TOK_FOR || k == TOK_MATCH || k == TOK_RETURN || k == TOK_BREAK ||
+            k == TOK_CONTINUE || k == TOK_RBRACE || k == TOK_FN ||
+            k == TOK_STRUCT || k == TOK_ENUM) {
+            break;
+        }
+        p_next(p);
+    }
+    p->panic_mode = false;
+}
+
+static void p_sync_toplevel(Parser *p) {
+    if (p_peek(p)->kind != TOK_EOF) p_next(p);
+    while (p_peek(p)->kind != TOK_EOF) {
+        TokenKind k = p_peek(p)->kind;
+        if (k == TOK_IMPORT || k == TOK_STRUCT || k == TOK_ENUM || k == TOK_FN) break;
+        p_next(p);
+    }
+    p->panic_mode = false;
 }
 
 static Expr *clone_expr(const Expr *e) {
@@ -219,7 +249,7 @@ static TypeRef parse_type_ref(Parser *p) {
 static Expr *parse_expr(Parser *p, int min_prec);
 
 static Expr *parse_postfix(Parser *p, Expr *base) {
-    while (!p->had_error) {
+    while (!p->panic_mode) {
         if (p_match(p, TOK_DOT)) {
             const Token *fn = p_peek(p);
             if (fn->kind != TOK_IDENT) {
@@ -314,7 +344,7 @@ static Expr *parse_fstr(Parser *p, const Token *t) {
                 break;
             }
             free(esrc);
-            Parser sp = { &etoks, p->path, 0, true, false };
+            Parser sp = { &etoks, p->path, 0, true, false, false, 0 };
             Expr *sub = parse_expr(&sp, 0);
             if (!sp.had_error && p_peek(&sp)->kind != TOK_EOF) {
                 p_error(&sp, p_peek(&sp), "unexpected token inside f-string interpolation");
@@ -377,7 +407,7 @@ static Expr *parse_primary(Parser *p) {
         bool prev = p->allow_struct_lit;
         p->allow_struct_lit = true;
         size_t cap = 0;
-        while (!p->had_error && p_peek(p)->kind != TOK_RBRACKET && p_peek(p)->kind != TOK_EOF) {
+        while (!p->panic_mode && p_peek(p)->kind != TOK_RBRACKET && p_peek(p)->kind != TOK_EOF) {
             Expr *elem = parse_expr(p, 0);
             if (base->argc == cap) {
                 cap = cap ? cap * 2 : 4;
@@ -409,7 +439,7 @@ static Expr *parse_primary(Parser *p) {
             bool prev = p->allow_struct_lit;
             p->allow_struct_lit = true;
             size_t cap = 0;
-            while (!p->had_error && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+            while (!p->panic_mode && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
                 Expr *arg = parse_expr(p, 0);
                 if (base->argc == cap) {
                     cap = cap ? cap * 2 : 4;
@@ -425,7 +455,7 @@ static Expr *parse_primary(Parser *p) {
             base = new_expr(EXPR_STRUCT_LIT, t->line, t->col);
             base->text = xstrdup(t->text);
             size_t fcap = 0;
-            while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+            while (!p->panic_mode && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
                 const Token *fn = p_peek(p);
                 if (fn->kind != TOK_IDENT) {
                     p_error(p, fn, "expected field name in struct literal");
@@ -486,7 +516,7 @@ static int prec_of(TokenKind k) {
 
 static Expr *parse_expr(Parser *p, int min_prec) {
     Expr *lhs = parse_primary(p);
-    while (!p->had_error) {
+    while (!p->panic_mode) {
         TokenKind op = p_peek(p)->kind;
         int prec = prec_of(op);
         if (prec < min_prec) break;
@@ -685,9 +715,12 @@ static Stmt *parse_stmt(Parser *p) {
 static Block parse_block(Parser *p) {
     Block b = {0};
     if (!p_expect(p, TOK_LBRACE, "expected '{'")) return b;
-    while (!p->had_error && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+    while (p->err_count < 16 && p_peek(p)->kind != TOK_RBRACE && p_peek(p)->kind != TOK_EOF) {
+        TokenKind pk = p_peek(p)->kind;
+        if (pk == TOK_FN || pk == TOK_STRUCT || pk == TOK_ENUM || pk == TOK_IMPORT) break;
         if (p_match(p, TOK_SEMI)) continue;
         block_push(&b, parse_stmt(p));
+        if (p->panic_mode) p_sync_stmt(p);
     }
     p_expect(p, TOK_RBRACE, "expected '}'");
     return b;
@@ -805,13 +838,14 @@ bool load_module(const char *path, Program *prog) {
     free(src);
 
     char *base_dir = dir_of(canon);
-    Parser p = { &toks, path, 0, true, false };
-    while (!p.had_error && p_peek(&p)->kind != TOK_EOF) {
+    Parser p = { &toks, path, 0, true, false, false, 0 };
+    while (p.err_count < 16 && p_peek(&p)->kind != TOK_EOF) {
         if (p_match(&p, TOK_IMPORT)) {
             const Token *imp = p_peek(&p);
             if (imp->kind != TOK_STR) {
                 p_error(&p, imp, "expected module path string after 'import'");
-                break;
+                p_sync_toplevel(&p);
+                continue;
             }
             p_next(&p);
             p_match(&p, TOK_SEMI);
@@ -820,16 +854,18 @@ bool load_module(const char *path, Program *prog) {
             free(rel);
             bool ok = load_module(full, prog);
             free(full);
-            if (!ok) { p.had_error = true; break; }
+            if (!ok) { p.had_error = true; p.panic_mode = false; }
         } else if (p_peek(&p)->kind == TOK_STRUCT) {
             StructDecl *sd = parse_struct(&p);
             if (sd) prog_add_struct(prog, sd);
+            if (p.panic_mode) p_sync_toplevel(&p);
         } else if (p_peek(&p)->kind == TOK_ENUM) {
             const Token *et = p_next(&p);
             const Token *en = p_peek(&p);
             if (en->kind != TOK_IDENT) {
                 p_error(&p, en, "expected enum name");
-                break;
+                p_sync_toplevel(&p);
+                continue;
             }
             p_next(&p);
             EnumDecl *ed = xcalloc(1, sizeof(EnumDecl));
@@ -839,7 +875,7 @@ bool load_module(const char *path, Program *prog) {
             ed->path = xstrdup(path);
             p_expect(&p, TOK_LBRACE, "expected '{' after enum name");
             size_t vcap = 0;
-            while (!p.had_error && p_peek(&p)->kind != TOK_RBRACE && p_peek(&p)->kind != TOK_EOF) {
+            while (!p.panic_mode && p_peek(&p)->kind != TOK_RBRACE && p_peek(&p)->kind != TOK_EOF) {
                 if (p_match(&p, TOK_COMMA) || p_match(&p, TOK_SEMI)) continue;
                 const Token *vn = p_peek(&p);
                 if (vn->kind != TOK_IDENT) {
@@ -857,12 +893,14 @@ bool load_module(const char *path, Program *prog) {
             }
             p_expect(&p, TOK_RBRACE, "expected '}' after enum declaration");
             prog_add_enum(prog, ed);
+            if (p.panic_mode) p_sync_toplevel(&p);
         } else if (p_peek(&p)->kind == TOK_FN) {
             FnDecl *fn = parse_fn(&p);
             if (fn) prog_add_fn(prog, fn);
+            if (p.panic_mode) p_sync_toplevel(&p);
         } else {
             p_error(&p, p_peek(&p), "expected 'import', 'struct', 'enum', or 'fn' at top level");
-            break;
+            p_sync_toplevel(&p);
         }
     }
 

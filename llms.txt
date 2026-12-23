@@ -1,4 +1,4 @@
-# Wang (.wg) v1.8.0 — AI Reference
+# Wang (.wg) v1.9.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -10,7 +10,7 @@
 - `wangc run [file.wg] [args...]` — compile & run (uses `wang.toml` entry if omitted)
 - `wangc build [file.wg] -o <out>` — compile native binary (`cc -O3`)
 - `wangc test [--json] [file.wg]` — run all `fn test_*()` (with `--json`, outputs `{ok,file,passed,failed,tests:[{name,ok,message}]}`)
-- `wangc fmt [--check|--stdout] [file]` — canonical formatter (4-space indent)
+- `wangc fmt [--check|--stdout] <path>` — canonical formatter for a `.wg` file or directory recursively (4-space indent)
 - `wangc emit-c [file.wg]` — print generated C99
 - `wangc doctor` — check `cc` and `git`
 

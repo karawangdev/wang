@@ -1,4 +1,5 @@
 #include "wangc.h"
+#include <dirent.h>
 
 static int run_proc(char *const argv[]) {
     pid_t pid = fork();
@@ -145,6 +146,61 @@ static int cmd_init(const char *dir) {
     return 0;
 }
 
+static int fmt_file(const char *path, bool check_only, bool to_stdout) {
+    char *src = read_file(path);
+    if (!src) return 1;
+    char *formatted = format_wang(src);
+    bool same = (strcmp(src, formatted) == 0);
+    free(src);
+    if (to_stdout) {
+        fputs(formatted, stdout);
+        free(formatted);
+        return 0;
+    }
+    if (check_only) {
+        free(formatted);
+        if (!same) {
+            fprintf(stderr, "fmt: %s needs formatting\n", path);
+            return 1;
+        }
+        return 0;
+    }
+    if (!same) {
+        FILE *f = fopen(path, "w");
+        if (!f) { perror(path); free(formatted); return 1; }
+        fputs(formatted, f);
+        fclose(f);
+    }
+    free(formatted);
+    printf("Formatted: %s\n", path);
+    return 0;
+}
+
+static int fmt_dir(const char *dir, bool check_only, bool to_stdout) {
+    DIR *d = opendir(dir);
+    if (!d) { perror(dir); return 1; }
+    int rc = 0;
+    struct dirent *ent;
+    char sub[PATH_MAX];
+    while ((ent = readdir(d)) != NULL) {
+        const char *nm = ent->d_name;
+        if (nm[0] == '.' || strcmp(nm, "node_modules") == 0 || strcmp(nm, "target") == 0) continue;
+        snprintf(sub, sizeof(sub), "%s/%s", dir, nm);
+        struct stat st;
+        if (stat(sub, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (fmt_dir(sub, check_only, to_stdout) != 0) rc = 1;
+        } else {
+            size_t l = strlen(nm);
+            if (l > 3 && strcmp(nm + l - 3, ".wg") == 0) {
+                if (fmt_file(sub, check_only, to_stdout) != 0) rc = 1;
+            }
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
 static int cmd_fmt(int argc, char **argv) {
     bool check_only = false, to_stdout = false;
     const char *path = NULL;
@@ -158,38 +214,16 @@ static int cmd_fmt(int argc, char **argv) {
         toml_entry = read_wang_toml_entry();
         path = toml_entry;
     }
-    if (!path) { fprintf(stderr, "error: missing file for fmt\n"); return 1; }
-    char *src = read_file(path);
-    if (!src) { free(toml_entry); return 1; }
-    char *formatted = format_wang(src);
-    bool same = (strcmp(src, formatted) == 0);
-    free(src);
-    if (to_stdout) {
-        fputs(formatted, stdout);
-        free(formatted);
-        free(toml_entry);
-        return 0;
+    if (!path) { fprintf(stderr, "error: missing file or directory for fmt\n"); return 1; }
+    struct stat st;
+    int rc;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        rc = fmt_dir(path, check_only, to_stdout);
+    } else {
+        rc = fmt_file(path, check_only, to_stdout);
     }
-    if (check_only) {
-        free(formatted);
-        if (!same) {
-            fprintf(stderr, "fmt: %s needs formatting\n", path);
-            free(toml_entry);
-            return 1;
-        }
-        free(toml_entry);
-        return 0;
-    }
-    if (!same) {
-        FILE *f = fopen(path, "w");
-        if (!f) { perror(path); free(formatted); free(toml_entry); return 1; }
-        fputs(formatted, f);
-        fclose(f);
-    }
-    free(formatted);
-    printf("Formatted: %s\n", path);
     free(toml_entry);
-    return 0;
+    return rc;
 }
 
 static void print_outline(const Program *prog, const char *entry, bool json_mode) {
@@ -284,7 +318,7 @@ int main(int argc, char **argv) {
         printf("Usage:\n");
         printf("  wangc init [dir]                     Scaffold wang.toml, src/main.wg, tests/main_test.wg\n");
         printf("  wangc doctor                         Check local toolchain\n");
-        printf("  wangc fmt [--check|--stdout] [file]  Format Wang source code\n");
+        printf("  wangc fmt [--check|--stdout] <path>  Format .wg file or directory recursively\n");
         printf("  wangc check [--json] [file.wg]       Lex, parse, resolve imports & type-check\n");
         printf("  wangc outline [--json] [file.wg]     Print compact signatures (no bodies)\n");
         printf("  wangc emit-c [file.wg]               Emit standalone C99\n");

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.8.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.9.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -26,8 +26,12 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.8.0`)
+## Features (`v1.9.0`)
 
+- **Arena Allocator (`wg_arena`)** — emitted C99 programs allocate temporary strings/lines/splits from a fast linked-list bump arena and free everything cleanly at exit via `atexit(wg_arena_free)` (zero leaked `malloc`s across string-heavy loops).
+- **Multi-Error Parser Recovery** — `parser.c` synchronizes at statement and top-level boundaries to report up to 16 `W0201` syntax errors per file in one pass, so `wangc check --json` catches multiple typos in a single turn.
+- **Division & Modulo Safety** — `i64` `/` and `%` go through `wg_div_i64` / `wg_mod_i64`, exiting cleanly instead of C99 UB / `SIGFPE`.
+- **Recursive Directory Formatting** — `wangc fmt [--check] <dir>` formats or verifies every `.wg` file under a directory (skipping dotfiles, `node_modules`, and `target`).
 - **AI Code Outline (`wangc outline [--json]`)** — emits a compact signature map (`struct`, `enum`, `fn` signatures across all imported modules, zero function bodies) so agents read entire codebases at a fraction of the tokens.
 - **Tombstone-Safe `map_del` & Complete Core Stdlib** — adds `map_del(id, key) -> bool` (open-addressing tombstones keep probe chains intact), `str_upper`/`str_lower`, `str_index_of`, `fs_mkdir`, and `fs_remove`.
 - **Complete Maps, Arrays & File Lines** — `map_keys(id) -> [str]`, polymorphic `pop(var [T]) -> T` (checks `W0304` and empty-array safety), and `fs_write_lines(path, [str]) -> bool` paired with `fs_read_lines`.
@@ -61,8 +65,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.8.0)
-make test                             # runs all 48 smoke tests
+make                                  # builds ./wangc (v1.9.0)
+make test                             # runs all 52 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

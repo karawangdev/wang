@@ -51,6 +51,28 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_parse) fprintf(out, "#include <errno.h>\n");
     if (n->use_proc_exec) fprintf(out, "#include <sys/wait.h>\n#include <unistd.h>\n");
     fprintf(out, "\n");
+    fprintf(out, "typedef struct wg_chunk { struct wg_chunk *next; size_t cap, used; unsigned char data[]; } wg_chunk_t;\n");
+    fprintf(out, "static wg_chunk_t *wg_arena_head = NULL;\n");
+    fprintf(out, "static inline void *wg_alloc(size_t sz) {\n");
+    fprintf(out, "    sz = (sz + 7u) & ~7u; if (sz == 0) sz = 8;\n");
+    fprintf(out, "    wg_chunk_t *c = wg_arena_head;\n");
+    fprintf(out, "    if (!c || c->used + sz > c->cap) {\n");
+    fprintf(out, "        size_t nc = sz > 65536u ? sz : 65536u;\n");
+    fprintf(out, "        c = malloc(sizeof(wg_chunk_t) + nc); if (!c) { fprintf(stderr, \"fatal: out of memory\\n\"); exit(1); }\n");
+    fprintf(out, "        c->next = wg_arena_head; c->cap = nc; c->used = 0; wg_arena_head = c;\n    }\n");
+    fprintf(out, "    void *p = c->data + c->used; c->used += sz; return p;\n}\n");
+    fprintf(out, "static inline char *wg_strdup(const char *s) {\n");
+    fprintf(out, "    if (!s) s = \"\"; size_t l = strlen(s) + 1; char *o = wg_alloc(l); memcpy(o, s, l); return o;\n}\n");
+    fprintf(out, "static void wg_arena_free(void) {\n");
+    fprintf(out, "    wg_chunk_t *c = wg_arena_head;\n");
+    fprintf(out, "    while (c) { wg_chunk_t *nx = c->next; free(c); c = nx; }\n");
+    fprintf(out, "    wg_arena_head = NULL;\n}\n");
+    fprintf(out, "static inline long long wg_div_i64(long long a, long long b) {\n");
+    fprintf(out, "    if (b == 0) { fprintf(stderr, \"error: division by zero\\n\"); exit(1); }\n");
+    fprintf(out, "    return a / b;\n}\n");
+    fprintf(out, "static inline long long wg_mod_i64(long long a, long long b) {\n");
+    fprintf(out, "    if (b == 0) { fprintf(stderr, \"error: modulo by zero\\n\"); exit(1); }\n");
+    fprintf(out, "    return a %% b;\n}\n\n");
 
     if (n->use_args) {
         fprintf(out, "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n");
@@ -81,7 +103,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_str_cat) {
         fprintf(out, "static const char *wg_str_cat(const char *a, const char *b) {\n");
         fprintf(out, "    size_t la = a ? strlen(a) : 0, lb = b ? strlen(b) : 0;\n");
-        fprintf(out, "    char *o = malloc(la + lb + 1);\n");
+        fprintf(out, "    char *o = wg_alloc(la + lb + 1);\n");
         fprintf(out, "    if (la) memcpy(o, a, la); if (lb) memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o;\n}\n");
     }
     if (is_test && test_json) {
@@ -114,15 +136,15 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "    FILE *f = fopen(p, \"rb\"); if (!f) return \"\";\n");
         fprintf(out, "    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);\n");
         fprintf(out, "    if (sz < 0) { fclose(f); return \"\"; }\n");
-        fprintf(out, "    char *b = malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b;\n}\n");
+        fprintf(out, "    char *b = wg_alloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b;\n}\n");
     }
     if (n->use_conv) {
-        fprintf(out, "static const char *i64_to_str(long long v) { char *b = malloc(32); snprintf(b, 32, \"%%lld\", v); return b; }\n");
-        fprintf(out, "static const char *f64_to_str(double v) { char *b = malloc(64); snprintf(b, 64, \"%%g\", v); return b; }\n");
+        fprintf(out, "static const char *i64_to_str(long long v) { char *b = wg_alloc(32); snprintf(b, 32, \"%%lld\", v); return b; }\n");
+        fprintf(out, "static const char *f64_to_str(double v) { char *b = wg_alloc(64); snprintf(b, 64, \"%%g\", v); return b; }\n");
         fprintf(out, "static const char *str_sub(const char *s, long long st, long long en) {\n");
         fprintf(out, "    if (!s) return \"\"; long long l = (long long)strlen(s);\n");
         fprintf(out, "    if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\";\n");
-        fprintf(out, "    size_t n = (size_t)(en - st); char *b = malloc(n + 1); memcpy(b, s + st, n); b[n] = '\\0'; return b;\n}\n");
+        fprintf(out, "    size_t n = (size_t)(en - st); char *b = wg_alloc(n + 1); memcpy(b, s + st, n); b[n] = '\\0'; return b;\n}\n");
     }
     if (n->use_parse) {
         fprintf(out, "static bool str_is_i64(const char *s) {\n");
@@ -171,7 +193,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "        if (nr == 0) break;\n");
         fprintf(out, "    }\n    pclose(p); buf[len] = '\\0';\n");
         fprintf(out, "    while (len > 0 && (buf[len-1] == '\\n' || buf[len-1] == '\\r')) buf[--len] = '\\0';\n");
-        fprintf(out, "    return buf;\n}\n");
+        fprintf(out, "    char *ret = wg_alloc(len + 1); memcpy(ret, buf, len + 1); free(buf); return ret;\n}\n");
     }
     if (n->use_map) {
         fprintf(out, "typedef struct { char *key; char *sv; long long iv; unsigned char state; } wg_me_t;\n");
@@ -231,7 +253,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "        else if (c == '\\r') { o[len++] = '\\\\'; o[len++] = 'r'; }\n");
         fprintf(out, "        else if (c == '\\t') { o[len++] = '\\\\'; o[len++] = 't'; }\n");
         fprintf(out, "        else if (c < 0x20) { len += (size_t)snprintf(o + len, 7, \"\\\\u%%04x\", c); }\n");
-        fprintf(out, "        else o[len++] = (char)c;\n    }\n    o[len] = '\\0'; return o;\n}\n");
+        fprintf(out, "        else o[len++] = (char)c;\n    }\n    o[len] = '\\0'; char *ret = wg_alloc(len + 1); memcpy(ret, o, len + 1); free(o); return ret;\n}\n");
         fprintf(out, "static const char *wg_json_ws(const char *p) { while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++; return p; }\n");
         fprintf(out, "static char *wg_json_parse_str(const char **pp) {\n");
         fprintf(out, "    const char *p = *pp; if (*p != '\"') return NULL; p++;\n");
@@ -273,19 +295,19 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "        p = wg_json_ws(p); if (*p != ':') { free(k); return \"\"; } p = wg_json_ws(p + 1);\n");
         fprintf(out, "        if (strcmp(k, key) == 0) {\n");
         fprintf(out, "            free(k);\n");
-        fprintf(out, "            if (*p == '\"') { char *v = wg_json_parse_str(&p); return v ? v : \"\"; }\n");
+        fprintf(out, "            if (*p == '\"') { char *v = wg_json_parse_str(&p); if (!v) return \"\"; char *ret = wg_strdup(v); free(v); return ret; }\n");
         fprintf(out, "            const char *end = wg_json_skip_val(p); size_t l = (size_t)(end - p);\n");
-        fprintf(out, "            char *o = malloc(l + 1); memcpy(o, p, l); o[l] = '\\0'; return o;\n");
+        fprintf(out, "            char *o = wg_alloc(l + 1); memcpy(o, p, l); o[l] = '\\0'; return o;\n");
         fprintf(out, "        }\n");
         fprintf(out, "        free(k); p = wg_json_skip_val(p);\n    }\n}\n");
     }
     if (n->use_str_case) {
         fprintf(out, "static const char *str_upper(const char *s) {\n");
-        fprintf(out, "    if (!s) return \"\"; size_t l = strlen(s); char *o = malloc(l + 1);\n");
+        fprintf(out, "    if (!s) return \"\"; size_t l = strlen(s); char *o = wg_alloc(l + 1);\n");
         fprintf(out, "    for (size_t i = 0; i < l; i++) o[i] = (char)toupper((unsigned char)s[i]);\n");
         fprintf(out, "    o[l] = '\\0'; return o;\n}\n");
         fprintf(out, "static const char *str_lower(const char *s) {\n");
-        fprintf(out, "    if (!s) return \"\"; size_t l = strlen(s); char *o = malloc(l + 1);\n");
+        fprintf(out, "    if (!s) return \"\"; size_t l = strlen(s); char *o = wg_alloc(l + 1);\n");
         fprintf(out, "    for (size_t i = 0; i < l; i++) o[i] = (char)tolower((unsigned char)s[i]);\n");
         fprintf(out, "    o[l] = '\\0'; return o;\n}\n");
         fprintf(out, "static long long str_index_of(const char *s, const char *sub) {\n");
@@ -303,7 +325,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "    while (*s == ' ' || *s == '\\t' || *s == '\\r' || *s == '\\n') s++;\n");
         fprintf(out, "    size_t l = strlen(s);\n");
         fprintf(out, "    while (l > 0 && (s[l-1] == ' ' || s[l-1] == '\\t' || s[l-1] == '\\r' || s[l-1] == '\\n')) l--;\n");
-        fprintf(out, "    char *o = malloc(l + 1); memcpy(o, s, l); o[l] = '\\0'; return o;\n}\n");
+        fprintf(out, "    char *o = wg_alloc(l + 1); memcpy(o, s, l); o[l] = '\\0'; return o;\n}\n");
         fprintf(out, "static const char *str_replace(const char *s, const char *from, const char *to) {\n");
         fprintf(out, "    if (!s || !from || !to || !*from) return s ? s : \"\";\n");
         fprintf(out, "    size_t fl = strlen(from), tl = strlen(to), cap = strlen(s) + 32, len = 0;\n");
@@ -315,7 +337,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "        memcpy(o + len, p, chunk); len += chunk;\n");
         fprintf(out, "        if (!hit) break;\n");
         fprintf(out, "        memcpy(o + len, to, tl); len += tl; p = hit + fl;\n");
-        fprintf(out, "    }\n    o[len] = '\\0'; return o;\n}\n");
+        fprintf(out, "    }\n    o[len] = '\\0'; char *ret = wg_alloc(len + 1); memcpy(ret, o, len + 1); free(o); return ret;\n}\n");
     }
     if (n->use_count_lines) {
         fprintf(out, "static long long fs_count_lines(const char *path) {\n");
@@ -594,6 +616,13 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
                 fprintf(out, ") %s 0)", e->op == TOK_EQ ? "==" : "!=");
             } else if (e->op == TOK_PLUS && e->left->ty.kind == TY_STR && e->right->ty.kind == TY_STR) {
                 fputs("wg_str_cat(", out);
+                emit_expr(out, e->left, prog);
+                fputs(", ", out);
+                emit_expr(out, e->right, prog);
+                fputc(')', out);
+            } else if ((e->op == TOK_SLASH || e->op == TOK_PERCENT) &&
+                       e->left->ty.kind == TY_I64 && e->right->ty.kind == TY_I64) {
+                fputs(e->op == TOK_SLASH ? "wg_div_i64(" : "wg_mod_i64(", out);
                 emit_expr(out, e->left, prog);
                 fputs(", ", out);
                 emit_expr(out, e->right, prog);
@@ -940,7 +969,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "    if (id < 0 || (size_t)id >= wg_map_cnt) return a;\n");
         fprintf(out, "    wg_map_t *m = &wg_maps[id];\n");
         fprintf(out, "    for (size_t i = 0; i < m->cap; i++) {\n");
-        fprintf(out, "        if (m->slots[i].state == 1) wg_push_str(&a, strdup(m->slots[i].key));\n");
+        fprintf(out, "        if (m->slots[i].state == 1) wg_push_str(&a, wg_strdup(m->slots[i].key));\n");
         fprintf(out, "    }\n    return a;\n}\n\n");
     }
 
@@ -964,7 +993,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "        bool is_d = (ent->d_type == DT_DIR);\n");
         fprintf(out, "        if (ent->d_type == DT_UNKNOWN) is_d = fs_is_dir(path);\n");
         fprintf(out, "        if (is_d) wg_fs_find_files_rec(path, out);\n");
-        fprintf(out, "        else wg_push_str(out, strdup(path));\n");
+        fprintf(out, "        else wg_push_str(out, wg_strdup(path));\n");
         fprintf(out, "    }\n    closedir(d);\n}\n");
         fprintf(out, "static wg_arr_str wg_fs_find_files(const char *dir) {\n");
         fprintf(out, "    wg_arr_str out = {0}; wg_fs_find_files_rec(dir, &out); return out;\n}\n\n");
@@ -988,7 +1017,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "        if (nr <= 0) break; len += (size_t)nr;\n    }\n");
         fprintf(out, "    close(pfd[0]); int st = 0; waitpid(pid, &st, 0); buf[len] = '\\0';\n");
         fprintf(out, "    while (len > 0 && (buf[len-1] == '\\n' || buf[len-1] == '\\r')) buf[--len] = '\\0';\n");
-        fprintf(out, "    return buf;\n}\n\n");
+        fprintf(out, "    char *ret = wg_alloc(len + 1); memcpy(ret, buf, len + 1); free(buf); return ret;\n}\n\n");
     }
 
     if (needs->use_str_join) {
@@ -997,7 +1026,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "    if (xs.len == 0) return \"\";\n");
         fprintf(out, "    size_t sl = strlen(sep), total = sl * (xs.len - 1);\n");
         fprintf(out, "    for (size_t i = 0; i < xs.len; i++) total += xs.data[i] ? strlen(xs.data[i]) : 0;\n");
-        fprintf(out, "    char *o = malloc(total + 1), *p = o;\n");
+        fprintf(out, "    char *o = wg_alloc(total + 1), *p = o;\n");
         fprintf(out, "    for (size_t i = 0; i < xs.len; i++) {\n");
         fprintf(out, "        if (i > 0 && sl) { memcpy(p, sep, sl); p += sl; }\n");
         fprintf(out, "        if (xs.data[i]) { size_t l = strlen(xs.data[i]); memcpy(p, xs.data[i], l); p += l; }\n");
@@ -1014,23 +1043,23 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "        const char *nl = strchr(p, '\\n');\n");
         fprintf(out, "        size_t len = nl ? (size_t)(nl - p) : strlen(p);\n");
         fprintf(out, "        if (len > 0 && p[len - 1] == '\\r') len--;\n");
-        fprintf(out, "        char *ln = malloc(len + 1); memcpy(ln, p, len); ln[len] = '\\0';\n");
+        fprintf(out, "        char *ln = wg_alloc(len + 1); memcpy(ln, p, len); ln[len] = '\\0';\n");
         fprintf(out, "        wg_push_str(&a, ln);\n");
         fprintf(out, "        if (!nl) break;\n");
         fprintf(out, "        p = nl + 1;\n");
-        fprintf(out, "    }\n    free((char *)raw);\n    return a;\n}\n\n");
+        fprintf(out, "    }\n    return a;\n}\n\n");
     }
 
     if (needs->use_str_split) {
         fprintf(out, "static wg_arr_str wg_str_split(const char *s, const char *sep) {\n");
         fprintf(out, "    wg_arr_str a = {0};\n");
         fprintf(out, "    if (!s) return a;\n");
-        fprintf(out, "    if (!sep || !*sep) { wg_push_str(&a, strdup(s)); return a; }\n");
+        fprintf(out, "    if (!sep || !*sep) { wg_push_str(&a, wg_strdup(s)); return a; }\n");
         fprintf(out, "    size_t sl = strlen(sep); const char *p = s;\n");
         fprintf(out, "    for (;;) {\n");
         fprintf(out, "        const char *hit = strstr(p, sep);\n");
         fprintf(out, "        size_t len = hit ? (size_t)(hit - p) : strlen(p);\n");
-        fprintf(out, "        char *part = malloc(len + 1); memcpy(part, p, len); part[len] = '\\0';\n");
+        fprintf(out, "        char *part = wg_alloc(len + 1); memcpy(part, p, len); part[len] = '\\0';\n");
         fprintf(out, "        wg_push_str(&a, part);\n");
         fprintf(out, "        if (!hit) break;\n");
         fprintf(out, "        p = hit + sl;\n");
@@ -1060,6 +1089,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         if (is_main && is_test) continue;
         if (is_main) {
             fputs("int main(int argc, char **argv) {\n", out);
+            fputs("    atexit(wg_arena_free);\n", out);
             if (needs->use_args) fputs("    wg_argc = argc; wg_argv = argv;\n", out);
             else fputs("    (void)argc; (void)argv;\n", out);
             emit_block(out, &fn->body, 1, true, prog);
@@ -1082,6 +1112,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
     if (is_test) {
         size_t tcount = 0;
         fputs("int main(void) {\n", out);
+        fputs("    atexit(wg_arena_free);\n", out);
         if (test_json) {
             fputs("    size_t wg_tp = 0, wg_tf = 0;\n", out);
             fputs("    fputs(\"{\\\"tests\\\":[\", stdout);\n", out);
