@@ -110,12 +110,14 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "    unsigned char *data = mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0);\n");
     fprintf(out, "    if (data == MAP_FAILED) { close(fd); return 0; }\n");
     fprintf(out, "    if (!memmem(data, sz, pat, pl)) { munmap(data, sz); close(fd); return 0; }\n");
+    fprintf(out, "    bool tty = isatty(STDOUT_FILENO);\n");
     fprintf(out, "    const unsigned char *p = data, *end = data + sz; long ln = 1; int hits = 0;\n");
     fprintf(out, "    while (p < end) {\n");
     fprintf(out, "        const unsigned char *nl = memchr(p, '\\n', (size_t)(end - p));\n");
     fprintf(out, "        size_t ll = nl ? (size_t)(nl - p) : (size_t)(end - p);\n");
     fprintf(out, "        if (memmem(p, ll, pat, pl)) {\n");
-    fprintf(out, "            printf(\"\\x1b[35m%%s\\x1b[0m:\\x1b[32m%%ld\\x1b[0m: %%.*s\\n\", path, ln, (int)ll, (const char *)p);\n");
+    fprintf(out, "            if (tty) printf(\"\\x1b[35m%%s\\x1b[0m:\\x1b[32m%%ld\\x1b[0m: %%.*s\\n\", path, ln, (int)ll, (const char *)p);\n");
+    fprintf(out, "            else printf(\"%%s:%%ld: %%.*s\\n\", path, ln, (int)ll, (const char *)p);\n");
     fprintf(out, "            hits++;\n        }\n        p = nl ? nl + 1 : end; ln++;\n    }\n");
     fprintf(out, "    munmap(data, sz); close(fd); return hits;\n}\n");
     fprintf(out, "static int wgrep_dir(const char *dir, const char *pat) {\n");
