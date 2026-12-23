@@ -14,6 +14,7 @@
 - `wangc fmt [--check|--stdout|--stdin] [path]` — canonical formatter for a `.wg` file, directory recursively, or stdin (4-space indent)
 - `wangc emit-c [file.wg]` — print generated C99
 - `wangc doctor` — check `cc` and `git`
+- `wangc lsp` — minimal stdio JSON-RPC LSP (`publishDiagnostics` + `hover`)
 
 ## Types
 - Primitives: `i64` (alias `int`), `f64` (alias `float`), `bool`, `str`, `void`

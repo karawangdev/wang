@@ -463,6 +463,9 @@ int main(int argc, char **argv) {
     }
 
     char *toml_entry = NULL;
+    if (strcmp(cmd, "lsp") == 0) {
+        return run_lsp_server();
+    }
     if (strcmp(cmd, "fmt") == 0) {
         return cmd_fmt(argc, argv);
     }

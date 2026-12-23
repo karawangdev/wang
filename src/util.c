@@ -208,3 +208,40 @@ void diag_flush_json(const char *path, bool ok) {
     g_diag_len = g_diag_cap = 0;
 }
 
+void diag_clear(void) {
+    for (size_t i = 0; i < g_diag_len; i++) {
+        free(g_diags[i].code);
+        free(g_diags[i].path);
+        free(g_diags[i].msg);
+    }
+    free(g_diags);
+    g_diags = NULL;
+    g_diag_len = g_diag_cap = 0;
+}
+
+void diag_write_lsp_array(FILE *out) {
+    fputc('[', out);
+    for (size_t i = 0; i < g_diag_len; i++) {
+        if (i > 0) fputc(',', out);
+        int l = g_diags[i].line > 0 ? g_diags[i].line - 1 : 0;
+        int c = g_diags[i].col > 0 ? g_diags[i].col - 1 : 0;
+        fprintf(out, "{\"range\":{\"start\":{\"line\":%d,\"character\":%d},\"end\":{\"line\":%d,\"character\":%d}},\"severity\":1,\"source\":\"wangc\",\"code\":",
+                l, c, l, c + 1);
+        write_json_str(out, g_diags[i].code);
+        fputs(",\"message\":", out);
+        const char *hint = diag_hint_for(g_diags[i].code);
+        if (hint) {
+            size_t ml = strlen(g_diags[i].msg) + strlen(hint) + 16;
+            char *full = xmalloc(ml);
+            snprintf(full, ml, "%s (hint: %s)", g_diags[i].msg, hint);
+            write_json_str(out, full);
+            free(full);
+        } else {
+            write_json_str(out, g_diags[i].msg);
+        }
+        fputc('}', out);
+    }
+    fputc(']', out);
+    diag_clear();
+}
+

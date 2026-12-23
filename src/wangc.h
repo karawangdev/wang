@@ -361,6 +361,8 @@ void diag_set_json(bool enabled);
 bool diag_is_json(void);
 void diag_emit(const char *code, const char *path, int line, int col, const char *msg);
 void diag_flush_json(const char *path, bool ok);
+void diag_clear(void);
+void diag_write_lsp_array(FILE *out);
 void write_json_str(FILE *out, const char *s);
 
 /* lexer.c */
@@ -385,5 +387,8 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
 
 /* codegen.c */
 void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test, bool test_json, const char *source_path);
+
+/* lsp.c */
+int run_lsp_server(void);
 
 #endif /* WANGC_H */
