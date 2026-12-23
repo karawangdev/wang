@@ -103,6 +103,15 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "static bool fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"w\"); if (!f) return false; fputs(s, f); fclose(f); return true; }\n");
     fprintf(out, "static bool fs_append(const char *p, const char *s) { FILE *f = fopen(p, \"a\"); if (!f) return false; fputs(s, f); fclose(f); return true; }\n");
     fprintf(out, "static bool str_contains(const char *h, const char *n) { return h && n && strstr(h, n) != NULL; }\n");
+    fprintf(out, "static long fs_count_lines(const char *path) {\n");
+    fprintf(out, "    int fd = open(path, O_RDONLY); if (fd < 0) return -1;\n");
+    fprintf(out, "    struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; }\n");
+    fprintf(out, "    size_t sz = (size_t)st.st_size;\n");
+    fprintf(out, "    unsigned char *d = mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0);\n");
+    fprintf(out, "    if (d == MAP_FAILED) { close(fd); return -1; }\n");
+    fprintf(out, "    long n = 0; const unsigned char *p = d, *e = d + sz;\n");
+    fprintf(out, "    while ((p = memchr(p, '\\n', (size_t)(e - p)))) { n++; p++; }\n");
+    fprintf(out, "    munmap(d, sz); close(fd); printf(\"%%ld %%s\\n\", n, path); return n;\n}\n");
     fprintf(out, "static int wgrep_file(const char *path, const char *pat) {\n");
     fprintf(out, "    int fd = open(path, O_RDONLY); if (fd < 0) return 0;\n");
     fprintf(out, "    struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; }\n");

@@ -1,0 +1,9 @@
+// wcount - A blazing-fast line counter (wc -l) written in Wang (.wg)
+fn main() {
+    if args_count() < 2 {
+        print("Usage: wcount <file>")
+        return 1
+    }
+    let path = arg(1)
+    fs_count_lines(path)
+}
