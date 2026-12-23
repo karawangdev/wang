@@ -97,6 +97,7 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n");
     fprintf(out, "static long args_count(void) { return (long)wg_argc; }\n");
     fprintf(out, "static const char *arg(long i) { return (i >= 0 && i < wg_argc) ? wg_argv[i] : \"\"; }\n");
+    fprintf(out, "static void print_num(long n) { printf(\"%%ld\\n\", n); }\n");
     fprintf(out, "static const char *env_get(const char *k) { const char *v = getenv(k); return v ? v : \"\"; }\n");
     fprintf(out, "static bool fs_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }\n");
     fprintf(out, "static bool fs_is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }\n");
@@ -184,8 +185,10 @@ static void emit_c(const char *src, FILE *out) {
     emit_runtime(out);
 
     char *copy = strdup(src);
-    char *line = strtok(copy, "\n");
+    char *saveptr = NULL;
+    char *line = strtok_r(copy, "\n", &saveptr);
     bool in_main = false;
+    bool in_fn = false;
     int brace_depth = 0;
 
     while (line) {
@@ -195,7 +198,7 @@ static void emit_c(const char *src, FILE *out) {
         trim(buf);
 
         if (buf[0] == '\0' || (buf[0] == '/' && buf[1] == '/')) {
-            line = strtok(NULL, "\n");
+            line = strtok_r(NULL, "\n", &saveptr);
             continue;
         }
 
@@ -203,17 +206,41 @@ static void emit_c(const char *src, FILE *out) {
             fprintf(out, "int main(int argc, char **argv) {\n");
             fprintf(out, "    wg_argc = argc; wg_argv = argv;\n");
             in_main = true;
+            in_fn = false;
             brace_depth = 1;
-            line = strtok(NULL, "\n");
+            line = strtok_r(NULL, "\n", &saveptr);
             continue;
         }
 
-        if (in_main) {
+        if (strncmp(buf, "fn ", 3) == 0) {
+            char fname[128], params[256] = {0};
+            if (sscanf(buf + 3, "%127[^(](%255[^)])", fname, params) >= 1) {
+                fprintf(out, "static long %s(", fname);
+                char *psave = NULL;
+                char *pt = strtok_r(params, ",", &psave);
+                int pi = 0;
+                while (pt) {
+                    trim(pt);
+                    if (*pt) fprintf(out, "%slong %s", pi++ ? ", " : "", pt);
+                    pt = strtok_r(NULL, ",", &psave);
+                }
+                fprintf(out, ") {\n");
+                in_fn = true;
+                in_main = false;
+                brace_depth = 1;
+                line = strtok_r(NULL, "\n", &saveptr);
+                continue;
+            }
+        }
+
+        if (in_main || in_fn) {
             if (strcmp(buf, "}") == 0) {
                 brace_depth--;
                 if (brace_depth == 0) {
-                    fprintf(out, "    return 0;\n}\n");
+                    if (in_main) fprintf(out, "    return 0;\n}\n\n");
+                    else fprintf(out, "}\n\n");
                     in_main = false;
+                    in_fn = false;
                 } else {
                     fprintf(out, "    }\n");
                 }
@@ -244,7 +271,7 @@ static void emit_c(const char *src, FILE *out) {
                 fprintf(out, "    %s;\n", buf);
             }
         }
-        line = strtok(NULL, "\n");
+        line = strtok_r(NULL, "\n", &saveptr);
     }
     free(copy);
 }
@@ -263,7 +290,7 @@ int main(int argc, char **argv) {
 
     const char *cmd = argv[1];
     if (strcmp(cmd, "-v") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("wangc 0.4.0\n");
+        printf("wangc 0.5.0\n");
         return 0;
     }
     if (strcmp(cmd, "doctor") == 0) {
