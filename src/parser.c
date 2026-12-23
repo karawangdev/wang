@@ -273,12 +273,26 @@ static Expr *parse_postfix(Parser *p, Expr *base) {
             bool prev = p->allow_struct_lit;
             p->allow_struct_lit = true;
             Expr *idx = parse_expr(p, 0);
-            p->allow_struct_lit = prev;
-            p_expect(p, TOK_RBRACKET, "expected ']' after index");
-            Expr *ie = new_expr(EXPR_INDEX, base->line, base->col);
-            ie->left = base;
-            ie->right = idx;
-            base = ie;
+            if (p_match(p, TOK_DOTDOT)) {
+                Expr *end = parse_expr(p, 0);
+                p->allow_struct_lit = prev;
+                p_expect(p, TOK_RBRACKET, "expected ']' after slice");
+                Expr *sl = new_expr(EXPR_CALL, base->line, base->col);
+                sl->text = xstrdup("str_sub");
+                sl->args = xmalloc(3 * sizeof(Expr *));
+                sl->args[0] = base;
+                sl->args[1] = idx;
+                sl->args[2] = end;
+                sl->argc = 3;
+                base = sl;
+            } else {
+                p->allow_struct_lit = prev;
+                p_expect(p, TOK_RBRACKET, "expected ']' after index");
+                Expr *ie = new_expr(EXPR_INDEX, base->line, base->col);
+                ie->left = base;
+                ie->right = idx;
+                base = ie;
+            }
         } else if (p_match(p, TOK_QUESTION)) {
             Expr *te = new_expr(EXPR_TRY, p_peek(p)->line, p_peek(p)->col);
             te->left = base;
@@ -609,6 +623,34 @@ static Expr *parse_expr(Parser *p, int min_prec) {
     Expr *lhs = parse_primary(p);
     while (!p->panic_mode) {
         TokenKind op = p_peek(p)->kind;
+        if (op == TOK_PIPE && min_prec == 0) {
+            const Token *pt = p_next(p);
+            const Token *fn = p_peek(p);
+            if (fn->kind != TOK_IDENT) {
+                p_error(p, fn, "expected function name after '|>'");
+                return lhs;
+            }
+            p_next(p);
+            Expr *call = new_expr(EXPR_CALL, pt->line, pt->col);
+            call->text = xstrdup(fn->text);
+            size_t cap = 4;
+            call->args = xmalloc(cap * sizeof(Expr *));
+            call->args[call->argc++] = lhs;
+            if (p_match(p, TOK_LPAREN)) {
+                bool prev = p->allow_struct_lit;
+                p->allow_struct_lit = true;
+                while (!p->panic_mode && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+                    Expr *a = parse_expr(p, 0);
+                    if (call->argc == cap) { cap *= 2; call->args = xrealloc(call->args, cap * sizeof(Expr *)); }
+                    call->args[call->argc++] = a;
+                    if (!p_match(p, TOK_COMMA)) break;
+                }
+                p->allow_struct_lit = prev;
+                p_expect(p, TOK_RPAREN, "expected ')' after pipe call arguments");
+            }
+            lhs = parse_postfix(p, call);
+            continue;
+        }
         int prec = prec_of(op);
         if (prec < min_prec) break;
         const Token *opt = p_next(p);

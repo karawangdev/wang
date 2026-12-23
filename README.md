@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.0.0`).
+A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.1.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus `wangc outline --json`, `wangc check --json`, and `wangc test --json`.
 
@@ -29,14 +29,18 @@ Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -m
 | | | `Rust ripgrep (rg)` | `9.15 ms` | flat dir (tie/startup-bound) |
 | **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 3 warmups | **`Wang (wgrep)`** | **`9.14 ms`** | `min=8.90 ms`, **35 KB** bin, **3.62 MB** RSS |
 | | | `Rust ripgrep (rg)` | `14.58 ms` | `min=14.05 ms`, 6.2 MB bin, 6.70 MB RSS |
-| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`Wang (wcount)`** | **`21.93 ms`** | **2.7× faster** than `wc -l` (`59.82 ms`) |
+| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`Wang (wcount)`** | **`15.72 ms`** | **3.8× faster** than `wc -l` (`59.37 ms`, ARM NEON) |
 | **Find `src/`** | `make bench`, avg 10 | `macOS find` | `3.66 ms` | — |
 | | | `Wang (wfind)` | `6.45 ms` | pure Wang + `dirent` |
 | **Pure CPU `fib(40)`** | `make bench`, 1 run | **`Wang (fib.wg)`** | **`309.08 ms`** | **3.7× faster** than Node.js (`1,158.86 ms`) |
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` are thin wrappers over Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`, parallel `pthread` dir walk). Exact timings vary by OS page cache and CPU load; the `Mora` nested-repo run was measured separately with 3 warmups and `/usr/bin/time -l`.
 
-## Features (`v2.0.0`)
+## Features (`v2.1.0`)
+
+- **AI-First Tooling 2.0** — actionable `"hint"` field in `wangc check --json`, targeted `wangc outline --json --symbol <name>` (with `file` + `line`), assertion `line`/`col` in `wangc test --json`, and `wangc fmt --stdin`.
+- **Single-Binary & CLI Stdlib Additions** — `embed_bytes("path") -> [i64]` (NUL-safe binary asset embedding), `s[a..b]` string slice syntax, `|>` pipe operator (`x |> f |> g(arg)`), `proc_status([str]) -> i64`, `fs_temp_path(prefix) -> str`, and `wangc cache [stats|clean]` (with auto-prune > 128 binaries).
+- **`wcount` ARM NEON SIMD & `wfind` Buffered I/O** — `fs_count_lines` uses overflow-safe `ARM NEON` 64-byte loops (`15.72 ms` for 1M lines / `50.5 MB`, **3.8× faster** than `wc -l`); `fs_find_dir` uses `memcpy` + direct 64 KB `write()` buffering.
 
 - **Loop-Safe `defer`, `if let` & Clean C99 Output** — `defer <stmt>` / `defer { ... }` executes LIFO on block exit, `return`, `?` early return, **and `break`/`continue` (scoped to the innermost loop boundary)**; `return`/`break`/`continue`/`?` escaping a `defer` body are rejected at compile time with `W0304`. `if let Enum::Variant(v) = expr { ... } else { ... }`; clean `if`/`while` codegen emits zero `-Wparentheses-equality` warnings under Apple Clang.
 - **Single-Binary CLI Ergonomics** — compile-time `embed_file("path") -> str` (for UTF-8/text assets without NUL bytes; config, templates, SQL), polymorphic `eprint(x)` (stderr), `read_line() -> str` (stdin, arena-allocated), `sleep_ms(ms)`, and persistent content-hash build cache for `wangc run` / `wangc test`.
@@ -81,8 +85,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v2.0.0)
-make test                             # runs all 66 smoke tests
+make                                  # builds ./wangc (v2.1.0)
+make test                             # runs all 74 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

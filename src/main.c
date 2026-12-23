@@ -201,13 +201,103 @@ static int fmt_dir(const char *dir, bool check_only, bool to_stdout) {
     return rc;
 }
 
+static void cache_dir_path(char *cdir, size_t sz) {
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char pdir[3900];
+        snprintf(pdir, sizeof(pdir), "%s/.cache", home);
+        mkdir(pdir, 0755);
+        snprintf(cdir, sz, "%s/.cache/wang", home);
+        mkdir(cdir, 0755);
+    } else {
+        snprintf(cdir, sz, "/tmp/wang_cache");
+        mkdir(cdir, 0755);
+    }
+}
+
+static int cmd_cache(int argc, char **argv) {
+    const char *sub = (argc >= 3) ? argv[2] : "stats";
+    char cdir[4000];
+    cache_dir_path(cdir, sizeof(cdir));
+    DIR *d = opendir(cdir);
+    if (!d) {
+        if (strcmp(sub, "clean") == 0) { puts("Cache cleaned: 0 files removed."); return 0; }
+        printf("Cache: 0 files (0 bytes) in %s\n", cdir);
+        return 0;
+    }
+    struct dirent *ent;
+    char path[4256];
+    size_t files = 0;
+    unsigned long long bytes = 0;
+    while ((ent = readdir(d))) {
+        if (strncmp(ent->d_name, "bin_", 4) != 0) continue;
+        snprintf(path, sizeof(path), "%s/%s", cdir, ent->d_name);
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+            bytes += (unsigned long long)st.st_size;
+            if (strcmp(sub, "clean") == 0) remove(path);
+            files++;
+        }
+    }
+    closedir(d);
+    if (strcmp(sub, "clean") == 0) {
+        printf("Cache cleaned: %zu files removed (%.2f MB freed) from %s\n",
+               files, (double)bytes / (1024.0 * 1024.0), cdir);
+        return 0;
+    }
+    if (strcmp(sub, "stats") == 0) {
+        printf("Cache: %zu files (%.2f MB) in %s\n",
+               files, (double)bytes / (1024.0 * 1024.0), cdir);
+        return 0;
+    }
+    fprintf(stderr, "error: unknown cache subcommand '%s' (expected 'stats' or 'clean')\n", sub);
+    return 1;
+}
+
+static void cache_auto_prune(const char *cdir) {
+    DIR *d = opendir(cdir);
+    if (!d) return;
+    struct dirent *ent;
+    size_t count = 0;
+    while ((ent = readdir(d))) {
+        if (strncmp(ent->d_name, "bin_", 4) == 0 && !strstr(ent->d_name, ".tmp.")) count++;
+    }
+    closedir(d);
+    if (count <= 128) return;
+    d = opendir(cdir);
+    if (!d) return;
+    char path[4256];
+    while ((ent = readdir(d))) {
+        if (strncmp(ent->d_name, "bin_", 4) != 0 || strstr(ent->d_name, ".tmp.")) continue;
+        snprintf(path, sizeof(path), "%s/%s", cdir, ent->d_name);
+        remove(path);
+    }
+    closedir(d);
+}
+
 static int cmd_fmt(int argc, char **argv) {
-    bool check_only = false, to_stdout = false;
+    bool check_only = false, to_stdout = false, from_stdin = false;
     const char *path = NULL;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--check") == 0) check_only = true;
         else if (strcmp(argv[i], "--stdout") == 0) to_stdout = true;
+        else if (strcmp(argv[i], "--stdin") == 0) from_stdin = true;
         else if (!path) path = argv[i];
+    }
+    if (from_stdin) {
+        size_t cap = 4096, len = 0;
+        char *buf = xmalloc(cap);
+        size_t nr;
+        while ((nr = fread(buf + len, 1, cap - len - 1, stdin)) > 0) {
+            len += nr;
+            if (cap - len < 1024) { cap *= 2; buf = xrealloc(buf, cap); }
+        }
+        buf[len] = '\0';
+        char *formatted = format_wang(buf);
+        fputs(formatted, stdout);
+        free(formatted);
+        free(buf);
+        return 0;
     }
     char *toml_entry = NULL;
     if (!path) {
@@ -226,18 +316,22 @@ static int cmd_fmt(int argc, char **argv) {
     return rc;
 }
 
-static void print_outline(const Program *prog, const char *entry, bool json_mode) {
+static void print_outline(const Program *prog, const char *entry, bool json_mode, const char *sym_filter) {
     char tb[64];
     if (json_mode) {
         fputs("{\"file\":", stdout);
         write_json_str(stdout, entry);
         fputs(",\"structs\":[", stdout);
+        size_t sc = 0;
         for (size_t i = 0; i < prog->struct_len; i++) {
             const StructDecl *sd = prog->structs[i];
-            if (i > 0) fputc(',', stdout);
+            if (sym_filter && strcmp(sd->name, sym_filter) != 0) continue;
+            if (sc++ > 0) fputc(',', stdout);
             fputs("{\"name\":", stdout);
             write_json_str(stdout, sd->name);
-            fputs(",\"fields\":[", stdout);
+            fputs(",\"file\":", stdout);
+            write_json_str(stdout, sd->path ? sd->path : entry);
+            fprintf(stdout, ",\"line\":%d,\"fields\":[", sd->line);
             for (size_t f = 0; f < sd->field_count; f++) {
                 if (f > 0) fputc(',', stdout);
                 fputs("{\"name\":", stdout);
@@ -249,12 +343,16 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
             fputs("]}", stdout);
         }
         fputs("],\"enums\":[", stdout);
+        size_t ec = 0;
         for (size_t i = 0; i < prog->enum_len; i++) {
             const EnumDecl *ed = prog->enums[i];
-            if (i > 0) fputc(',', stdout);
+            if (sym_filter && strcmp(ed->name, sym_filter) != 0) continue;
+            if (ec++ > 0) fputc(',', stdout);
             fputs("{\"name\":", stdout);
             write_json_str(stdout, ed->name);
-            fputs(",\"variants\":[", stdout);
+            fputs(",\"file\":", stdout);
+            write_json_str(stdout, ed->path ? ed->path : entry);
+            fprintf(stdout, ",\"line\":%d,\"variants\":[", ed->line);
             for (size_t v = 0; v < ed->variant_count; v++) {
                 if (v > 0) fputc(',', stdout);
                 if (ed->has_payload && ed->has_payload[v]) {
@@ -269,12 +367,16 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
             fputs("]}", stdout);
         }
         fputs("],\"fns\":[", stdout);
+        size_t fc = 0;
         for (size_t i = 0; i < prog->fn_len; i++) {
             const FnDecl *fn = prog->fns[i];
-            if (i > 0) fputc(',', stdout);
+            if (sym_filter && strcmp(fn->name, sym_filter) != 0) continue;
+            if (fc++ > 0) fputc(',', stdout);
             fputs("{\"name\":", stdout);
             write_json_str(stdout, fn->name);
-            fputs(",\"params\":[", stdout);
+            fputs(",\"file\":", stdout);
+            write_json_str(stdout, fn->path ? fn->path : entry);
+            fprintf(stdout, ",\"line\":%d,\"params\":[", fn->line);
             for (size_t p = 0; p < fn->param_count; p++) {
                 if (p > 0) fputc(',', stdout);
                 fputs("{\"name\":", stdout);
@@ -292,6 +394,7 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
     }
     for (size_t i = 0; i < prog->struct_len; i++) {
         const StructDecl *sd = prog->structs[i];
+        if (sym_filter && strcmp(sd->name, sym_filter) != 0) continue;
         printf("struct %s { ", sd->name);
         for (size_t f = 0; f < sd->field_count; f++) {
             if (f > 0) fputs(", ", stdout);
@@ -301,6 +404,7 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
     }
     for (size_t i = 0; i < prog->enum_len; i++) {
         const EnumDecl *ed = prog->enums[i];
+        if (sym_filter && strcmp(ed->name, sym_filter) != 0) continue;
         printf("enum %s { ", ed->name);
         for (size_t v = 0; v < ed->variant_count; v++) {
             if (v > 0) fputs(", ", stdout);
@@ -313,6 +417,7 @@ static void print_outline(const Program *prog, const char *entry, bool json_mode
     }
     for (size_t i = 0; i < prog->fn_len; i++) {
         const FnDecl *fn = prog->fns[i];
+        if (sym_filter && strcmp(fn->name, sym_filter) != 0) continue;
         printf("fn %s(", fn->name);
         for (size_t p = 0; p < fn->param_count; p++) {
             if (p > 0) fputs(", ", stdout);
@@ -328,6 +433,7 @@ int main(int argc, char **argv) {
         printf("Usage:\n");
         printf("  wangc init [dir]                     Scaffold wang.toml, src/main.wg, tests/main_test.wg\n");
         printf("  wangc doctor                         Check local toolchain\n");
+        printf("  wangc cache [stats|clean]            Inspect or clear ~/.cache/wang\n");
         printf("  wangc fmt [--check|--stdout] <path>  Format .wg file or directory recursively\n");
         printf("  wangc check [--json] [file.wg]       Lex, parse, resolve imports & type-check\n");
         printf("  wangc outline [--json] [file.wg]     Print compact signatures (no bodies)\n");
@@ -352,6 +458,9 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "init") == 0) {
         return cmd_init(argc >= 3 ? argv[2] : ".");
     }
+    if (strcmp(cmd, "cache") == 0) {
+        return cmd_cache(argc, argv);
+    }
 
     char *toml_entry = NULL;
     if (strcmp(cmd, "fmt") == 0) {
@@ -362,10 +471,12 @@ int main(int argc, char **argv) {
     bool is_test = (strcmp(cmd, "test") == 0);
     bool is_outline = (strcmp(cmd, "outline") == 0);
     const char *input = NULL;
+    const char *sym_filter = NULL;
     int arg_start = 3;
     if (strcmp(cmd, "check") == 0 || is_test || is_outline) {
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--json") == 0) json_mode = true;
+            else if (is_outline && strcmp(argv[i], "--symbol") == 0 && i + 1 < argc) sym_filter = argv[++i];
             else if (!input && argv[i][0] != '-') input = argv[i];
         }
         diag_set_json(json_mode);
@@ -412,7 +523,7 @@ int main(int argc, char **argv) {
     }
 
     if (is_outline) {
-        print_outline(&prog, input, json_mode);
+        print_outline(&prog, input, json_mode, sym_filter);
         free_program(&prog);
         free(toml_entry);
         return 0;
@@ -475,24 +586,16 @@ int main(int argc, char **argv) {
                 }
                 fclose(hf);
             }
-            const char *home = getenv("HOME");
             char cdir[4000];
-            if (home && home[0]) {
-                char pdir[3900];
-                snprintf(pdir, sizeof(pdir), "%s/.cache", home);
-                mkdir(pdir, 0755);
-                snprintf(cdir, sizeof(cdir), "%s/.cache/wang", home);
-                mkdir(cdir, 0755);
-            } else {
-                snprintf(cdir, sizeof(cdir), "/tmp/wang_cache");
-                mkdir(cdir, 0755);
-            }
+            cache_dir_path(cdir, sizeof(cdir));
             snprintf(cache_bin, sizeof(cache_bin), "%s/bin_%016llx", cdir, h);
             snprintf(cache_tmp, sizeof(cache_tmp), "%s.tmp.%ld", cache_bin, (long)getpid());
             out_bin = cache_bin;
             if (access(cache_bin, X_OK) == 0) {
                 cache_hit = true;
                 remove(tmp_c);
+            } else {
+                cache_auto_prune(cdir);
             }
         } else {
             for (int i = arg_start; i < argc - 1; i++) {

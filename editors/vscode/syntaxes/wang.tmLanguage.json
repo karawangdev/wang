@@ -35,7 +35,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.wang", "match": "\\b(if|else|while|for|in|match|return|break|continue|import)\\b" },
+        { "name": "keyword.control.wang", "match": "\\b(if|else|while|for|in|match|return|defer|break|continue|import)\\b" },
         { "name": "keyword.declaration.wang", "match": "\\b(fn|struct|enum|let|var)\\b" },
         { "name": "constant.language.boolean.wang", "match": "\\b(true|false)\\b" }
       ]
@@ -49,7 +49,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.wang",
-          "match": "\\b(print|print_num|assert|len|push|pop|args_count|arg|env_get|os_exit|time_ms|proc_run|proc_exec|fs_read|fs_read_lines|fs_write|fs_write_lines|fs_append|fs_exists|fs_is_dir|fs_mkdir|fs_remove|fs_count_lines|fs_find_dir|fs_find_files|str_len|str_contains|str_index_of|str_starts_with|str_ends_with|str_trim|str_upper|str_lower|str_replace|str_split|str_join|str_sub|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_has|map_del|map_len|map_keys|json_get|json_escape|wgrep_file|wgrep_dir|wgrep_auto)\\b"
+          "match": "\\b(print|eprint|print_num|assert|len|push|pop|read_line|sleep_ms|embed_file|embed_bytes|args_count|arg|env_get|os_exit|time_ms|proc_run|proc_exec|proc_status|fs_temp_path|fs_read|fs_read_lines|fs_write|fs_write_lines|fs_append|fs_exists|fs_is_dir|fs_mkdir|fs_remove|fs_count_lines|fs_find_dir|fs_find_files|str_len|str_contains|str_index_of|str_starts_with|str_ends_with|str_trim|str_upper|str_lower|str_replace|str_split|str_join|str_sub|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_has|map_del|map_len|map_keys|json_get|json_escape|wgrep_file|wgrep_dir|wgrep_auto)\\b"
         }
       ]
     },
@@ -60,7 +60,7 @@
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[=+\\-*/%<>!])" }
+        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\|>|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[=+\\-*/%<>!?])" }
       ]
     }
   }

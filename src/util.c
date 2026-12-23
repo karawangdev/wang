@@ -163,6 +163,21 @@ void diag_emit(const char *code, const char *path, int line, int col, const char
     };
 }
 
+static const char *diag_hint_for(const char *code) {
+    if (!code) return NULL;
+    if (strcmp(code, "W0102") == 0) return "valid escapes are \\n \\t \\r \\\\ \\\" \\0 \\xNN (2 hex digits)";
+    if (strcmp(code, "W0103") == 0) return "remove invalid character or close /* ... */ block comment";
+    if (strcmp(code, "W0201") == 0) return "check braces/parens; struct literals cannot sit directly after if/while/for/match headers";
+    if (strcmp(code, "W0202") == 0) return "check relative import/embed_file path";
+    if (strcmp(code, "W0301") == 0) return "match expected types or convert with i64_to_str/f64_to_str/str_to_i64/str_to_f64";
+    if (strcmp(code, "W0302") == 0) return "define the missing symbol/type/variant or add fn main()";
+    if (strcmp(code, "W0303") == 0) return "check argument count, duplicate name, or tagged-enum payload binding";
+    if (strcmp(code, "W0304") == 0) return "use 'var' for mutation and avoid return/break/continue/'?' escaping 'defer'";
+    if (strcmp(code, "W0305") == 0) return "cover every enum variant in match or add '_ => ...'";
+    if (strcmp(code, "W0306") == 0) return "return a value on every control path or change return type to void";
+    return NULL;
+}
+
 void diag_flush_json(const char *path, bool ok) {
     fputs("{\"ok\":", stdout);
     fputs(ok ? "true" : "false", stdout);
@@ -177,6 +192,11 @@ void diag_flush_json(const char *path, bool ok) {
         write_json_str(stdout, g_diags[i].path);
         fprintf(stdout, ",\"line\":%d,\"col\":%d,\"message\":", g_diags[i].line, g_diags[i].col);
         write_json_str(stdout, g_diags[i].msg);
+        const char *hint = diag_hint_for(g_diags[i].code);
+        if (hint) {
+            fputs(",\"hint\":", stdout);
+            write_json_str(stdout, hint);
+        }
         fputc('}', stdout);
         free(g_diags[i].code);
         free(g_diags[i].path);

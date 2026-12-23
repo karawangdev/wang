@@ -1,16 +1,17 @@
-# Wang (.wg) v2.0.0 — AI Reference
+# Wang (.wg) v2.1.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
 
 ## CLI
 - `wangc init [dir]` — scaffold `wang.toml`, `src/main.wg`, `tests/main_test.wg`
-- `wangc check --json [file.wg]` — type-check; stdout JSON `{"ok":bool,"file":str,"diagnostics":[{"code","file","line","col","message"}]}` (exit 0/1)
-- `wangc outline [--json] [file.wg]` — compact signature map (`struct`/`enum`/`fn`, zero bodies) for low-token repo reading
+- `wangc check --json [file.wg]` — type-check; stdout JSON `{"ok":bool,"file":str,"diagnostics":[{"code","file","line","col","message","hint"}]}` (exit 0/1)
+- `wangc outline [--json] [--symbol <name>] [file.wg]` — compact signature map (`struct`/`enum`/`fn`, `file`+`line`, zero bodies)
+- `wangc cache [stats|clean]` — inspect or clear persistent `~/.cache/wang` build cache
 - `wangc run [file.wg] [args...]` — compile & run (uses `wang.toml` entry if omitted)
 - `wangc build [file.wg] -o <out>` — compile native binary (`cc -O3`)
 - `wangc test [--json] [file.wg]` — run all `fn test_*()` (with `--json`, outputs `{ok,file,passed,failed,tests:[{name,ok,message}]}`)
-- `wangc fmt [--check|--stdout] <path>` — canonical formatter for a `.wg` file or directory recursively (4-space indent)
+- `wangc fmt [--check|--stdout|--stdin] [path]` — canonical formatter for a `.wg` file, directory recursively, or stdin (4-space indent)
 - `wangc emit-c [file.wg]` — print generated C99
 - `wangc doctor` — check `cc` and `git`
 
@@ -33,8 +34,8 @@
 - Array lit: `[1, 2, 3]`, empty typed `var xs: [i64] = []`
 
 ## Built-ins
-- Core/IO: `print(i64|f64|bool|str)`, `eprint(i64|f64|bool|str)`, `read_line()->str`, `sleep_ms(i64)`, `embed_file("path")->str` (compile-time text assets, no NUL bytes), `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`, `pop(var [T])->T`
-- CLI/OS: `args_count()->i64`, `arg(i64)->str`, `env_get(str)->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell, safe), `proc_run(str)->str` (shell `/bin/sh -c`)
+- Core/IO: `print(i64|f64|bool|str)`, `eprint(i64|f64|bool|str)`, `read_line()->str`, `sleep_ms(i64)`, `embed_file("path")->str` (text, no NUL), `embed_bytes("path")->[i64]` (binary/NUL-safe), `fs_temp_path(str)->str`, `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`, `pop(var [T])->T`
+- CLI/OS: `args_count()->i64`, `arg(i64)->str`, `env_get(str)->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell), `proc_status([str])->i64` (exit code, no shell), `proc_run(str)->str` (shell `/bin/sh -c`)
 - FS: `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_mkdir(str)->bool`, `fs_remove(str)->bool`, `fs_read(str)->str`, `fs_read_lines(str)->[str]` (pure), `fs_write(str, str)->bool`, `fs_write_lines(str, [str])->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
 - Str: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_index_of(str, str)->i64`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_upper(str)->str`, `str_lower(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`
 - Convert/Parse: `i64_to_str(i64)->str`, `f64_to_str(f64)->str`, `str_to_i64(str)->i64`, `str_to_f64(str)->f64`, `str_is_i64(str)->bool`, `str_is_f64(str)->bool`

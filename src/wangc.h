@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "2.0.0"
+#define WANG_VERSION "2.1.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -101,7 +101,8 @@ typedef enum {
     TOK_AND,
     TOK_OR,
     TOK_BANG,
-    TOK_QUESTION
+    TOK_QUESTION,
+    TOK_PIPE
 } TokenKind;
 
 typedef struct {
@@ -318,6 +319,8 @@ typedef struct {
     bool use_pthread;
     bool use_read_line;
     bool use_sleep;
+    bool use_proc_status;
+    bool use_temp_path;
 } RuntimeNeeds;
 
 typedef struct {

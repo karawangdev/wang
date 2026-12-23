@@ -152,6 +152,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
         if (c == '>' && nx == '=') { tok_push(out, (Token){ TOK_GE, xstrdup(">="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '&' && nx == '&') { tok_push(out, (Token){ TOK_AND, xstrdup("&&"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '|' && nx == '|') { tok_push(out, (Token){ TOK_OR, xstrdup("||"), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '|' && nx == '>') { tok_push(out, (Token){ TOK_PIPE, xstrdup("|>"), sl, sc }); i += 2; col += 2; continue; }
         if (c == '+' && nx == '=') { tok_push(out, (Token){ TOK_PLUS_EQ, xstrdup("+="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '-' && nx == '=') { tok_push(out, (Token){ TOK_MINUS_EQ, xstrdup("-="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '*' && nx == '=') { tok_push(out, (Token){ TOK_STAR_EQ, xstrdup("*="), sl, sc }); i += 2; col += 2; continue; }

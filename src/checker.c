@@ -6,6 +6,9 @@ static const BuiltinSig g_builtins[] = {
     { "embed_file",      1, { TY_STR }, TY_STR, true },
     { "read_line",       0, { 0 }, TY_STR, false },
     { "sleep_ms",        1, { TY_I64 }, TY_VOID, false },
+    { "proc_status",     1, { TY_ARRAY }, TY_I64, false },
+    { "fs_temp_path",    1, { TY_STR }, TY_STR, false },
+    { "embed_bytes",     1, { TY_STR }, TY_ARRAY, true },
     { "assert",          2, { TY_BOOL, TY_STR }, TY_VOID, false },
     { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
     { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
@@ -86,6 +89,8 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "time_ms") == 0) n->use_time = true;
     else if (strcmp(name, "read_line") == 0) n->use_read_line = true;
     else if (strcmp(name, "sleep_ms") == 0) n->use_sleep = true;
+    else if (strcmp(name, "proc_status") == 0) { n->use_proc_status = true; n->use_proc_exec = true; }
+    else if (strcmp(name, "fs_temp_path") == 0) n->use_temp_path = true;
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
     else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
     else if (strcmp(name, "map_keys") == 0) { n->use_map = true; n->use_map_keys = true; }
@@ -784,13 +789,74 @@ static Type check_expr(Checker *c, Expr *e) {
                     }
                     return e->ty = ty_prim(TY_I64);
                 }
-                if (strcmp(e->text, "proc_exec") == 0) {
+                if (strcmp(e->text, "embed_bytes") == 0) {
+                    if (e->args[0]->kind != EXPR_STR) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "embed_bytes() requires a string literal path");
+                        return e->ty = ty_array(ty_prim(TY_I64));
+                    }
+                    const char *raw = e->args[0]->text;
+                    size_t rlen = strlen(raw);
+                    char *rel = (rlen >= 2 && raw[0] == '"' && raw[rlen - 1] == '"')
+                        ? xstrndup(raw + 1, rlen - 2)
+                        : xstrdup(raw);
+                    char full[4096];
+                    if (rel[0] == '/') {
+                        snprintf(full, sizeof(full), "%s", rel);
+                    } else {
+                        const char *slash = c->path ? strrchr(c->path, '/') : NULL;
+                        if (slash) {
+                            size_t dlen = (size_t)(slash - c->path);
+                            snprintf(full, sizeof(full), "%.*s/%s", (int)dlen, c->path, rel);
+                        } else {
+                            snprintf(full, sizeof(full), "%s", rel);
+                        }
+                    }
+                    free(rel);
+                    FILE *fp = fopen(full, "rb");
+                    if (!fp) {
+                        char msg[512];
+                        snprintf(msg, sizeof(msg), "embed_bytes: cannot open '%s'", full);
+                        c_error(c, "W0202", e->args[0]->line, e->args[0]->col, msg);
+                        return e->ty = ty_array(ty_prim(TY_I64));
+                    }
+                    fseek(fp, 0, SEEK_END);
+                    long sz = ftell(fp);
+                    fseek(fp, 0, SEEK_SET);
+                    if (sz < 0) sz = 0;
+                    unsigned char *data = xmalloc((size_t)sz + 1);
+                    size_t got = (sz > 0) ? fread(data, 1, (size_t)sz, fp) : 0;
+                    fclose(fp);
+                    free(e->args[0]->text);
+                    free(e->args[0]);
+                    free(e->text);
+                    e->text = NULL;
+                    e->kind = EXPR_ARRAY;
+                    e->args = got ? xrealloc(e->args, got * sizeof(Expr *)) : NULL;
+                    e->argc = got;
+                    for (size_t i = 0; i < got; i++) {
+                        Expr *b = xcalloc(1, sizeof(Expr));
+                        b->kind = EXPR_INT;
+                        b->ty = ty_prim(TY_I64);
+                        b->line = e->line;
+                        b->col = e->col;
+                        char nb[8];
+                        snprintf(nb, sizeof(nb), "%u", (unsigned)data[i]);
+                        b->text = xstrdup(nb);
+                        e->args[i] = b;
+                    }
+                    free(data);
+                    prog_register_arr_elem(c->prog, ty_prim(TY_I64));
+                    return e->ty = ty_array(ty_prim(TY_I64));
+                }
+                if (strcmp(e->text, "proc_exec") == 0 || strcmp(e->text, "proc_status") == 0) {
+                    bool is_st = (strcmp(e->text, "proc_status") == 0);
                     Type at = check_expr(c, e->args[0]);
                     if (at.kind != TY_ARRAY || at.elem != TY_STR) {
-                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "proc_exec() expects [str]");
+                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col,
+                                                           is_st ? "proc_status() expects [str]" : "proc_exec() expects [str]");
                     }
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
-                    return e->ty = ty_prim(TY_STR);
+                    return e->ty = ty_prim(is_st ? TY_I64 : TY_STR);
                 }
                 if (strcmp(e->text, "fs_find_files") == 0) {
                     Type at = check_expr(c, e->args[0]);
