@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "2.5.0"
+#define WANG_VERSION "2.6.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -333,6 +333,7 @@ typedef struct {
     bool use_fs_bytes;
     bool use_env_set;
     bool use_term_width;
+    bool use_str_fmt;
 } RuntimeNeeds;
 
 typedef struct {

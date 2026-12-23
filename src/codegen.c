@@ -187,6 +187,22 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "static bool fs_mkdir(const char *p) { if (!p || !*p) return false; if (mkdir(p, 0755) == 0) return true; return fs_is_dir(p); }\n");
         fprintf(out, "static bool fs_remove(const char *p) { return p && *p && remove(p) == 0; }\n");
     }
+    if (n->use_str_fmt) {
+        fprintf(out, "static const char *str_repeat(const char *s, long long cnt) {\n");
+        fprintf(out, "    if (!s || cnt <= 0) return \"\"; size_t sl = strlen(s); if (sl == 0) return \"\";\n");
+        fprintf(out, "    if ((size_t)cnt > 1048576u / sl) cnt = (long long)(1048576u / sl);\n");
+        fprintf(out, "    size_t tot = sl * (size_t)cnt; char *o = wg_alloc(tot + 1), *p = o;\n");
+        fprintf(out, "    for (long long i = 0; i < cnt; i++) { memcpy(p, s, sl); p += sl; }\n");
+        fprintf(out, "    *p = '\\0'; return o;\n}\n");
+        fprintf(out, "static const char *str_pad_left(const char *s, long long w) {\n");
+        fprintf(out, "    if (!s) s = \"\"; long long l = (long long)strlen(s);\n");
+        fprintf(out, "    if (w <= l) return s; size_t pad = (size_t)(w - l);\n");
+        fprintf(out, "    char *o = wg_alloc((size_t)w + 1); memset(o, ' ', pad); memcpy(o + pad, s, (size_t)l + 1); return o;\n}\n");
+        fprintf(out, "static const char *str_pad_right(const char *s, long long w) {\n");
+        fprintf(out, "    if (!s) s = \"\"; long long l = (long long)strlen(s);\n");
+        fprintf(out, "    if (w <= l) return s; size_t pad = (size_t)(w - l);\n");
+        fprintf(out, "    char *o = wg_alloc((size_t)w + 1); memcpy(o, s, (size_t)l); memset(o + l, ' ', pad); o[w] = '\\0'; return o;\n}\n");
+    }
     if (n->use_str_contains) {
         fprintf(out, "static bool str_contains(const char *h, const char *nd) {\n");
         fprintf(out, "    if (!h || !nd) return false;\n");
@@ -368,6 +384,9 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "        else if (c == '\\t') { o[len++] = '\\\\'; o[len++] = 't'; }\n");
         fprintf(out, "        else if (c < 0x20) { len += (size_t)snprintf(o + len, 7, \"\\\\u%%04x\", c); }\n");
         fprintf(out, "        else o[len++] = (char)c;\n    }\n    o[len] = '\\0'; char *ret = wg_alloc(len + 1); memcpy(ret, o, len + 1); free(o); return ret;\n}\n");
+        fprintf(out, "static const char *json_quote(const char *s) {\n");
+        fprintf(out, "    const char *e = json_escape(s); size_t l = strlen(e);\n");
+        fprintf(out, "    char *o = wg_alloc(l + 3); o[0] = '\"'; memcpy(o + 1, e, l); o[l + 1] = '\"'; o[l + 2] = '\\0'; return o;\n}\n");
         fprintf(out, "static const char *wg_json_ws(const char *p) { while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++; return p; }\n");
         fprintf(out, "static char *wg_json_parse_str(const char **pp) {\n");
         fprintf(out, "    const char *p = *pp; if (*p != '\"') return NULL; p++;\n");
@@ -1731,11 +1750,13 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "    if (pid < 0) { free(argv); return -1; }\n");
         fprintf(out, "    if (pid == 0) { execvp(argv[0], argv); _exit(127); }\n");
         fprintf(out, "    int status = 0; waitpid(pid, &status, 0); free(argv);\n");
-        fprintf(out, "    if (WIFEXITED(status)) return (long long)WEXITSTATUS(status);\n");
-        fprintf(out, "    return -1;\n}\n\n");
+        fprintf(out, "    long long rc = WIFEXITED(status) ? (long long)WEXITSTATUS(status) : -1LL;\n");
+        fprintf(out, "    return rc;\n}\n\n");
     }
 
     if (needs->use_proc_exec) {
+        fprintf(out, "static long long wg_last_rc = 0;\n");
+        fprintf(out, "static long long proc_last_code(void) { return wg_last_rc; }\n");
         fprintf(out, "static const char *wg_proc_exec(wg_arr_str args) {\n");
         fprintf(out, "    if (args.len == 0) return \"\";\n");
         fprintf(out, "    int pfd[2]; if (pipe(pfd) != 0) return \"\";\n");
@@ -1752,6 +1773,7 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "        ssize_t nr = read(pfd[0], buf + len, cap - len - 1);\n");
         fprintf(out, "        if (nr <= 0) break; len += (size_t)nr;\n    }\n");
         fprintf(out, "    close(pfd[0]); int st = 0; waitpid(pid, &st, 0); buf[len] = '\\0';\n");
+        fprintf(out, "    wg_last_rc = WIFEXITED(st) ? (long long)WEXITSTATUS(st) : -1LL;\n");
         fprintf(out, "    while (len > 0 && (buf[len-1] == '\\n' || buf[len-1] == '\\r')) buf[--len] = '\\0';\n");
         fprintf(out, "    char *ret = wg_alloc(len + 1); memcpy(ret, buf, len + 1); free(buf); return ret;\n}\n\n");
     }

@@ -59,6 +59,7 @@ static const BuiltinSig g_builtins[] = {
     { "os_exit",         1, { TY_I64 }, TY_VOID, false },
     { "proc_run",        1, { TY_STR }, TY_STR, false },
     { "proc_exec",       1, { TY_ARRAY }, TY_STR, false },
+    { "proc_last_code",  0, { 0 }, TY_I64, false },
     { "map_new",         0, { 0 }, TY_I64, false },
     { "map_set_str",     3, { TY_I64, TY_STR, TY_STR }, TY_VOID, false },
     { "map_get_str",     2, { TY_I64, TY_STR }, TY_STR, false },
@@ -71,7 +72,11 @@ static const BuiltinSig g_builtins[] = {
     { "map_len",         1, { TY_I64 }, TY_I64, false },
     { "map_keys",        1, { TY_I64 }, TY_ARRAY, false },
     { "json_escape",     1, { TY_STR }, TY_STR, false },
+    { "json_quote",      1, { TY_STR }, TY_STR, false },
     { "json_get",        2, { TY_STR, TY_STR }, TY_STR, false },
+    { "str_repeat",      2, { TY_STR, TY_I64 }, TY_STR, false },
+    { "str_pad_left",    2, { TY_STR, TY_I64 }, TY_STR, false },
+    { "str_pad_right",   2, { TY_STR, TY_I64 }, TY_STR, false },
     { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_len",         1, { TY_STR }, TY_I64, false },
     { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
@@ -128,11 +133,12 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "proc_status") == 0) { n->use_proc_status = true; n->use_proc_exec = true; }
     else if (strcmp(name, "fs_temp_path") == 0) n->use_temp_path = true;
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
-    else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
+    else if (strcmp(name, "proc_exec") == 0 || strcmp(name, "proc_last_code") == 0) n->use_proc_exec = true;
     else if (strcmp(name, "map_keys") == 0) { n->use_map = true; n->use_map_keys = true; }
     else if (strcmp(name, "map_del") == 0) { n->use_map = true; n->use_map_del = true; }
     else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
-    else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
+    else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_quote") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
+    else if (strcmp(name, "str_repeat") == 0 || strcmp(name, "str_pad_left") == 0 || strcmp(name, "str_pad_right") == 0) n->use_str_fmt = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
     else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||

@@ -1,0 +1,319 @@
+// wrepo - Complete repository health & summary CLI tool in pure Wang v2.5.0
+// Usage:
+//   wrepo summary [dir] [--json] [--top=N]
+//   wrepo todos   [dir] [--json] [--strict]
+//   wrepo help
+
+enum Severity {
+    Info,
+    Warn,
+    Error,
+}
+
+impl Severity {
+    fn label(self) -> str {
+        match self {
+            .Info => "INFO",
+            .Warn => "WARN",
+            .Error => "ERROR",
+        }
+    }
+
+    fn color(self) -> str {
+        match self {
+            .Info => "\x1b[36m",
+            .Warn => "\x1b[33m",
+            .Error => "\x1b[31m",
+        }
+    }
+}
+
+struct ExtStat {
+    ext: str,
+    files: i64,
+    bytes: i64,
+}
+
+struct TodoHit {
+    sev: Severity,
+    file: str,
+    line: i64,
+    tag: str,
+    text: str,
+}
+
+impl TodoHit {
+    fn to_json(self) -> str {
+        let s = json_quote(self.sev.label())
+        let f = json_quote(self.file)
+        let t = json_quote(self.tag)
+        let m = json_quote(self.text)
+        "{\"severity\":" + s + ",\"tag\":" + t + ",\"file\":" + f + ",\"line\":" + i64_to_str(self.line) + ",\"text\":" + m + "}"
+    }
+
+    fn to_text(self, use_color: bool) -> str {
+        let lbl = self.tag
+        if use_color {
+            return f"{self.sev.color()}{lbl}\x1b[0m {self.file}:{self.line}  {self.text}"
+        }
+        f"{lbl} {self.file}:{self.line}  {self.text}"
+    }
+}
+
+fn fmt_bytes(b: i64) -> str {
+    if b >= 1048576 {
+        f"{b / 1048576} MB"
+    } else if b >= 1024 {
+        f"{b / 1024} KB"
+    } else {
+        f"{b} B"
+    }
+}
+
+fn is_binary_path(p: str) -> bool {
+    let ext = path_ext(p) |> str_lower
+    ext == ".o" || ext == ".a" || ext == ".so" || ext == ".dylib" ||
+    ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" ||
+    ext == ".pdf" || ext == ".zip" || ext == ".gz" || ext == ".wasm" ||
+    ext == ".bin" || ext == ".exe" || ext == ".pyc"
+}
+
+fn check_git_dirty(dir: str) -> i64 {
+    let out = proc_exec(["git", "-C", dir, "status", "--porcelain"])
+    if proc_last_code() != 0 {
+        return -1
+    }
+    if out == "" {
+        return 0
+    }
+    len(str_split(out, "\n"))
+}
+
+fn scan_stats(dir: str) -> [ExtStat] {
+    let files = fs_find_files(dir)
+    let by_ext_cnt: map = map_new()
+    let by_ext_sz: map = map_new()
+
+    for f in files {
+        let sz = fs_size(f)
+        if sz < 0 {
+            continue
+        }
+        let raw_ext = path_ext(f)
+        let ext = if raw_ext == "" { "(none)" } else { raw_ext }
+        let _c = map_inc(by_ext_cnt, ext)
+        map_set_i64(by_ext_sz, ext, map_get_or(by_ext_sz, ext, 0) + sz)
+    }
+
+    var stats: [ExtStat] = []
+    for ext in map_keys(by_ext_cnt) |> sort_str {
+        push(stats, ExtStat {
+            ext,
+            files: map_get_i64(by_ext_cnt, ext),
+            bytes: map_get_i64(by_ext_sz, ext),
+        })
+    }
+    stats
+}
+
+fn sort_stats_desc(stats: [ExtStat]) -> [ExtStat] {
+    var out: [ExtStat] = []
+    var used: [bool] = []
+    for _s in stats {
+        push(used, false)
+    }
+    var i = 0
+    while i < len(stats) {
+        var best = -1
+        var best_b = -1
+        var j = 0
+        while j < len(stats) {
+            if !used[j] && stats[j].bytes > best_b {
+                best_b = stats[j].bytes
+                best = j
+            }
+            j += 1
+        }
+        if best < 0 {
+            break
+        }
+        used[best] = true
+        push(out, stats[best])
+        i += 1
+    }
+    out
+}
+
+fn cmd_summary(dir: str, as_json: bool, top_n: i64) {
+    let stats = scan_stats(dir) |> sort_stats_desc
+    var total_files = 0
+    var total_bytes = 0
+    for s in stats {
+        total_files += s.files
+        total_bytes += s.bytes
+    }
+    let dirty = check_git_dirty(dir)
+
+    if as_json {
+        var items: [str] = []
+        var k = 0
+        while k < top_n && k < len(stats) {
+            let s = stats[k]
+            push(items, "{\"ext\":" + json_quote(s.ext) + ",\"files\":" + i64_to_str(s.files) + ",\"bytes\":" + i64_to_str(s.bytes) + "}")
+            k += 1
+        }
+        print("{\"dir\":" + json_quote(dir) + ",\"files\":" + i64_to_str(total_files) + ",\"bytes\":" + i64_to_str(total_bytes) + ",\"git_dirty\":" + i64_to_str(dirty) + ",\"extensions\":[" + str_join(items, ",") + "]}")
+        return
+    }
+
+    let use_color = is_tty_stdout()
+    let title = if use_color { f"\x1b[1m{dir}\x1b[0m" } else { dir }
+    print(f"Repo: {title}")
+    print(f"  Files     : {total_files}")
+    print(f"  Size      : {fmt_bytes(total_bytes)}")
+    let git_label = if dirty < 0 { "not a git repo" } else if dirty == 0 { "clean" } else { f"{dirty} dirty" }
+    print(f"  Git status: {git_label}")
+    print(f"Top {top_n} extensions:")
+
+    let max_bar = if term_width() > 50 { 24 } else { 12 }
+    var k = 0
+    while k < top_n && k < len(stats) {
+        let s = stats[k]
+        var blen = if total_bytes > 0 { (s.bytes * max_bar) / total_bytes } else { 1 }
+        if blen < 1 {
+            blen = 1
+        }
+        let bar = str_repeat("#", blen)
+        let ext_col = str_pad_right(s.ext, 8)
+        let cnt_col = str_pad_left(i64_to_str(s.files), 4)
+        let sz_col = str_pad_left(fmt_bytes(s.bytes), 8)
+        print(f"  {ext_col} {cnt_col} files {sz_col}  {bar}")
+        k += 1
+    }
+}
+
+fn tag_severity(tag: str) -> Severity {
+    if tag == "FIXME" {
+        Severity::Error
+    } else if tag == "HACK" || tag == "XXX" {
+        Severity::Warn
+    } else {
+        Severity::Info
+    }
+}
+
+fn find_tag_in_line(line: str) -> str {
+    let tags = ["FIXME", "TODO", "HACK", "XXX"]
+    for t in tags {
+        let idx = str_index_of(line, t)
+        if idx >= 0 {
+            let after = idx + len(t)
+            if after >= len(line) {
+                return t
+            }
+            let ch = line[after..after + 1]
+            if ch == ":" || ch == "(" || ch == " " || ch == "\t" {
+                return t
+            }
+        }
+    }
+    ""
+}
+
+fn scan_todos(dir: str) -> [TodoHit] {
+    var hits: [TodoHit] = []
+    for f in fs_find_files(dir) {
+        if is_binary_path(f) {
+            continue
+        }
+        let raw = fs_read(f)
+        if raw == "" {
+            continue
+        }
+        if !str_contains(raw, "TODO") && !str_contains(raw, "FIXME") && !str_contains(raw, "HACK") && !str_contains(raw, "XXX") {
+            continue
+        }
+        var ln = 1
+        for line in str_split(raw, "\n") {
+            let tag = find_tag_in_line(line)
+            if tag != "" {
+                let idx = str_index_of(line, tag)
+                var note = line[idx + len(tag)..] |> str_trim
+                if str_starts_with(note, ":") {
+                    note = note[1..] |> str_trim
+                }
+                push(hits, TodoHit {
+                    sev: tag_severity(tag),
+                    file: f,
+                    line: ln,
+                    tag,
+                    text: note,
+                })
+            }
+            ln += 1
+        }
+    }
+    hits
+}
+
+fn cmd_todos(dir: str, as_json: bool, strict: bool) {
+    let hits = scan_todos(dir)
+    var n_err = 0
+    var n_warn = 0
+    var n_info = 0
+    for h in hits {
+        match h.sev {
+            .Error => n_err += 1,
+            .Warn => n_warn += 1,
+            .Info => n_info += 1,
+        }
+    }
+    if as_json {
+        var j_items: [str] = []
+        for h in hits {
+            push(j_items, h.to_json())
+        }
+        print("{\"total\":" + i64_to_str(len(hits)) + ",\"error\":" + i64_to_str(n_err) + ",\"warn\":" + i64_to_str(n_warn) + ",\"info\":" + i64_to_str(n_info) + ",\"items\":[" + str_join(j_items, ",") + "]}")
+    } else {
+        let use_color = is_tty_stdout()
+        for h in hits {
+            print(h.to_text(use_color))
+        }
+        print(f"Summary: total={len(hits)} (ERROR={n_err}, WARN={n_warn}, INFO={n_info})")
+    }
+    if strict && n_err > 0 {
+        os_exit(1)
+    }
+}
+
+fn print_help() {
+    print("wrepo - Repository health & audit CLI")
+    print("Usage:")
+    print("  wrepo summary [dir] [--json] [--top=N]")
+    print("  wrepo todos   [dir] [--json] [--strict]")
+    print("  wrepo help")
+}
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 || arg_has("--help") || arg_has("-h") || pos[0] == "help" {
+        print_help()
+        return
+    }
+    let sub = pos[0]
+    let dir = if len(pos) >= 2 { pos[1] } else { "." }
+    let as_json = arg_has("--json")
+    let strict = arg_has("--strict")
+    let top_s = arg_val("--top", "8")
+    let top_n = if str_is_i64(top_s) { str_to_i64(top_s) } else { 8 }
+
+    if sub == "summary" {
+        cmd_summary(dir, as_json, top_n)
+    } else if sub == "todos" {
+        cmd_todos(dir, as_json, strict)
+    } else {
+        eprint(f"wrepo: unknown subcommand '{sub}'")
+        print_help()
+        os_exit(1)
+    }
+}

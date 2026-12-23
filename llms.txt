@@ -1,4 +1,4 @@
-# Wang (.wg) v2.5.0 — AI Reference
+# Wang (.wg) v2.6.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -36,12 +36,12 @@
 
 ## Built-ins
 - Core/IO: `print(i64|f64|bool|str)`, `eprint(i64|f64|bool|str)`, `read_line()->str`, `sleep_ms(i64)`, `embed_file("path")->str` (text, no NUL), `embed_bytes("path")->[i64]` (binary/NUL-safe), `fs_temp_path(str)->str`, `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`, `pop(var [T])->T`
-- CLI/OS: `args_count()->i64`, `arg(i64)->str`, `arg_has(flag)->bool`, `arg_val(flag, def)->str`, `args_pos()->[str]`, `is_tty_stdout()->bool`, `is_tty_stdin()->bool`, `read_all_stdin()->str`, `term_width()->i64`, `env_get(str)->str`, `env_set(k, v)->bool`, `fs_home()->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell), `proc_status([str])->i64` (exit code, no shell), `proc_run(str)->str` (shell `/bin/sh -c`)
+- CLI/OS: `args_count()->i64`, `arg(i64)->str`, `arg_has(flag)->bool`, `arg_val(flag, def)->str`, `args_pos()->[str]`, `is_tty_stdout()->bool`, `is_tty_stdin()->bool`, `read_all_stdin()->str`, `term_width()->i64`, `env_get(str)->str`, `env_set(k, v)->bool`, `fs_home()->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell), `proc_last_code()->i64`, `proc_status([str])->i64` (exit code, no shell), `proc_run(str)->str` (shell `/bin/sh -c`)
 - FS/Path: `fs_cwd()->str`, `fs_size(str)->i64`, `fs_read_bytes(str)->[i64]`, `fs_write_bytes(str, [i64])->bool`, `path_join(a, b)->str`, `path_dir(p)->str`, `path_base(p)->str`, `path_ext(p)->str`, `glob_match(pat, s)->bool`, `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_mkdir(str)->bool`, `fs_remove(str)->bool`, `fs_read(str)->str`, `fs_read_lines(str)->[str]` (pure), `fs_write(str, str)->bool`, `fs_write_lines(str, [str])->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
-- Str/Sort: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_index_of(str, str)->i64`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_upper(str)->str`, `str_lower(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`, `sort_str([str])->[str]`, `sort_i64([i64])->[i64]`
+- Str/Sort: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_index_of(str, str)->i64`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_upper(str)->str`, `str_lower(str)->str`, `str_replace(str, str, str)->str`, `str_repeat(str, i64)->str`, `str_pad_left(str, i64)->str`, `str_pad_right(str, i64)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`, `sort_str([str])->[str]`, `sort_i64([i64])->[i64]`
 - Convert/Parse: `i64_to_str(i64)->str`, `f64_to_str(f64)->str`, `str_to_i64(str)->i64`, `str_to_f64(str)->f64`, `str_is_i64(str)->bool`, `str_is_f64(str)->bool`
 - Map: `map_new()->i64`, `map_set_str(id, k, v)`, `map_get_str(id, k)->str`, `map_set_i64(id, k, v)`, `map_get_i64(id, k)->i64`, `map_get_or(id, k, def)->i64`, `map_inc(id, k)->i64`, `map_has(id, k)->bool`, `map_del(id, k)->bool`, `map_len(id)->i64`, `map_keys(id)->[str]`
-- JSON: `json_get(json, key)->str` (nesting/escape-aware), `json_escape(str)->str` (escapes `< 0x20` as `\u00XX`)
+- JSON: `json_get(json, key)->str` (nesting/escape-aware), `json_escape(str)->str`, `json_quote(str)->str`
 - Search: `wgrep_file(path, pat)->i64`, `wgrep_dir(dir, pat)->i64`, `wgrep_auto(target, pat)->i64`
 
 ## Diagnostics
