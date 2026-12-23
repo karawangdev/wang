@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.6.0"
+#define WANG_VERSION "1.7.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -279,6 +279,7 @@ typedef struct {
     bool use_os;
     bool use_proc_exec;
     bool use_map;
+    bool use_map_keys;
     bool use_json;
     bool use_str_contains;
     bool use_str_len;
@@ -287,6 +288,7 @@ typedef struct {
     bool use_str_split;
     bool use_str_join;
     bool use_fs_read_lines;
+    bool use_fs_write_lines;
     bool use_assert;
     bool use_count_lines;
     bool use_find_dir;
@@ -346,6 +348,6 @@ const BuiltinSig *find_builtin(const char *name);
 bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bool is_test);
 
 /* codegen.c */
-void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test);
+void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, bool is_test, bool test_json, const char *source_path);
 
 #endif /* WANGC_H */

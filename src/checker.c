@@ -5,9 +5,11 @@ static const BuiltinSig g_builtins[] = {
     { "assert",          2, { TY_BOOL, TY_STR }, TY_VOID, false },
     { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
     { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
+    { "pop",             1, { TY_UNKNOWN }, TY_UNKNOWN, true },
     { "str_split",       2, { TY_STR, TY_STR }, TY_ARRAY, false },
     { "str_join",        2, { TY_ARRAY, TY_STR }, TY_STR, false },
     { "fs_read_lines",   1, { TY_STR }, TY_ARRAY, false },
+    { "fs_write_lines",  2, { TY_STR, TY_ARRAY }, TY_BOOL, false },
     { "print_num",       1, { TY_I64 }, TY_VOID, false },
     { "args_count",      0, { 0 }, TY_I64, false },
     { "arg",             1, { TY_I64 }, TY_STR, false },
@@ -35,6 +37,7 @@ static const BuiltinSig g_builtins[] = {
     { "map_get_i64",     2, { TY_I64, TY_STR }, TY_I64, false },
     { "map_has",         2, { TY_I64, TY_STR }, TY_BOOL, false },
     { "map_len",         1, { TY_I64 }, TY_I64, false },
+    { "map_keys",        1, { TY_I64 }, TY_ARRAY, false },
     { "json_escape",     1, { TY_STR }, TY_STR, false },
     { "json_get",        2, { TY_STR, TY_STR }, TY_STR, false },
     { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
@@ -72,6 +75,7 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "time_ms") == 0) n->use_time = true;
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
     else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
+    else if (strcmp(name, "map_keys") == 0) { n->use_map = true; n->use_map_keys = true; }
     else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
     else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
@@ -81,6 +85,7 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "str_split") == 0) n->use_str_split = true;
     else if (strcmp(name, "str_join") == 0) n->use_str_join = true;
     else if (strcmp(name, "fs_read_lines") == 0) { n->use_fs_read_lines = true; n->use_fs_read = true; }
+    else if (strcmp(name, "fs_write_lines") == 0) { n->use_fs_write_lines = true; }
     else if (strcmp(name, "assert") == 0) n->use_assert = true;
     else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
     else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
@@ -231,7 +236,8 @@ static bool infer_ret_from_expr(const FnDecl *fn, const Expr *e, Type *out) {
             if (b && !b->is_poly) {
                 if (b->ret == TY_ARRAY && (strcmp(e->text, "str_split") == 0 ||
                                            strcmp(e->text, "fs_find_files") == 0 ||
-                                           strcmp(e->text, "fs_read_lines") == 0)) {
+                                           strcmp(e->text, "fs_read_lines") == 0 ||
+                                           strcmp(e->text, "map_keys") == 0)) {
                     *out = ty_array(ty_prim(TY_STR));
                     return true;
                 }
@@ -557,6 +563,39 @@ static Type check_expr(Checker *c, Expr *e) {
                     }
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
                     return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "map_keys") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_I64 && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "map_keys() expects i64 map id");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "fs_write_lines") == 0) {
+                    Type pt = check_expr(c, e->args[0]);
+                    Type lt = check_expr(c, e->args[1]);
+                    if (pt.kind != TY_STR && pt.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_write_lines() expects str path");
+                    }
+                    if ((lt.kind != TY_ARRAY || lt.elem != TY_STR) && lt.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[1]->line, e->args[1]->col, "fs_write_lines() expects [str] lines");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_prim(TY_BOOL);
+                }
+                if (strcmp(e->text, "pop") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_ARRAY) {
+                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "pop() requires an array");
+                        return e->ty = ty_prim(TY_UNKNOWN);
+                    }
+                    if (!base_is_mut(c, e->args[0])) {
+                        c_error(c, "W0304", e->args[0]->line, e->args[0]->col, "cannot pop() from immutable array (declare with 'var')");
+                    }
+                    Type el = ty_elem(at);
+                    prog_register_arr_elem(c->prog, el);
+                    return e->ty = el;
                 }
                 if (strcmp(e->text, "push") == 0) {
                     Type at = check_expr(c, e->args[0]);

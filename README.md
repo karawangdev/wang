@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.6.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.7.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -26,8 +26,10 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.6.0`)
+## Features (`v1.7.0`)
 
+- **Complete Maps, Arrays & File Lines** — `map_keys(id) -> [str]`, polymorphic `pop(var [T]) -> T` (checks `W0304` and empty-array safety), and `fs_write_lines(path, [str]) -> bool` paired with `fs_read_lines`.
+- **Structured Test Runner (`wangc test --json`)** — executes all `fn test_*()` functions (continuing after assertion failures) and emits single-line JSON (`ok`, `file`, `passed`, `failed`, `tests[{name,ok,message}]`) for 1-turn agent feedback.
 - **String Interpolation (`f"..."`)** — embed `i64`, `f64`, `bool`, `str` expressions directly (e.g. `f"files={len(xs)} ok={flag}"`, `{{`/`}}` for literal braces); cuts formatting boilerplate significantly for humans and AI.
 - **Token-Saving Stdlib** — `str_join([str], sep) -> str` and pure `fs_read_lines(path) -> [str]` (strips `\r` and trailing EOF newline), plus `%=` modulo compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`).
 - **AI-Friendly Tooling** — `wangc check --json [file.wg]` outputs single-line structured JSON diagnostics (`ok`, `file`, `diagnostics[{code,file,line,col,message}]`), paired with ultra-compact [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md).
@@ -57,8 +59,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.6.0)
-make test                             # runs all 39 smoke tests
+make                                  # builds ./wangc (v1.7.0)
+make test                             # runs all 44 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

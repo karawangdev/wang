@@ -1,0 +1,36 @@
+// Regression tests for Wang v1.7.0 (map_keys, fs_write_lines, pop, test --json)
+fn keys_inferred(m: i64) {
+    return map_keys(m)
+}
+
+fn test_map_keys() {
+    let m = map_new()
+    map_set_i64(m, "kopi", 3)
+    map_set_i64(m, "teh", 5)
+    let ks = keys_inferred(m)
+    assert(len(ks) == 2, f"expected 2 keys, got {len(ks)}")
+    var total = 0
+    for k in ks {
+        total += map_get_i64(m, k)
+    }
+    assert(total == 8, f"expected sum 8, got {total}")
+}
+
+fn test_pop_array() {
+    var xs = [10, 20, 30]
+    let last = pop(xs)
+    assert(last == 30 && len(xs) == 2, "pop i64 failed")
+    assert(pop(xs) == 20 && len(xs) == 1, "second pop failed")
+
+    var ss = ["a", "b"]
+    assert(pop(ss) == "b" && len(ss) == 1, "pop str failed")
+}
+
+fn test_fs_write_and_read_lines() {
+    let p = "/tmp/wang_v17_lines.txt"
+    let ok = fs_write_lines(p, ["alpha", "beta", "gamma"])
+    assert(ok, "fs_write_lines returned false")
+    let back = fs_read_lines(p)
+    assert(len(back) == 3, f"expected 3 lines, got {len(back)}")
+    assert(str_join(back, "|") == "alpha|beta|gamma", "round-trip mismatch")
+}

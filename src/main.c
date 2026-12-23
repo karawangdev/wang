@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
         printf("  wangc emit-c [file.wg]               Emit standalone C99\n");
         printf("  wangc build [file.wg] -o <out>       Compile to native binary\n");
         printf("  wangc run [file.wg] [args...]        Compile and run immediately\n");
-        printf("  wangc test [file.wg]                 Run all fn test_*() functions\n");
+        printf("  wangc test [--json] [file.wg]        Run all fn test_*() functions\n");
         return argc < 2 ? 1 : 0;
     }
 
@@ -228,9 +228,10 @@ int main(int argc, char **argv) {
     }
 
     bool json_mode = false;
+    bool is_test = (strcmp(cmd, "test") == 0);
     const char *input = NULL;
     int arg_start = 3;
-    if (strcmp(cmd, "check") == 0) {
+    if (strcmp(cmd, "check") == 0 || is_test) {
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--json") == 0) json_mode = true;
             else if (!input && argv[i][0] != '-') input = argv[i];
@@ -270,7 +271,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    bool is_test = (strcmp(cmd, "test") == 0);
     RuntimeNeeds needs;
     if (!check_program(&prog, input, &needs, is_test)) {
         if (json_mode) diag_flush_json(input, false);
@@ -287,7 +287,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(cmd, "emit-c") == 0) {
-        emit_program(&prog, stdout, &needs, false);
+        emit_program(&prog, stdout, &needs, false, false, input);
         free_program(&prog);
         free(toml_entry);
         return 0;
@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
             free(toml_entry);
             return 1;
         }
-        emit_program(&prog, f, &needs, is_test);
+        emit_program(&prog, f, &needs, is_test, is_test && json_mode, input);
         fclose(f);
         free_program(&prog);
         free(toml_entry);
