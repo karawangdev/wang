@@ -112,6 +112,18 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "    long n = 0; const unsigned char *p = d, *e = d + sz;\n");
     fprintf(out, "    while ((p = memchr(p, '\\n', (size_t)(e - p)))) { n++; p++; }\n");
     fprintf(out, "    munmap(d, sz); close(fd); printf(\"%%ld %%s\\n\", n, path); return n;\n}\n");
+    fprintf(out, "static long fs_find_dir(const char *dir) {\n");
+    fprintf(out, "    DIR *d = opendir(dir); if (!d) return 0;\n");
+    fprintf(out, "    struct dirent *ent; char path[4096]; long total = 0;\n");
+    fprintf(out, "    while ((ent = readdir(d))) {\n");
+    fprintf(out, "        const char *n = ent->d_name;\n");
+    fprintf(out, "        if (n[0] == '.' || strcmp(n, \"node_modules\") == 0 || strcmp(n, \"target\") == 0) continue;\n");
+    fprintf(out, "        snprintf(path, sizeof(path), \"%%s/%%s\", dir, n);\n");
+    fprintf(out, "        bool is_d = (ent->d_type == DT_DIR);\n");
+    fprintf(out, "        if (ent->d_type == DT_UNKNOWN) is_d = fs_is_dir(path);\n");
+    fprintf(out, "        if (is_d) total += fs_find_dir(path);\n");
+    fprintf(out, "        else { puts(path); total++; }\n");
+    fprintf(out, "    }\n    closedir(d); return total;\n}\n");
     fprintf(out, "static int wgrep_file(const char *path, const char *pat) {\n");
     fprintf(out, "    int fd = open(path, O_RDONLY); if (fd < 0) return 0;\n");
     fprintf(out, "    struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; }\n");

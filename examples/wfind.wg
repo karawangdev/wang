@@ -1,0 +1,9 @@
+// wfind - Ultra-fast directory traversal (find) written in Wang (.wg)
+fn main() {
+    if args_count() < 2 {
+        fs_find_dir(".")
+    } else {
+        let dir = arg(1)
+        fs_find_dir(dir)
+    }
+}
