@@ -1,0 +1,9 @@
+# Binaries
+/wangc
+/hello
+*.o
+*.dSYM/
+a.out
+
+# OS
+.DS_Store

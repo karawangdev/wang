@@ -1,0 +1,4 @@
+// Wang supports \xNN / \x1b ANSI escapes from day one
+fn main() {
+    print("\x1b[32mOK\x1b[0m: Wang native ANSI color works out of the box!")
+}
