@@ -62,12 +62,15 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
 
         int sl = line, sc = col;
 
-        if (c == '"') {
+        if (c == '"' || (c == 'f' && src[i + 1] == '"')) {
+            bool is_fstr = (c == 'f');
             size_t start = i;
+            if (is_fstr) { i++; col++; }
             i++; col++;
             bool closed = false;
+            int brace_depth = 0;
             while (src[i]) {
-                if (src[i] == '"') {
+                if (brace_depth == 0 && src[i] == '"') {
                     i++; col++;
                     closed = true;
                     break;
@@ -76,7 +79,19 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
                     diag_emit("W0102", path, sl, sc, "unterminated string literal before newline");
                     return false;
                 }
-                if (src[i] == '\\') {
+                if (is_fstr && src[i] == '{') {
+                    if (brace_depth == 0 && src[i + 1] == '{') { i += 2; col += 2; continue; }
+                    brace_depth++;
+                    i++; col++;
+                    continue;
+                }
+                if (is_fstr && src[i] == '}') {
+                    if (brace_depth == 0 && src[i + 1] == '}') { i += 2; col += 2; continue; }
+                    if (brace_depth > 0) brace_depth--;
+                    i++; col++;
+                    continue;
+                }
+                if (src[i] == '\\' && brace_depth == 0) {
                     char nx = src[i + 1];
                     if (nx == 'x') {
                         if (!is_hex(src[i + 2]) || !is_hex(src[i + 3])) {
@@ -100,7 +115,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
                 diag_emit("W0102", path, sl, sc, "unterminated string literal");
                 return false;
             }
-            tok_push(out, (Token){ TOK_STR, xstrndup(src + start, i - start), sl, sc });
+            tok_push(out, (Token){ is_fstr ? TOK_FSTR : TOK_STR, xstrndup(src + start, i - start), sl, sc });
             continue;
         }
 
@@ -140,6 +155,7 @@ bool lex_source(const char *src, const char *path, TokenVec *out) {
         if (c == '-' && nx == '=') { tok_push(out, (Token){ TOK_MINUS_EQ, xstrdup("-="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '*' && nx == '=') { tok_push(out, (Token){ TOK_STAR_EQ, xstrdup("*="), sl, sc }); i += 2; col += 2; continue; }
         if (c == '/' && nx == '=') { tok_push(out, (Token){ TOK_SLASH_EQ, xstrdup("/="), sl, sc }); i += 2; col += 2; continue; }
+        if (c == '%' && nx == '=') { tok_push(out, (Token){ TOK_PERCENT_EQ, xstrdup("%="), sl, sc }); i += 2; col += 2; continue; }
 
         TokenKind sk = TOK_EOF;
         switch (c) {

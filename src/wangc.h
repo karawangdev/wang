@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.5.0"
+#define WANG_VERSION "1.6.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -45,6 +45,7 @@ typedef enum {
     TOK_INT,
     TOK_FLOAT,
     TOK_STR,
+    TOK_FSTR,
     /* keywords */
     TOK_FN,
     TOK_STRUCT,
@@ -84,6 +85,7 @@ typedef enum {
     TOK_MINUS_EQ,
     TOK_STAR_EQ,
     TOK_SLASH_EQ,
+    TOK_PERCENT_EQ,
     TOK_PLUS,
     TOK_MINUS,
     TOK_STAR,
@@ -124,6 +126,7 @@ typedef enum {
     EXPR_FLOAT,
     EXPR_BOOL,
     EXPR_STR,
+    EXPR_FSTR,
     EXPR_VAR,
     EXPR_UNARY,
     EXPR_BINARY,
@@ -282,6 +285,8 @@ typedef struct {
     bool use_str_ops;
     bool use_str_cat;
     bool use_str_split;
+    bool use_str_join;
+    bool use_fs_read_lines;
     bool use_assert;
     bool use_count_lines;
     bool use_find_dir;

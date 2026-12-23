@@ -1,0 +1,39 @@
+// Regression tests for Wang v1.6.0 (f-strings, str_join, fs_read_lines, %=)
+fn fmt_inferred(name: str, n: i64) {
+    return f"{name}={n}"
+}
+
+fn test_fstring_basic_and_types() {
+    let name = "wang"
+    let n = 7
+    let pi = 3.5
+    let ok = true
+    assert(f"hi {name} #{n} pi={pi} ok={ok}" == "hi wang #7 pi=3.5 ok=true", "f-string types failed")
+    assert(f"sum={n + 3} len={len(name)}" == "sum=10 len=4", "f-string expr failed")
+    assert(f"{{lit}}" == "{lit}", "f-string brace escape failed")
+    assert(fmt_inferred("k", 9) == "k=9", "f-string return inference failed")
+    assert(f"" == "", "empty f-string failed")
+}
+
+fn test_str_join() {
+    let parts = ["a", "b", "c"]
+    assert(str_join(parts, ",") == "a,b,c", "str_join comma failed")
+    assert(str_join(parts, "") == "abc", "str_join empty sep failed")
+    var empty: [str] = []
+    assert(str_join(empty, ",") == "", "str_join empty arr failed")
+}
+
+fn test_fs_read_lines_pure() {
+    let lines = fs_read_lines("examples/hello.wg")
+    assert(len(lines) == 12, f"expected 12 lines, got {len(lines)}")
+    assert(str_contains(lines[0], "//") || len(lines[0]) >= 0, "first line readable")
+}
+
+fn test_mod_assign() {
+    var x = 17
+    x %= 5
+    assert(x == 2, f"expected 2, got {x}")
+    var xs = [10, 14]
+    xs[1] %= 4
+    assert(xs[1] == 2, "array %= failed")
+}

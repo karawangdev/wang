@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.5.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.6.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -8,7 +8,7 @@ description: Write, check, format, test, and build Wang (.wg) programs efficient
 Read `llms.txt` if you need the full built-in list. Follow this compact loop to minimize tokens and round-trips.
 
 ## 1-Turn Agent Workflow
-1. Write minimal `.wg` code (prefer inference, `+=`/`-=`/`*=`/`/=`, `for x in arr`, pure `fs_find_files`/`fs_count_lines`).
+1. Write minimal `.wg` code (prefer inference, `f"n={x}"` interpolation, `+=`/`-=`/`*=`/`/=`/`%=`, `for x in arr`, `str_join`, pure `fs_read_lines`/`fs_find_files`/`fs_count_lines`).
 2. Verify with structured diagnostics:
    ```sh
    wangc check --json path/to/file.wg
@@ -39,7 +39,7 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - **Prefer pure queries**: `fs_count_lines(path)` and `fs_find_files(dir)` return data with no stdout side effect.
 - **Bounds checking is automatic**: `arr[i]` exits cleanly on negative or out-of-range index.
 - **Validate numeric input** with `str_is_i64(s)` / `str_is_f64(s)` before `str_to_i64(s)` / `str_to_f64(s)`.
-- **No implicit int->str**: use `i64_to_str(n)` when concatenating with `+` or `+=`.
+- **No implicit int->str**: prefer `f"n={n}"` (or `i64_to_str(n)` with `+`/`+=`).
 - **No nested arrays** (`[[i64]]` not supported); use a `struct` wrapping `[i64]` instead.
 - **Tests**: functions named `fn test_*()` are executed automatically by `wangc test file.wg`.
 - **Formatting**: run `wangc fmt --check file.wg` before committing.

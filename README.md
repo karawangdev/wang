@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.5.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.6.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -27,8 +27,10 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.5.0`)
+## Features (`v1.6.0`)
 
+- **String Interpolation (`f"..."`)** — embed `i64`, `f64`, `bool`, `str` expressions directly (e.g. `f"files={len(xs)} ok={flag}"`, `{{`/`}}` for literal braces); cuts formatting boilerplate significantly for humans and AI.
+- **Token-Saving Stdlib** — `str_join([str], sep) -> str` and pure `fs_read_lines(path) -> [str]` (strips `\r` and trailing EOF newline), plus `%=` modulo compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`).
 - **AI-Friendly Tooling** — `wangc check --json [file.wg]` outputs single-line structured JSON diagnostics (`ok`, `file`, `diagnostics[{code,file,line,col,message}]`), paired with ultra-compact [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md).
 - **Compound Assignment** — `+=`, `-=`, `*=`, `/=` for `var` variables, struct fields, array elements, and `str += "..."` concatenation (inherits `W0301`/`W0304` checks).
 - **Safe Array Bounds Checking** — every `arr[i]` read and write checks `0 <= i < len` (including non-lvalue calls like `str_split(...)[i]`) and exits cleanly instead of silent UB/segfault.
@@ -56,8 +58,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.5.0)
-make test                             # runs all 34 smoke tests
+make                                  # builds ./wangc (v1.6.0)
+make test                             # runs all 39 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

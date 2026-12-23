@@ -428,6 +428,26 @@ static void emit_c_str(FILE *out, const char *s) {
     }
 }
 
+static void emit_expr(FILE *out, const Expr *e, const Program *prog);
+
+static void emit_fstr_part(FILE *out, const Expr *part, const Program *prog) {
+    if (part->ty.kind == TY_I64) {
+        fputs("i64_to_str(", out);
+        emit_expr(out, part, prog);
+        fputc(')', out);
+    } else if (part->ty.kind == TY_F64) {
+        fputs("f64_to_str(", out);
+        emit_expr(out, part, prog);
+        fputc(')', out);
+    } else if (part->ty.kind == TY_BOOL) {
+        fputs("((", out);
+        emit_expr(out, part, prog);
+        fputs(") ? \"true\" : \"false\")", out);
+    } else {
+        emit_expr(out, part, prog);
+    }
+}
+
 static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
     switch (e->kind) {
         case EXPR_INT:
@@ -437,6 +457,21 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             break;
         case EXPR_STR:
             emit_c_str(out, e->text);
+            break;
+        case EXPR_FSTR:
+            if (e->argc == 0) {
+                fputs("\"\"", out);
+            } else if (e->argc == 1) {
+                emit_fstr_part(out, e->args[0], prog);
+            } else {
+                for (size_t i = 0; i + 1 < e->argc; i++) fputs("wg_str_cat(", out);
+                emit_fstr_part(out, e->args[0], prog);
+                for (size_t i = 1; i < e->argc; i++) {
+                    fputs(", ", out);
+                    emit_fstr_part(out, e->args[i], prog);
+                    fputc(')', out);
+                }
+            }
             break;
         case EXPR_VAR:
             fprintf(out, "wg_v_%s", e->text);
@@ -579,6 +614,20 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             }
             if (strcmp(e->text, "fs_find_files") == 0) {
                 fputs("wg_fs_find_files(", out);
+                emit_expr(out, e->args[0], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "str_join") == 0) {
+                fputs("wg_str_join(", out);
+                emit_expr(out, e->args[0], prog);
+                fputs(", ", out);
+                emit_expr(out, e->args[1], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "fs_read_lines") == 0) {
+                fputs("wg_fs_read_lines(", out);
                 emit_expr(out, e->args[0], prog);
                 fputc(')', out);
                 break;
@@ -844,6 +893,36 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "    close(pfd[0]); int st = 0; waitpid(pid, &st, 0); buf[len] = '\\0';\n");
         fprintf(out, "    while (len > 0 && (buf[len-1] == '\\n' || buf[len-1] == '\\r')) buf[--len] = '\\0';\n");
         fprintf(out, "    return buf;\n}\n\n");
+    }
+
+    if (needs->use_str_join) {
+        fprintf(out, "static const char *wg_str_join(wg_arr_str xs, const char *sep) {\n");
+        fprintf(out, "    if (!sep) sep = \"\";\n");
+        fprintf(out, "    if (xs.len == 0) return \"\";\n");
+        fprintf(out, "    size_t sl = strlen(sep), total = sl * (xs.len - 1);\n");
+        fprintf(out, "    for (size_t i = 0; i < xs.len; i++) total += xs.data[i] ? strlen(xs.data[i]) : 0;\n");
+        fprintf(out, "    char *o = malloc(total + 1), *p = o;\n");
+        fprintf(out, "    for (size_t i = 0; i < xs.len; i++) {\n");
+        fprintf(out, "        if (i > 0 && sl) { memcpy(p, sep, sl); p += sl; }\n");
+        fprintf(out, "        if (xs.data[i]) { size_t l = strlen(xs.data[i]); memcpy(p, xs.data[i], l); p += l; }\n");
+        fprintf(out, "    }\n    *p = '\\0'; return o;\n}\n\n");
+    }
+
+    if (needs->use_fs_read_lines) {
+        fprintf(out, "static wg_arr_str wg_fs_read_lines(const char *path) {\n");
+        fprintf(out, "    wg_arr_str a = {0};\n");
+        fprintf(out, "    const char *raw = fs_read(path);\n");
+        fprintf(out, "    if (!raw || !*raw) return a;\n");
+        fprintf(out, "    const char *p = raw;\n");
+        fprintf(out, "    while (*p) {\n");
+        fprintf(out, "        const char *nl = strchr(p, '\\n');\n");
+        fprintf(out, "        size_t len = nl ? (size_t)(nl - p) : strlen(p);\n");
+        fprintf(out, "        if (len > 0 && p[len - 1] == '\\r') len--;\n");
+        fprintf(out, "        char *ln = malloc(len + 1); memcpy(ln, p, len); ln[len] = '\\0';\n");
+        fprintf(out, "        wg_push_str(&a, ln);\n");
+        fprintf(out, "        if (!nl) break;\n");
+        fprintf(out, "        p = nl + 1;\n");
+        fprintf(out, "    }\n    free((char *)raw);\n    return a;\n}\n\n");
     }
 
     if (needs->use_str_split) {

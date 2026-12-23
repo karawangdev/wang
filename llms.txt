@@ -1,4 +1,4 @@
-# Wang (.wg) v1.5.0 — AI Reference
+# Wang (.wg) v1.6.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -23,20 +23,20 @@
 - Comments: `// line` and `/* block */`
 - Imports: `import "./mod.wg"` (realpath dedup, cycle-safe)
 - Vars: `let x = 1` (immutable), `var y = 2` (mutable); optional `: T`
-- Assign: `y = 3`, `y += 1`, `y -= 1`, `y *= 2`, `y /= 2`, `p.x += 1`, `arr[0] += 1`, `s += "!"`
+- Assign: `y = 3`, `y += 1`, `y -= 1`, `y *= 2`, `y /= 2`, `y %= 2`, `p.x += 1`, `arr[0] += 1`, `s += "!"`
 - Functions: `fn add(a: i64, b: i64) -> i64 { return a + b }` (untyped params default `i64`; return type inferred from first `return` if omitted)
 - Entry/Tests: `fn main() { ... }`, `fn test_name() { assert(cond, "msg") }`
 - Control flow: `if cond { ... } else if cond { ... } else { ... }`, `while cond { ... }`, `for i in 0..n { ... }`, `for x in arr { ... }`, `break`, `continue`
 - Enums/match: `let s = Status::Ok`; `match s { Status::Ok => ..., _ => ... }` (must be exhaustive)
-- Strings: `"hi\n\t\"\\\0\x1b"`; concat with `+` or `+=`; compare with `==` / `!=`
+- Strings: `"hi\n\t\"\\\0\x1b"`; interpolation `f"n={x} ok={flag}"` (`{{`/`}}` literal braces); concat with `+` or `+=`; compare `==`/`!=`
 - Struct lit: `Point { x: 1, y: 2 }` (not directly after `if`/`while`/`for`/`match` condition)
 - Array lit: `[1, 2, 3]`, empty typed `var xs: [i64] = []`
 
 ## Built-ins
 - Core/IO: `print(i64|f64|bool|str)`, `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`
 - CLI/OS: `args_count()->i64`, `arg(i64)->str`, `env_get(str)->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell, safe), `proc_run(str)->str` (shell `/bin/sh -c`)
-- FS: `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_read(str)->str`, `fs_write(str, str)->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
-- Str: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_sub(str, i64, i64)->str`
+- FS: `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_read(str)->str`, `fs_read_lines(str)->[str]` (pure), `fs_write(str, str)->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
+- Str: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`
 - Convert/Parse: `i64_to_str(i64)->str`, `f64_to_str(f64)->str`, `str_to_i64(str)->i64`, `str_to_f64(str)->f64`, `str_is_i64(str)->bool`, `str_is_f64(str)->bool`
 - Map: `map_new()->i64`, `map_set_str(id, k, v)`, `map_get_str(id, k)->str`, `map_set_i64(id, k, v)`, `map_get_i64(id, k)->i64`, `map_has(id, k)->bool`, `map_len(id)->i64`
 - JSON: `json_get(json, key)->str` (nesting/escape-aware), `json_escape(str)->str` (escapes `< 0x20` as `\u00XX`)
@@ -66,7 +66,6 @@ fn sum(xs: [i64]) -> i64 {
 
 fn main() {
     let files = fs_find_files("src")
-    print("files=" + i64_to_str(len(files)))
-    print(sum([10, 20, 30]))
+    print(f"files={len(files)} sum={sum([10, 20, 30])}")
 }
 ```

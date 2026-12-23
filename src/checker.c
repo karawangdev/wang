@@ -6,6 +6,8 @@ static const BuiltinSig g_builtins[] = {
     { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
     { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
     { "str_split",       2, { TY_STR, TY_STR }, TY_ARRAY, false },
+    { "str_join",        2, { TY_ARRAY, TY_STR }, TY_STR, false },
+    { "fs_read_lines",   1, { TY_STR }, TY_ARRAY, false },
     { "print_num",       1, { TY_I64 }, TY_VOID, false },
     { "args_count",      0, { 0 }, TY_I64, false },
     { "arg",             1, { TY_I64 }, TY_STR, false },
@@ -77,6 +79,8 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
              strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
     else if (strcmp(name, "str_split") == 0) n->use_str_split = true;
+    else if (strcmp(name, "str_join") == 0) n->use_str_join = true;
+    else if (strcmp(name, "fs_read_lines") == 0) { n->use_fs_read_lines = true; n->use_fs_read = true; }
     else if (strcmp(name, "assert") == 0) n->use_assert = true;
     else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
     else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
@@ -219,10 +223,15 @@ static bool infer_ret_from_expr(const FnDecl *fn, const Expr *e, Type *out) {
             *out = ty_prim(TY_I64);
             return true;
         }
+        case EXPR_FSTR:
+            *out = ty_prim(TY_STR);
+            return true;
         case EXPR_CALL: {
             const BuiltinSig *b = find_builtin(e->text);
             if (b && !b->is_poly) {
-                if (b->ret == TY_ARRAY && strcmp(e->text, "str_split") == 0) {
+                if (b->ret == TY_ARRAY && (strcmp(e->text, "str_split") == 0 ||
+                                           strcmp(e->text, "fs_find_files") == 0 ||
+                                           strcmp(e->text, "fs_read_lines") == 0)) {
                     *out = ty_array(ty_prim(TY_STR));
                     return true;
                 }
@@ -450,11 +459,7 @@ static Type check_expr(Checker *c, Expr *e) {
                 return e->ty = ty_prim(TY_BOOL);
             }
             if (e->op == TOK_LT || e->op == TOK_LE || e->op == TOK_GT || e->op == TOK_GE) {
-                if (e->op == TOK_PLUS && lt.kind == TY_STR && rt.kind == TY_STR) {
-                c->needs->use_str_cat = true;
-                return e->ty = ty_prim(TY_STR);
-            }
-            if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
+                if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
                     c_error(c, "W0301", e->line, e->col, "ordering comparison requires numeric operands");
                 }
                 return e->ty = ty_prim(TY_BOOL);
@@ -473,6 +478,16 @@ static Type check_expr(Checker *c, Expr *e) {
             }
             return e->ty = (lt.kind == TY_F64 || rt.kind == TY_F64) ? ty_prim(TY_F64) : ty_prim(TY_I64);
         }
+        case EXPR_FSTR:
+            for (size_t i = 0; i < e->argc; i++) {
+                Type pt = check_expr(c, e->args[i]);
+                if (pt.kind == TY_I64 || pt.kind == TY_F64) c->needs->use_conv = true;
+                if (pt.kind != TY_STR && pt.kind != TY_I64 && pt.kind != TY_F64 && pt.kind != TY_BOOL && pt.kind != TY_UNKNOWN) {
+                    c_error(c, "W0301", e->args[i]->line, e->args[i]->col, "f-string supports i64, f64, bool, str");
+                }
+            }
+            if (e->argc > 1) c->needs->use_str_cat = true;
+            return e->ty = ty_prim(TY_STR);
         case EXPR_CALL: {
             const BuiltinSig *b = find_builtin(e->text);
             if (b) {
@@ -509,6 +524,26 @@ static Type check_expr(Checker *c, Expr *e) {
                     Type at = check_expr(c, e->args[0]);
                     if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
                         c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_find_files() expects str");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "str_join") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    Type st = check_expr(c, e->args[1]);
+                    if ((at.kind != TY_ARRAY || at.elem != TY_STR) && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "str_join() expects [str] as first argument");
+                    }
+                    if (st.kind != TY_STR && st.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[1]->line, e->args[1]->col, "str_join() expects str separator");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_prim(TY_STR);
+                }
+                if (strcmp(e->text, "fs_read_lines") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_read_lines() expects str");
                     }
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
                     return e->ty = ty_array(ty_prim(TY_STR));

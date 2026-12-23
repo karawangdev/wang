@@ -248,6 +248,102 @@ static Expr *parse_postfix(Parser *p, Expr *base) {
     return base;
 }
 
+static Expr *parse_fstr(Parser *p, const Token *t) {
+    Expr *e = new_expr(EXPR_FSTR, t->line, t->col);
+    e->ty = ty_prim(TY_STR);
+    const char *raw = t->text;
+    size_t rlen = strlen(raw);
+    if (rlen < 3) return e;
+    const char *s = raw + 2;
+    size_t n = rlen - 3;
+    size_t cap = 0, i = 0;
+
+    size_t lcap = n + 4, llen = 0;
+    char *lbuf = xmalloc(lcap);
+    lbuf[llen++] = '"';
+
+    while (i < n && !p->had_error) {
+        if (s[i] == '{' && i + 1 < n && s[i + 1] == '{') {
+            if (llen + 2 >= lcap) { lcap *= 2; lbuf = xrealloc(lbuf, lcap); }
+            lbuf[llen++] = '{'; i += 2; continue;
+        }
+        if (s[i] == '}' && i + 1 < n && s[i + 1] == '}') {
+            if (llen + 2 >= lcap) { lcap *= 2; lbuf = xrealloc(lbuf, lcap); }
+            lbuf[llen++] = '}'; i += 2; continue;
+        }
+        if (s[i] == '{') {
+            if (llen > 1) {
+                lbuf[llen++] = '"'; lbuf[llen] = '\0';
+                Expr *lit = new_expr(EXPR_STR, t->line, t->col);
+                lit->text = xstrdup(lbuf);
+                lit->ty = ty_prim(TY_STR);
+                if (e->argc == cap) { cap = cap ? cap * 2 : 4; e->args = xrealloc(e->args, cap * sizeof(Expr *)); }
+                e->args[e->argc++] = lit;
+                llen = 1;
+            }
+            size_t es = i + 1;
+            int depth = 1;
+            bool in_q = false;
+            i++;
+            while (i < n && depth > 0) {
+                if (in_q) {
+                    if (s[i] == '\\' && i + 1 < n) { i += 2; continue; }
+                    if (s[i] == '"') in_q = false;
+                } else {
+                    if (s[i] == '"') in_q = true;
+                    else if (s[i] == '{') depth++;
+                    else if (s[i] == '}') depth--;
+                }
+                if (depth > 0) i++;
+            }
+            if (depth != 0) {
+                p_error(p, t, "unterminated '{' in f-string");
+                break;
+            }
+            size_t elen = i - es;
+            i++; /* skip '}' */
+            if (elen == 0) {
+                p_error(p, t, "empty '{}' interpolation in f-string");
+                break;
+            }
+            char *esrc = xstrndup(s + es, elen);
+            TokenVec etoks;
+            if (!lex_source(esrc, p->path, &etoks)) {
+                free(esrc);
+                p->had_error = true;
+                break;
+            }
+            free(esrc);
+            Parser sp = { &etoks, p->path, 0, true, false };
+            Expr *sub = parse_expr(&sp, 0);
+            if (!sp.had_error && p_peek(&sp)->kind != TOK_EOF) {
+                p_error(&sp, p_peek(&sp), "unexpected token inside f-string interpolation");
+            }
+            tokvec_free(&etoks);
+            if (sp.had_error) { p->had_error = true; break; }
+            if (e->argc == cap) { cap = cap ? cap * 2 : 4; e->args = xrealloc(e->args, cap * sizeof(Expr *)); }
+            e->args[e->argc++] = sub;
+            continue;
+        }
+        if (s[i] == '}') {
+            p_error(p, t, "unmatched '}' in f-string (escape as '}}')");
+            break;
+        }
+        if (llen + 2 >= lcap) { lcap *= 2; lbuf = xrealloc(lbuf, lcap); }
+        lbuf[llen++] = s[i++];
+    }
+    if (!p->had_error && llen > 1) {
+        lbuf[llen++] = '"'; lbuf[llen] = '\0';
+        Expr *lit = new_expr(EXPR_STR, t->line, t->col);
+        lit->text = xstrdup(lbuf);
+        lit->ty = ty_prim(TY_STR);
+        if (e->argc == cap) { cap = cap ? cap * 2 : 4; e->args = xrealloc(e->args, cap * sizeof(Expr *)); }
+        e->args[e->argc++] = lit;
+    }
+    free(lbuf);
+    return e;
+}
+
 static Expr *parse_primary(Parser *p) {
     const Token *t = p_peek(p);
     Expr *base = NULL;
@@ -272,6 +368,9 @@ static Expr *parse_primary(Parser *p) {
         base = new_expr(EXPR_STR, t->line, t->col);
         base->text = xstrdup(t->text);
         base->ty = ty_prim(TY_STR);
+    } else if (t->kind == TOK_FSTR) {
+        p_next(p);
+        base = parse_fstr(p, t);
     } else if (t->kind == TOK_LBRACKET) {
         p_next(p);
         base = new_expr(EXPR_ARRAY, t->line, t->col);
@@ -560,11 +659,12 @@ static Stmt *parse_stmt(Parser *p) {
         s->expr = rhs;
         return s;
     }
-    if (pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_STAR_EQ || pk == TOK_SLASH_EQ) {
+    if (pk == TOK_PLUS_EQ || pk == TOK_MINUS_EQ || pk == TOK_STAR_EQ || pk == TOK_SLASH_EQ || pk == TOK_PERCENT_EQ) {
         const Token *opt = p_next(p);
         TokenKind bop = (pk == TOK_PLUS_EQ) ? TOK_PLUS :
                         (pk == TOK_MINUS_EQ) ? TOK_MINUS :
-                        (pk == TOK_STAR_EQ) ? TOK_STAR : TOK_SLASH;
+                        (pk == TOK_STAR_EQ) ? TOK_STAR :
+                        (pk == TOK_SLASH_EQ) ? TOK_SLASH : TOK_PERCENT;
         Expr *rhs = parse_expr(p, 0);
         p_match(p, TOK_SEMI);
         Expr *bin = new_expr(EXPR_BINARY, opt->line, opt->col);
