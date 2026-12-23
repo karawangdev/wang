@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.3.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.4.0`).
 
 > **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
 
@@ -25,11 +25,14 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.3.0`)
+## Features (`v1.4.0`)
 
 - **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0305`.
 - **Project Tooling** — `wangc init [dir]` (`wang.toml`, `src/main.wg`, `tests/main_test.wg`), automatic `wang.toml` entry resolution, `wangc fmt [--check|--stdout]`, `wangc test`, and `wangc doctor`.
 - **Exhaustive `enum` & `match`** — `enum Status { Ok, Warn, Err }`, `Status::Ok`, `match s { ... _ => ... }`, rejecting missing variants with `W0305`.
+- **Exhaustive Return Checking (`W0306`) & Improved Inference** — all non-`void` control paths (including `if/else` chains and exhaustive `match`) must return a value, preventing C99 missing-return UB. Untyped functions now infer `i64`, `f64`, `bool`, `str`, and `[str]` returns.
+- **Hardened Stdlib** — safe `proc_exec([str])` via `fork`/`execvp` (zero shell), nesting/escape-aware `json_get` with string unescaping, validated `str_to_i64`/`str_to_f64` + `str_is_i64`/`str_is_f64`, and pure `fs_count_lines` (no stdout side effect).
+- **Reproducible Benchmarks** — run `make bench` (`scripts/bench.py`). Note: `proc_run(cmd)` uses `/bin/sh -c` — prefer `proc_exec([str])` for untrusted arguments.
 - **Modules & Data Structures** — `import "./mod.wg"` (canonical dedup, circular-import safe), `struct` literals/mutation, and dynamic `[T]` arrays with `len()`, `push()`, indexing, and `arr[i] = v`.
 - **Control Flow & Safety** — `let` vs `var` immutability checks, typed functions with forward calls, `if / else if / else`, `while`, `for i in a..b`, `for x in arr`, `break`, `continue`, polymorphic `print()`, and `assert()`.
 - **String, Map, JSON, OS & CLI Stdlib** — Hash maps (`map_new`, `map_set_str`/`map_get_str`, `map_set_i64`/`map_get_i64`, `map_has`, `map_len`), number parsing (`str_to_i64`, `str_to_f64`), JSON helpers (`json_get`, `json_escape`), OS/time (`time_ms`, `os_exit`, `proc_run`), `str + str`, `str_split`, `str_sub`, `str_trim`, `str_replace`, `str_starts_with`, `str_ends_with`, `str_contains`, `str_len`, `i64_to_str`, `f64_to_str`, `args_count`, `arg`, `env_get`, `fs_read`, `fs_exists`, `fs_is_dir`, `fs_write`, `fs_append`, `fs_count_lines`, `fs_find_dir`, and thread-safe `wgrep_file`/`wgrep_dir`/`wgrep_auto`.
@@ -46,8 +49,9 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.3.0)
-make test                             # runs all 23 smoke tests
+make                                  # builds ./wangc (v1.4.0)
+make test                             # runs all 28 smoke tests
+make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 
 wangc init my_app                     # scaffold wang.toml, src/main.wg, tests/main_test.wg
@@ -88,6 +92,7 @@ src/
 | `W0303` | Duplicate declaration or wrong argument count |
 | `W0304` | Reassignment / `push()` to immutable `let`, or `break`/`continue` outside loop |
 | `W0305` | Non-exhaustive `match` on enum (missing variant or `_`) |
+| `W0306` | Not all control paths return a value in non-`void` function |
 
 ## License
 

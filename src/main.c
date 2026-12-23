@@ -63,6 +63,7 @@ static char *format_wang(const char *src) {
     size_t cap = strlen(src) + 256, len = 0;
     char *out = xmalloc(cap);
     int indent = 0;
+    bool in_block_comment = false;
     const char *p = src;
     while (*p) {
         const char *ls = p;
@@ -78,7 +79,7 @@ static char *format_wang(const char *src) {
             continue;
         }
         int cur_ind = indent;
-        if (ls[0] == '}' && cur_ind > 0) cur_ind--;
+        if (!in_block_comment && ls[0] == '}' && cur_ind > 0) cur_ind--;
         size_t pad = (size_t)cur_ind * 4;
         if (len + pad + ll + 2 > cap) { while (len + pad + ll + 2 > cap) cap *= 2; out = xrealloc(out, cap); }
         memset(out + len, ' ', pad);
@@ -90,7 +91,19 @@ static char *format_wang(const char *src) {
         bool in_str = false;
         for (size_t i = 0; i < ll; i++) {
             char c = ls[i];
+            if (in_block_comment) {
+                if (c == '*' && i + 1 < ll && ls[i + 1] == '/') {
+                    in_block_comment = false;
+                    i++;
+                }
+                continue;
+            }
             if (!in_str && c == '/' && i + 1 < ll && ls[i + 1] == '/') break;
+            if (!in_str && c == '/' && i + 1 < ll && ls[i + 1] == '*') {
+                in_block_comment = true;
+                i++;
+                continue;
+            }
             if (in_str && c == '\\' && i + 1 < ll) { i++; continue; }
             if (c == '"') { in_str = !in_str; continue; }
             if (in_str) continue;

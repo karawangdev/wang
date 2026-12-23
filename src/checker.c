@@ -20,9 +20,12 @@ static const BuiltinSig g_builtins[] = {
     { "f64_to_str",      1, { TY_F64 }, TY_STR, false },
     { "str_to_i64",      1, { TY_STR }, TY_I64, false },
     { "str_to_f64",      1, { TY_STR }, TY_F64, false },
+    { "str_is_i64",      1, { TY_STR }, TY_BOOL, false },
+    { "str_is_f64",      1, { TY_STR }, TY_BOOL, false },
     { "time_ms",         0, { 0 }, TY_I64, false },
     { "os_exit",         1, { TY_I64 }, TY_VOID, false },
     { "proc_run",        1, { TY_STR }, TY_STR, false },
+    { "proc_exec",       1, { TY_ARRAY }, TY_STR, false },
     { "map_new",         0, { 0 }, TY_I64, false },
     { "map_set_str",     3, { TY_I64, TY_STR, TY_STR }, TY_VOID, false },
     { "map_get_str",     2, { TY_I64, TY_STR }, TY_STR, false },
@@ -61,9 +64,11 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "fs_read") == 0) n->use_fs_read = true;
     else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
     else if (strcmp(name, "i64_to_str") == 0 || strcmp(name, "f64_to_str") == 0 || strcmp(name, "str_sub") == 0) n->use_conv = true;
-    else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0) n->use_parse = true;
+    else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0 ||
+             strcmp(name, "str_is_i64") == 0 || strcmp(name, "str_is_f64") == 0) n->use_parse = true;
     else if (strcmp(name, "time_ms") == 0) n->use_time = true;
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
+    else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
     else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
     else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
@@ -173,20 +178,132 @@ static bool base_is_mut(Checker *c, const Expr *e) {
     return s ? s->is_mut : false;
 }
 
-static bool block_has_return_expr(const Block *b) {
-    for (size_t i = 0; i < b->len; i++) {
-        Stmt *s = b->stmts[i];
-        if (s->kind == STMT_RETURN && s->expr) return true;
-        if (s->kind == STMT_IF) {
-            if (block_has_return_expr(&s->then_blk)) return true;
-            if (s->else_if && s->else_if->kind == STMT_IF) {
-                if (block_has_return_expr(&s->else_if->then_blk)) return true;
-                if (s->else_if->has_else && !s->else_if->else_if && block_has_return_expr(&s->else_if->else_blk)) return true;
+static bool infer_ret_from_expr(const FnDecl *fn, const Expr *e, Type *out) {
+    if (!e) return false;
+    switch (e->kind) {
+        case EXPR_INT: *out = ty_prim(TY_I64); return true;
+        case EXPR_FLOAT: *out = ty_prim(TY_F64); return true;
+        case EXPR_BOOL: *out = ty_prim(TY_BOOL); return true;
+        case EXPR_STR: *out = ty_prim(TY_STR); return true;
+        case EXPR_VAR:
+            for (size_t i = 0; i < fn->param_count; i++) {
+                if (strcmp(fn->params[i].name, e->text) == 0) {
+                    *out = fn->params[i].ty_ref.resolved;
+                    return true;
+                }
             }
-            if (s->has_else && !s->else_if && block_has_return_expr(&s->else_blk)) return true;
+            return false;
+        case EXPR_BINARY: {
+            if (e->op == TOK_PLUS) {
+                Type lt;
+                if (infer_ret_from_expr(fn, e->left, &lt) && lt.kind == TY_STR) {
+                    *out = ty_prim(TY_STR);
+                    return true;
+                }
+            }
+            if (e->op == TOK_EQ || e->op == TOK_NE || e->op == TOK_LT ||
+                e->op == TOK_LE || e->op == TOK_GT || e->op == TOK_GE ||
+                e->op == TOK_AND || e->op == TOK_OR) {
+                *out = ty_prim(TY_BOOL);
+                return true;
+            }
+            Type lt, rt;
+            bool ok_l = infer_ret_from_expr(fn, e->left, &lt);
+            bool ok_r = infer_ret_from_expr(fn, e->right, &rt);
+            if ((ok_l && lt.kind == TY_F64) || (ok_r && rt.kind == TY_F64)) {
+                *out = ty_prim(TY_F64);
+                return true;
+            }
+            *out = ty_prim(TY_I64);
+            return true;
         }
-        if ((s->kind == STMT_WHILE || s->kind == STMT_FOR_RANGE || s->kind == STMT_FOR_EACH) &&
-            block_has_return_expr(&s->then_blk)) return true;
+        case EXPR_CALL: {
+            const BuiltinSig *b = find_builtin(e->text);
+            if (b && !b->is_poly) {
+                if (b->ret == TY_ARRAY && strcmp(e->text, "str_split") == 0) {
+                    *out = ty_array(ty_prim(TY_STR));
+                    return true;
+                }
+                *out = ty_prim(b->ret);
+                return true;
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool block_infer_return_ty(const FnDecl *fn, const Block *b, bool *found_any, Type *out) {
+    for (size_t i = 0; i < b->len; i++) {
+        const Stmt *s = b->stmts[i];
+        if (s->kind == STMT_RETURN && s->expr) {
+            *found_any = true;
+            if (infer_ret_from_expr(fn, s->expr, out)) return true;
+        } else if (s->kind == STMT_IF) {
+            if (block_infer_return_ty(fn, &s->then_blk, found_any, out)) return true;
+            const Stmt *cur = s;
+            while (cur->else_if) {
+                cur = cur->else_if;
+                if (block_infer_return_ty(fn, &cur->then_blk, found_any, out)) return true;
+            }
+            if (cur->has_else && block_infer_return_ty(fn, &cur->else_blk, found_any, out)) return true;
+        } else if (s->kind == STMT_WHILE || s->kind == STMT_FOR_RANGE || s->kind == STMT_FOR_EACH) {
+            if (block_infer_return_ty(fn, &s->then_blk, found_any, out)) return true;
+        } else if (s->kind == STMT_MATCH) {
+            for (size_t a = 0; a < s->arm_count; a++) {
+                if (block_infer_return_ty(fn, &s->arms[a].body, found_any, out)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool stmt_always_returns(const Program *prog, const Stmt *s);
+
+static bool block_always_returns(const Program *prog, const Block *b) {
+    for (size_t i = 0; i < b->len; i++) {
+        if (stmt_always_returns(prog, b->stmts[i])) return true;
+    }
+    return false;
+}
+
+static bool stmt_always_returns(const Program *prog, const Stmt *s) {
+    if (s->kind == STMT_RETURN) return true;
+    if (s->kind == STMT_IF) {
+        if (!block_always_returns(prog, &s->then_blk)) return false;
+        if (s->else_if) return stmt_always_returns(prog, s->else_if);
+        if (s->has_else) return block_always_returns(prog, &s->else_blk);
+        return false;
+    }
+    if (s->kind == STMT_MATCH) {
+        if (s->arm_count == 0) return false;
+        bool has_wild = false;
+        size_t vcount = (s->expr && s->expr->ty.kind == TY_ENUM)
+                            ? prog->enums[s->expr->ty.id]->variant_count
+                            : 0;
+        bool *covered = (vcount > 0) ? xcalloc(vcount, sizeof(bool)) : NULL;
+        bool all_ret = true;
+        for (size_t i = 0; i < s->arm_count; i++) {
+            const MatchArm *arm = &s->arms[i];
+            if (!block_always_returns(prog, &arm->body)) {
+                all_ret = false;
+                break;
+            }
+            if (arm->is_wildcard) has_wild = true;
+            else if (covered && arm->variant_idx >= 0 && (size_t)arm->variant_idx < vcount) {
+                covered[arm->variant_idx] = true;
+            }
+        }
+        bool exhaustive = has_wild;
+        if (!exhaustive && covered) {
+            exhaustive = true;
+            for (size_t v = 0; v < vcount; v++) {
+                if (!covered[v]) { exhaustive = false; break; }
+            }
+        }
+        free(covered);
+        return all_ret && exhaustive;
     }
     return false;
 }
@@ -377,6 +494,14 @@ static Type check_expr(Checker *c, Expr *e) {
                         c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "len() requires str or array");
                     }
                     return e->ty = ty_prim(TY_I64);
+                }
+                if (strcmp(e->text, "proc_exec") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_ARRAY || at.elem != TY_STR) {
+                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "proc_exec() expects [str]");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_prim(TY_STR);
                 }
                 if (strcmp(e->text, "str_split") == 0) {
                     for (size_t i = 0; i < 2; i++) {
@@ -690,7 +815,13 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
         } else if (fn->has_ret_ty) {
             fn->ret_ty = resolve_type_ref(&c, &fn->ret_ref, fn->line, fn->col);
         } else {
-            fn->ret_ty = block_has_return_expr(&fn->body) ? ty_prim(TY_I64) : ty_prim(TY_VOID);
+            bool found_any = false;
+            Type inferred = ty_prim(TY_I64);
+            if (block_infer_return_ty(fn, &fn->body, &found_any, &inferred)) {
+                fn->ret_ty = inferred;
+            } else {
+                fn->ret_ty = found_any ? ty_prim(TY_I64) : ty_prim(TY_VOID);
+            }
         }
         for (size_t j = 0; j < i; j++) {
             if (strcmp(prog->fns[j]->name, fn->name) == 0) {
@@ -717,6 +848,14 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
             sym_push(&c, fn->params[p].name, fn->params[p].ty_ref.resolved, false, fn->line, fn->col);
         }
         check_block(&c, &fn->body);
+        if (strcmp(fn->name, "main") != 0 && fn->ret_ty.kind != TY_VOID) {
+            if (!block_always_returns(prog, &fn->body)) {
+                char rb[64], msg[256];
+                snprintf(msg, sizeof(msg), "not all control paths in function '%s' return a value of type %s",
+                         fn->name, type_str_buf(fn->ret_ty, rb, sizeof(rb), prog));
+                c_error(&c, "W0306", fn->line, fn->col, msg);
+            }
+        }
     }
 
     free(c.syms);

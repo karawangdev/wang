@@ -1,0 +1,35 @@
+// Regression tests for Wang v1.4.0 hardening fixes
+fn greet_inferred(name: str) {
+    return "hi " + name
+}
+
+fn test_return_inference_str() {
+    assert(greet_inferred("Wang") == "hi Wang", "inferred str return failed")
+}
+
+fn test_pure_fs_count_lines() {
+    let n = fs_count_lines("examples/hello.wg")
+    assert(n == 12, "expected 12 lines in hello.wg")
+}
+
+fn test_json_nested_and_escaped() {
+    let j = "{\"desc\": \"name\", \"nested\": {\"name\": \"wrong\"}, \"name\": \"real\\\"val\\n\"}"
+    assert(json_get(j, "name") == "real\"val\n", "nested/escaped json_get failed")
+    assert(json_get(j, "missing") == "", "missing key should return empty string")
+}
+
+fn test_str_parse_validation() {
+    assert(str_is_i64("0"), "0 is valid i64")
+    assert(str_is_i64(" -42 "), "-42 with spaces is valid i64")
+    assert(!str_is_i64(""), "empty is not valid i64")
+    assert(!str_is_i64("abc"), "abc is not valid i64")
+    assert(!str_is_i64("12abc"), "12abc is not valid i64")
+    assert(str_is_f64("3.14"), "3.14 is valid f64")
+    assert(!str_is_f64("3.14x"), "3.14x is not valid f64")
+    assert(str_to_i64("12abc") == 0, "invalid str_to_i64 should return 0")
+}
+
+fn test_proc_exec_no_shell() {
+    let out = proc_exec(["echo", "$HOME"])
+    assert(out == "$HOME", "proc_exec must not invoke shell expansion")
+}

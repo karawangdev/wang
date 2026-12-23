@@ -5,7 +5,7 @@ PREFIX  ?= $(HOME)/.local/bin
 SRCS    := src/util.c src/lexer.c src/parser.c src/checker.c src/codegen.c src/main.c
 OBJS    := $(SRCS:.c=.o)
 
-.PHONY: all test install clean
+.PHONY: all test bench install clean
 
 all: wangc
 
@@ -17,6 +17,9 @@ src/%.o: src/%.c src/wangc.h
 
 test: all
 	sh tests/smoke.sh
+
+bench: all
+	python3 scripts/bench.py
 
 install: all
 	mkdir -p $(PREFIX)
