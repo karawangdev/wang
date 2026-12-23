@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-echo "[1/6] wangc --version..."
-./wangc --version | grep -q "wangc 0.2.0"
+echo "[1/7] wangc --version..."
+./wangc --version | grep -q "wangc 0.3.0"
 
 echo "[2/6] wangc doctor..."
 ./wangc doctor | grep -q "cc"
@@ -18,9 +18,12 @@ echo "[4/6] wangc run examples/hello.wg..."
 echo "[5/6] wangc run examples/ansi_cli.wg (\\x1b ANSI escape)..."
 ./wangc run examples/ansi_cli.wg | grep -q "OK"
 
-echo "[6/6] wangc build & run examples/wgrep.wg..."
+echo "[6/7] wangc build & run examples/wgrep.wg (file)..."
 ./wangc build examples/wgrep.wg -o wgrep
 ./wgrep "Answer" examples/hello.wg | grep -q "Answer verified."
+
+echo "[7/7] wgrep recursive directory search..."
+./wgrep "ANSI" examples | grep -q "ansi_cli.wg"
 rm -f wgrep
 
-echo "All 6 Wang v0.2 smoke tests passed!"
+echo "All 7 Wang v0.3 smoke tests passed!"
