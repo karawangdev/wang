@@ -36,7 +36,7 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.control.wang", "match": "\\b(if|else|while|for|in|match|return|defer|break|continue|import)\\b" },
-        { "name": "keyword.declaration.wang", "match": "\\b(fn|struct|enum|let|var)\\b" },
+        { "name": "keyword.declaration.wang", "match": "\\b(fn|struct|enum|impl|let|var)\\b" },
         { "name": "constant.language.boolean.wang", "match": "\\b(true|false)\\b" }
       ]
     },

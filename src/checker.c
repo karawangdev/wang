@@ -545,6 +545,14 @@ static Type check_expr(Checker *c, Expr *e) {
         case EXPR_ENUM_LIT: {
             int ei = find_enum_idx(c->prog, e->text);
             if (ei < 0) {
+                char mname[256];
+                snprintf(mname, sizeof(mname), "%s__%s", e->text, e->right->text);
+                if (find_fn(c->prog, mname)) {
+                    free(e->text);
+                    e->text = xstrdup(mname);
+                    e->kind = EXPR_CALL;
+                    return check_expr(c, e);
+                }
                 char msg[256];
                 snprintf(msg, sizeof(msg), "unknown enum '%s'", e->text);
                 c_error(c, "W0302", e->line, e->col, msg);
@@ -553,6 +561,14 @@ static Type check_expr(Checker *c, Expr *e) {
             const EnumDecl *en = c->prog->enums[ei];
             int vi = find_variant_idx(en, e->right->text);
             if (vi < 0) {
+                char mname[256];
+                snprintf(mname, sizeof(mname), "%s__%s", e->text, e->right->text);
+                if (find_fn(c->prog, mname)) {
+                    free(e->text);
+                    e->text = xstrdup(mname);
+                    e->kind = EXPR_CALL;
+                    return check_expr(c, e);
+                }
                 char msg[256];
                 snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", e->text, e->right->text);
                 c_error(c, "W0302", e->right->line, e->right->col, msg);
@@ -701,6 +717,31 @@ static Type check_expr(Checker *c, Expr *e) {
             if (e->argc > 1) c->needs->use_str_cat = true;
             return e->ty = ty_prim(TY_STR);
         case EXPR_CALL: {
+            if (e->text[0] == '.') {
+                /* Method call desugaring: obj.method(args...) -> Type__method(obj, args...) */
+                Type rt = check_expr(c, e->args[0]);
+                const char *tname = NULL;
+                if (rt.kind == TY_STRUCT) tname = c->prog->structs[rt.id]->name;
+                else if (rt.kind == TY_ENUM) tname = c->prog->enums[rt.id]->name;
+                if (!tname) {
+                    if (rt.kind != TY_UNKNOWN) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "cannot call method '%s' on non-struct/enum type", e->text + 1);
+                        c_error(c, "W0301", e->line, e->col, msg);
+                    }
+                    return e->ty = ty_prim(TY_UNKNOWN);
+                }
+                char mname[256];
+                snprintf(mname, sizeof(mname), "%s__%s", tname, e->text + 1);
+                if (!find_fn(c->prog, mname)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "type '%s' has no method '%s'", tname, e->text + 1);
+                    c_error(c, "W0302", e->line, e->col, msg);
+                    return e->ty = ty_prim(TY_UNKNOWN);
+                }
+                free(e->text);
+                e->text = xstrdup(mname);
+            }
             const BuiltinSig *b = find_builtin(e->text);
             if (b) {
                 mark_builtin_need(c->needs, e->text);

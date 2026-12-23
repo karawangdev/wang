@@ -1,4 +1,4 @@
-# Wang (.wg) v2.1.0 — AI Reference
+# Wang (.wg) v2.2.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -18,7 +18,7 @@
 ## Types
 - Primitives: `i64` (alias `int`), `f64` (alias `float`), `bool`, `str`, `void`
 - Arrays: `[T]` (e.g. `[i64]`, `[str]`, `[Point]`) — bounds-checked on read & write
-- User types: `struct Name { field: T }`, `enum Name { A, B }`, tagged `enum Res { Ok(T), Err(str) }` (no recursive/raw-array payload)
+- User types: `struct Name { field: T }`, `enum Name { A, B }`, tagged `enum Res { Ok(T), Err(str) }`, `impl Name { fn m(self) -> T { ... } fn new(...) -> Name { ... } }` (`obj.m()` / `Name::new()`)
 
 ## Syntax (Minimal)
 - Comments: `// line` and `/* block */`

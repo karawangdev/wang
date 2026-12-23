@@ -16,6 +16,7 @@ static TokenKind keyword_kind(const char *s, size_t n) {
     if (n == 2 && strncmp(s, "fn", 2) == 0) return TOK_FN;
     if (n == 6 && strncmp(s, "struct", 6) == 0) return TOK_STRUCT;
     if (n == 4 && strncmp(s, "enum", 4) == 0) return TOK_ENUM;
+    if (n == 4 && strncmp(s, "impl", 4) == 0) return TOK_IMPL;
     if (n == 5 && strncmp(s, "match", 5) == 0) return TOK_MATCH;
     if (n == 6 && strncmp(s, "import", 6) == 0) return TOK_IMPORT;
     if (n == 3 && strncmp(s, "let", 3) == 0) return TOK_LET;

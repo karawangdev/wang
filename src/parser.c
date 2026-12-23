@@ -265,10 +265,33 @@ static Expr *parse_postfix(Parser *p, Expr *base) {
                 return base;
             }
             p_next(p);
-            Expr *fe = new_expr(EXPR_FIELD, fn->line, fn->col);
-            fe->text = xstrdup(fn->text);
-            fe->left = base;
-            base = fe;
+            if (p_match(p, TOK_LPAREN)) {
+                /* Method call: obj.method(a, b) -> EXPR_CALL with text=".method", args[0]=obj */
+                Expr *mc = new_expr(EXPR_CALL, fn->line, fn->col);
+                size_t mlen = strlen(fn->text);
+                mc->text = xmalloc(mlen + 2);
+                mc->text[0] = '.';
+                memcpy(mc->text + 1, fn->text, mlen + 1);
+                size_t cap = 4;
+                mc->args = xmalloc(cap * sizeof(Expr *));
+                mc->args[mc->argc++] = base;
+                bool prev = p->allow_struct_lit;
+                p->allow_struct_lit = true;
+                while (!p->panic_mode && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+                    Expr *arg = parse_expr(p, 0);
+                    if (mc->argc == cap) { cap *= 2; mc->args = xrealloc(mc->args, cap * sizeof(Expr *)); }
+                    mc->args[mc->argc++] = arg;
+                    if (!p_match(p, TOK_COMMA)) break;
+                }
+                p->allow_struct_lit = prev;
+                p_expect(p, TOK_RPAREN, "expected ')' after method arguments");
+                base = mc;
+            } else {
+                Expr *fe = new_expr(EXPR_FIELD, fn->line, fn->col);
+                fe->text = xstrdup(fn->text);
+                fe->left = base;
+                base = fe;
+            }
         } else if (p_match(p, TOK_LBRACKET)) {
             bool prev = p->allow_struct_lit;
             p->allow_struct_lit = true;
@@ -581,12 +604,15 @@ static Expr *parse_primary(Parser *p) {
             if (p_match(p, TOK_LPAREN)) {
                 bool prev = p->allow_struct_lit;
                 p->allow_struct_lit = true;
-                Expr *pv = parse_expr(p, 0);
+                size_t cap = 0;
+                while (!p->panic_mode && p_peek(p)->kind != TOK_RPAREN && p_peek(p)->kind != TOK_EOF) {
+                    Expr *arg = parse_expr(p, 0);
+                    if (base->argc == cap) { cap = cap ? cap * 2 : 4; base->args = xrealloc(base->args, cap * sizeof(Expr *)); }
+                    base->args[base->argc++] = arg;
+                    if (!p_match(p, TOK_COMMA)) break;
+                }
                 p->allow_struct_lit = prev;
-                p_expect(p, TOK_RPAREN, "expected ')' after enum payload");
-                base->args = xmalloc(sizeof(Expr *));
-                base->args[0] = pv;
-                base->argc = 1;
+                p_expect(p, TOK_RPAREN, "expected ')' after arguments");
             }
         } else {
             base = new_expr(EXPR_VAR, t->line, t->col);
@@ -1062,12 +1088,46 @@ bool load_module(const char *path, Program *prog) {
             p_expect(&p, TOK_RBRACE, "expected '}' after enum declaration");
             prog_add_enum(prog, ed);
             if (p.panic_mode) p_sync_toplevel(&p);
+        } else if (p_peek(&p)->kind == TOK_IMPL) {
+            p_next(&p);
+            const Token *tn = p_peek(&p);
+            if (tn->kind != TOK_IDENT) {
+                p_error(&p, tn, "expected type name after 'impl'");
+                p_sync_toplevel(&p);
+                continue;
+            }
+            char *tname = xstrdup(tn->text);
+            p_next(&p);
+            p_expect(&p, TOK_LBRACE, "expected '{' after impl type name");
+            while (!p.panic_mode && p_peek(&p)->kind != TOK_RBRACE && p_peek(&p)->kind != TOK_EOF) {
+                if (p_match(&p, TOK_SEMI)) continue;
+                if (p_peek(&p)->kind != TOK_FN) {
+                    p_error(&p, p_peek(&p), "expected 'fn' inside impl block");
+                    break;
+                }
+                FnDecl *fn = parse_fn(&p);
+                if (fn) {
+                    char mname[256];
+                    snprintf(mname, sizeof(mname), "%s__%s", tname, fn->name);
+                    free(fn->name);
+                    fn->name = xstrdup(mname);
+                    if (fn->param_count > 0 && strcmp(fn->params[0].name, "self") == 0 && !fn->params[0].has_ty) {
+                        free(fn->params[0].ty_ref.type_name);
+                        fn->params[0].ty_ref.type_name = xstrdup(tname);
+                        fn->params[0].has_ty = true;
+                    }
+                    prog_add_fn(prog, fn);
+                }
+            }
+            p_expect(&p, TOK_RBRACE, "expected '}' after impl block");
+            free(tname);
+            if (p.panic_mode) p_sync_toplevel(&p);
         } else if (p_peek(&p)->kind == TOK_FN) {
             FnDecl *fn = parse_fn(&p);
             if (fn) prog_add_fn(prog, fn);
             if (p.panic_mode) p_sync_toplevel(&p);
         } else {
-            p_error(&p, p_peek(&p), "expected 'import', 'struct', 'enum', or 'fn' at top level");
+            p_error(&p, p_peek(&p), "expected 'import', 'struct', 'enum', 'impl', or 'fn' at top level");
             p_sync_toplevel(&p);
         }
     }

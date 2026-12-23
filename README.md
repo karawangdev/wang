@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.1.0`).
+A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.2.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus `wangc outline --json`, `wangc check --json`, and `wangc test --json`.
 
@@ -36,7 +36,9 @@ Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -m
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` are thin wrappers over Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`, parallel `pthread` dir walk). Exact timings vary by OS page cache and CPU load; the `Mora` nested-repo run was measured separately with 3 warmups and `/usr/bin/time -l`.
 
-## Features (`v2.1.0`)
+## Features (`v2.2.0`)
+
+- **Lightweight `impl` Blocks & Methods** — `impl User { fn create(name: str, age: i64) -> User { ... } fn label(self) -> str { ... } }`, supporting `Type::fn(...)` associated functions and `obj.method(...)` calls on both `struct` and `enum` with zero runtime overhead (desugared directly to C99 functions and visible in `wangc outline`).
 
 - **AI-First Tooling 2.0** — actionable `"hint"` field in `wangc check --json`, targeted `wangc outline --json --symbol <name>` (with `file` + `line`), assertion `line`/`col` in `wangc test --json`, and `wangc fmt --stdin`.
 - **Single-Binary & CLI Stdlib Additions** — `embed_bytes("path") -> [i64]` (NUL-safe binary asset embedding), `s[a..b]` string slice syntax, `|>` pipe operator (`x |> f |> g(arg)`), `proc_status([str]) -> i64`, `fs_temp_path(prefix) -> str`, and `wangc cache [stats|clean]` (with auto-prune > 128 binaries).
@@ -85,8 +87,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v2.1.0)
-make test                             # runs all 74 smoke tests
+make                                  # builds ./wangc (v2.2.0)
+make test                             # runs all 76 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

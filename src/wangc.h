@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "2.1.0"
+#define WANG_VERSION "2.2.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -50,6 +50,7 @@ typedef enum {
     TOK_FN,
     TOK_STRUCT,
     TOK_ENUM,
+    TOK_IMPL,
     TOK_MATCH,
     TOK_IMPORT,
     TOK_LET,
