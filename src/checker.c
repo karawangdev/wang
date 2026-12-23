@@ -44,6 +44,8 @@ static const BuiltinSig g_builtins[] = {
     { "map_get_str",     2, { TY_I64, TY_STR }, TY_STR, false },
     { "map_set_i64",     3, { TY_I64, TY_STR, TY_I64 }, TY_VOID, false },
     { "map_get_i64",     2, { TY_I64, TY_STR }, TY_I64, false },
+    { "map_get_or",      3, { TY_I64, TY_STR, TY_I64 }, TY_I64, false },
+    { "map_inc",         2, { TY_I64, TY_STR }, TY_I64, false },
     { "map_has",         2, { TY_I64, TY_STR }, TY_BOOL, false },
     { "map_del",         2, { TY_I64, TY_STR }, TY_BOOL, false },
     { "map_len",         1, { TY_I64 }, TY_I64, false },
@@ -329,6 +331,10 @@ static void check_match_arms(Checker *c, Type st, MatchArm *arms, size_t arm_cou
         }
         if (st.kind == TY_ENUM) {
             const EnumDecl *en = c->prog->enums[st.id];
+            if (arm->enum_name[0] == '\0') {
+                free(arm->enum_name);
+                arm->enum_name = xstrdup(en->name);
+            }
             if (strcmp(arm->enum_name, en->name) != 0) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "match arm expects enum '%s', got '%s'", en->name, arm->enum_name);
@@ -1298,6 +1304,28 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
         c.loop_depth = 0;
         for (size_t p = 0; p < fn->param_count; p++) {
             sym_push(&c, fn->params[p].name, fn->params[p].ty_ref.resolved, false, fn->line, fn->col);
+        }
+        /* Implicit return for trailing expression or match statement in non-void functions */
+        if (strcmp(fn->name, "main") != 0 && fn->ret_ty.kind != TY_VOID && fn->body.len > 0) {
+            Stmt *last = fn->body.stmts[fn->body.len - 1];
+            if (last->kind == STMT_EXPR) {
+                last->kind = STMT_RETURN;
+            } else if (last->kind == STMT_MATCH) {
+                bool all_expr = last->arm_count > 0;
+                for (size_t ai = 0; ai < last->arm_count; ai++) {
+                    Block *ab = &last->arms[ai].body;
+                    if (ab->len == 0 || ab->stmts[ab->len - 1]->kind != STMT_EXPR) {
+                        all_expr = false;
+                        break;
+                    }
+                }
+                if (all_expr) {
+                    for (size_t ai = 0; ai < last->arm_count; ai++) {
+                        Block *ab = &last->arms[ai].body;
+                        ab->stmts[ab->len - 1]->kind = STMT_RETURN;
+                    }
+                }
+            }
         }
         check_block(&c, &fn->body);
         if (strcmp(fn->name, "main") != 0 && fn->ret_ty.kind != TY_VOID) {

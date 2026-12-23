@@ -235,6 +235,8 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "static const char *map_get_str(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return \"\"; wg_me_t *e = wg_map_slot(&wg_maps[id], k, false); return (e && e->sv) ? e->sv : \"\"; }\n");
         fprintf(out, "static void map_set_i64(long long id, const char *k, long long v) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return; wg_me_t *e = wg_map_slot(&wg_maps[id], k, true); e->iv = v; }\n");
         fprintf(out, "static long long map_get_i64(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return 0; wg_me_t *e = wg_map_slot(&wg_maps[id], k, false); return e ? e->iv : 0; }\n");
+        fprintf(out, "static long long map_get_or(long long id, const char *k, long long def) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return def; wg_me_t *e = wg_map_slot(&wg_maps[id], k, false); return e ? e->iv : def; }\n");
+        fprintf(out, "static long long map_inc(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return 0; wg_me_t *e = wg_map_slot(&wg_maps[id], k, true); e->iv += 1; return e->iv; }\n");
         fprintf(out, "static bool map_has(long long id, const char *k) { if (id < 0 || (size_t)id >= wg_map_cnt || !k) return false; return wg_map_slot(&wg_maps[id], k, false) != NULL; }\n");
         fprintf(out, "static long long map_len(long long id) { if (id < 0 || (size_t)id >= wg_map_cnt) return 0; return (long long)wg_maps[id].len; }\n");
     }

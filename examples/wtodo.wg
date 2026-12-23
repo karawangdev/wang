@@ -10,20 +10,20 @@ enum Tag {
 
 impl Tag {
     fn label(self) -> str {
-        return match self {
-            Tag::Todo => "TODO",
-            Tag::Fixme => "FIXME",
-            Tag::Hack => "HACK",
-            Tag::Xxx => "XXX",
+        match self {
+            .Todo => "TODO",
+            .Fixme => "FIXME",
+            .Hack => "HACK",
+            .Xxx => "XXX",
         }
     }
 
     fn color(self) -> str {
-        return match self {
-            Tag::Todo => "\x1b[36m",
-            Tag::Fixme => "\x1b[31m",
-            Tag::Hack => "\x1b[33m",
-            Tag::Xxx => "\x1b[35m",
+        match self {
+            .Todo => "\x1b[36m",
+            .Fixme => "\x1b[31m",
+            .Hack => "\x1b[33m",
+            .Xxx => "\x1b[35m",
         }
     }
 }
@@ -101,9 +101,9 @@ fn find_marker(line: str) -> str {
 
 fn has_any_marker(content: str, filter_tag: str) -> bool {
     if filter_tag != "" {
-        return str_index_of(content, filter_tag) >= 0
+        return str_contains(content, filter_tag)
     }
-    return str_index_of(content, "TODO") >= 0 || str_index_of(content, "FIXME") >= 0 || str_index_of(content, "HACK") >= 0 || str_index_of(content, "XXX") >= 0
+    str_contains(content, "TODO") || str_contains(content, "FIXME") || str_contains(content, "HACK") || str_contains(content, "XXX")
 }
 
 fn marker_to_tag(m: str) -> Tag {
@@ -124,14 +124,14 @@ fn extract_note(line: str, marker: str) -> str {
     if idx < 0 {
         return line |> str_trim
     }
-    var rest = line[idx + len(marker)..len(line)] |> str_trim
+    var rest = line[idx + len(marker)..] |> str_trim
     if str_starts_with(rest, ":") {
-        rest = rest[1..len(rest)] |> str_trim
+        rest = rest[1..] |> str_trim
     }
     if len(rest) > 100 {
-        return rest[0..100] + "..."
+        return rest[..100] + "..."
     }
-    return rest
+    rest
 }
 
 fn scan_repo(dir: str, filter_tag: str) -> [Finding] {
@@ -179,7 +179,7 @@ fn main() {
             i += 1
             filter_tag = arg(i) |> str_upper
         } else if str_starts_with(a, "--tag=") {
-            filter_tag = a[6..len(a)] |> str_upper
+            filter_tag = a[6..] |> str_upper
         } else {
             dir = a
         }
@@ -194,10 +194,10 @@ fn main() {
 
     for f in findings {
         match f.tag {
-            Tag::Todo => c_todo += 1,
-            Tag::Fixme => c_fixme += 1,
-            Tag::Hack => c_hack += 1,
-            Tag::Xxx => c_xxx += 1,
+            .Todo => c_todo += 1,
+            .Fixme => c_fixme += 1,
+            .Hack => c_hack += 1,
+            .Xxx => c_xxx += 1,
         }
     }
 

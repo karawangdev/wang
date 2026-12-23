@@ -25,12 +25,12 @@
 - Imports: `import "./mod.wg"` (realpath dedup, cycle-safe)
 - Vars: `let x = 1` (immutable), `var y = 2` (mutable); optional `: T`
 - Assign: `y = 3`, `y += 1`, `y -= 1`, `y *= 2`, `y /= 2`, `y %= 2`, `p.x += 1`, `arr[0] += 1`, `s += "!"`
-- Functions: `fn add(a: i64, b: i64) -> i64 { return a + b }` (untyped params default `i64`; return type inferred from first `return` if omitted)
+- Functions: `fn add(a: i64, b: i64) -> i64 { a + b }` (untyped params default `i64`; implicit return on trailing expr/`match`; return type inferred from first `return` if omitted)
 - Entry/Tests: `fn main() { ... }`, `fn test_name() { assert(cond, "msg") }`
 - Control flow: `if cond { ... } else if cond { ... } else { ... }`, `if let Opt::Some(v) = expr { ... } else { ... }`, `while cond { ... }`, `for i in 0..n { ... }`, `for x in arr { ... }`, `defer stmt` (runs on block exit, `break`, `continue`, `return`, `?`), `break`, `continue`
-- Enums/match/`?`: `let s = Status::Ok`, `let r = Res::Ok(v)`; `let x = match r { Res::Ok(v) => v, Res::Err(_) => 0 }`; `let v = parse(s)?` (propagates `Err`/`None` to enclosing fn returning compatible enum)
-- Strings: `"hi\n\t\"\\\0\x1b"`; interpolation `f"n={x} ok={flag}"` (`{{`/`}}` literal braces); concat with `+` or `+=`; compare `==`/`!=`
-- Struct lit: `Point { x: 1, y: 2 }` (not directly after `if`/`while`/`for`/`match` condition)
+- Enums/match/`?`: `let s = Status::Ok`, `let r = Res::Ok(v)`; `let x = match r { .Ok(v) => v, .Err(_) => 0 }` (`.Variant` infers scrutinee enum); `let v = parse(s)?` (propagates `Err`/`None`)
+- Strings: `"hi\n\t\"\\\0\x1b"`; interpolation `f"n={x} ok={flag}"` (`{{`/`}}` literal braces); slices `s[a..b]`, `s[a..]`, `s[..b]`; concat `+`/`+=`; pipe `x |> fn`
+- Struct lit: `Point { x: 1, y: 2 }` or shorthand `Point { x, y }` (not directly after `if`/`while`/`for`/`match` condition)
 - Array lit: `[1, 2, 3]`, empty typed `var xs: [i64] = []`
 
 ## Built-ins
@@ -39,7 +39,7 @@
 - FS: `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_mkdir(str)->bool`, `fs_remove(str)->bool`, `fs_read(str)->str`, `fs_read_lines(str)->[str]` (pure), `fs_write(str, str)->bool`, `fs_write_lines(str, [str])->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
 - Str: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_index_of(str, str)->i64`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_upper(str)->str`, `str_lower(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`
 - Convert/Parse: `i64_to_str(i64)->str`, `f64_to_str(f64)->str`, `str_to_i64(str)->i64`, `str_to_f64(str)->f64`, `str_is_i64(str)->bool`, `str_is_f64(str)->bool`
-- Map: `map_new()->i64`, `map_set_str(id, k, v)`, `map_get_str(id, k)->str`, `map_set_i64(id, k, v)`, `map_get_i64(id, k)->i64`, `map_has(id, k)->bool`, `map_del(id, k)->bool`, `map_len(id)->i64`, `map_keys(id)->[str]`
+- Map: `map_new()->i64`, `map_set_str(id, k, v)`, `map_get_str(id, k)->str`, `map_set_i64(id, k, v)`, `map_get_i64(id, k)->i64`, `map_get_or(id, k, def)->i64`, `map_inc(id, k)->i64`, `map_has(id, k)->bool`, `map_del(id, k)->bool`, `map_len(id)->i64`, `map_keys(id)->[str]`
 - JSON: `json_get(json, key)->str` (nesting/escape-aware), `json_escape(str)->str` (escapes `< 0x20` as `\u00XX`)
 - Search: `wgrep_file(path, pat)->i64`, `wgrep_dir(dir, pat)->i64`, `wgrep_auto(target, pat)->i64`
 

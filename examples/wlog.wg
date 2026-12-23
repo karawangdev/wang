@@ -51,24 +51,24 @@ fn parse_clf(line: str) -> ParsedLog {
     if q1 < 0 {
         return ParsedLog { status: 0, path: "" }
     }
-    let after_q1 = line[q1 + 1..len(line)]
+    let after_q1 = line[q1 + 1..]
     let q2 = str_index_of(after_q1, "\"")
     if q2 < 0 {
         return ParsedLog { status: 0, path: "" }
     }
-    let req = after_q1[0..q2]
+    let req = after_q1[..q2]
     let req_parts = str_split(req, " ")
     var path = ""
     if len(req_parts) >= 2 {
         path = req_parts[1]
     }
-    let tail = after_q1[q2 + 1..len(after_q1)] |> str_trim
+    let tail = after_q1[q2 + 1..] |> str_trim
     let tail_parts = str_split(tail, " ")
     var st = 0
     if len(tail_parts) >= 1 && str_is_i64(tail_parts[0]) {
         st = str_to_i64(tail_parts[0])
     }
-    return ParsedLog { status: st, path: path }
+    ParsedLog { status: st, path }
 }
 
 fn parse_line(line: str) -> ParsedLog {
@@ -79,7 +79,7 @@ fn parse_line(line: str) -> ParsedLog {
     if str_starts_with(t, "{") {
         return parse_jsonl(t)
     }
-    return parse_clf(t)
+    parse_clf(t)
 }
 
 fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
@@ -111,7 +111,7 @@ fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
         }
         rank += 1
     }
-    return str_join(json_items, ",")
+    str_join(json_items, ",")
 }
 
 fn main() {
@@ -135,7 +135,7 @@ fn main() {
                 top_n = str_to_i64(nstr)
             }
         } else if str_starts_with(a, "--top=") {
-            let nstr = a[6..len(a)]
+            let nstr = a[6..]
             if str_is_i64(nstr) {
                 top_n = str_to_i64(nstr)
             }
@@ -171,25 +171,21 @@ fn main() {
         let cls = StatusClass::from_code(entry.status)
         if only_errors {
             match cls {
-                StatusClass::ClientErr => print(line),
-                StatusClass::ServerErr => print(line),
+                .ClientErr => print(line),
+                .ServerErr => print(line),
                 _ => {},
             }
         }
         match cls {
-            StatusClass::Ok => c2 += 1,
-            StatusClass::Redirect => c3 += 1,
-            StatusClass::ClientErr => c4 += 1,
-            StatusClass::ServerErr => c5 += 1,
-            StatusClass::Other => co += 1,
+            .Ok => c2 += 1,
+            .Redirect => c3 += 1,
+            .ClientErr => c4 += 1,
+            .ServerErr => c5 += 1,
+            .Other => co += 1,
         }
         total += 1
         if entry.path != "" {
-            if map_has(path_counts, entry.path) {
-                map_set_i64(path_counts, entry.path, map_get_i64(path_counts, entry.path) + 1)
-            } else {
-                map_set_i64(path_counts, entry.path, 1)
-            }
+            let _c = map_inc(path_counts, entry.path)
         }
     }
 

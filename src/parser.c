@@ -295,26 +295,50 @@ static Expr *parse_postfix(Parser *p, Expr *base) {
         } else if (p_match(p, TOK_LBRACKET)) {
             bool prev = p->allow_struct_lit;
             p->allow_struct_lit = true;
-            Expr *idx = parse_expr(p, 0);
             if (p_match(p, TOK_DOTDOT)) {
                 Expr *end = parse_expr(p, 0);
                 p->allow_struct_lit = prev;
                 p_expect(p, TOK_RBRACKET, "expected ']' after slice");
+                Expr *zero = new_expr(EXPR_INT, base->line, base->col);
+                zero->text = xstrdup("0");
+                zero->ty = ty_prim(TY_I64);
                 Expr *sl = new_expr(EXPR_CALL, base->line, base->col);
                 sl->text = xstrdup("str_sub");
                 sl->args = xmalloc(3 * sizeof(Expr *));
                 sl->args[0] = base;
-                sl->args[1] = idx;
+                sl->args[1] = zero;
                 sl->args[2] = end;
                 sl->argc = 3;
                 base = sl;
             } else {
-                p->allow_struct_lit = prev;
-                p_expect(p, TOK_RBRACKET, "expected ']' after index");
-                Expr *ie = new_expr(EXPR_INDEX, base->line, base->col);
-                ie->left = base;
-                ie->right = idx;
-                base = ie;
+                Expr *idx = parse_expr(p, 0);
+                if (p_match(p, TOK_DOTDOT)) {
+                    Expr *end = NULL;
+                    if (p_peek(p)->kind == TOK_RBRACKET) {
+                        end = new_expr(EXPR_INT, base->line, base->col);
+                        end->text = xstrdup("9223372036854775807");
+                        end->ty = ty_prim(TY_I64);
+                    } else {
+                        end = parse_expr(p, 0);
+                    }
+                    p->allow_struct_lit = prev;
+                    p_expect(p, TOK_RBRACKET, "expected ']' after slice");
+                    Expr *sl = new_expr(EXPR_CALL, base->line, base->col);
+                    sl->text = xstrdup("str_sub");
+                    sl->args = xmalloc(3 * sizeof(Expr *));
+                    sl->args[0] = base;
+                    sl->args[1] = idx;
+                    sl->args[2] = end;
+                    sl->argc = 3;
+                    base = sl;
+                } else {
+                    p->allow_struct_lit = prev;
+                    p_expect(p, TOK_RBRACKET, "expected ']' after index");
+                    Expr *ie = new_expr(EXPR_INDEX, base->line, base->col);
+                    ie->left = base;
+                    ie->right = idx;
+                    base = ie;
+                }
             }
         } else if (p_match(p, TOK_QUESTION)) {
             Expr *te = new_expr(EXPR_TRY, p_peek(p)->line, p_peek(p)->col);
@@ -437,13 +461,18 @@ static bool parse_match_pattern(Parser *p, MatchArm *arm) {
         arm->is_wildcard = true;
         return true;
     }
-    if (pt->kind != TOK_IDENT) {
-        p_error(p, pt, "expected enum pattern 'Enum::Variant' or '_'");
-        return false;
+    if (pt->kind == TOK_DOT) {
+        p_next(p);
+        arm->enum_name = xstrdup("");
+    } else {
+        if (pt->kind != TOK_IDENT) {
+            p_error(p, pt, "expected enum pattern 'Enum::Variant', '.Variant', or '_'");
+            return false;
+        }
+        p_next(p);
+        arm->enum_name = xstrdup(pt->text);
+        p_expect(p, TOK_DCOLON, "expected '::' in match enum pattern");
     }
-    p_next(p);
-    arm->enum_name = xstrdup(pt->text);
-    p_expect(p, TOK_DCOLON, "expected '::' in match enum pattern");
     const Token *vn = p_peek(p);
     if (vn->kind != TOK_IDENT) {
         p_error(p, vn, "expected variant name in match pattern");
@@ -580,8 +609,13 @@ static Expr *parse_primary(Parser *p) {
                     break;
                 }
                 p_next(p);
-                p_expect(p, TOK_COLON, "expected ':' after field name");
-                Expr *fv = parse_expr(p, 0);
+                Expr *fv = NULL;
+                if (p_match(p, TOK_COLON)) {
+                    fv = parse_expr(p, 0);
+                } else {
+                    fv = new_expr(EXPR_VAR, fn->line, fn->col);
+                    fv->text = xstrdup(fn->text);
+                }
                 if (base->field_count == fcap) {
                     fcap = fcap ? fcap * 2 : 4;
                     base->fields = xrealloc(base->fields, fcap * sizeof(FieldInit));
