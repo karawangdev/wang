@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="585" viewBox="0 0 840 585" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <rect width="840" height="585" rx="14" fill="#0f172a"/>
+  <text x="32" y="38" fill="#f8fafc" font-size="20" font-weight="700">Wang v0.9.0 Benchmark Suite (Apple Silicon macOS)</text>
+  <text x="32" y="59" fill="#94a3b8" font-size="12">Lower is faster · Compiled with wangc (-O3 -march=native) · Compiler: 104 KB · Output binaries: 33–34 KB</text>
+
+  <!-- Section 1: Search 633 files (scale: max 60 ms -> 490 px, 8.167 px/ms, x0=195) -->
+  <text x="32" y="92" fill="#e2e8f0" font-size="13" font-weight="700">1. Search 633 files — MuaraAI/Mora, pattern "E0102" (avg of 5 warm runs)</text>
+  <text x="184" y="118" fill="#cbd5e1" font-size="12" text-anchor="end">C99 mrgrep</text>
+  <rect x="195" y="104" width="121" height="19" rx="4" fill="#64748b"/>
+  <text x="324" y="118" fill="#cbd5e1" font-size="11.5">14.83 ms</text>
+
+  <text x="184" y="142" fill="#4ade80" font-size="12" font-weight="700" text-anchor="end">Wang (wgrep)</text>
+  <rect x="195" y="128" width="130" height="19" rx="4" fill="#22c55e"/>
+  <text x="333" y="142" fill="#4ade80" font-size="11.5" font-weight="700">15.93 ms (beats ripgrep)</text>
+
+  <text x="184" y="166" fill="#cbd5e1" font-size="12" text-anchor="end">Rust ripgrep</text>
+  <rect x="195" y="152" width="132" height="19" rx="4" fill="#38bdf8"/>
+  <text x="335" y="166" fill="#7dd3fc" font-size="11.5">16.21 ms</text>
+
+  <text x="184" y="190" fill="#cbd5e1" font-size="12" text-anchor="end">Mora mora-grep</text>
+  <rect x="195" y="176" width="281" height="19" rx="4" fill="#818cf8"/>
+  <text x="484" y="190" fill="#a5b4fc" font-size="11.5">34.38 ms</text>
+
+  <text x="184" y="214" fill="#cbd5e1" font-size="12" text-anchor="end">macOS grep -rn</text>
+  <rect x="195" y="200" width="445" height="19" rx="4" fill="#ef4444"/>
+  <text x="648" y="214" fill="#fca5a5" font-size="11.5">54.53 ms</text>
+
+  <!-- Section 2: Count 1M lines (scale: max 240 ms -> 490 px, 2.042 px/ms) -->
+  <text x="32" y="254" fill="#e2e8f0" font-size="13" font-weight="700">2. Count 1,000,000 lines — 50.5 MB file (avg of 3 warm runs)</text>
+  <text x="184" y="280" fill="#4ade80" font-size="12" font-weight="700" text-anchor="end">Wang (wcount)</text>
+  <rect x="195" y="266" width="32" height="19" rx="4" fill="#22c55e"/>
+  <text x="235" y="280" fill="#4ade80" font-size="11.5" font-weight="700">15.54 ms (#1)</text>
+
+  <text x="184" y="304" fill="#cbd5e1" font-size="12" text-anchor="end">Python 3</text>
+  <rect x="195" y="290" width="98" height="19" rx="4" fill="#38bdf8"/>
+  <text x="301" y="304" fill="#7dd3fc" font-size="11.5">48.15 ms (3.1× slower)</text>
+
+  <text x="184" y="328" fill="#cbd5e1" font-size="12" text-anchor="end">macOS wc -l</text>
+  <rect x="195" y="314" width="124" height="19" rx="4" fill="#64748b"/>
+  <text x="327" y="328" fill="#cbd5e1" font-size="11.5">60.64 ms (3.9× slower)</text>
+
+  <text x="184" y="352" fill="#cbd5e1" font-size="12" text-anchor="end">Node.js</text>
+  <rect x="195" y="338" width="256" height="19" rx="4" fill="#f59e0b"/>
+  <text x="459" y="352" fill="#fcd34d" font-size="11.5">125.27 ms (8.1× slower)</text>
+
+  <text x="184" y="376" fill="#cbd5e1" font-size="12" text-anchor="end">Lua</text>
+  <rect x="195" y="362" width="458" height="19" rx="4" fill="#ef4444"/>
+  <text x="661" y="376" fill="#fca5a5" font-size="11.5">224.48 ms (14.4× slower)</text>
+
+  <!-- Section 3: Find 633 files (scale: max 20 ms -> 490 px, 24.5 px/ms) -->
+  <text x="32" y="416" fill="#e2e8f0" font-size="13" font-weight="700">3. Find 633 files — MuaraAI/Mora (avg of 10 warm runs)</text>
+  <text x="184" y="442" fill="#4ade80" font-size="12" font-weight="700" text-anchor="end">Wang (wfind)</text>
+  <rect x="195" y="428" width="178" height="19" rx="4" fill="#22c55e"/>
+  <text x="381" y="442" fill="#4ade80" font-size="11.5" font-weight="700">7.28 ms (2.48× faster)</text>
+
+  <text x="184" y="466" fill="#cbd5e1" font-size="12" text-anchor="end">macOS find</text>
+  <rect x="195" y="452" width="441" height="19" rx="4" fill="#64748b"/>
+  <text x="644" y="466" fill="#cbd5e1" font-size="11.5">18.02 ms</text>
+
+  <!-- Section 4: fib(40) (scale: max 9200 ms -> 490 px, 0.05326 px/ms) -->
+  <text x="32" y="506" fill="#e2e8f0" font-size="13" font-weight="700">4. Pure CPU — Recursive fib(40) (1 warm run, ans=102334155)</text>
+  <text x="184" y="532" fill="#4ade80" font-size="12" font-weight="700" text-anchor="end">Wang (fib.wg)</text>
+  <rect x="195" y="518" width="17" height="19" rx="4" fill="#22c55e"/>
+  <text x="220" y="532" fill="#4ade80" font-size="11.5" font-weight="700">325.34 ms (#1 — 3.3× faster than Node.js)</text>
+
+  <text x="184" y="556" fill="#cbd5e1" font-size="12" text-anchor="end">Node.js / Lua</text>
+  <rect x="195" y="542" width="57" height="19" rx="4" fill="#f59e0b"/>
+  <rect x="195" y="564" width="470" height="8" rx="3" fill="#ef4444"/>
+  <text x="260" y="556" fill="#fcd34d" font-size="11.5">Node.js: 1,076.25 ms</text>
+  <text x="673" y="572" fill="#fca5a5" font-size="11">Lua: 8,831.76 ms</text>
+</svg>
