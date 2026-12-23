@@ -180,7 +180,7 @@ static void c_error(Checker *c, const char *code, int line, int col, const char 
 static Type resolve_type_ref(Checker *c, TypeRef *r, int line, int col) {
     if (!r->type_name) return ty_prim(TY_UNKNOWN);
     Type base;
-    if (strcmp(r->type_name, "i64") == 0 || strcmp(r->type_name, "int") == 0) base = ty_prim(TY_I64);
+    if (strcmp(r->type_name, "i64") == 0 || strcmp(r->type_name, "int") == 0 || strcmp(r->type_name, "map") == 0) base = ty_prim(TY_I64);
     else if (strcmp(r->type_name, "f64") == 0 || strcmp(r->type_name, "float") == 0) base = ty_prim(TY_F64);
     else if (strcmp(r->type_name, "bool") == 0) base = ty_prim(TY_BOOL);
     else if (strcmp(r->type_name, "str") == 0) base = ty_prim(TY_STR);
@@ -636,6 +636,21 @@ static Type check_expr(Checker *c, Expr *e) {
                 }
             }
             return e->ty = ty_enum(ei);
+        }
+        case EXPR_IF: {
+            Type ct = check_expr(c, e->left);
+            if (ct.kind != TY_BOOL && ct.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", e->left->line, e->left->col, "if expression condition must be bool");
+            }
+            Type tt = check_expr(c, e->right);
+            Type et = check_expr(c, e->args[0]);
+            if (tt.kind == TY_VOID || et.kind == TY_VOID) {
+                c_error(c, "W0301", e->line, e->col, "if expression branches cannot be void");
+            } else if (!ty_compat(tt, et) && !ty_compat(et, tt)) {
+                c_error(c, "W0301", e->line, e->col, "if expression branches must have the same type");
+            }
+            if (tt.kind == TY_F64 || et.kind == TY_F64) return e->ty = ty_prim(TY_F64);
+            return e->ty = tt;
         }
         case EXPR_MATCH: {
             Type st = check_expr(c, e->left);
@@ -1379,7 +1394,7 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
         for (size_t p = 0; p < fn->param_count; p++) {
             sym_push(&c, fn->params[p].name, fn->params[p].ty_ref.resolved, false, fn->line, fn->col);
         }
-        /* Implicit return for trailing expression or match statement in non-void functions */
+        /* Implicit return for trailing expression, match, or if/else statement in non-void functions */
         if (strcmp(fn->name, "main") != 0 && fn->ret_ty.kind != TY_VOID && fn->body.len > 0) {
             Stmt *last = fn->body.stmts[fn->body.len - 1];
             if (last->kind == STMT_EXPR) {
@@ -1397,6 +1412,34 @@ bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bo
                     for (size_t ai = 0; ai < last->arm_count; ai++) {
                         Block *ab = &last->arms[ai].body;
                         ab->stmts[ab->len - 1]->kind = STMT_RETURN;
+                    }
+                }
+            } else if (last->kind == STMT_IF) {
+                Stmt *cur = last;
+                bool ok = true;
+                while (cur && cur->kind == STMT_IF) {
+                    if (cur->then_blk.len == 0 || cur->then_blk.stmts[cur->then_blk.len - 1]->kind != STMT_EXPR) {
+                        ok = false; break;
+                    }
+                    if (cur->else_if) {
+                        cur = cur->else_if;
+                    } else if (cur->has_else && cur->else_blk.len > 0 &&
+                               cur->else_blk.stmts[cur->else_blk.len - 1]->kind == STMT_EXPR) {
+                        break;
+                    } else {
+                        ok = false; break;
+                    }
+                }
+                if (ok) {
+                    cur = last;
+                    while (cur && cur->kind == STMT_IF) {
+                        cur->then_blk.stmts[cur->then_blk.len - 1]->kind = STMT_RETURN;
+                        if (cur->else_if) {
+                            cur = cur->else_if;
+                        } else {
+                            cur->else_blk.stmts[cur->else_blk.len - 1]->kind = STMT_RETURN;
+                            break;
+                        }
                     }
                 }
             }

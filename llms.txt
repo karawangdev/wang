@@ -1,4 +1,4 @@
-# Wang (.wg) v2.4.0 — AI Reference
+# Wang (.wg) v2.5.0 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -17,7 +17,7 @@
 - `wangc lsp` — minimal stdio JSON-RPC LSP (`publishDiagnostics`, `hover`, `documentSymbol`, `completion`)
 
 ## Types
-- Primitives: `i64` (alias `int`), `f64` (alias `float`), `bool`, `str`, `void`
+- Primitives: `i64` (alias `int`, `map`), `f64` (alias `float`), `bool`, `str`, `void`
 - Arrays: `[T]` (e.g. `[i64]`, `[str]`, `[Point]`) — bounds-checked on read & write
 - User types: `struct Name { field: T }`, `enum Name { A, B }`, tagged `enum Res { Ok(T), Err(str) }`, `impl Name { fn m(self) -> T { ... } fn new(...) -> Name { ... } }` (`obj.m()` / `Name::new()`)
 
@@ -28,7 +28,7 @@
 - Assign: `y = 3`, `y += 1`, `y -= 1`, `y *= 2`, `y /= 2`, `y %= 2`, `p.x += 1`, `arr[0] += 1`, `s += "!"`
 - Functions: `fn add(a: i64, b: i64) -> i64 { a + b }` (untyped params default `i64`; implicit return on trailing expr/`match`; return type inferred from first `return` if omitted)
 - Entry/Tests: `fn main() { ... }`, `fn test_name() { assert(cond, "msg") }`
-- Control flow: `if cond { ... } else if cond { ... } else { ... }`, `if let Opt::Some(v) = expr { ... } else { ... }`, `while cond { ... }`, `for i in 0..n { ... }`, `for x in arr { ... }`, `defer stmt` (runs on block exit, `break`, `continue`, `return`, `?`), `break`, `continue`
+- Control flow: `if cond { ... } else if cond { ... } else { ... }` (also expression: `let x = if ok { a } else { b }`), `if let .Some(v) = expr { ... } else { ... }`, `while cond { ... }`, `for i in 0..n { ... }`, `for x in arr { ... }`, `defer stmt` (runs on block exit, `break`, `continue`, `return`, `?`), `break`, `continue`
 - Enums/match/`?`: `let s = Status::Ok`, `let r = Res::Ok(v)`; `let x = match r { .Ok(v) => v, .Err(_) => 0 }` (`.Variant` infers scrutinee enum); `let v = parse(s)?` (propagates `Err`/`None`)
 - Strings: `"hi\n\t\"\\\0\x1b"`; interpolation `f"n={x} ok={flag}"` (`{{`/`}}` literal braces); slices `s[a..b]`, `s[a..]`, `s[..b]`; concat `+`/`+=`; pipe `x |> fn`
 - Struct lit: `Point { x: 1, y: 2 }` or shorthand `Point { x, y }` (not directly after `if`/`while`/`for`/`match` condition)

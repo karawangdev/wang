@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "2.4.0"
+#define WANG_VERSION "2.5.0"
 
 /* ============================================================
  * Shared Types & AST
@@ -141,6 +141,7 @@ typedef enum {
     EXPR_STRUCT_LIT,
     EXPR_ENUM_LIT,
     EXPR_MATCH,
+    EXPR_IF,
     EXPR_TRY
 } ExprKind;
 

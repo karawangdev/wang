@@ -550,6 +550,28 @@ static Expr *parse_primary(Parser *p) {
         base = parse_expr(p, 0);
         p->allow_struct_lit = prev;
         p_expect(p, TOK_RPAREN, "expected ')'");
+    } else if (t->kind == TOK_IF) {
+        p_next(p);
+        base = new_expr(EXPR_IF, t->line, t->col);
+        bool prev = p->allow_struct_lit;
+        p->allow_struct_lit = false;
+        base->left = parse_expr(p, 0);
+        p->allow_struct_lit = prev;
+        p_expect(p, TOK_LBRACE, "expected '{' after if expression condition");
+        base->right = parse_expr(p, 0);
+        p_expect(p, TOK_RBRACE, "expected '}' after if expression branch");
+        p_expect(p, TOK_ELSE, "expected 'else' in if expression");
+        Expr *else_e = NULL;
+        if (p_peek(p)->kind == TOK_IF) {
+            else_e = parse_primary(p);
+        } else {
+            p_expect(p, TOK_LBRACE, "expected '{' after 'else' in if expression");
+            else_e = parse_expr(p, 0);
+            p_expect(p, TOK_RBRACE, "expected '}' after else expression branch");
+        }
+        base->args = xmalloc(sizeof(Expr *));
+        base->args[0] = else_e;
+        base->argc = 1;
     } else if (t->kind == TOK_MATCH) {
         p_next(p);
         base = new_expr(EXPR_MATCH, t->line, t->col);

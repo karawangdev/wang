@@ -894,6 +894,15 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             }
             break;
         }
+        case EXPR_IF:
+            fputs("((", out);
+            emit_expr(out, e->left, prog);
+            fputs(") ? (", out);
+            emit_expr(out, e->right, prog);
+            fputs(") : (", out);
+            emit_expr(out, e->args[0], prog);
+            fputs("))", out);
+            break;
         case EXPR_MATCH:
             fprintf(out, "wg_me_%d", e->temp_id);
             break;
