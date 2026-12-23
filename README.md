@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.2.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.3.0`).
 
 > **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
 
@@ -25,7 +25,7 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.2.0`)
+## Features (`v1.3.0`)
 
 - **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0305`.
 - **Project Tooling** — `wangc init [dir]` (`wang.toml`, `src/main.wg`, `tests/main_test.wg`), automatic `wang.toml` entry resolution, `wangc fmt [--check|--stdout]`, `wangc test`, and `wangc doctor`.
@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.2.0)
+make                                  # builds ./wangc (v1.3.0)
 make test                             # runs all 23 smoke tests
 make install                          # installs wangc to ~/.local/bin
 
@@ -61,6 +61,19 @@ wangc fmt --check src/main.wg         # verifies canonical formatting
 ### Editor Support
 
 VS Code syntax highlighting for `.wg` files is included in [`editors/vscode`](editors/vscode). Copy or symlink that folder to `~/.vscode/extensions/wang-lang`.
+
+## Compiler Architecture
+
+```text
+src/
+├── wangc.h     # Shared types, AST, and module interfaces
+├── util.c      # Memory, path, and type helpers
+├── lexer.c     # Tokenizer and \xNN escape validation
+├── parser.c    # Recursive-descent parser, module loader, and AST free
+├── checker.c   # Static type checker, builtins, and exhaustiveness checks
+├── codegen.c   # Selective C99 runtime and AST code generator
+└── main.c      # CLI (init, doctor, fmt, check, emit-c, build, run, test)
+```
 
 ## Diagnostics
 

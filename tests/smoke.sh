@@ -2,7 +2,7 @@
 set -eu
 
 echo "[1/23] wangc --version..."
-./wangc --version | grep -q "wangc 1.2.0"
+./wangc --version | grep -q "wangc 1.3.0"
 
 echo "[2/23] wangc doctor..."
 ./wangc doctor | grep -q "cc"
@@ -136,4 +136,4 @@ echo "$OUTCSV" | grep -q "^items=3$"
 echo "$OUTCSV" | grep -q '"kopi":35000'
 echo "$OUTCSV" | grep -q '"teh":18000'
 
-echo "All 23 Wang v1.2.0 smoke tests passed!"
+echo "All 23 Wang v1.3.0 smoke tests passed!"

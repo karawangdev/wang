@@ -1,0 +1,725 @@
+#include "wangc.h"
+
+static const BuiltinSig g_builtins[] = {
+    { "print",           1, { TY_UNKNOWN }, TY_VOID, true },
+    { "assert",          2, { TY_BOOL, TY_STR }, TY_VOID, false },
+    { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
+    { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
+    { "str_split",       2, { TY_STR, TY_STR }, TY_ARRAY, false },
+    { "print_num",       1, { TY_I64 }, TY_VOID, false },
+    { "args_count",      0, { 0 }, TY_I64, false },
+    { "arg",             1, { TY_I64 }, TY_STR, false },
+    { "env_get",         1, { TY_STR }, TY_STR, false },
+    { "fs_exists",       1, { TY_STR }, TY_BOOL, false },
+    { "fs_is_dir",       1, { TY_STR }, TY_BOOL, false },
+    { "fs_read",         1, { TY_STR }, TY_STR, false },
+    { "fs_write",        2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "fs_append",       2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_sub",         3, { TY_STR, TY_I64, TY_I64 }, TY_STR, false },
+    { "i64_to_str",      1, { TY_I64 }, TY_STR, false },
+    { "f64_to_str",      1, { TY_F64 }, TY_STR, false },
+    { "str_to_i64",      1, { TY_STR }, TY_I64, false },
+    { "str_to_f64",      1, { TY_STR }, TY_F64, false },
+    { "time_ms",         0, { 0 }, TY_I64, false },
+    { "os_exit",         1, { TY_I64 }, TY_VOID, false },
+    { "proc_run",        1, { TY_STR }, TY_STR, false },
+    { "map_new",         0, { 0 }, TY_I64, false },
+    { "map_set_str",     3, { TY_I64, TY_STR, TY_STR }, TY_VOID, false },
+    { "map_get_str",     2, { TY_I64, TY_STR }, TY_STR, false },
+    { "map_set_i64",     3, { TY_I64, TY_STR, TY_I64 }, TY_VOID, false },
+    { "map_get_i64",     2, { TY_I64, TY_STR }, TY_I64, false },
+    { "map_has",         2, { TY_I64, TY_STR }, TY_BOOL, false },
+    { "map_len",         1, { TY_I64 }, TY_I64, false },
+    { "json_escape",     1, { TY_STR }, TY_STR, false },
+    { "json_get",        2, { TY_STR, TY_STR }, TY_STR, false },
+    { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_len",         1, { TY_STR }, TY_I64, false },
+    { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_ends_with",   2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "str_trim",        1, { TY_STR }, TY_STR, false },
+    { "str_replace",     3, { TY_STR, TY_STR, TY_STR }, TY_STR, false },
+    { "fs_count_lines",  1, { TY_STR }, TY_I64, false },
+    { "fs_find_dir",     1, { TY_STR }, TY_I64, false },
+    { "wgrep_file",      2, { TY_STR, TY_STR }, TY_I64, false },
+    { "wgrep_dir",       2, { TY_STR, TY_STR }, TY_I64, false },
+    { "wgrep_auto",      2, { TY_STR, TY_STR }, TY_I64, false },
+};
+static const size_t g_builtin_count = sizeof(g_builtins) / sizeof(g_builtins[0]);
+
+const BuiltinSig *find_builtin(const char *name) {
+    for (size_t i = 0; i < g_builtin_count; i++) {
+        if (strcmp(g_builtins[i].name, name) == 0) return &g_builtins[i];
+    }
+    return NULL;
+}
+
+static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
+    if (strcmp(name, "args_count") == 0 || strcmp(name, "arg") == 0) n->use_args = true;
+    else if (strcmp(name, "print_num") == 0) n->use_print_num = true;
+    else if (strcmp(name, "env_get") == 0) n->use_env = true;
+    else if (strcmp(name, "fs_exists") == 0 || strcmp(name, "fs_is_dir") == 0) n->use_fs = true;
+    else if (strcmp(name, "fs_read") == 0) n->use_fs_read = true;
+    else if (strcmp(name, "fs_write") == 0 || strcmp(name, "fs_append") == 0) n->use_fs_io = true;
+    else if (strcmp(name, "i64_to_str") == 0 || strcmp(name, "f64_to_str") == 0 || strcmp(name, "str_sub") == 0) n->use_conv = true;
+    else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0) n->use_parse = true;
+    else if (strcmp(name, "time_ms") == 0) n->use_time = true;
+    else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
+    else if (strncmp(name, "map_", 4) == 0) n->use_map = true;
+    else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
+    else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
+    else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
+    else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
+             strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
+    else if (strcmp(name, "str_split") == 0) n->use_str_split = true;
+    else if (strcmp(name, "assert") == 0) n->use_assert = true;
+    else if (strcmp(name, "fs_count_lines") == 0) n->use_count_lines = true;
+    else if (strcmp(name, "fs_find_dir") == 0) { n->use_find_dir = true; n->use_fs = true; }
+    else if (strcmp(name, "wgrep_file") == 0) { n->use_grep = true; n->use_fs = true; }
+    else if (strcmp(name, "wgrep_dir") == 0 || strcmp(name, "wgrep_auto") == 0) {
+        n->use_grep = true; n->use_pthread = true; n->use_fs = true;
+    }
+}
+
+typedef struct {
+    const char *name;
+    Type ty;
+    bool is_mut;
+    int depth;
+} Sym;
+
+typedef struct {
+    const char *path;
+    Program *prog;
+    RuntimeNeeds *needs;
+    Sym *syms;
+    size_t sym_len, sym_cap;
+    int scope_depth;
+    int loop_depth;
+    FnDecl *cur_fn;
+    bool had_error;
+} Checker;
+
+static void c_error(Checker *c, const char *code, int line, int col, const char *msg) {
+    fprintf(stderr, "error[%s] %s:%d:%d: %s\n", code, c->path, line, col, msg);
+    c->had_error = true;
+}
+
+static Type resolve_type_ref(Checker *c, TypeRef *r, int line, int col) {
+    if (!r->type_name) return ty_prim(TY_UNKNOWN);
+    Type base;
+    if (strcmp(r->type_name, "i64") == 0 || strcmp(r->type_name, "int") == 0) base = ty_prim(TY_I64);
+    else if (strcmp(r->type_name, "f64") == 0 || strcmp(r->type_name, "float") == 0) base = ty_prim(TY_F64);
+    else if (strcmp(r->type_name, "bool") == 0) base = ty_prim(TY_BOOL);
+    else if (strcmp(r->type_name, "str") == 0) base = ty_prim(TY_STR);
+    else if (strcmp(r->type_name, "void") == 0) base = ty_prim(TY_VOID);
+    else {
+        int si = find_struct_idx(c->prog, r->type_name);
+        if (si >= 0) {
+            base = ty_struct(si);
+        } else {
+            int ei = find_enum_idx(c->prog, r->type_name);
+            if (ei >= 0) {
+                base = ty_enum(ei);
+            } else {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown type '%s'", r->type_name);
+                c_error(c, "W0301", line, col, msg);
+                base = ty_prim(TY_UNKNOWN);
+            }
+        }
+    }
+    if (r->is_array) {
+        prog_register_arr_elem(c->prog, base);
+        r->resolved = ty_array(base);
+    } else {
+        r->resolved = base;
+    }
+    return r->resolved;
+}
+
+static Sym *sym_lookup(Checker *c, const char *name) {
+    for (size_t i = c->sym_len; i > 0; i--) {
+        if (strcmp(c->syms[i - 1].name, name) == 0) return &c->syms[i - 1];
+    }
+    return NULL;
+}
+
+static void sym_push(Checker *c, const char *name, Type ty, bool is_mut, int line, int col) {
+    for (size_t i = c->sym_len; i > 0; i--) {
+        if (c->syms[i - 1].depth < c->scope_depth) break;
+        if (strcmp(c->syms[i - 1].name, name) == 0) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "duplicate variable '%s' in same scope", name);
+            c_error(c, "W0303", line, col, msg);
+            return;
+        }
+    }
+    if (c->sym_len == c->sym_cap) {
+        c->sym_cap = c->sym_cap ? c->sym_cap * 2 : 32;
+        c->syms = xrealloc(c->syms, c->sym_cap * sizeof(Sym));
+    }
+    c->syms[c->sym_len++] = (Sym){ name, ty, is_mut, c->scope_depth };
+}
+
+static void scope_pop(Checker *c) {
+    while (c->sym_len > 0 && c->syms[c->sym_len - 1].depth == c->scope_depth) c->sym_len--;
+    c->scope_depth--;
+}
+
+static bool base_is_mut(Checker *c, const Expr *e) {
+    while (e->kind == EXPR_FIELD || e->kind == EXPR_INDEX) e = e->left;
+    if (e->kind != EXPR_VAR) return false;
+    Sym *s = sym_lookup(c, e->text);
+    return s ? s->is_mut : false;
+}
+
+static bool block_has_return_expr(const Block *b) {
+    for (size_t i = 0; i < b->len; i++) {
+        Stmt *s = b->stmts[i];
+        if (s->kind == STMT_RETURN && s->expr) return true;
+        if (s->kind == STMT_IF) {
+            if (block_has_return_expr(&s->then_blk)) return true;
+            if (s->else_if && s->else_if->kind == STMT_IF) {
+                if (block_has_return_expr(&s->else_if->then_blk)) return true;
+                if (s->else_if->has_else && !s->else_if->else_if && block_has_return_expr(&s->else_if->else_blk)) return true;
+            }
+            if (s->has_else && !s->else_if && block_has_return_expr(&s->else_blk)) return true;
+        }
+        if ((s->kind == STMT_WHILE || s->kind == STMT_FOR_RANGE || s->kind == STMT_FOR_EACH) &&
+            block_has_return_expr(&s->then_blk)) return true;
+    }
+    return false;
+}
+
+static int find_field_idx(const StructDecl *sd, const char *name) {
+    for (size_t i = 0; i < sd->field_count; i++) {
+        if (strcmp(sd->fields[i].name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static Type check_expr(Checker *c, Expr *e) {
+    switch (e->kind) {
+        case EXPR_INT:   return e->ty = ty_prim(TY_I64);
+        case EXPR_FLOAT: return e->ty = ty_prim(TY_F64);
+        case EXPR_BOOL:  return e->ty = ty_prim(TY_BOOL);
+        case EXPR_STR:   return e->ty = ty_prim(TY_STR);
+        case EXPR_VAR: {
+            Sym *s = sym_lookup(c, e->text);
+            if (!s) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "undefined variable '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = s->ty;
+        }
+        case EXPR_ARRAY: {
+            if (e->argc == 0) return e->ty = ty_array(ty_prim(TY_UNKNOWN));
+            Type elem = check_expr(c, e->args[0]);
+            for (size_t i = 1; i < e->argc; i++) {
+                Type et = check_expr(c, e->args[i]);
+                if (elem.kind == TY_I64 && et.kind == TY_F64) elem = ty_prim(TY_F64);
+                else if (!ty_compat(elem, et)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "array element %zu expects %s, got %s",
+                             i + 1, type_str_buf(elem, b1, sizeof(b1), c->prog),
+                             type_str_buf(et, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
+                }
+            }
+            prog_register_arr_elem(c->prog, elem);
+            return e->ty = ty_array(elem);
+        }
+        case EXPR_STRUCT_LIT: {
+            int si = find_struct_idx(c->prog, e->text);
+            if (si < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown struct '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            const StructDecl *sd = c->prog->structs[si];
+            for (size_t i = 0; i < e->field_count; i++) {
+                Type vt = check_expr(c, e->fields[i].expr);
+                int fi = find_field_idx(sd, e->fields[i].name);
+                if (fi < 0) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "struct '%s' has no field '%s'", sd->name, e->fields[i].name);
+                    c_error(c, "W0302", e->fields[i].expr->line, e->fields[i].expr->col, msg);
+                } else if (!ty_compat(sd->fields[fi].ty_ref.resolved, vt)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "field '%s.%s' expects %s, got %s",
+                             sd->name, e->fields[i].name,
+                             type_str_buf(sd->fields[fi].ty_ref.resolved, b1, sizeof(b1), c->prog),
+                             type_str_buf(vt, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->fields[i].expr->line, e->fields[i].expr->col, msg);
+                }
+            }
+            return e->ty = ty_struct(si);
+        }
+        case EXPR_FIELD: {
+            Type bt = check_expr(c, e->left);
+            if (bt.kind != TY_STRUCT) {
+                if (bt.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "field access requires a struct value");
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            const StructDecl *sd = c->prog->structs[bt.id];
+            int fi = find_field_idx(sd, e->text);
+            if (fi < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "struct '%s' has no field '%s'", sd->name, e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = sd->fields[fi].ty_ref.resolved;
+        }
+        case EXPR_INDEX: {
+            Type bt = check_expr(c, e->left);
+            Type it = check_expr(c, e->right);
+            if (it.kind != TY_I64 && it.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", e->right->line, e->right->col, "array index must be i64");
+            }
+            if (bt.kind != TY_ARRAY) {
+                if (bt.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "indexing requires an array value");
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = ty_elem(bt);
+        }
+        case EXPR_ENUM_LIT: {
+            int ei = find_enum_idx(c->prog, e->text);
+            if (ei < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unknown enum '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            int vi = find_variant_idx(c->prog->enums[ei], e->right->text);
+            if (vi < 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", e->text, e->right->text);
+                c_error(c, "W0302", e->right->line, e->right->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            return e->ty = ty_enum(ei);
+        }
+        case EXPR_UNARY: {
+            Type inner = check_expr(c, e->left);
+            if (e->op == TOK_MINUS) {
+                if (!ty_is_num(inner) && inner.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "unary '-' requires i64 or f64");
+                return e->ty = inner;
+            }
+            if (e->op == TOK_BANG) {
+                if (inner.kind != TY_BOOL && inner.kind != TY_UNKNOWN) c_error(c, "W0301", e->line, e->col, "unary '!' requires bool");
+                return e->ty = ty_prim(TY_BOOL);
+            }
+            return e->ty = ty_prim(TY_UNKNOWN);
+        }
+        case EXPR_BINARY: {
+            Type lt = check_expr(c, e->left);
+            Type rt = check_expr(c, e->right);
+            if (e->op == TOK_AND || e->op == TOK_OR) {
+                if ((lt.kind != TY_BOOL && lt.kind != TY_UNKNOWN) || (rt.kind != TY_BOOL && rt.kind != TY_UNKNOWN)) {
+                    c_error(c, "W0301", e->line, e->col, "logical operators '&&'/'||' require bool operands");
+                }
+                return e->ty = ty_prim(TY_BOOL);
+            }
+            if (e->op == TOK_EQ || e->op == TOK_NE) {
+                if (!ty_eq(lt, rt) && !(ty_is_num(lt) && ty_is_num(rt)) && lt.kind != TY_UNKNOWN && rt.kind != TY_UNKNOWN) {
+                    c_error(c, "W0301", e->line, e->col, "cannot compare mismatched types");
+                }
+                return e->ty = ty_prim(TY_BOOL);
+            }
+            if (e->op == TOK_LT || e->op == TOK_LE || e->op == TOK_GT || e->op == TOK_GE) {
+                if (e->op == TOK_PLUS && lt.kind == TY_STR && rt.kind == TY_STR) {
+                c->needs->use_str_cat = true;
+                return e->ty = ty_prim(TY_STR);
+            }
+            if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
+                    c_error(c, "W0301", e->line, e->col, "ordering comparison requires numeric operands");
+                }
+                return e->ty = ty_prim(TY_BOOL);
+            }
+            if (e->op == TOK_PLUS && lt.kind == TY_STR && rt.kind == TY_STR) {
+                c->needs->use_str_cat = true;
+                return e->ty = ty_prim(TY_STR);
+            }
+            if ((!ty_is_num(lt) && lt.kind != TY_UNKNOWN) || (!ty_is_num(rt) && rt.kind != TY_UNKNOWN)) {
+                c_error(c, "W0301", e->line, e->col, "arithmetic operator requires numeric operands");
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            if (e->op == TOK_PERCENT && (lt.kind == TY_F64 || rt.kind == TY_F64)) {
+                c_error(c, "W0301", e->line, e->col, "'%' operator requires i64 operands");
+                return e->ty = ty_prim(TY_I64);
+            }
+            return e->ty = (lt.kind == TY_F64 || rt.kind == TY_F64) ? ty_prim(TY_F64) : ty_prim(TY_I64);
+        }
+        case EXPR_CALL: {
+            const BuiltinSig *b = find_builtin(e->text);
+            if (b) {
+                mark_builtin_need(c->needs, e->text);
+                if (e->argc != b->argc) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "'%s' expects %zu argument(s), got %zu", b->name, b->argc, e->argc);
+                    c_error(c, "W0303", e->line, e->col, msg);
+                    return e->ty = ty_prim(b->ret);
+                }
+                if (strcmp(e->text, "print") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind == TY_VOID || at.kind == TY_STRUCT || at.kind == TY_ARRAY) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "print() supports i64, f64, bool, str");
+                    }
+                    return e->ty = ty_prim(TY_VOID);
+                }
+                if (strcmp(e->text, "len") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_STR && at.kind != TY_ARRAY && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "len() requires str or array");
+                    }
+                    return e->ty = ty_prim(TY_I64);
+                }
+                if (strcmp(e->text, "str_split") == 0) {
+                    for (size_t i = 0; i < 2; i++) {
+                        Type at = check_expr(c, e->args[i]);
+                        if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
+                            c_error(c, "W0301", e->args[i]->line, e->args[i]->col, "str_split() expects str arguments");
+                        }
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "push") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    Type vt = check_expr(c, e->args[1]);
+                    if (at.kind != TY_ARRAY) {
+                        if (at.kind != TY_UNKNOWN) c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "push() requires an array");
+                        return e->ty = ty_prim(TY_VOID);
+                    }
+                    if (!base_is_mut(c, e->args[0])) {
+                        c_error(c, "W0304", e->args[0]->line, e->args[0]->col, "cannot push() to immutable array (declare with 'var')");
+                    }
+                    Type el = ty_elem(at);
+                    if (!ty_compat(el, vt)) {
+                        char b1[64], b2[64], msg[256];
+                        snprintf(msg, sizeof(msg), "push() expects %s, got %s",
+                                 type_str_buf(el, b1, sizeof(b1), c->prog),
+                                 type_str_buf(vt, b2, sizeof(b2), c->prog));
+                        c_error(c, "W0301", e->args[1]->line, e->args[1]->col, msg);
+                    }
+                    prog_register_arr_elem(c->prog, el);
+                    return e->ty = ty_prim(TY_VOID);
+                }
+                for (size_t i = 0; i < e->argc; i++) {
+                    Type at = check_expr(c, e->args[i]);
+                    if (!ty_compat(ty_prim(b->args[i]), at)) {
+                        char b2[64], msg[256];
+                        snprintf(msg, sizeof(msg), "argument %zu of '%s' expects %s, got %s",
+                                 i + 1, b->name,
+                                 type_str_buf(ty_prim(b->args[i]), b2, sizeof(b2), c->prog),
+                                 type_str_buf(at, b2, sizeof(b2), c->prog));
+                        c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
+                    }
+                }
+                return e->ty = ty_prim(b->ret);
+            }
+            FnDecl *fn = find_fn(c->prog, e->text);
+            if (!fn) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "undefined function '%s'", e->text);
+                c_error(c, "W0302", e->line, e->col, msg);
+                return e->ty = ty_prim(TY_UNKNOWN);
+            }
+            if (e->argc != fn->param_count) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "'%s' expects %zu argument(s), got %zu", fn->name, fn->param_count, e->argc);
+                c_error(c, "W0303", e->line, e->col, msg);
+                return e->ty = fn->ret_ty;
+            }
+            for (size_t i = 0; i < e->argc; i++) {
+                Type at = check_expr(c, e->args[i]);
+                if (!ty_compat(fn->params[i].ty_ref.resolved, at)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "argument %zu of '%s' expects %s, got %s",
+                             i + 1, fn->name,
+                             type_str_buf(fn->params[i].ty_ref.resolved, b1, sizeof(b1), c->prog),
+                             type_str_buf(at, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", e->args[i]->line, e->args[i]->col, msg);
+                }
+            }
+            return e->ty = fn->ret_ty;
+        }
+    }
+    return e->ty = ty_prim(TY_UNKNOWN);
+}
+
+static void check_block(Checker *c, Block *b);
+
+static void check_stmt(Checker *c, Stmt *s) {
+    switch (s->kind) {
+        case STMT_LET:
+        case STMT_VAR: {
+            Type init_ty = check_expr(c, s->expr);
+            Type final_ty = s->has_decl_ty ? resolve_type_ref(c, &s->decl_ty_ref, s->line, s->col) : init_ty;
+            if (s->has_decl_ty && !ty_compat(final_ty, init_ty)) {
+                char b1[64], b2[64], msg[256];
+                snprintf(msg, sizeof(msg), "variable '%s' expects %s, got %s",
+                         s->name, type_str_buf(final_ty, b1, sizeof(b1), c->prog),
+                         type_str_buf(init_ty, b2, sizeof(b2), c->prog));
+                c_error(c, "W0301", s->line, s->col, msg);
+            }
+            if (final_ty.kind == TY_VOID) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "variable '%s' cannot have type void", s->name);
+                c_error(c, "W0301", s->line, s->col, msg);
+            }
+            if (final_ty.kind == TY_ARRAY && final_ty.elem == TY_UNKNOWN) {
+                c_error(c, "W0301", s->line, s->col, "empty array literal requires explicit type annotation (e.g. var xs: [i64] = [])");
+            }
+            s->resolved_ty = final_ty;
+            sym_push(c, s->name, final_ty, s->kind == STMT_VAR, s->line, s->col);
+            break;
+        }
+        case STMT_ASSIGN: {
+            Type lt = check_expr(c, s->target);
+            Type rt = check_expr(c, s->expr);
+            if (s->target->kind != EXPR_VAR && s->target->kind != EXPR_FIELD && s->target->kind != EXPR_INDEX) {
+                c_error(c, "W0304", s->line, s->col, "invalid assignment target");
+                break;
+            }
+            if (!base_is_mut(c, s->target)) {
+                c_error(c, "W0304", s->line, s->col, "cannot reassign immutable variable/field/element (declare with 'var')");
+            }
+            if (!ty_compat(lt, rt)) {
+                char b1[64], b2[64], msg[256];
+                snprintf(msg, sizeof(msg), "cannot assign %s to target of type %s",
+                         type_str_buf(rt, b1, sizeof(b1), c->prog),
+                         type_str_buf(lt, b2, sizeof(b2), c->prog));
+                c_error(c, "W0301", s->line, s->col, msg);
+            }
+            break;
+        }
+        case STMT_IF: {
+            Type ct = check_expr(c, s->expr);
+            if (ct.kind != TY_BOOL && ct.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'if' condition must be bool");
+            check_block(c, &s->then_blk);
+            if (s->else_if) check_stmt(c, s->else_if);
+            else if (s->has_else) check_block(c, &s->else_blk);
+            break;
+        }
+        case STMT_WHILE: {
+            Type ct = check_expr(c, s->expr);
+            if (ct.kind != TY_BOOL && ct.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'while' condition must be bool");
+            c->loop_depth++;
+            check_block(c, &s->then_blk);
+            c->loop_depth--;
+            break;
+        }
+        case STMT_FOR_RANGE: {
+            Type st = check_expr(c, s->expr);
+            Type et = check_expr(c, s->expr2);
+            if ((st.kind != TY_I64 && st.kind != TY_UNKNOWN) || (et.kind != TY_I64 && et.kind != TY_UNKNOWN)) {
+                c_error(c, "W0301", s->line, s->col, "range bounds in 'for i in a..b' must be i64");
+            }
+            s->temp_id = c->prog->next_temp++;
+            c->scope_depth++;
+            sym_push(c, s->name, ty_prim(TY_I64), false, s->line, s->col);
+            c->loop_depth++;
+            for (size_t i = 0; i < s->then_blk.len; i++) check_stmt(c, s->then_blk.stmts[i]);
+            c->loop_depth--;
+            scope_pop(c);
+            break;
+        }
+        case STMT_FOR_EACH: {
+            Type at = check_expr(c, s->expr);
+            Type el = ty_prim(TY_UNKNOWN);
+            if (at.kind != TY_ARRAY) {
+                if (at.kind != TY_UNKNOWN) c_error(c, "W0301", s->expr->line, s->expr->col, "'for x in expr' requires an array");
+            } else {
+                el = ty_elem(at);
+            }
+            s->resolved_ty = el;
+            s->temp_id = c->prog->next_temp++;
+            c->scope_depth++;
+            sym_push(c, s->name, el, false, s->line, s->col);
+            c->loop_depth++;
+            for (size_t i = 0; i < s->then_blk.len; i++) check_stmt(c, s->then_blk.stmts[i]);
+            c->loop_depth--;
+            scope_pop(c);
+            break;
+        }
+        case STMT_MATCH: {
+            Type st = check_expr(c, s->expr);
+            if (st.kind != TY_ENUM && st.kind != TY_UNKNOWN) {
+                c_error(c, "W0301", s->expr->line, s->expr->col, "'match' subject must be an enum");
+            }
+            bool has_wild = false;
+            size_t vcount = (st.kind == TY_ENUM) ? c->prog->enums[st.id]->variant_count : 0;
+            bool *covered = (vcount > 0) ? xcalloc(vcount, sizeof(bool)) : NULL;
+            for (size_t i = 0; i < s->arm_count; i++) {
+                MatchArm *arm = &s->arms[i];
+                if (arm->is_wildcard) {
+                    has_wild = true;
+                } else if (st.kind == TY_ENUM) {
+                    const EnumDecl *en = c->prog->enums[st.id];
+                    if (strcmp(arm->enum_name, en->name) != 0) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "match arm expects enum '%s', got '%s'", en->name, arm->enum_name);
+                        c_error(c, "W0301", arm->line, arm->col, msg);
+                    } else {
+                        int vi = find_variant_idx(en, arm->variant_name);
+                        if (vi < 0) {
+                            char msg[256];
+                            snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'", en->name, arm->variant_name);
+                            c_error(c, "W0302", arm->line, arm->col, msg);
+                        } else {
+                            arm->enum_id = st.id;
+                            arm->variant_idx = vi;
+                            if (covered) covered[vi] = true;
+                        }
+                    }
+                }
+                check_block(c, &arm->body);
+            }
+            if (st.kind == TY_ENUM && !has_wild && covered) {
+                const EnumDecl *en = c->prog->enums[st.id];
+                for (size_t v = 0; v < vcount; v++) {
+                    if (!covered[v]) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg), "non-exhaustive match on '%s': missing variant '%s::%s'",
+                                 en->name, en->name, en->variants[v]);
+                        c_error(c, "W0305", s->line, s->col, msg);
+                    }
+                }
+            }
+            free(covered);
+            s->temp_id = c->prog->next_temp++;
+            break;
+        }
+        case STMT_RETURN: {
+            bool is_main = (strcmp(c->cur_fn->name, "main") == 0);
+            if (s->expr) {
+                Type rt = check_expr(c, s->expr);
+                if (is_main) {
+                    if (rt.kind != TY_I64 && rt.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", s->line, s->col, "'main' return value must be i64 exit code");
+                    }
+                } else if (!ty_compat(c->cur_fn->ret_ty, rt)) {
+                    char b1[64], b2[64], msg[256];
+                    snprintf(msg, sizeof(msg), "function '%s' returns %s, got %s",
+                             c->cur_fn->name, type_str_buf(c->cur_fn->ret_ty, b1, sizeof(b1), c->prog),
+                             type_str_buf(rt, b2, sizeof(b2), c->prog));
+                    c_error(c, "W0301", s->line, s->col, msg);
+                }
+            } else if (!is_main && c->cur_fn->ret_ty.kind != TY_VOID) {
+                char b1[64], msg[256];
+                snprintf(msg, sizeof(msg), "function '%s' expects return value of type %s",
+                         c->cur_fn->name, type_str_buf(c->cur_fn->ret_ty, b1, sizeof(b1), c->prog));
+                c_error(c, "W0301", s->line, s->col, msg);
+            }
+            break;
+        }
+        case STMT_BREAK:
+        case STMT_CONTINUE:
+            if (c->loop_depth == 0) {
+                c_error(c, "W0304", s->line, s->col,
+                        s->kind == STMT_BREAK ? "'break' used outside loop" : "'continue' used outside loop");
+            }
+            break;
+        case STMT_EXPR:
+            check_expr(c, s->expr);
+            break;
+    }
+}
+
+static void check_block(Checker *c, Block *b) {
+    c->scope_depth++;
+    for (size_t i = 0; i < b->len; i++) check_stmt(c, b->stmts[i]);
+    scope_pop(c);
+}
+
+bool check_program(Program *prog, const char *root_path, RuntimeNeeds *needs, bool is_test) {
+    memset(needs, 0, sizeof(*needs));
+    Checker c = { 0 };
+    c.path = root_path;
+    c.prog = prog;
+    c.needs = needs;
+
+    /* Check duplicate enums */
+    for (size_t i = 0; i < prog->enum_len; i++) {
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(prog->enums[j]->name, prog->enums[i]->name) == 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "duplicate enum '%s'", prog->enums[i]->name);
+                c.path = prog->enums[i]->path;
+                c_error(&c, "W0303", prog->enums[i]->line, prog->enums[i]->col, msg);
+            }
+        }
+    }
+
+    /* Check duplicate structs */
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(prog->structs[j]->name, prog->structs[i]->name) == 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "duplicate struct '%s'", prog->structs[i]->name);
+                c.path = prog->structs[i]->path;
+                c_error(&c, "W0303", prog->structs[i]->line, prog->structs[i]->col, msg);
+            }
+        }
+    }
+    /* Resolve struct field types */
+    for (size_t i = 0; i < prog->struct_len; i++) {
+        StructDecl *sd = prog->structs[i];
+        c.path = sd->path;
+        for (size_t f = 0; f < sd->field_count; f++) {
+            resolve_type_ref(&c, &sd->fields[f].ty_ref, sd->line, sd->col);
+        }
+    }
+
+    /* Pre-pass: resolve function signatures & check duplicate names */
+    bool has_main = false;
+    for (size_t i = 0; i < prog->fn_len; i++) {
+        FnDecl *fn = prog->fns[i];
+        c.path = fn->path;
+        for (size_t p = 0; p < fn->param_count; p++) {
+            resolve_type_ref(&c, &fn->params[p].ty_ref, fn->line, fn->col);
+        }
+        if (strcmp(fn->name, "main") == 0) {
+            has_main = true;
+            fn->ret_ty = ty_prim(TY_I64);
+        } else if (fn->has_ret_ty) {
+            fn->ret_ty = resolve_type_ref(&c, &fn->ret_ref, fn->line, fn->col);
+        } else {
+            fn->ret_ty = block_has_return_expr(&fn->body) ? ty_prim(TY_I64) : ty_prim(TY_VOID);
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(prog->fns[j]->name, fn->name) == 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "duplicate function '%s'", fn->name);
+                c_error(&c, "W0303", fn->line, fn->col, msg);
+            }
+        }
+    }
+    if (!has_main && !is_test) {
+        c.path = root_path;
+        c_error(&c, "W0302", 1, 1, "missing required 'fn main()'");
+    }
+
+    /* Check function bodies */
+    for (size_t i = 0; i < prog->fn_len; i++) {
+        FnDecl *fn = prog->fns[i];
+        c.path = fn->path;
+        c.cur_fn = fn;
+        c.sym_len = 0;
+        c.scope_depth = 1;
+        c.loop_depth = 0;
+        for (size_t p = 0; p < fn->param_count; p++) {
+            sym_push(&c, fn->params[p].name, fn->params[p].ty_ref.resolved, false, fn->line, fn->col);
+        }
+        check_block(&c, &fn->body);
+    }
+
+    free(c.syms);
+    return !c.had_error;
+}
+
