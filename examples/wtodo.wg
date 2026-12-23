@@ -1,0 +1,217 @@
+// wtodo - Pure Wang TODO/FIXME/HACK/XXX scanner with --json and --tag support
+// Usage: wtodo [dir] [--json] [--tag TODO|FIXME|HACK|XXX]
+
+enum Tag {
+    Todo,
+    Fixme,
+    Hack,
+    Xxx,
+}
+
+impl Tag {
+    fn label(self) -> str {
+        return match self {
+            Tag::Todo => "TODO",
+            Tag::Fixme => "FIXME",
+            Tag::Hack => "HACK",
+            Tag::Xxx => "XXX",
+        }
+    }
+
+    fn color(self) -> str {
+        return match self {
+            Tag::Todo => "\x1b[36m",
+            Tag::Fixme => "\x1b[31m",
+            Tag::Hack => "\x1b[33m",
+            Tag::Xxx => "\x1b[35m",
+        }
+    }
+}
+
+struct Finding {
+    tag: Tag,
+    file: str,
+    line: i64,
+    text: str,
+}
+
+impl Finding {
+    fn format_text(self) -> str {
+        let lbl = self.tag.label()
+        let col = self.tag.color()
+        return f"{col}{lbl}\x1b[0m {self.file}:{self.line}  {self.text}"
+    }
+
+    fn format_json(self) -> str {
+        let lbl = json_escape(self.tag.label())
+        let fpath = json_escape(self.file)
+        let msg = json_escape(self.text)
+        return "{\"tag\":\"" + lbl + "\",\"file\":\"" + fpath + "\",\"line\":" + i64_to_str(self.line) + ",\"text\":\"" + msg + "\"}"
+    }
+}
+
+fn is_text_file(path: str) -> bool {
+    let lower = str_lower(path)
+    if str_ends_with(lower, ".o") || str_ends_with(lower, ".a") || str_ends_with(lower, ".so") {
+        return false
+    }
+    if str_ends_with(lower, ".dylib") || str_ends_with(lower, ".png") || str_ends_with(lower, ".jpg") {
+        return false
+    }
+    if str_ends_with(lower, ".jpeg") || str_ends_with(lower, ".gif") || str_ends_with(lower, ".pdf") {
+        return false
+    }
+    if str_ends_with(lower, ".zip") || str_ends_with(lower, ".gz") || str_ends_with(lower, ".wasm") {
+        return false
+    }
+    if str_ends_with(lower, ".bin") || str_ends_with(lower, ".exe") || str_ends_with(lower, ".pyc") {
+        return false
+    }
+    return true
+}
+
+fn check_marker_at(line: str, m: str) -> bool {
+    let idx = str_index_of(line, m)
+    if idx < 0 {
+        return false
+    }
+    let after = idx + len(m)
+    if after >= len(line) {
+        return true
+    }
+    let ch = line[after..after + 1]
+    return ch == ":" || ch == "(" || ch == " " || ch == "\t"
+}
+
+fn find_marker(line: str) -> str {
+    if check_marker_at(line, "FIXME") {
+        return "FIXME"
+    }
+    if check_marker_at(line, "TODO") {
+        return "TODO"
+    }
+    if check_marker_at(line, "HACK") {
+        return "HACK"
+    }
+    if check_marker_at(line, "XXX") {
+        return "XXX"
+    }
+    return ""
+}
+
+fn has_any_marker(content: str, filter_tag: str) -> bool {
+    if filter_tag != "" {
+        return str_index_of(content, filter_tag) >= 0
+    }
+    return str_index_of(content, "TODO") >= 0 || str_index_of(content, "FIXME") >= 0 || str_index_of(content, "HACK") >= 0 || str_index_of(content, "XXX") >= 0
+}
+
+fn marker_to_tag(m: str) -> Tag {
+    if m == "FIXME" {
+        return Tag::Fixme
+    }
+    if m == "HACK" {
+        return Tag::Hack
+    }
+    if m == "XXX" {
+        return Tag::Xxx
+    }
+    return Tag::Todo
+}
+
+fn extract_note(line: str, marker: str) -> str {
+    let idx = str_index_of(line, marker)
+    if idx < 0 {
+        return line |> str_trim
+    }
+    var rest = line[idx + len(marker)..len(line)] |> str_trim
+    if str_starts_with(rest, ":") {
+        rest = rest[1..len(rest)] |> str_trim
+    }
+    if len(rest) > 100 {
+        return rest[0..100] + "..."
+    }
+    return rest
+}
+
+fn scan_repo(dir: str, filter_tag: str) -> [Finding] {
+    var results: [Finding] = []
+    let files = fs_find_files(dir)
+    for fpath in files {
+        if !is_text_file(fpath) {
+            continue
+        }
+        let content = fs_read(fpath)
+        if content == "" || !has_any_marker(content, filter_tag) {
+            continue
+        }
+        let lines = str_split(content, "\n")
+        var ln = 1
+        for line in lines {
+            let m = find_marker(line)
+            if m != "" && (filter_tag == "" || filter_tag == m) {
+                let note = extract_note(line, m)
+                push(results, Finding {
+                    tag: marker_to_tag(m),
+                    file: fpath,
+                    line: ln,
+                    text: note,
+                })
+            }
+            ln += 1
+        }
+    }
+    return results
+}
+
+fn main() {
+    var dir = "."
+    var as_json = false
+    var filter_tag = ""
+
+    let argc = args_count()
+    var i = 1
+    while i < argc {
+        let a = arg(i)
+        if a == "--json" {
+            as_json = true
+        } else if a == "--tag" && i + 1 < argc {
+            i += 1
+            filter_tag = arg(i) |> str_upper
+        } else if str_starts_with(a, "--tag=") {
+            filter_tag = a[6..len(a)] |> str_upper
+        } else {
+            dir = a
+        }
+        i += 1
+    }
+
+    let findings = scan_repo(dir, filter_tag)
+    var c_todo = 0
+    var c_fixme = 0
+    var c_hack = 0
+    var c_xxx = 0
+
+    for f in findings {
+        match f.tag {
+            Tag::Todo => c_todo += 1,
+            Tag::Fixme => c_fixme += 1,
+            Tag::Hack => c_hack += 1,
+            Tag::Xxx => c_xxx += 1,
+        }
+    }
+
+    if as_json {
+        var items: [str] = []
+        for f in findings {
+            push(items, f.format_json())
+        }
+        let joined = str_join(items, ",")
+        print("{\"total\":" + i64_to_str(len(findings)) + ",\"counts\":{\"TODO\":" + i64_to_str(c_todo) + ",\"FIXME\":" + i64_to_str(c_fixme) + ",\"HACK\":" + i64_to_str(c_hack) + ",\"XXX\":" + i64_to_str(c_xxx) + "},\"findings\":[" + joined + "]}")
+    } else {
+        for f in findings {
+            print(f.format_text())
+        }
+        print(f"Summary: total={len(findings)} (TODO={c_todo}, FIXME={c_fixme}, HACK={c_hack}, XXX={c_xxx})")
+    }
+}

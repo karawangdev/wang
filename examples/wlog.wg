@@ -1,0 +1,209 @@
+// wlog - Pure Wang server log analyzer (Nginx/Apache & JSONL)
+// Usage: wlog <file> [--errors] [--top N] [--json]
+
+enum StatusClass {
+    Ok,
+    Redirect,
+    ClientErr,
+    ServerErr,
+    Other,
+}
+
+impl StatusClass {
+    fn from_code(code: i64) -> StatusClass {
+        if code >= 200 && code < 300 {
+            return StatusClass::Ok
+        }
+        if code >= 300 && code < 400 {
+            return StatusClass::Redirect
+        }
+        if code >= 400 && code < 500 {
+            return StatusClass::ClientErr
+        }
+        if code >= 500 && code < 600 {
+            return StatusClass::ServerErr
+        }
+        return StatusClass::Other
+    }
+}
+
+struct ParsedLog {
+    status: i64,
+    path: str,
+}
+
+fn parse_jsonl(line: str) -> ParsedLog {
+    let st_s = json_get(line, "status")
+    var st = 0
+    if st_s != "" && str_is_i64(st_s) {
+        st = str_to_i64(st_s)
+    }
+    var p = json_get(line, "path")
+    if p == "" {
+        p = json_get(line, "url")
+    }
+    return ParsedLog { status: st, path: p }
+}
+
+fn parse_clf(line: str) -> ParsedLog {
+    // Common/Combined Log Format: ... "GET /path HTTP/1.1" 200 1234
+    let q1 = str_index_of(line, "\"")
+    if q1 < 0 {
+        return ParsedLog { status: 0, path: "" }
+    }
+    let after_q1 = line[q1 + 1..len(line)]
+    let q2 = str_index_of(after_q1, "\"")
+    if q2 < 0 {
+        return ParsedLog { status: 0, path: "" }
+    }
+    let req = after_q1[0..q2]
+    let req_parts = str_split(req, " ")
+    var path = ""
+    if len(req_parts) >= 2 {
+        path = req_parts[1]
+    }
+    let tail = after_q1[q2 + 1..len(after_q1)] |> str_trim
+    let tail_parts = str_split(tail, " ")
+    var st = 0
+    if len(tail_parts) >= 1 && str_is_i64(tail_parts[0]) {
+        st = str_to_i64(tail_parts[0])
+    }
+    return ParsedLog { status: st, path: path }
+}
+
+fn parse_line(line: str) -> ParsedLog {
+    let t = line |> str_trim
+    if t == "" {
+        return ParsedLog { status: 0, path: "" }
+    }
+    if str_starts_with(t, "{") {
+        return parse_jsonl(t)
+    }
+    return parse_clf(t)
+}
+
+fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
+    let all_keys = map_keys(paths_map)
+    var used = map_new()
+    var json_items: [str] = []
+    var rank = 0
+    while rank < top_n && rank < len(all_keys) {
+        var best_k = ""
+        var best_v = -1
+        for k in all_keys {
+            if map_has(used, k) {
+                continue
+            }
+            let v = map_get_i64(paths_map, k)
+            if v > best_v {
+                best_v = v
+                best_k = k
+            }
+        }
+        if best_k == "" {
+            break
+        }
+        map_set_i64(used, best_k, 1)
+        if as_json {
+            push(json_items, "{\"path\":\"" + json_escape(best_k) + "\",\"count\":" + i64_to_str(best_v) + "}")
+        } else {
+            print(f"  {best_v}  {best_k}")
+        }
+        rank += 1
+    }
+    return str_join(json_items, ",")
+}
+
+fn main() {
+    var file = ""
+    var only_errors = false
+    var as_json = false
+    var top_n = 5
+
+    let argc = args_count()
+    var i = 1
+    while i < argc {
+        let a = arg(i)
+        if a == "--errors" {
+            only_errors = true
+        } else if a == "--json" {
+            as_json = true
+        } else if a == "--top" && i + 1 < argc {
+            i += 1
+            let nstr = arg(i)
+            if str_is_i64(nstr) {
+                top_n = str_to_i64(nstr)
+            }
+        } else if str_starts_with(a, "--top=") {
+            let nstr = a[6..len(a)]
+            if str_is_i64(nstr) {
+                top_n = str_to_i64(nstr)
+            }
+        } else {
+            file = a
+        }
+        i += 1
+    }
+
+    if file == "" {
+        eprint("usage: wlog <file> [--errors] [--top N] [--json]")
+        return
+    }
+    if !fs_exists(file) {
+        eprint(f"wlog: file not found: {file}")
+        return
+    }
+
+    let lines = fs_read_lines(file)
+    let path_counts = map_new()
+    var total = 0
+    var c2 = 0
+    var c3 = 0
+    var c4 = 0
+    var c5 = 0
+    var co = 0
+
+    for line in lines {
+        let entry = parse_line(line)
+        if entry.status == 0 && entry.path == "" {
+            continue
+        }
+        let cls = StatusClass::from_code(entry.status)
+        if only_errors {
+            match cls {
+                StatusClass::ClientErr => print(line),
+                StatusClass::ServerErr => print(line),
+                _ => {},
+            }
+        }
+        match cls {
+            StatusClass::Ok => c2 += 1,
+            StatusClass::Redirect => c3 += 1,
+            StatusClass::ClientErr => c4 += 1,
+            StatusClass::ServerErr => c5 += 1,
+            StatusClass::Other => co += 1,
+        }
+        total += 1
+        if entry.path != "" {
+            if map_has(path_counts, entry.path) {
+                map_set_i64(path_counts, entry.path, map_get_i64(path_counts, entry.path) + 1)
+            } else {
+                map_set_i64(path_counts, entry.path, 1)
+            }
+        }
+    }
+
+    if only_errors {
+        return
+    }
+
+    if as_json {
+        let top_json = print_top_paths(path_counts, top_n, true)
+        print("{\"total\":" + i64_to_str(total) + ",\"status\":{\"2xx\":" + i64_to_str(c2) + ",\"3xx\":" + i64_to_str(c3) + ",\"4xx\":" + i64_to_str(c4) + ",\"5xx\":" + i64_to_str(c5) + ",\"other\":" + i64_to_str(co) + "},\"top\":[" + top_json + "]}")
+    } else {
+        print(f"Total requests: {total}")
+        print(f"  2xx: \x1b[32m{c2}\x1b[0m  3xx: \x1b[36m{c3}\x1b[0m  4xx: \x1b[33m{c4}\x1b[0m  5xx: \x1b[31m{c5}\x1b[0m  other: {co}")
+        print(f"Top {top_n} paths:")
+        let _ignored = print_top_paths(path_counts, top_n, false)
+    }
+}
