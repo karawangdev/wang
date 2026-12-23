@@ -308,6 +308,137 @@ static void lsp_handle_hover(const char *id_raw, const char *msg) {
     free(word);
 }
 
+static void lsp_handle_doc_symbols(const char *id_raw, const char *msg) {
+    char *uri = json_get_str(msg, "uri");
+    LspDoc *d = uri ? doc_find(uri) : NULL;
+    char *buf = NULL;
+    size_t bsz = 0;
+    FILE *ms = open_memstream(&buf, &bsz);
+    if (!ms) { free(uri); return; }
+    fprintf(ms, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":[", id_raw ? id_raw : "null");
+    if (d && d->text) {
+        char tmp[] = "/tmp/wang_lsp_s_XXXXXX.wg";
+        int fd = mkstemps(tmp, 3);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "wb");
+            if (f) { fputs(d->text, f); fclose(f); } else { close(fd); }
+            diag_set_json(true);
+            diag_clear();
+            Program prog = {0};
+            if (load_module(tmp, &prog)) {
+                int first = 1;
+                for (size_t i = 0; i < prog.struct_len; i++) {
+                    const StructDecl *st = prog.structs[i];
+                    int l = st->line > 0 ? st->line - 1 : 0;
+                    if (!first) fputc(',', ms);
+                    first = 0;
+                    fputs("{\"name\":", ms);
+                    write_json_str(ms, st->name);
+                    fprintf(ms, ",\"kind\":23,\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}}}", l, l, l, l);
+                }
+                for (size_t i = 0; i < prog.enum_len; i++) {
+                    const EnumDecl *en = prog.enums[i];
+                    int l = en->line > 0 ? en->line - 1 : 0;
+                    if (!first) fputc(',', ms);
+                    first = 0;
+                    fputs("{\"name\":", ms);
+                    write_json_str(ms, en->name);
+                    fprintf(ms, ",\"kind\":10,\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}}}", l, l, l, l);
+                }
+                for (size_t i = 0; i < prog.fn_len; i++) {
+                    const FnDecl *fn = prog.fns[i];
+                    int l = fn->line > 0 ? fn->line - 1 : 0;
+                    if (!first) fputc(',', ms);
+                    first = 0;
+                    fputs("{\"name\":", ms);
+                    write_json_str(ms, fn->name);
+                    fprintf(ms, ",\"kind\":12,\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}}}", l, l, l, l);
+                }
+            }
+            free_program(&prog);
+            diag_clear();
+            unlink(tmp);
+        }
+    }
+    fputs("]}", ms);
+    fclose(ms);
+    lsp_send(buf);
+    free(buf);
+    free(uri);
+}
+
+static void lsp_handle_completion(const char *id_raw, const char *msg) {
+    static const char *kw[] = {
+        "fn", "let", "var", "if", "else", "while", "for", "in",
+        "return", "break", "continue", "struct", "enum", "impl",
+        "match", "defer", "import", "true", "false", "self", NULL
+    };
+    static const char *bi[] = {
+        "print", "eprint", "read_line", "read_all_stdin", "is_tty_stdout", "is_tty_stdin",
+        "sleep_ms", "embed_file", "embed_bytes", "args_count", "arg", "arg_has", "arg_val",
+        "args_pos", "env_get", "env_set", "fs_home", "fs_cwd", "fs_size", "fs_exists",
+        "fs_read", "fs_read_lines", "fs_read_bytes", "fs_write", "fs_write_lines",
+        "fs_write_bytes", "fs_find_files", "fs_count_lines", "path_join", "path_dir",
+        "path_base", "path_ext", "glob_match", "sort_str", "sort_i64", "str_contains",
+        "str_index_of", "str_split", "str_join", "str_trim", "str_upper", "str_lower",
+        "map_new", "map_has", "map_inc", "map_get_or", "map_get_i64", "map_set_i64",
+        "map_get_str", "map_set_str", "map_keys", "map_del", "json_get", "json_escape",
+        "proc_exec", "proc_status", "term_width", "time_ms", "os_exit", "assert", NULL
+    };
+    char *uri = json_get_str(msg, "uri");
+    LspDoc *d = uri ? doc_find(uri) : NULL;
+    char *buf = NULL;
+    size_t bsz = 0;
+    FILE *ms = open_memstream(&buf, &bsz);
+    if (!ms) { free(uri); return; }
+    fprintf(ms, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":[", id_raw ? id_raw : "null");
+    int first = 1;
+    for (int i = 0; kw[i]; i++) {
+        if (!first) fputc(',', ms);
+        first = 0;
+        fprintf(ms, "{\"label\":\"%s\",\"kind\":14}", kw[i]);
+    }
+    for (int i = 0; bi[i]; i++) {
+        fprintf(ms, ",{\"label\":\"%s\",\"kind\":3}", bi[i]);
+    }
+    if (d && d->text) {
+        char tmp[] = "/tmp/wang_lsp_c_XXXXXX.wg";
+        int fd = mkstemps(tmp, 3);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "wb");
+            if (f) { fputs(d->text, f); fclose(f); } else { close(fd); }
+            diag_set_json(true);
+            diag_clear();
+            Program prog = {0};
+            if (load_module(tmp, &prog)) {
+                for (size_t i = 0; i < prog.fn_len; i++) {
+                    fputs(",{\"label\":", ms);
+                    write_json_str(ms, prog.fns[i]->name);
+                    fputs(",\"kind\":3}", ms);
+                }
+                for (size_t i = 0; i < prog.struct_len; i++) {
+                    fputs(",{\"label\":", ms);
+                    write_json_str(ms, prog.structs[i]->name);
+                    fputs(",\"kind\":22}", ms);
+                }
+                for (size_t i = 0; i < prog.enum_len; i++) {
+                    fputs(",{\"label\":", ms);
+                    write_json_str(ms, prog.enums[i]->name);
+                    fputs(",\"kind\":13}", ms);
+                }
+            }
+            free_program(&prog);
+            diag_clear();
+            unlink(tmp);
+        }
+    }
+    fputs("]}", ms);
+    fclose(ms);
+    lsp_send(buf);
+    free(buf);
+    free(uri);
+}
+
 int run_lsp_server(void) {
     bool shutting_down = false;
     for (;;) {
@@ -317,9 +448,9 @@ int run_lsp_server(void) {
         char *id_raw = json_get_id_raw(msg);
 
         if (method && strcmp(method, "initialize") == 0) {
-            char resp[256];
+            char resp[320];
             snprintf(resp, sizeof(resp),
-                     "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true},\"serverInfo\":{\"name\":\"wangc-lsp\",\"version\":\"%s\"}}}",
+                     "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}},\"serverInfo\":{\"name\":\"wangc-lsp\",\"version\":\"%s\"}}}",
                      id_raw ? id_raw : "null", WANG_VERSION);
             lsp_send(resp);
         } else if (method && strcmp(method, "shutdown") == 0) {
@@ -356,6 +487,10 @@ int run_lsp_server(void) {
             free(uri);
         } else if (method && strcmp(method, "textDocument/hover") == 0) {
             lsp_handle_hover(id_raw, msg);
+        } else if (method && strcmp(method, "textDocument/documentSymbol") == 0) {
+            lsp_handle_doc_symbols(id_raw, msg);
+        } else if (method && strcmp(method, "textDocument/completion") == 0) {
+            lsp_handle_completion(id_raw, msg);
         }
         free(method);
         free(id_raw);

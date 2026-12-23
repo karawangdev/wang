@@ -1,0 +1,80 @@
+// wtree - Pure Wang visual directory tree viewer
+// Usage: wtree [dir] [--depth N]
+
+fn dir_depth(rel: str) -> i64 {
+    let parts = str_split(rel, "/")
+    len(parts)
+}
+
+fn indent_prefix(depth: i64) -> str {
+    var out = ""
+    var i = 0
+    while i < depth - 1 {
+        out += "│   "
+        i += 1
+    }
+    out
+}
+
+fn main() {
+    let pos = args_pos()
+    var root = "."
+    if len(pos) > 0 {
+        root = pos[0]
+    }
+    let max_depth_s = arg_val("--depth", "99")
+    var max_depth = 99
+    if str_is_i64(max_depth_s) {
+        max_depth = str_to_i64(max_depth_s)
+    }
+    let use_color = is_tty_stdout()
+
+    let files = fs_find_files(root) |> sort_str
+    var root_prefix = root + "/"
+    if str_ends_with(root, "/") {
+        root_prefix = root
+    }
+    let seen_dirs = map_new()
+    var count = 0
+
+    if use_color {
+        print(f"\x1b[1;34m{root}\x1b[0m")
+    } else {
+        print(root)
+    }
+
+    for f in files {
+        var rel = f
+        if str_starts_with(f, root_prefix) {
+            rel = f[len(root_prefix)..]
+        }
+        let parts = str_split(rel, "/")
+        let depth = len(parts)
+        var d_acc = ""
+        var i = 0
+        while i < depth - 1 && i < max_depth {
+            if d_acc == "" {
+                d_acc = parts[i]
+            } else {
+                d_acc = path_join(d_acc, parts[i])
+            }
+            if !map_has(seen_dirs, d_acc) {
+                map_set_i64(seen_dirs, d_acc, 1)
+                let pre = indent_prefix(i + 1)
+                if use_color {
+                    print(f"{pre}├── \x1b[34m{parts[i]}/\x1b[0m")
+                } else {
+                    print(f"{pre}├── {parts[i]}/")
+                }
+            }
+            i += 1
+        }
+        if depth <= max_depth {
+            let pre = indent_prefix(depth)
+            print(f"{pre}├── {path_base(rel)}")
+            count += 1
+        }
+    }
+
+    print(f"\n{map_len(seen_dirs)} directories, {count} files")
+}

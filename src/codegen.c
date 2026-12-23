@@ -47,7 +47,8 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_str_case) fprintf(out, "#include <ctype.h>\n");
     if (n->use_fs || n->use_count_lines) fprintf(out, "#include <sys/stat.h>\n");
     if (n->use_count_lines || n->use_grep || n->use_find_dir) fprintf(out, "#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n");
-    if (n->use_grep || n->use_count_lines) fprintf(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n#include <arm_neon.h>\n#endif\n");
+    if (n->use_grep || n->use_count_lines || n->use_str_contains) fprintf(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n#include <arm_neon.h>\n#endif\n");
+    if (n->use_term_width) fprintf(out, "#include <sys/ioctl.h>\n#include <unistd.h>\n");
     if (n->use_find_dir || n->use_find_files || n->use_grep) fprintf(out, "#include <dirent.h>\n");
     if (n->use_pthread) fprintf(out, "#include <pthread.h>\n");
     if (n->use_time) fprintf(out, "#include <sys/time.h>\n");
@@ -161,6 +162,15 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_print_num) {
         fprintf(out, "static void print_num(long long n) { printf(\"%%lld\\n\", n); }\n");
     }
+    if (n->use_env_set) {
+        fprintf(out, "static const char *fs_home(void) { const char *h = getenv(\"HOME\"); return h ? h : \"\"; }\n");
+        fprintf(out, "static bool env_set(const char *k, const char *v) { return (k && *k && v) ? (setenv(k, v, 1) == 0) : false; }\n");
+    }
+    if (n->use_term_width) {
+        fprintf(out, "static long long term_width(void) {\n");
+        fprintf(out, "    struct winsize ws; if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return (long long)ws.ws_col;\n");
+        fprintf(out, "    return 80;\n}\n");
+    }
     if (n->use_env) {
         fprintf(out, "static const char *env_get(const char *k) { const char *v = getenv(k); return v ? v : \"\"; }\n");
     }
@@ -178,7 +188,29 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "static bool fs_remove(const char *p) { return p && *p && remove(p) == 0; }\n");
     }
     if (n->use_str_contains) {
-        fprintf(out, "static bool str_contains(const char *h, const char *nd) { return h && nd && strstr(h, nd) != NULL; }\n");
+        fprintf(out, "static bool str_contains(const char *h, const char *nd) {\n");
+        fprintf(out, "    if (!h || !nd) return false;\n");
+        fprintf(out, "    size_t nl = strlen(nd); if (nl == 0) return true;\n");
+        fprintf(out, "    if (nl == 1) return strchr(h, nd[0]) != NULL;\n");
+        fprintf(out, "    size_t hl = strlen(h); if (hl < nl) return false;\n");
+        fprintf(out, "#if defined(__ARM_NEON) || defined(__aarch64__)\n");
+        fprintf(out, "    const unsigned char *p = (const unsigned char *)h;\n");
+        fprintf(out, "    const unsigned char *end = p + hl - nl + 1;\n");
+        fprintf(out, "    unsigned char c0 = (unsigned char)nd[0], c1 = (unsigned char)nd[nl - 1];\n");
+        fprintf(out, "    uint8x16_t v0 = vdupq_n_u8(c0), v1 = vdupq_n_u8(c1);\n");
+        fprintf(out, "    while (p + 16 <= end) {\n");
+        fprintf(out, "        uint8x16_t both = vandq_u8(vceqq_u8(vld1q_u8(p), v0), vceqq_u8(vld1q_u8(p + nl - 1), v1));\n");
+        fprintf(out, "        uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(both), 4)), 0);\n");
+        fprintf(out, "        while (mask) {\n");
+        fprintf(out, "            size_t k = (size_t)(__builtin_ctzll(mask) >> 2);\n");
+        fprintf(out, "            if (nl == 2 || memcmp(p + k + 1, nd + 1, nl - 2) == 0) return true;\n");
+        fprintf(out, "            mask &= ~(0xFULL << (k << 2));\n");
+        fprintf(out, "        }\n        p += 16;\n    }\n");
+        fprintf(out, "    while (p < end) {\n");
+        fprintf(out, "        p = memchr(p, c0, (size_t)(end - p)); if (!p) return false;\n");
+        fprintf(out, "        if (p[nl - 1] == c1 && (nl == 2 || memcmp(p + 1, nd + 1, nl - 2) == 0)) return true;\n");
+        fprintf(out, "        p++;\n    }\n    return false;\n");
+        fprintf(out, "#else\n    return strstr(h, nd) != NULL;\n#endif\n}\n");
     }
     if (n->use_str_cat) {
         fprintf(out, "static const char *wg_str_cat(const char *a, const char *b) {\n");
@@ -989,6 +1021,20 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
                 fputc(')', out);
                 break;
             }
+            if (strcmp(e->text, "fs_read_bytes") == 0) {
+                fputs("wg_fs_read_bytes(", out);
+                emit_expr(out, e->args[0], prog);
+                fputc(')', out);
+                break;
+            }
+            if (strcmp(e->text, "fs_write_bytes") == 0) {
+                fputs("wg_fs_write_bytes(", out);
+                emit_expr(out, e->args[0], prog);
+                fputs(", ", out);
+                emit_expr(out, e->args[1], prog);
+                fputc(')', out);
+                break;
+            }
             if (strcmp(e->text, "args_pos") == 0) {
                 fputs("wg_args_pos()", out);
                 break;
@@ -1571,6 +1617,27 @@ void emit_program(const Program *prog, FILE *out, const RuntimeNeeds *needs, boo
         fprintf(out, "static inline %s wg_pop_%s(wg_arr_%s *a) {\n", ect, tag, tag);
         fprintf(out, "    if (a->len == 0) { fprintf(stderr, \"error: cannot pop() from empty array\\n\"); exit(1); }\n");
         fprintf(out, "    return a->data[--a->len];\n}\n\n");
+    }
+
+    if (needs->use_fs_bytes) {
+        fprintf(out, "static wg_arr_i64 wg_fs_read_bytes(const char *path) {\n");
+        fprintf(out, "    wg_arr_i64 a = {0}; if (!path) return a;\n");
+        fprintf(out, "    FILE *f = fopen(path, \"rb\"); if (!f) return a;\n");
+        fprintf(out, "    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);\n");
+        fprintf(out, "    if (sz <= 0) { fclose(f); return a; }\n");
+        fprintf(out, "    unsigned char *buf = malloc((size_t)sz);\n");
+        fprintf(out, "    size_t n = fread(buf, 1, (size_t)sz, f); fclose(f);\n");
+        fprintf(out, "    a.data = malloc(n * sizeof(long long)); a.len = n; a.cap = n;\n");
+        fprintf(out, "    for (size_t i = 0; i < n; i++) a.data[i] = (long long)buf[i];\n");
+        fprintf(out, "    free(buf); return a;\n}\n");
+        fprintf(out, "static bool wg_fs_write_bytes(const char *path, wg_arr_i64 bytes) {\n");
+        fprintf(out, "    if (!path) return false;\n");
+        fprintf(out, "    FILE *f = fopen(path, \"wb\"); if (!f) return false;\n");
+        fprintf(out, "    if (bytes.len > 0) {\n");
+        fprintf(out, "        unsigned char *buf = malloc(bytes.len);\n");
+        fprintf(out, "        for (size_t i = 0; i < bytes.len; i++) buf[i] = (unsigned char)(bytes.data[i] & 0xFF);\n");
+        fprintf(out, "        size_t w = fwrite(buf, 1, bytes.len, f); free(buf); fclose(f); return w == bytes.len;\n");
+        fprintf(out, "    }\n    fclose(f); return true;\n}\n\n");
     }
 
     if (needs->use_args_pos) {

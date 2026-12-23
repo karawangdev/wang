@@ -34,6 +34,11 @@ static const BuiltinSig g_builtins[] = {
     { "path_ext",        1, { TY_STR }, TY_STR, false },
     { "fs_cwd",          0, { 0 }, TY_STR, false },
     { "fs_size",         1, { TY_STR }, TY_I64, false },
+    { "fs_read_bytes",   1, { TY_STR }, TY_ARRAY, false },
+    { "fs_write_bytes",  2, { TY_STR, TY_ARRAY }, TY_BOOL, false },
+    { "fs_home",         0, { 0 }, TY_STR, false },
+    { "env_set",         2, { TY_STR, TY_STR }, TY_BOOL, false },
+    { "term_width",      0, { 0 }, TY_I64, false },
     { "glob_match",      2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "env_get",         1, { TY_STR }, TY_STR, false },
     { "fs_exists",       1, { TY_STR }, TY_BOOL, false },
@@ -104,6 +109,9 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
              strcmp(name, "path_base") == 0 || strcmp(name, "path_ext") == 0 ||
              strcmp(name, "fs_cwd") == 0) n->use_path_ops = true;
     else if (strcmp(name, "fs_size") == 0) n->use_fs = true;
+    else if (strcmp(name, "fs_read_bytes") == 0 || strcmp(name, "fs_write_bytes") == 0) n->use_fs_bytes = true;
+    else if (strcmp(name, "fs_home") == 0 || strcmp(name, "env_set") == 0) n->use_env_set = true;
+    else if (strcmp(name, "term_width") == 0) n->use_term_width = true;
     else if (strcmp(name, "glob_match") == 0) n->use_glob = true;
     else if (strcmp(name, "print_num") == 0) n->use_print_num = true;
     else if (strcmp(name, "env_get") == 0) n->use_env = true;
@@ -972,6 +980,26 @@ static Type check_expr(Checker *c, Expr *e) {
                 if (strcmp(e->text, "args_pos") == 0) {
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
                     return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "fs_read_bytes") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if (at.kind != TY_STR && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_read_bytes() expects str path");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_I64));
+                    return e->ty = ty_array(ty_prim(TY_I64));
+                }
+                if (strcmp(e->text, "fs_write_bytes") == 0) {
+                    Type pt = check_expr(c, e->args[0]);
+                    Type bt = check_expr(c, e->args[1]);
+                    if (pt.kind != TY_STR && pt.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "fs_write_bytes() expects str path");
+                    }
+                    if ((bt.kind != TY_ARRAY || bt.elem != TY_I64) && bt.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[1]->line, e->args[1]->col, "fs_write_bytes() expects [i64] bytes");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_I64));
+                    return e->ty = ty_prim(TY_BOOL);
                 }
                 if (strcmp(e->text, "sort_str") == 0) {
                     Type at = check_expr(c, e->args[0]);

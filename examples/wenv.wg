@@ -1,0 +1,94 @@
+// wenv - Pure Wang .env vs .env.example linter for CI
+// Usage: wenv [.env] [--example .env.example] [--json]
+
+fn parse_key(line: str) -> str {
+    var t = line |> str_trim
+    if t == "" || str_starts_with(t, "#") {
+        return ""
+    }
+    if str_starts_with(t, "export ") {
+        t = t[7..] |> str_trim
+    }
+    let eq = str_index_of(t, "=")
+    if eq <= 0 {
+        return ""
+    }
+    t[..eq] |> str_trim
+}
+
+fn load_env_keys(path: str) -> i64 {
+    let m = map_new()
+    let lines = fs_read_lines(path)
+    for line in lines {
+        let k = parse_key(line)
+        if k != "" {
+            let _c = map_inc(m, k)
+        }
+    }
+    m
+}
+
+fn main() {
+    let pos = args_pos()
+    var env_path = ".env"
+    if len(pos) > 0 {
+        env_path = pos[0]
+    }
+    let example_path = arg_val("--example", ".env.example")
+    let as_json = arg_has("--json")
+
+    if !fs_exists(env_path) {
+        eprint(f"wenv: missing env file: {env_path}")
+        os_exit(1)
+    }
+    if !fs_exists(example_path) {
+        eprint(f"wenv: missing example file: {example_path}")
+        os_exit(1)
+    }
+
+    let env_keys = load_env_keys(env_path)
+    let ex_keys = load_env_keys(example_path)
+    var missing: [str] = []
+    var dupes: [str] = []
+
+    for k in map_keys(ex_keys) |> sort_str {
+        if !map_has(env_keys, k) {
+            push(missing, k)
+        }
+    }
+    for k in map_keys(env_keys) |> sort_str {
+        if map_get_i64(env_keys, k) > 1 {
+            push(dupes, k)
+        }
+    }
+
+    let ok = len(missing) == 0 && len(dupes) == 0
+    if as_json {
+        var m_json: [str] = []
+        for k in missing {
+            push(m_json, "\"" + json_escape(k) + "\"")
+        }
+        var d_json: [str] = []
+        for k in dupes {
+            push(d_json, "\"" + json_escape(k) + "\"")
+        }
+        var ok_str = "false"
+        if ok {
+            ok_str = "true"
+        }
+        print("{\"ok\":" + ok_str + ",\"missing\":[" + str_join(m_json, ",") + "],\"duplicates\":[" + str_join(d_json, ",") + "]}")
+    } else {
+        for k in missing {
+            eprint(f"missing: {k}")
+        }
+        for k in dupes {
+            eprint(f"duplicate: {k}")
+        }
+        if ok {
+            print(f"OK: {env_path} matches {example_path} ({map_len(ex_keys)} keys)")
+        }
+    }
+    if !ok {
+        os_exit(1)
+    }
+}

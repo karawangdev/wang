@@ -471,16 +471,20 @@ int main(int argc, char **argv) {
     }
 
     bool json_mode = false;
+    bool strip_mode = false;
     bool is_test = (strcmp(cmd, "test") == 0);
     bool is_outline = (strcmp(cmd, "outline") == 0);
+    bool is_build = (strcmp(cmd, "build") == 0);
     const char *input = NULL;
     const char *sym_filter = NULL;
     int arg_start = 3;
-    if (strcmp(cmd, "check") == 0 || is_test || is_outline) {
+    if (strcmp(cmd, "check") == 0 || is_test || is_outline || is_build) {
         for (int i = 2; i < argc; i++) {
-            if (strcmp(argv[i], "--json") == 0) json_mode = true;
+            if (!is_build && strcmp(argv[i], "--json") == 0) json_mode = true;
+            else if (is_build && strcmp(argv[i], "--strip") == 0) strip_mode = true;
+            else if (is_build && strcmp(argv[i], "-o") == 0 && i + 1 < argc) i++;
             else if (is_outline && strcmp(argv[i], "--symbol") == 0 && i + 1 < argc) sym_filter = argv[++i];
-            else if (!input && argv[i][0] != '-') input = argv[i];
+            else if (!input && argv[i][0] != '-') { input = argv[i]; arg_start = i + 1; }
         }
         diag_set_json(json_mode);
         if (!input) {
@@ -601,8 +605,8 @@ int main(int argc, char **argv) {
                 cache_auto_prune(cdir);
             }
         } else {
-            for (int i = arg_start; i < argc - 1; i++) {
-                if (strcmp(argv[i], "-o") == 0) out_bin = argv[i + 1];
+            for (int i = arg_start; i < argc; i++) {
+                if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_bin = argv[++i];
             }
         }
 
@@ -629,6 +633,15 @@ int main(int argc, char **argv) {
                     remove(cache_tmp);
                     perror("rename");
                     return 1;
+                }
+            } else {
+                if (strip_mode) {
+#ifdef __APPLE__
+                    char *s_argv[] = { "strip", "-x", (char *)out_bin, NULL };
+#else
+                    char *s_argv[] = { "strip", (char *)out_bin, NULL };
+#endif
+                    (void)run_proc(s_argv);
                 }
             }
         }

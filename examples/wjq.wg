@@ -1,0 +1,30 @@
+// wjq - Pure Wang mini JSON query CLI
+// Usage: wjq <key.path> [file.json]   (reads stdin if file omitted)
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: wjq <key.path> [file.json]")
+        os_exit(1)
+    }
+    let key = pos[0]
+    var raw = ""
+    if len(pos) >= 2 {
+        if !fs_exists(pos[1]) {
+            eprint(f"wjq: file not found: {pos[1]}")
+            os_exit(1)
+        }
+        raw = fs_read(pos[1])
+    } else {
+        raw = read_all_stdin()
+    }
+    var cur = raw
+    for part in str_split(key, ".") {
+        cur = json_get(cur, part)
+        if cur == "" {
+            eprint(f"wjq: key not found: {key}")
+            os_exit(1)
+        }
+    }
+    print(cur)
+}
