@@ -11,7 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "1.1.0"
+#define WANG_VERSION "1.2.0"
 
 /* ============================================================
  * Memory & Path Helpers

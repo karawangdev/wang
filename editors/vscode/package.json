@@ -1,0 +1,28 @@
+{
+  "name": "wang-lang",
+  "displayName": "Wang Language (.wg)",
+  "description": "Syntax highlighting for the Wang (.wg) programming language",
+  "version": "1.2.0",
+  "publisher": "karawangdev",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "wang",
+        "aliases": ["Wang", "wang"],
+        "extensions": [".wg"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "wang",
+        "scopeName": "source.wang",
+        "path": "./syntaxes/wang.tmLanguage.json"
+      }
+    ]
+  }
+}

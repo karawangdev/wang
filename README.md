@@ -1,6 +1,8 @@
 # Wang (`.wg`)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.1.0`).
+[![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
+
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.2.0`).
 
 > **v1.0.0 Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
 
@@ -23,7 +25,7 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 
 > **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
 
-## Features (`v1.1.0`)
+## Features (`v1.2.0`)
 
 - **Real Compiler Pipeline** — Lexer, parser, AST, and static type checker (`i64`, `f64`, `bool`, `str`, `void`, `struct`, `enum`, `[T]` arrays) with diagnostics `W0102`–`W0305`.
 - **Project Tooling** — `wangc init [dir]` (`wang.toml`, `src/main.wg`, `tests/main_test.wg`), automatic `wang.toml` entry resolution, `wangc fmt [--check|--stdout]`, `wangc test`, and `wangc doctor`.
@@ -33,10 +35,18 @@ Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=nati
 - **String, Map, JSON, OS & CLI Stdlib** — Hash maps (`map_new`, `map_set_str`/`map_get_str`, `map_set_i64`/`map_get_i64`, `map_has`, `map_len`), number parsing (`str_to_i64`, `str_to_f64`), JSON helpers (`json_get`, `json_escape`), OS/time (`time_ms`, `os_exit`, `proc_run`), `str + str`, `str_split`, `str_sub`, `str_trim`, `str_replace`, `str_starts_with`, `str_ends_with`, `str_contains`, `str_len`, `i64_to_str`, `f64_to_str`, `args_count`, `arg`, `env_get`, `fs_read`, `fs_exists`, `fs_is_dir`, `fs_write`, `fs_append`, `fs_count_lines`, `fs_find_dir`, and thread-safe `wgrep_file`/`wgrep_dir`/`wgrep_auto`.
 - **Single C99 Native Backend** — selective runtime emission (**33–34 KB** output binaries) with `\xNN`/`\x1b` ANSI escapes supported from day one.
 
-## Quick Start
+## Install
+
+One-line install (Linux & macOS, requires `cc` and `git`):
 
 ```bash
-make                                  # builds ./wangc (v1.1.0)
+curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | sh
+```
+
+Or build from source:
+
+```bash
+make                                  # builds ./wangc (v1.2.0)
 make test                             # runs all 23 smoke tests
 make install                          # installs wangc to ~/.local/bin
 
@@ -47,6 +57,10 @@ wangc run                             # compiles & runs src/main.wg
 wangc test tests/main_test.wg         # runs fn test_*() functions
 wangc fmt --check src/main.wg         # verifies canonical formatting
 ```
+
+### Editor Support
+
+VS Code syntax highlighting for `.wg` files is included in [`editors/vscode`](editors/vscode). Copy or symlink that folder to `~/.vscode/extensions/wang-lang`.
 
 ## Diagnostics
 
