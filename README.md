@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v1.11.0`).
+A clean, offline-first, general-purpose systems & CLI programming language with a real **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.0.0`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus structured JSON diagnostics via `wangc check --json`.
 
@@ -10,22 +10,25 @@ A clean, offline-first, general-purpose systems & CLI programming language with 
 
 ## Benchmarks
 
-Measured on Apple Silicon macOS (`wangc build` compiles with `cc -O3 -march=native`; lower is faster, `make bench` on `v1.10.0` with `wg_arena` allocator):
+Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -march=native`; lower is faster):
 
-| Workload | Tool | Time | Notes |
-| :--- | :--- | :---: | :--- |
-| **Search `src/`** (`"fn "`, avg 5) | **`Wang (wgrep)`** | **`8.47 ms`** | **beats `ripgrep`**, 8-thread `pthread` + `mmap` |
-| | `Rust ripgrep (rg)` | `8.90 ms` | SIMD + regex automaton |
-| **Count 1M lines** (`50.5 MB`, avg 3) | **`Wang (wcount)`** | **`22.69 ms`** | **2.5× faster** than `wc -l` (`57.73 ms`) |
-| **Find `src/`** (avg 10) | `macOS find` | `3.43 ms` | — |
-| | **`Wang (wfind)`** | **`5.22 ms`** | pure Wang + `dirent` |
-| **Pure CPU `fib(40)`** | **`Wang (fib.wg)`** | **`305.84 ms`** | **3.4× faster** than Node.js (`1,027.15 ms`) |
+| Workload | Methodology | Tool | Time | Notes |
+| :--- | :--- | :--- | :---: | :--- |
+| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `Wang (wgrep)` | **`8.69 ms`** | flat dir (no thread spawn) |
+| | | `Rust ripgrep (rg)` | `8.67 ms` | startup-bound |
+| **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 3 warmups | **`Wang (wgrep)`** | **`9.14 ms`** | `min=8.90 ms`, **35 KB** bin, **3.62 MB** RSS |
+| | | `Rust ripgrep (rg)` | `14.58 ms` | `min=14.05 ms`, 6.2 MB bin, 6.70 MB RSS |
+| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`Wang (wcount)`** | **`21.93 ms`** | **2.7× faster** than `wc -l` (`59.82 ms`) |
+| **Find `src/`** | `make bench`, avg 10 | `macOS find` | `3.66 ms` | — |
+| | | `Wang (wfind)` | `6.45 ms` | pure Wang + `dirent` |
+| **Pure CPU `fib(40)`** | `make bench`, 1 run | **`Wang (fib.wg)`** | **`309.08 ms`** | **3.7× faster** than Node.js (`1,158.86 ms`) |
 
-> **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` invoke Wang's selective built-in C99 CLI stdlib (`mmap`, `memchr`/`memmem`, `dirent d_type`, 8-thread `pthread`).
+> **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` are thin wrappers over Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`, parallel `pthread` dir walk). Exact timings vary by OS page cache and CPU load; the `Mora` nested-repo run was measured separately with 3 warmups and `/usr/bin/time -l`.
 
-## Features (`v1.11.0`)
+## Features (`v2.0.0`)
 
-- **`defer` & `if let`** — Go/Zig-style LIFO `defer <stmt>` / `defer { ... }` (runs on block exit, `return`, and `?` early return) and Rust-style `if let Enum::Variant(v) = expr { ... } else { ... }`.
+- **Loop-Safe `defer`, `if let` & Clean C99 Output** — `defer <stmt>` / `defer { ... }` executes LIFO on block exit, `return`, `?` early return, **and `break`/`continue` (scoped to the innermost loop boundary)**; `if let Enum::Variant(v) = expr { ... } else { ... }`; clean `if`/`while` codegen emits zero `-Wparentheses-equality` warnings under Apple Clang.
+- **Single-Binary CLI Ergonomics** — compile-time `embed_file("path") -> str`, polymorphic `eprint(x)` (stderr), `read_line() -> str` (stdin, arena-allocated), and `sleep_ms(ms)`.
 - **`wgrep` Turbo** — `ARM NEON` 2-byte SIMD prefilter, `openat()`, `fstat`-skip `read()` for files `< 64 KB`, direct `write()`, and dynamic worker count (`9.14 ms` vs `ripgrep` `14.58 ms` on a multi-hundred-file repo, **35 KB** binary).
 
 - **Tagged Enums (`Result` / `Option` style) + `match` Expressions & `?`** — `enum Res { Ok(str), Err(str) }` and `enum Opt { Some(i64), None }` with C99 tagged-union codegen, `match` payload binding (`Res::Ok(v) => ...` or `Res::Ok(_) => ...`), `match` as an expression (`let x = match opt { ... }`), postfix `?` propagation (`let v = safe_div(a, b)?`), type/arity checks (`W0301`/`W0303`), and `wangc outline [--json]` payload signatures.
@@ -67,8 +70,8 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v1.11.0)
-make test                             # runs all 59 smoke tests
+make                                  # builds ./wangc (v2.0.0)
+make test                             # runs all 64 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

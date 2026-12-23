@@ -49,6 +49,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_find_dir || n->use_find_files || n->use_grep) fprintf(out, "#include <dirent.h>\n");
     if (n->use_pthread) fprintf(out, "#include <pthread.h>\n");
     if (n->use_time) fprintf(out, "#include <sys/time.h>\n");
+    if (n->use_sleep) fprintf(out, "#include <unistd.h>\n");
     if (n->use_parse) fprintf(out, "#include <errno.h>\n");
     if (n->use_proc_exec) fprintf(out, "#include <sys/wait.h>\n#include <unistd.h>\n");
     fprintf(out, "\n");
@@ -368,6 +369,19 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
         fprintf(out, "static long long fs_find_dir(const char *dir) {\n");
         fprintf(out, "    static char outbuf[65536]; setvbuf(stdout, outbuf, _IOFBF, sizeof(outbuf));\n");
         fprintf(out, "    return fs_find_dir_rec(dir);\n}\n");
+    }
+    if (n->use_read_line) {
+        fprintf(out, "static char *read_line(void) {\n");
+        fprintf(out, "    size_t cap = 256, len = 0; char *buf = malloc(cap); int c;\n");
+        fprintf(out, "    while ((c = fgetc(stdin)) != EOF && c != '\\n') {\n");
+        fprintf(out, "        if (len + 2 >= cap) { cap *= 2; buf = realloc(buf, cap); }\n");
+        fprintf(out, "        buf[len++] = (char)c;\n    }\n");
+        fprintf(out, "    if (len > 0 && buf[len - 1] == '\\r') len--;\n");
+        fprintf(out, "    buf[len] = '\\0'; char *res = wg_strdup(buf); free(buf); return res;\n}\n");
+    }
+    if (n->use_sleep) {
+        fprintf(out, "static void sleep_ms(long long ms) {\n");
+        fprintf(out, "    if (ms > 0) usleep((useconds_t)(ms * 1000LL));\n}\n");
     }
     if (n->use_grep) {
         fprintf(out, "static bool wg_is_binary_ext(const char *nm, size_t nlen) {\n");
@@ -758,22 +772,23 @@ static void emit_expr(FILE *out, const Expr *e, const Program *prog) {
             }
             break;
         case EXPR_CALL:
-            if (strcmp(e->text, "print") == 0) {
+            if (strcmp(e->text, "print") == 0 || strcmp(e->text, "eprint") == 0) {
+                bool is_err = (strcmp(e->text, "eprint") == 0);
                 TypeKind at = e->args[0]->ty.kind;
                 if (at == TY_I64) {
-                    fputs("printf(\"%lld\\n\", (long long)(", out);
+                    fputs(is_err ? "fprintf(stderr, \"%lld\\n\", (long long)(" : "printf(\"%lld\\n\", (long long)(", out);
                     emit_expr(out, e->args[0], prog);
                     fputs("))", out);
                 } else if (at == TY_F64) {
-                    fputs("printf(\"%g\\n\", (double)(", out);
+                    fputs(is_err ? "fprintf(stderr, \"%g\\n\", (double)(" : "printf(\"%g\\n\", (double)(", out);
                     emit_expr(out, e->args[0], prog);
                     fputs("))", out);
                 } else if (at == TY_BOOL) {
-                    fputs("printf(\"%s\\n\", (", out);
+                    fputs(is_err ? "fprintf(stderr, \"%s\\n\", (" : "printf(\"%s\\n\", (", out);
                     emit_expr(out, e->args[0], prog);
                     fputs(") ? \"true\" : \"false\")", out);
                 } else {
-                    fputs("printf(\"%s\\n\", ", out);
+                    fputs(is_err ? "fprintf(stderr, \"%s\\n\", " : "printf(\"%s\\n\", ", out);
                     emit_expr(out, e->args[0], prog);
                     fputc(')', out);
                 }
@@ -882,6 +897,8 @@ typedef struct {
     const Stmt **stmts;
     size_t len;
     size_t cap;
+    size_t loop_marks[64];
+    int loop_depth;
 } DeferStack;
 
 static DeferStack g_defers = {0};
@@ -897,12 +914,14 @@ static void defer_push(const Stmt *s) {
 static void emit_defers_down_to(FILE *out, size_t target, int indent, bool is_main, const Program *prog, const FnDecl *cur_fn) {
     if (g_defers.len <= target) return;
     size_t saved_len = g_defers.len;
+    int saved_loop_depth = g_defers.loop_depth;
     const Stmt **snap = xmalloc((saved_len - target) * sizeof(const Stmt *));
     size_t cnt = 0;
     for (size_t i = saved_len; i > target; i--) {
         snap[cnt++] = g_defers.stmts[i - 1];
     }
     g_defers.len = 0;
+    g_defers.loop_depth = 0;
     for (size_t i = 0; i < cnt; i++) {
         emit_indent(out, indent);
         fputs("{\n", out);
@@ -911,7 +930,26 @@ static void emit_defers_down_to(FILE *out, size_t target, int indent, bool is_ma
         fputs("}\n", out);
     }
     g_defers.len = saved_len;
+    g_defers.loop_depth = saved_loop_depth;
     free(snap);
+}
+
+static void emit_cond_expr(FILE *out, const Expr *e, const Program *prog) {
+    if (e->kind == EXPR_BINARY && (e->op == TOK_EQ || e->op == TOK_NE)) {
+        if (e->left->ty.kind == TY_STR && e->right->ty.kind == TY_STR) {
+            fputs("strcmp(", out);
+            emit_expr(out, e->left, prog);
+            fputs(", ", out);
+            emit_expr(out, e->right, prog);
+            fprintf(out, ") %s 0", e->op == TOK_EQ ? "==" : "!=");
+        } else {
+            emit_expr(out, e->left, prog);
+            fprintf(out, " %s ", op_str(e->op));
+            emit_expr(out, e->right, prog);
+        }
+        return;
+    }
+    emit_expr(out, e, prog);
 }
 
 static bool has_pre_expr(const Expr *e) {
@@ -1057,7 +1095,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             break;
         case STMT_IF:
             fputs("if (", out);
-            emit_expr(out, s->expr, prog);
+            emit_cond_expr(out, s->expr, prog);
             fputs(") {\n", out);
             emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
             emit_indent(out, indent);
@@ -1069,7 +1107,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             } else if (s->else_if) {
                 const Stmt *ei = s->else_if;
                 fputs("} else if (", out);
-                emit_expr(out, ei->expr, prog);
+                emit_cond_expr(out, ei->expr, prog);
                 fputs(") {\n", out);
                 emit_block(out, &ei->then_blk, indent + 1, is_main, prog, cur_fn);
                 const Stmt *cur = ei;
@@ -1086,7 +1124,7 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
                     cur = cur->else_if;
                     emit_indent(out, indent);
                     fputs("} else if (", out);
-                    emit_expr(out, cur->expr, prog);
+                    emit_cond_expr(out, cur->expr, prog);
                     fputs(") {\n", out);
                     emit_block(out, &cur->then_blk, indent + 1, is_main, prog, cur_fn);
                 }
@@ -1110,9 +1148,11 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             break;
         case STMT_WHILE:
             fputs("while (", out);
-            emit_expr(out, s->expr, prog);
+            emit_cond_expr(out, s->expr, prog);
             fputs(") {\n", out);
+            if (g_defers.loop_depth < 64) g_defers.loop_marks[g_defers.loop_depth++] = g_defers.len;
             emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
+            if (g_defers.loop_depth > 0) g_defers.loop_depth--;
             emit_indent(out, indent);
             fputs("}\n", out);
             break;
@@ -1122,7 +1162,9 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             fprintf(out, "), wg_end_%d = (", s->temp_id);
             emit_expr(out, s->expr2, prog);
             fprintf(out, "); wg_v_%s < wg_end_%d; wg_v_%s++) {\n", s->name, s->temp_id, s->name);
+            if (g_defers.loop_depth < 64) g_defers.loop_marks[g_defers.loop_depth++] = g_defers.len;
             emit_block(out, &s->then_blk, indent + 1, is_main, prog, cur_fn);
+            if (g_defers.loop_depth > 0) g_defers.loop_depth--;
             emit_indent(out, indent);
             fputs("}\n", out);
             break;
@@ -1144,7 +1186,9 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
                 fprintf(out, "const %s wg_v_%s = wg_it_%d.data[wg_idx_%d];\n",
                         c_type(s->resolved_ty, eb, sizeof(eb), prog), s->name, s->temp_id, s->temp_id);
             }
+            if (g_defers.loop_depth < 64) g_defers.loop_marks[g_defers.loop_depth++] = g_defers.len;
             emit_block(out, &s->then_blk, indent + 2, is_main, prog, cur_fn);
+            if (g_defers.loop_depth > 0) g_defers.loop_depth--;
             emit_indent(out, indent + 1);
             fputs("}\n", out);
             emit_indent(out, indent);
@@ -1231,11 +1275,20 @@ static void emit_stmt(FILE *out, const Stmt *s, int indent, bool is_main, const 
             }
             break;
         case STMT_BREAK:
-            fputs("break;\n", out);
+        case STMT_CONTINUE: {
+            size_t target = (g_defers.loop_depth > 0) ? g_defers.loop_marks[g_defers.loop_depth - 1] : g_defers.len;
+            if (g_defers.len > target) {
+                fputs("{\n", out);
+                emit_defers_down_to(out, target, indent + 1, is_main, prog, cur_fn);
+                emit_indent(out, indent + 1);
+                fputs(s->kind == STMT_BREAK ? "break;\n" : "continue;\n", out);
+                emit_indent(out, indent);
+                fputs("}\n", out);
+            } else {
+                fputs(s->kind == STMT_BREAK ? "break;\n" : "continue;\n", out);
+            }
             break;
-        case STMT_CONTINUE:
-            fputs("continue;\n", out);
-            break;
+        }
         case STMT_EXPR:
             emit_expr(out, s->expr, prog);
             fputs(";\n", out);

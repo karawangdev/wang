@@ -2,6 +2,10 @@
 
 static const BuiltinSig g_builtins[] = {
     { "print",           1, { TY_UNKNOWN }, TY_VOID, true },
+    { "eprint",          1, { TY_UNKNOWN }, TY_VOID, true },
+    { "embed_file",      1, { TY_STR }, TY_STR, true },
+    { "read_line",       0, { 0 }, TY_STR, false },
+    { "sleep_ms",        1, { TY_I64 }, TY_VOID, false },
     { "assert",          2, { TY_BOOL, TY_STR }, TY_VOID, false },
     { "len",             1, { TY_UNKNOWN }, TY_I64,  true },
     { "push",            2, { TY_UNKNOWN, TY_UNKNOWN }, TY_VOID, true },
@@ -80,6 +84,8 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "str_to_i64") == 0 || strcmp(name, "str_to_f64") == 0 ||
              strcmp(name, "str_is_i64") == 0 || strcmp(name, "str_is_f64") == 0) n->use_parse = true;
     else if (strcmp(name, "time_ms") == 0) n->use_time = true;
+    else if (strcmp(name, "read_line") == 0) n->use_read_line = true;
+    else if (strcmp(name, "sleep_ms") == 0) n->use_sleep = true;
     else if (strcmp(name, "os_exit") == 0 || strcmp(name, "proc_run") == 0) n->use_os = true;
     else if (strcmp(name, "proc_exec") == 0) n->use_proc_exec = true;
     else if (strcmp(name, "map_keys") == 0) { n->use_map = true; n->use_map_keys = true; }
@@ -695,12 +701,77 @@ static Type check_expr(Checker *c, Expr *e) {
                     c_error(c, "W0303", e->line, e->col, msg);
                     return e->ty = ty_prim(b->ret);
                 }
-                if (strcmp(e->text, "print") == 0) {
+                if (strcmp(e->text, "print") == 0 || strcmp(e->text, "eprint") == 0) {
                     Type at = check_expr(c, e->args[0]);
                     if (at.kind == TY_VOID || at.kind == TY_STRUCT || at.kind == TY_ARRAY) {
-                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "print() supports i64, f64, bool, str");
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col,
+                                strcmp(e->text, "eprint") == 0 ? "eprint() supports i64, f64, bool, str" : "print() supports i64, f64, bool, str");
                     }
                     return e->ty = ty_prim(TY_VOID);
+                }
+                if (strcmp(e->text, "embed_file") == 0) {
+                    if (e->args[0]->kind != EXPR_STR) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "embed_file() requires a string literal path");
+                        return e->ty = ty_prim(TY_STR);
+                    }
+                    /* Unquote raw token text (e.g. "foo/bar.txt") */
+                    const char *raw = e->args[0]->text;
+                    size_t rlen = strlen(raw);
+                    char *rel = (rlen >= 2 && raw[0] == '"' && raw[rlen - 1] == '"')
+                        ? xstrndup(raw + 1, rlen - 2)
+                        : xstrdup(raw);
+                    char full[4096];
+                    if (rel[0] == '/') {
+                        snprintf(full, sizeof(full), "%s", rel);
+                    } else {
+                        const char *slash = c->path ? strrchr(c->path, '/') : NULL;
+                        if (slash) {
+                            size_t dlen = (size_t)(slash - c->path);
+                            snprintf(full, sizeof(full), "%.*s/%s", (int)dlen, c->path, rel);
+                        } else {
+                            snprintf(full, sizeof(full), "%s", rel);
+                        }
+                    }
+                    free(rel);
+                    FILE *fp = fopen(full, "rb");
+                    if (!fp) {
+                        char msg[512];
+                        snprintf(msg, sizeof(msg), "embed_file: cannot open '%s'", full);
+                        c_error(c, "W0202", e->args[0]->line, e->args[0]->col, msg);
+                        return e->ty = ty_prim(TY_STR);
+                    }
+                    fseek(fp, 0, SEEK_END);
+                    long sz = ftell(fp);
+                    fseek(fp, 0, SEEK_SET);
+                    if (sz < 0) sz = 0;
+                    unsigned char *data = xmalloc((size_t)sz + 1);
+                    size_t got = (sz > 0) ? fread(data, 1, (size_t)sz, fp) : 0;
+                    fclose(fp);
+                    /* Escape as a valid C string literal */
+                    size_t cap = got * 4 + 3;
+                    char *lit = xmalloc(cap);
+                    size_t o = 0;
+                    lit[o++] = '"';
+                    for (size_t i = 0; i < got; i++) {
+                        unsigned char ch = data[i];
+                        if (ch == '\\') { lit[o++] = '\\'; lit[o++] = '\\'; }
+                        else if (ch == '"') { lit[o++] = '\\'; lit[o++] = '"'; }
+                        else if (ch == '\n') { lit[o++] = '\\'; lit[o++] = 'n'; }
+                        else if (ch == '\r') { lit[o++] = '\\'; lit[o++] = 'r'; }
+                        else if (ch == '\t') { lit[o++] = '\\'; lit[o++] = 't'; }
+                        else if (ch < 0x20 || ch == 0x7f) {
+                            o += (size_t)snprintf(lit + o, 5, "\\x%02x", ch);
+                        } else {
+                            lit[o++] = (char)ch;
+                        }
+                    }
+                    lit[o++] = '"';
+                    lit[o] = '\0';
+                    free(data);
+                    free(e->text);
+                    e->kind = EXPR_STR;
+                    e->text = lit;
+                    return e->ty = ty_prim(TY_STR);
                 }
                 if (strcmp(e->text, "len") == 0) {
                     Type at = check_expr(c, e->args[0]);

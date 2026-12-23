@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v1.11.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v2.0.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -41,7 +41,8 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - **Bounds checking is automatic**: `arr[i]` exits cleanly on negative or out-of-range index.
 - **Validate numeric input** with `str_is_i64(s)` / `str_is_f64(s)` before `str_to_i64(s)` / `str_to_f64(s)`.
 - **No implicit int->str**: prefer `f"n={n}"` (or `i64_to_str(n)` with `+`/`+=`).
-- **Tagged enums, `match` expressions, `if let`, `defer` & `?`**: `enum Res { Ok(T), Err(str) }` — bind payloads in `match` / `if let` (`if let Opt::Some(v) = o { ... }`), use `match` as an expression, propagate errors with `?`, and clean up resources LIFO with `defer fs_remove(tmp)`.
+- **Tagged enums, `match` expressions, `if let`, `defer` & `?`**: `enum Res { Ok(T), Err(str) }` — bind payloads in `match` / `if let` (`if let Opt::Some(v) = o { ... }`), use `match` as an expression, propagate errors with `?`, and clean up resources LIFO with `defer fs_remove(tmp)` (runs on block exit, `break`, `continue`, `return`, and `?`).
+- **Single-binary CLI helpers**: `embed_file("path")` embeds assets at compile time; `eprint(x)` writes stderr; `read_line()` reads stdin; `sleep_ms(ms)` pauses.
 - **Tests**: functions named `fn test_*()` run automatically via `wangc test [--json] file.wg`; `--json` runs all tests even after an assertion failure.
 - **Runtime safety**: array bounds checking, `i64` division/modulo-by-zero checks, and an automatic bump arena (`wg_arena_free` at exit) are enabled automatically.
 - **Formatting**: run `wangc fmt --check .` (supports directories recursively) before committing.
