@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v2.2.0.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v2.3.0.
 ---
 
 # Wang (.wg) Coding Skill
@@ -44,6 +44,7 @@ Read `llms.txt` if you need the full built-in list. Follow this compact loop to 
 - **Tagged enums, `match` expressions, `if let`, `defer` & `?`**: `enum Res { Ok(T), Err(str) }` — bind payloads in `match` / `if let` (`if let Opt::Some(v) = o { ... }`), use `match` as an expression, propagate errors with `?`, and clean up resources LIFO with `defer fs_remove(tmp)` (runs on block exit, `break`, `continue`, `return`, and `?`; `return`/`break`/`continue`/`?` escaping `defer` are `W0304`).
 - **`impl` methods**: `impl User { fn create(...) -> User { ... } fn label(self) -> str { ... } }` — call via `User::create(...)` and `u.label()`. Works on both `struct` and `enum` (zero runtime overhead).
 - **Single-binary CLI helpers**: `embed_file("path")` embeds text assets (no NUL bytes); `embed_bytes("path")` embeds binary bytes (`[i64]`, NUL-safe); `eprint(x)` stderr; `read_line()` stdin; `sleep_ms(ms)`; `proc_status([str])` exit code; `fs_temp_path(prefix)`; `|>` pipe operator.
+- **CLI toolkit (v2.3.0)**: `arg_has(flag)`, `arg_val(flag, def)`, `args_pos()`, `is_tty_stdout()`, `is_tty_stdin()`, `read_all_stdin()`, `sort_str([str])`, `sort_i64([i64])`, `path_join`/`path_dir`/`path_base`/`path_ext`, `fs_cwd()`, `fs_size(p)`, `glob_match(pat, s)`.
 - **Token-saving idioms**: open slices `s[a..]`/`s[..b]`, struct shorthand `User { name, age }`, `.Variant` in `match`/`if let`, implicit return on trailing expr/`match`, `map_inc(m, k)`/`map_get_or(m, k, def)`, `str_contains(s, sub)`.
 - **Tests**: functions named `fn test_*()` run automatically via `wangc test [--json] file.wg`; `--json` runs all tests even after an assertion failure.
 - **Runtime safety**: array bounds checking, `i64` division/modulo-by-zero checks, and an automatic bump arena (`wg_arena_free` at exit) are enabled automatically.

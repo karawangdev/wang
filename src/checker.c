@@ -20,6 +20,21 @@ static const BuiltinSig g_builtins[] = {
     { "print_num",       1, { TY_I64 }, TY_VOID, false },
     { "args_count",      0, { 0 }, TY_I64, false },
     { "arg",             1, { TY_I64 }, TY_STR, false },
+    { "arg_has",         1, { TY_STR }, TY_BOOL, false },
+    { "arg_val",         2, { TY_STR, TY_STR }, TY_STR, false },
+    { "args_pos",        0, { 0 }, TY_ARRAY, false },
+    { "is_tty_stdout",   0, { 0 }, TY_BOOL, false },
+    { "is_tty_stdin",    0, { 0 }, TY_BOOL, false },
+    { "read_all_stdin",  0, { 0 }, TY_STR, false },
+    { "sort_str",        1, { TY_ARRAY }, TY_ARRAY, false },
+    { "sort_i64",        1, { TY_ARRAY }, TY_ARRAY, false },
+    { "path_join",       2, { TY_STR, TY_STR }, TY_STR, false },
+    { "path_dir",        1, { TY_STR }, TY_STR, false },
+    { "path_base",       1, { TY_STR }, TY_STR, false },
+    { "path_ext",        1, { TY_STR }, TY_STR, false },
+    { "fs_cwd",          0, { 0 }, TY_STR, false },
+    { "fs_size",         1, { TY_STR }, TY_I64, false },
+    { "glob_match",      2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "env_get",         1, { TY_STR }, TY_STR, false },
     { "fs_exists",       1, { TY_STR }, TY_BOOL, false },
     { "fs_is_dir",       1, { TY_STR }, TY_BOOL, false },
@@ -78,7 +93,18 @@ const BuiltinSig *find_builtin(const char *name) {
 }
 
 static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
-    if (strcmp(name, "args_count") == 0 || strcmp(name, "arg") == 0) n->use_args = true;
+    if (strcmp(name, "args_count") == 0 || strcmp(name, "arg") == 0 ||
+        strcmp(name, "arg_has") == 0 || strcmp(name, "arg_val") == 0) n->use_args = true;
+    else if (strcmp(name, "args_pos") == 0) { n->use_args = true; n->use_args_pos = true; }
+    else if (strcmp(name, "is_tty_stdout") == 0 || strcmp(name, "is_tty_stdin") == 0) n->use_tty = true;
+    else if (strcmp(name, "read_all_stdin") == 0) n->use_read_all_stdin = true;
+    else if (strcmp(name, "sort_str") == 0) n->use_sort_str = true;
+    else if (strcmp(name, "sort_i64") == 0) n->use_sort_i64 = true;
+    else if (strcmp(name, "path_join") == 0 || strcmp(name, "path_dir") == 0 ||
+             strcmp(name, "path_base") == 0 || strcmp(name, "path_ext") == 0 ||
+             strcmp(name, "fs_cwd") == 0) n->use_path_ops = true;
+    else if (strcmp(name, "fs_size") == 0) n->use_fs = true;
+    else if (strcmp(name, "glob_match") == 0) n->use_glob = true;
     else if (strcmp(name, "print_num") == 0) n->use_print_num = true;
     else if (strcmp(name, "env_get") == 0) n->use_env = true;
     else if (strcmp(name, "fs_exists") == 0 || strcmp(name, "fs_is_dir") == 0) n->use_fs = true;
@@ -942,6 +968,26 @@ static Type check_expr(Checker *c, Expr *e) {
                     }
                     prog_register_arr_elem(c->prog, ty_prim(TY_STR));
                     return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "args_pos") == 0) {
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "sort_str") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if ((at.kind != TY_ARRAY || at.elem != TY_STR) && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "sort_str() expects [str]");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_STR));
+                    return e->ty = ty_array(ty_prim(TY_STR));
+                }
+                if (strcmp(e->text, "sort_i64") == 0) {
+                    Type at = check_expr(c, e->args[0]);
+                    if ((at.kind != TY_ARRAY || at.elem != TY_I64) && at.kind != TY_UNKNOWN) {
+                        c_error(c, "W0301", e->args[0]->line, e->args[0]->col, "sort_i64() expects [i64]");
+                    }
+                    prog_register_arr_elem(c->prog, ty_prim(TY_I64));
+                    return e->ty = ty_array(ty_prim(TY_I64));
                 }
                 if (strcmp(e->text, "map_keys") == 0) {
                     Type at = check_expr(c, e->args[0]);
