@@ -126,6 +126,7 @@ typedef struct {
     size_t sym_len, sym_cap;
     int scope_depth;
     int loop_depth;
+    int defer_depth;
     FnDecl *cur_fn;
     bool had_error;
 } Checker;
@@ -589,6 +590,9 @@ static Type check_expr(Checker *c, Expr *e) {
             return e->ty = res_ty;
         }
         case EXPR_TRY: {
+            if (c->defer_depth > 0) {
+                c_error(c, "W0304", e->line, e->col, "cannot use '?' operator inside a 'defer' block");
+            }
             Type st = check_expr(c, e->left);
             if (st.kind != TY_ENUM) {
                 if (st.kind != TY_UNKNOWN) {
@@ -1028,6 +1032,11 @@ static void check_stmt(Checker *c, Stmt *s) {
             break;
         }
         case STMT_RETURN: {
+            if (c->defer_depth > 0) {
+                c_error(c, "W0304", s->line, s->col, "cannot use 'return' inside a 'defer' block");
+                if (s->expr) check_expr(c, s->expr);
+                break;
+            }
             bool is_main = (strcmp(c->cur_fn->name, "main") == 0);
             if (s->expr) {
                 Type rt = check_expr(c, s->expr);
@@ -1050,14 +1059,22 @@ static void check_stmt(Checker *c, Stmt *s) {
             }
             break;
         }
-        case STMT_DEFER:
+        case STMT_DEFER: {
+            int saved_loop = c->loop_depth;
+            c->loop_depth = 0;
+            c->defer_depth++;
             check_block(c, &s->then_blk);
+            c->defer_depth--;
+            c->loop_depth = saved_loop;
             break;
+        }
         case STMT_BREAK:
         case STMT_CONTINUE:
             if (c->loop_depth == 0) {
                 c_error(c, "W0304", s->line, s->col,
-                        s->kind == STMT_BREAK ? "'break' used outside loop" : "'continue' used outside loop");
+                        c->defer_depth > 0
+                            ? (s->kind == STMT_BREAK ? "cannot 'break' out of a 'defer' block" : "cannot 'continue' out of a 'defer' block")
+                            : (s->kind == STMT_BREAK ? "'break' used outside loop" : "'continue' used outside loop"));
             }
             break;
         case STMT_EXPR:

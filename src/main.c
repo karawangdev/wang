@@ -433,24 +433,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0 || is_test) {
         bool is_run = (strcmp(cmd, "run") == 0) || is_test;
-        char out_tmp[] = "/tmp/wang_bin_XXXXXX";
-        const char *out_bin = "a.out";
-        if (is_run) {
-            int bfd = mkstemp(out_tmp);
-            if (bfd < 0) { perror("mkstemp"); free_program(&prog); free(toml_entry); return 1; }
-            close(bfd);
-            out_bin = out_tmp;
-        } else {
-            for (int i = arg_start; i < argc - 1; i++) {
-                if (strcmp(argv[i], "-o") == 0) out_bin = argv[i + 1];
-            }
-        }
-
         char tmp_c[] = "/tmp/wang_src_XXXXXX.c";
         int cfd = mkstemps(tmp_c, 2);
         if (cfd < 0) {
             perror("mkstemps");
-            if (is_run) remove(out_tmp);
             free_program(&prog);
             free(toml_entry);
             return 1;
@@ -459,7 +445,6 @@ int main(int argc, char **argv) {
         if (!f) {
             close(cfd);
             remove(tmp_c);
-            if (is_run) remove(out_tmp);
             free_program(&prog);
             free(toml_entry);
             return 1;
@@ -469,22 +454,77 @@ int main(int argc, char **argv) {
         free_program(&prog);
         free(toml_entry);
 
-        char *cc_argv[9];
-        int ci = 0;
-        cc_argv[ci++] = "cc";
-        cc_argv[ci++] = "-O3";
-        cc_argv[ci++] = "-march=native";
-        if (needs.use_pthread) cc_argv[ci++] = "-pthread";
-        cc_argv[ci++] = tmp_c;
-        cc_argv[ci++] = "-o";
-        cc_argv[ci++] = (char *)out_bin;
-        cc_argv[ci] = NULL;
+        const char *out_bin = "a.out";
+        char cache_bin[4096];
+        char cache_tmp[4128];
+        bool cache_hit = false;
 
-        int rc = run_proc(cc_argv);
-        remove(tmp_c);
-        if (rc != 0) {
-            if (is_run) remove(out_tmp);
-            return 1;
+        if (is_run) {
+            /* Compute FNV-1a 64-bit hash of generated C99 source + version + flags */
+            unsigned long long h = 14695981039346656037ULL;
+            for (const unsigned char *p = (const unsigned char *)WANG_VERSION; *p; p++) {
+                h ^= *p; h *= 1099511628211ULL;
+            }
+            h ^= (unsigned long long)(needs.use_pthread ? 1 : 0); h *= 1099511628211ULL;
+            FILE *hf = fopen(tmp_c, "rb");
+            if (hf) {
+                unsigned char buf[8192];
+                size_t nr;
+                while ((nr = fread(buf, 1, sizeof(buf), hf)) > 0) {
+                    for (size_t i = 0; i < nr; i++) { h ^= buf[i]; h *= 1099511628211ULL; }
+                }
+                fclose(hf);
+            }
+            const char *home = getenv("HOME");
+            char cdir[4000];
+            if (home && home[0]) {
+                char pdir[3900];
+                snprintf(pdir, sizeof(pdir), "%s/.cache", home);
+                mkdir(pdir, 0755);
+                snprintf(cdir, sizeof(cdir), "%s/.cache/wang", home);
+                mkdir(cdir, 0755);
+            } else {
+                snprintf(cdir, sizeof(cdir), "/tmp/wang_cache");
+                mkdir(cdir, 0755);
+            }
+            snprintf(cache_bin, sizeof(cache_bin), "%s/bin_%016llx", cdir, h);
+            snprintf(cache_tmp, sizeof(cache_tmp), "%s.tmp.%ld", cache_bin, (long)getpid());
+            out_bin = cache_bin;
+            if (access(cache_bin, X_OK) == 0) {
+                cache_hit = true;
+                remove(tmp_c);
+            }
+        } else {
+            for (int i = arg_start; i < argc - 1; i++) {
+                if (strcmp(argv[i], "-o") == 0) out_bin = argv[i + 1];
+            }
+        }
+
+        if (!cache_hit) {
+            char *cc_argv[9];
+            int ci = 0;
+            cc_argv[ci++] = "cc";
+            cc_argv[ci++] = "-O3";
+            cc_argv[ci++] = "-march=native";
+            if (needs.use_pthread) cc_argv[ci++] = "-pthread";
+            cc_argv[ci++] = tmp_c;
+            cc_argv[ci++] = "-o";
+            cc_argv[ci++] = (char *)(is_run ? cache_tmp : out_bin);
+            cc_argv[ci] = NULL;
+
+            int rc = run_proc(cc_argv);
+            remove(tmp_c);
+            if (rc != 0) {
+                if (is_run) remove(cache_tmp);
+                return 1;
+            }
+            if (is_run) {
+                if (rename(cache_tmp, cache_bin) != 0) {
+                    remove(cache_tmp);
+                    perror("rename");
+                    return 1;
+                }
+            }
         }
 
         if (is_run) {
@@ -494,9 +534,8 @@ int main(int argc, char **argv) {
             r_argv[0] = (char *)out_bin;
             for (int i = 0; i < extra; i++) r_argv[i + 1] = argv[arg_start + i];
             r_argv[extra + 1] = NULL;
-            rc = run_proc(r_argv);
+            int rc = run_proc(r_argv);
             free(r_argv);
-            remove(out_tmp);
             return rc;
         }
         printf("Built native: %s\n", out_bin);

@@ -25,8 +25,8 @@ Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -m
 
 | Workload | Methodology | Tool | Time | Notes |
 | :--- | :--- | :--- | :---: | :--- |
-| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `Wang (wgrep)` | **`8.69 ms`** | flat dir (no thread spawn) |
-| | | `Rust ripgrep (rg)` | `8.67 ms` | startup-bound |
+| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `Wang (wgrep)` | `8.56 ms` | flat dir (tie/startup-bound) |
+| | | `Rust ripgrep (rg)` | `9.15 ms` | flat dir (tie/startup-bound) |
 | **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 3 warmups | **`Wang (wgrep)`** | **`9.14 ms`** | `min=8.90 ms`, **35 KB** bin, **3.62 MB** RSS |
 | | | `Rust ripgrep (rg)` | `14.58 ms` | `min=14.05 ms`, 6.2 MB bin, 6.70 MB RSS |
 | **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`Wang (wcount)`** | **`21.93 ms`** | **2.7× faster** than `wc -l` (`59.82 ms`) |
@@ -38,8 +38,8 @@ Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -m
 
 ## Features (`v2.0.0`)
 
-- **Loop-Safe `defer`, `if let` & Clean C99 Output** — `defer <stmt>` / `defer { ... }` executes LIFO on block exit, `return`, `?` early return, **and `break`/`continue` (scoped to the innermost loop boundary)**; `if let Enum::Variant(v) = expr { ... } else { ... }`; clean `if`/`while` codegen emits zero `-Wparentheses-equality` warnings under Apple Clang.
-- **Single-Binary CLI Ergonomics** — compile-time `embed_file("path") -> str`, polymorphic `eprint(x)` (stderr), `read_line() -> str` (stdin, arena-allocated), and `sleep_ms(ms)`.
+- **Loop-Safe `defer`, `if let` & Clean C99 Output** — `defer <stmt>` / `defer { ... }` executes LIFO on block exit, `return`, `?` early return, **and `break`/`continue` (scoped to the innermost loop boundary)**; `return`/`break`/`continue`/`?` escaping a `defer` body are rejected at compile time with `W0304`. `if let Enum::Variant(v) = expr { ... } else { ... }`; clean `if`/`while` codegen emits zero `-Wparentheses-equality` warnings under Apple Clang.
+- **Single-Binary CLI Ergonomics** — compile-time `embed_file("path") -> str` (for UTF-8/text assets without NUL bytes; config, templates, SQL), polymorphic `eprint(x)` (stderr), `read_line() -> str` (stdin, arena-allocated), `sleep_ms(ms)`, and persistent content-hash build cache for `wangc run` / `wangc test`.
 - **`wgrep` Turbo** — `ARM NEON` 2-byte SIMD prefilter, `openat()`, `fstat`-skip `read()` for files `< 64 KB`, direct `write()`, and dynamic worker count (`9.14 ms` vs `ripgrep` `14.58 ms` on a multi-hundred-file repo, **35 KB** binary).
 
 - **Tagged Enums (`Result` / `Option` style) + `match` Expressions & `?`** — `enum Res { Ok(str), Err(str) }` and `enum Opt { Some(i64), None }` with C99 tagged-union codegen, `match` payload binding (`Res::Ok(v) => ...` or `Res::Ok(_) => ...`), `match` as an expression (`let x = match opt { ... }`), postfix `?` propagation (`let v = safe_div(a, b)?`), type/arity checks (`W0301`/`W0303`), and `wangc outline [--json]` payload signatures.
@@ -82,7 +82,7 @@ Or build from source:
 
 ```bash
 make                                  # builds ./wangc (v2.0.0)
-make test                             # runs all 64 smoke tests
+make test                             # runs all 66 smoke tests
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 

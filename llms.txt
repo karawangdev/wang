@@ -33,7 +33,7 @@
 - Array lit: `[1, 2, 3]`, empty typed `var xs: [i64] = []`
 
 ## Built-ins
-- Core/IO: `print(i64|f64|bool|str)`, `eprint(i64|f64|bool|str)`, `read_line()->str`, `sleep_ms(i64)`, `embed_file("path")->str` (compile-time), `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`, `pop(var [T])->T`
+- Core/IO: `print(i64|f64|bool|str)`, `eprint(i64|f64|bool|str)`, `read_line()->str`, `sleep_ms(i64)`, `embed_file("path")->str` (compile-time text assets, no NUL bytes), `print_num(i64)`, `assert(bool, str)`, `len(str|[T])->i64`, `push(var [T], T)`, `pop(var [T])->T`
 - CLI/OS: `args_count()->i64`, `arg(i64)->str`, `env_get(str)->str`, `time_ms()->i64`, `os_exit(i64)`, `proc_exec([str])->str` (no shell, safe), `proc_run(str)->str` (shell `/bin/sh -c`)
 - FS: `fs_exists(str)->bool`, `fs_is_dir(str)->bool`, `fs_mkdir(str)->bool`, `fs_remove(str)->bool`, `fs_read(str)->str`, `fs_read_lines(str)->[str]` (pure), `fs_write(str, str)->bool`, `fs_write_lines(str, [str])->bool`, `fs_append(str, str)->bool`, `fs_count_lines(str)->i64` (pure), `fs_find_files(str)->[str]` (pure), `fs_find_dir(str)->i64` (streams stdout)
 - Str: `str_len(str)->i64`, `str_contains(str, str)->bool`, `str_index_of(str, str)->i64`, `str_starts_with(str, str)->bool`, `str_ends_with(str, str)->bool`, `str_trim(str)->str`, `str_upper(str)->str`, `str_lower(str)->str`, `str_replace(str, str, str)->str`, `str_split(str, str)->[str]`, `str_join([str], str)->str`, `str_sub(str, i64, i64)->str`
