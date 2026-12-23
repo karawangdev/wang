@@ -127,9 +127,11 @@ static void emit_runtime(FILE *out) {
     fprintf(out, "    struct dirent *ent; char path[4096];\n");
     fprintf(out, "    while ((ent = readdir(d))) {\n");
     fprintf(out, "        const char *n = ent->d_name;\n");
-    fprintf(out, "        if (strcmp(n, \".\") == 0 || strcmp(n, \"..\") == 0 || strcmp(n, \".git\") == 0 || strcmp(n, \"node_modules\") == 0 || strcmp(n, \"target\") == 0) continue;\n");
+    fprintf(out, "        if (n[0] == '.' || strcmp(n, \"node_modules\") == 0 || strcmp(n, \"target\") == 0) continue;\n");
     fprintf(out, "        snprintf(path, sizeof(path), \"%%s/%%s\", dir, n);\n");
-    fprintf(out, "        if (fs_is_dir(path)) wg_collect(q, path);\n");
+    fprintf(out, "        bool is_d = (ent->d_type == DT_DIR);\n");
+    fprintf(out, "        if (ent->d_type == DT_UNKNOWN) is_d = fs_is_dir(path);\n");
+    fprintf(out, "        if (is_d) wg_collect(q, path);\n");
     fprintf(out, "        else wg_q_push(q, path);\n");
     fprintf(out, "    }\n    closedir(d);\n}\n");
     fprintf(out, "static void *wg_worker(void *arg) {\n");
