@@ -1,0 +1,14 @@
+// wgrep - A fast native grep CLI written in Wang (.wg)
+fn main() {
+    if args_count() < 3 {
+        print("Usage: wgrep <pattern> <file>")
+        return 1
+    }
+    let pattern = arg(1)
+    let path = arg(2)
+    if !fs_exists(path) {
+        print("\x1b[31merror:\x1b[0m file not found")
+        return 1
+    }
+    wgrep_file(path, pattern)
+}
