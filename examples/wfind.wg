@@ -1,9 +1,14 @@
 // wfind - Ultra-fast directory traversal (find) written in Wang (.wg)
+// Pure-Wang over fs_find_files. The streaming dirent builtin fs_find_dir is
+// not yet ported to the self-hosted codegen; see docs/ai-agent-notes.md.
+// Usage: wfind [dir]   (default: .)
 fn main() {
-    if args_count() < 2 {
-        fs_find_dir(".")
-    } else {
-        let dir = arg(1)
-        fs_find_dir(dir)
+    var dir = "."
+    if args_count() >= 2 {
+        dir = arg(1)
+    }
+    let files = fs_find_files(dir)
+    for f in files {
+        print(f)
     }
 }

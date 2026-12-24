@@ -1,0 +1,36 @@
+// wwhich - Pure Wang locate executable(s) in PATH (mini which)
+// Usage: wwhich <command> [command2 ...]
+// Note: existence check along PATH dirs (no +x test); PATH separator is ':' (macOS/Linux).
+
+fn main() {
+    let names = args_pos()
+    if len(names) == 0 {
+        eprint("usage: wwhich <command> [command2 ...]")
+        os_exit(1)
+    }
+
+    let dirs = str_split(env_get("PATH"), ":")
+    var all_found = true
+
+    for name in names {
+        var found = ""
+        for d in dirs {
+            if found == "" {
+                let cand = path_join(d, name)
+                if fs_exists(cand) {
+                    found = cand
+                }
+            }
+        }
+        if found != "" {
+            print(found)
+        } else {
+            eprint(f"wwhich: {name} not found in PATH")
+            all_found = false
+        }
+    }
+
+    if !all_found {
+        os_exit(1)
+    }
+}

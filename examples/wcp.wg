@@ -1,0 +1,33 @@
+// wcp - Pure Wang file copy (mini cp)
+// Usage: wcp <source> <dest>   (overwrites dest)
+//
+// NOTE: text-based via fs_read/fs_write. True binary/NUL-safe copy would use
+// fs_read_bytes/fs_write_bytes, but the self-hosted wangc 0.1.1 C codegen is
+// missing the fs_read_bytes runtime mapping (it emits an undeclared
+// wg_fn_fs_read_bytes call). fs_write_bytes is implemented; once the read side
+// runtime is added to bootstrap/wangc_mini.wg this can switch to byte arrays.
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 2 {
+        eprint("usage: wcp <source> <dest>")
+        os_exit(1)
+    }
+
+    let src = pos[0]
+    let dst = pos[1]
+
+    if !fs_exists(src) {
+        eprint(f"wcp: {src}: No such file or directory")
+        os_exit(1)
+    }
+
+    let data = fs_read(src)
+    let ok = fs_write(dst, data)
+    if !ok {
+        eprint(f"wcp: cannot write to {dst}")
+        os_exit(1)
+    }
+
+    print(f"{src} -> {dst} ({str_len(data)} chars)")
+}
