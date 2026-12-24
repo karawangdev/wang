@@ -1283,7 +1283,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static void wg_vec_str_push(WgVecStr *v, const char *x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 128; v->data = (const char **)realloc(v->data, (size_t)v->cap * sizeof(const char *)); } v->data[v->len++] = x; }")
     }
     if u_str_sub {
-        push(out, "static const char *wg_str_sub(const char *s, long long st, long long en) { if (!s) return \"\"; long long l = (long long)strlen(s); if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\"; size_t n = (size_t)(en - st); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + st, n); o[n] = '\\0'; return o; }")
+        push(out, "static const char *wg_sub_last_s = NULL; static long long wg_sub_last_l = 0;")
+        push(out, "static const char *wg_str_sub(const char *s, long long st, long long en) { if (!s) return \"\"; long long l = (s == wg_sub_last_s) ? wg_sub_last_l : (wg_sub_last_s = s, wg_sub_last_l = (long long)strlen(s)); if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\"; size_t n = (size_t)(en - st); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + st, n); o[n] = '\\0'; return o; }")
     }
     if u_str_join {
         push(out, "static const char *wg_str_join(WgVecStr v, const char *sep) { if (!sep) sep = \"\"; if (v.len == 0) return \"\"; size_t sl = strlen(sep), tot = 0; for (long long i = 0; i < v.len; i++) { tot += v.data[i] ? strlen(v.data[i]) : 0; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep, sl); q += sl; } const char *s = v.data[i] ? v.data[i] : \"\"; size_t l = strlen(s); memcpy(q, s, l); q += l; } *q = '\\0'; return o; }")
