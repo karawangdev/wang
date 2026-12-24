@@ -5,9 +5,16 @@ PREFIX  ?= $(HOME)/.local/bin
 SRCS    := src/util.c src/lexer.c src/parser.c src/checker.c src/codegen.c src/lsp.c src/main.c
 OBJS    := $(SRCS:.c=.o)
 
-.PHONY: all test bench install clean
+.PHONY: all selfhost verify-selfhost test bench install clean
 
 all: wangc
+
+selfhost:
+	$(CC) -O3 bootstrap/seed.c -o wangc_self
+	@echo "Built 100% Wang-authored self-hosted compiler: ./wangc_self"
+
+verify-selfhost: all
+	sh bootstrap/verify.sh
 
 wangc: $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o wangc
@@ -27,4 +34,4 @@ install: all
 	@echo "Installed wangc to $(PREFIX)"
 
 clean:
-	rm -f wangc $(OBJS) a.out
+	rm -f wangc wangc_self $(OBJS) a.out
