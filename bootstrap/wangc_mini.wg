@@ -104,8 +104,12 @@ fn c_ty(t: str) -> str {
     if t == "str" { return "const char *" }
     if t == "bool" { return "bool" }
     if t == "void" || t == "" { return "void" }
-    if t == "[i64]" { return "WgVecI64" }
+    if t == "[i64]" || t == "[bool]" { return "WgVecI64" }
     if t == "[str]" { return "WgVecStr" }
+    if str_starts_with(t, "[") && str_ends_with(t, "]") {
+        let inner = str_sub(t, 1, str_len(t) - 1)
+        return "WgVec_" + inner
+    }
     return "wg_t_" + t
 }
 
@@ -1100,6 +1104,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
             if tk_text[p] == "}" { p = p + 1 }
             push(type_out, "typedef struct { " + str_join(cflds, " ") + " } wg_t_" + sname + ";")
+            push(type_out, "typedef struct { wg_t_" + sname + " *data; long long len; long long cap; } WgVec_" + sname + ";")
+            push(type_out, "static inline void wg_vec_" + sname + "_push(WgVec_" + sname + " *v, wg_t_" + sname + " x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 16; v->data = (wg_t_" + sname + " *)realloc(v->data, (size_t)v->cap * sizeof(wg_t_" + sname + ")); } v->data[v->len++] = x; }")
             if cmd == "outline" {
                 let sig = "struct " + sname + " { " + str_join(oflds, ", ") + " }"
                 if json_mode {
@@ -1577,7 +1583,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                 }
                 if vty == "" { vty = "i64" }
-                if vty == "[i64]" { u_vec_i64 = true }
+                if vty == "[i64]" || vty == "[bool]" { u_vec_i64 = true }
                 if vty == "[str]" { u_vec_str = true }
                 push(sym_names, vn)
                 push(sym_tys, vty)
@@ -1754,17 +1760,22 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     let arr_ty = lookup_str_map(sym_names, sym_tys, arr_raw, "[str]")
                     var el_ty = "str"
                     var c_el = "const char *"
-                    if arr_ty == "[i64]" {
+                    if arr_ty == "[i64]" || arr_ty == "[bool]" {
                         el_ty = "i64"
                         c_el = "long long"
+                    } else if str_starts_with(arr_ty, "[") && str_ends_with(arr_ty, "]") {
+                        let inner_e = str_sub(arr_ty, 1, str_len(arr_ty) - 1)
+                        if inner_e != "str" {
+                            el_ty = inner_e
+                            c_el = c_ty(inner_e)
+                        }
                     }
                     push(sym_names, it_name)
                     push(sym_tys, el_ty)
                     var loop_arr = arr_s
                     if str_index_of(arr_s, "(") >= 0 {
                         let tmp_a = "wg_fa_" + it_name
-                        var c_vt = "WgVecStr"
-                        if arr_ty == "[i64]" { c_vt = "WgVecI64" }
+                        var c_vt = c_ty(arr_ty)
                         push(body_out, ind_str(depth) + c_vt + " " + tmp_a + " = " + arr_s + ";")
                         loop_arr = tmp_a
                     }
@@ -1953,6 +1964,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     if arr_ty == "[str]" {
                         u_vec_str = true
                         push(buf, "wg_vec_str_push(&wg_v_" + arr_name)
+                    } else if arr_ty == "[i64]" || arr_ty == "[bool]" {
+                        u_vec_i64 = true
+                        push(buf, "wg_vec_i64_push(&wg_v_" + arr_name)
+                    } else if str_starts_with(arr_ty, "[") && str_ends_with(arr_ty, "]") {
+                        let inner_p = str_sub(arr_ty, 1, str_len(arr_ty) - 1)
+                        push(buf, "wg_vec_" + inner_p + "_push(&wg_v_" + arr_name)
                     } else {
                         u_vec_i64 = true
                         push(buf, "wg_vec_i64_push(&wg_v_" + arr_name)
@@ -2110,7 +2127,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     if at == "[str]" {
                         vtag = "s"
                         push(buf, "wg_v_" + tt + ".data")
-                    } else if at == "[i64]" {
+                    } else if at == "[i64]" || at == "[bool]" {
+                        push(buf, "wg_v_" + tt + ".data")
+                    } else if str_starts_with(at, "[") && str_ends_with(at, "]") {
                         push(buf, "wg_v_" + tt + ".data")
                     } else {
                         push(buf, "wg_v_" + tt)

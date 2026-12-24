@@ -292,9 +292,13 @@ const char * wg_fn_c_ty(const char * wg_v_t) {
     }
         if (wg_str_eq(wg_v_t, "void")||wg_str_eq(wg_v_t, "")) {return "void";
     }
-        if (wg_str_eq(wg_v_t, "[i64]")) {return "WgVecI64";
+        if (wg_str_eq(wg_v_t, "[i64]")||wg_str_eq(wg_v_t, "[bool]")) {return "WgVecI64";
     }
         if (wg_str_eq(wg_v_t, "[str]")) {return "WgVecStr";
+    }
+        if (wg_str_starts_with(wg_v_t,"[")&&wg_str_ends_with(wg_v_t,"]")) {
+        const char * wg_v_inner=wg_str_sub(wg_v_t,1LL,wg_str_len(wg_v_t)-1LL);
+        return wg_str_cat("WgVec_", wg_v_inner);
     }
     return wg_str_cat("wg_t_", wg_v_t);
 }
@@ -1423,6 +1427,8 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 if (wg_str_eq(wg_v_tk_text.data[wg_v_p], "}")) {wg_v_p=wg_v_p+1LL;
             }
             wg_vec_str_push(&wg_v_type_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("typedef struct { ", wg_str_join(wg_v_cflds," ")), " } wg_t_"), wg_v_sname), ";"));
+            wg_vec_str_push(&wg_v_type_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("typedef struct { wg_t_", wg_v_sname), " *data; long long len; long long cap; } WgVec_"), wg_v_sname), ";"));
+            wg_vec_str_push(&wg_v_type_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("static inline void wg_vec_", wg_v_sname), "_push(WgVec_"), wg_v_sname), " *v, wg_t_"), wg_v_sname), " x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 16; v->data = (wg_t_"), wg_v_sname), " *)realloc(v->data, (size_t)v->cap * sizeof(wg_t_"), wg_v_sname), ")); } v->data[v->len++] = x; }"));
                 if (wg_str_eq(wg_v_cmd, "outline")) {
                 const char * wg_v_sig=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("struct ", wg_v_sname), " { "), wg_str_join(wg_v_oflds,", ")), " }");
                     if (wg_v_json_mode) {
@@ -1922,7 +1928,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 }
                     if (wg_str_eq(wg_v_vty, "")) {wg_v_vty="i64";
                 }
-                    if (wg_str_eq(wg_v_vty, "[i64]")) {wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_vty, "[i64]")||wg_str_eq(wg_v_vty, "[bool]")) {wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_vty, "[str]")) {wg_v_u_vec_str=true;
                 }
@@ -2113,18 +2119,22 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                     const char * wg_v_arr_ty=wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_arr_raw,"[str]");
                     const char * wg_v_el_ty="str";
                     const char * wg_v_c_el="const char *";
-                        if (wg_str_eq(wg_v_arr_ty, "[i64]")) {
+                        if (wg_str_eq(wg_v_arr_ty, "[i64]")||wg_str_eq(wg_v_arr_ty, "[bool]")) {
                         wg_v_el_ty="i64";
                         wg_v_c_el="long long";
+                        }else if (wg_str_starts_with(wg_v_arr_ty,"[")&&wg_str_ends_with(wg_v_arr_ty,"]")) {
+                        const char * wg_v_inner_e=wg_str_sub(wg_v_arr_ty,1LL,wg_str_len(wg_v_arr_ty)-1LL);
+                            if ((!wg_str_eq(wg_v_inner_e, "str"))) {
+                            wg_v_el_ty=wg_v_inner_e;
+                            wg_v_c_el=wg_fn_c_ty(wg_v_inner_e);
+                        }
                     }
                     wg_vec_str_push(&wg_v_sym_names,wg_v_it_name);
                     wg_vec_str_push(&wg_v_sym_tys,wg_v_el_ty);
                     const char * wg_v_loop_arr=wg_v_arr_s;
                         if (wg_str_index_of(wg_v_arr_s,"(")>=0LL) {
                         const char * wg_v_tmp_a=wg_str_cat("wg_fa_", wg_v_it_name);
-                        const char * wg_v_c_vt="WgVecStr";
-                            if (wg_str_eq(wg_v_arr_ty, "[i64]")) {wg_v_c_vt="WgVecI64";
-                        }
+                        const char * wg_v_c_vt=wg_fn_c_ty(wg_v_arr_ty);
                         wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth), wg_v_c_vt), " "), wg_v_tmp_a), " = "), wg_v_arr_s), ";"));
                         wg_v_loop_arr=wg_v_tmp_a;
                     }
@@ -2340,6 +2350,12 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                         if (wg_str_eq(wg_v_arr_ty, "[str]")) {
                         wg_v_u_vec_str=true;
                         wg_vec_str_push(&wg_v_buf,wg_str_cat("wg_vec_str_push(&wg_v_", wg_v_arr_name));
+                        }else if (wg_str_eq(wg_v_arr_ty, "[i64]")||wg_str_eq(wg_v_arr_ty, "[bool]")) {
+                        wg_v_u_vec_i64=true;
+                        wg_vec_str_push(&wg_v_buf,wg_str_cat("wg_vec_i64_push(&wg_v_", wg_v_arr_name));
+                        }else if (wg_str_starts_with(wg_v_arr_ty,"[")&&wg_str_ends_with(wg_v_arr_ty,"]")) {
+                        const char * wg_v_inner_p=wg_str_sub(wg_v_arr_ty,1LL,wg_str_len(wg_v_arr_ty)-1LL);
+                        wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat("wg_vec_", wg_v_inner_p), "_push(&wg_v_"), wg_v_arr_name));
                         }else  {
                         wg_v_u_vec_i64=true;
                         wg_vec_str_push(&wg_v_buf,wg_str_cat("wg_vec_i64_push(&wg_v_", wg_v_arr_name));
@@ -2496,7 +2512,9 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                         if (wg_str_eq(wg_v_at, "[str]")) {
                         wg_v_vtag="s";
                         wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat("wg_v_", wg_v_tt), ".data"));
-                        }else if (wg_str_eq(wg_v_at, "[i64]")) {
+                        }else if (wg_str_eq(wg_v_at, "[i64]")||wg_str_eq(wg_v_at, "[bool]")) {
+                        wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat("wg_v_", wg_v_tt), ".data"));
+                        }else if (wg_str_starts_with(wg_v_at,"[")&&wg_str_ends_with(wg_v_at,"]")) {
                         wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat("wg_v_", wg_v_tt), ".data"));
                         }else  {
                         wg_vec_str_push(&wg_v_buf,wg_str_cat("wg_v_", wg_v_tt));
