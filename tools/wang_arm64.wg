@@ -11,7 +11,14 @@
 //   - Control flow: if a <op> b { ... } and while a <op> b { ... } (==, !=, <, <=, >, >=)
 //   - return expr (raw SYS_exit with computed register value in x0)
 //
-// Usage: wang_arm64 <input.wg> -o <output>
+// Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64]
+
+fn emit_u16_le(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    push(out, v % 256)
+    push(out, (v / 256) % 256)
+    return out
+}
 
 fn emit_u32_le(buf: [i64], v: i64) -> [i64] {
     var out = buf
@@ -224,7 +231,7 @@ fn emit_cond_inv(code: [i64], cond_str: str, names: [str], regs: [i64]) -> [i64]
 }
 
 // Native ARM64 print_num(expr): converts unsigned 64-bit integer to decimal on stack & SYS_write
-fn emit_print_num(code: [i64], expr: str, names: [str], regs: [i64]) -> [i64] {
+fn emit_print_num(code: [i64], expr: str, names: [str], regs: [i64], sys_reg: i64, sys_write: i64, svc_insn: i64) -> [i64] {
     var c = emit_expr(code, expr, 11, names, regs) // x11 = value
     push(c, arm_sub_sp(32))                        // reserve 32B stack buf
     push(c, arm_movz(12, 31))                      // x12 = index = 31
@@ -248,8 +255,8 @@ fn emit_print_num(code: [i64], expr: str, names: [str], regs: [i64]) -> [i64] {
     push(c, arm_add_reg(1, 14, 12))                // ptr = sp + x12
     push(c, arm_movz(13, 32))
     push(c, arm_sub_reg(2, 13, 12))                // len = 32 - x12
-    push(c, arm_movz(16, 4))                       // SYS_write
-    push(c, 3556773889)                            // svc #0x80
+    push(c, arm_movz(sys_reg, sys_write))           // SYS_write
+    push(c, svc_insn)                              // svc
     push(c, arm_add_sp(32))                        // restore sp
     return c
 }
@@ -262,6 +269,18 @@ fn main() {
     }
     let in_path = pos[0]
     let out_path = arg_val("-o", "a.out")
+    let target = arg_val("--target", "macos-arm64")
+    let is_linux: bool = target == "linux-arm64"
+    var sys_reg = 16
+    var sys_write = 4
+    var sys_exit = 1
+    var svc_insn = 3556773889 // svc #0x80 (macOS)
+    if is_linux {
+        sys_reg = 8
+        sys_write = 64
+        sys_exit = 93
+        svc_insn = 3556769793 // svc #0 (Linux AArch64)
+    }
     if !fs_exists(in_path) {
         eprint("wang_arm64: file not found: " + in_path)
         os_exit(1)
@@ -371,7 +390,7 @@ fn main() {
             let rp = str_index_of(ln, ")")
             if rp > 10 {
                 let expr = str_sub(ln, 10, rp)
-                code = emit_print_num(code, expr, var_names, var_regs)
+                code = emit_print_num(code, expr, var_names, var_regs, sys_reg, sys_write, svc_insn)
             }
             continue
         }
@@ -389,8 +408,8 @@ fn main() {
                 pool_len = pool_len + mlen
                 push(code, 268435457)
                 push(code, arm_movz(2, mlen))
-                push(code, arm_movz(16, 4))
-                push(code, 3556773889)
+                push(code, arm_movz(sys_reg, sys_write))
+                push(code, svc_insn)
             }
             continue
         }
@@ -410,8 +429,8 @@ fn main() {
         if str_starts_with(ln, "return ") {
             let rhs = str_trim(str_sub(ln, 7, str_len(ln)))
             code = emit_expr(code, rhs, 0, var_names, var_regs)
-            push(code, arm_movz(16, 1))
-            push(code, 3556773889)
+            push(code, arm_movz(sys_reg, sys_exit))
+            push(code, svc_insn)
             has_exit = true
             continue
         }
@@ -429,8 +448,8 @@ fn main() {
 
     if !has_exit {
         push(code, arm_movz(0, 0))
-        push(code, arm_movz(16, 1))
-        push(code, 3556773889)
+        push(code, arm_movz(sys_reg, sys_exit))
+        push(code, svc_insn)
     }
 
     // Patch all PC-relative ADR x1 instructions
@@ -441,6 +460,62 @@ fn main() {
         let imm = (code_bytes + str_offsets[fi]) - (idx * 4)
         code = patch_at(code, idx, arm_adr_x1(imm))
         fi = fi + 1
+    }
+
+    // Target 1: Linux ARM64 ELF64 (tiny ~250-byte static executable, no codesign!)
+    if is_linux {
+        let total_sz = 120 + code_bytes + pool_len
+        var eb: [i64] = []
+        // Elf64_Ehdr (64 bytes)
+        push(eb, 127)
+        push(eb, 69)
+        push(eb, 76)
+        push(eb, 70)
+        push(eb, 2) // ELFCLASS64
+        push(eb, 1) // ELFDATA2LSB
+        push(eb, 1) // EV_CURRENT
+        eb = emit_zeros(eb, 9)
+        eb = emit_u16_le(eb, 2)             // ET_EXEC
+        eb = emit_u16_le(eb, 183)           // EM_AARCH64
+        eb = emit_u32_le(eb, 1)             // EV_CURRENT
+        eb = emit_u64_le(eb, 4194424, 0)    // e_entry = 0x400078
+        eb = emit_u64_le(eb, 64, 0)         // e_phoff = 64
+        eb = emit_u64_le(eb, 0, 0)          // e_shoff = 0
+        eb = emit_u32_le(eb, 0)             // e_flags
+        eb = emit_u16_le(eb, 64)            // e_ehsize
+        eb = emit_u16_le(eb, 56)            // e_phentsize
+        eb = emit_u16_le(eb, 1)             // e_phnum
+        eb = emit_u16_le(eb, 0)             // e_shentsize
+        eb = emit_u16_le(eb, 0)             // e_shnum
+        eb = emit_u16_le(eb, 0)             // e_shstrndx
+        // Elf64_Phdr (56 bytes)
+        eb = emit_u32_le(eb, 1)             // PT_LOAD
+        eb = emit_u32_le(eb, 5)             // PF_R | PF_X
+        eb = emit_u64_le(eb, 0, 0)          // p_offset = 0
+        eb = emit_u64_le(eb, 4194304, 0)    // p_vaddr = 0x400000
+        eb = emit_u64_le(eb, 4194304, 0)    // p_paddr = 0x400000
+        eb = emit_u64_le(eb, total_sz, 0)   // p_filesz
+        eb = emit_u64_le(eb, total_sz, 0)   // p_memsz
+        eb = emit_u64_le(eb, 65536, 0)      // p_align = 0x10000
+        for insn in code {
+            eb = emit_u32_le(eb, insn)
+        }
+        for s in str_pool {
+            let sn = str_len(s)
+            var si: i64 = 0
+            while si < sn {
+                push(eb, str_byte(s, si))
+                si = si + 1
+            }
+        }
+        let ok_e = fs_write_bytes(out_path, eb)
+        if !ok_e {
+            eprint("wang_arm64: failed to write " + out_path)
+            os_exit(1)
+        }
+        let _ch = proc_run("chmod +x " + out_path)
+        print(f"Built raw Linux ARM64 ELF64 (zero cc/clang/ld/libc): {out_path} ({total_sz}B total)")
+        return
     }
 
     // Emit Mach-O 64-bit executable (16 KB page)

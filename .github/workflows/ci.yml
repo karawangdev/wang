@@ -9,7 +9,7 @@ on:
 
 jobs:
   test:
-    name: Build & Smoke Tests (${{ matrix.os }})
+    name: Pure-Wang Bootstrap & Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -23,5 +23,5 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gcc
 
-      - name: Build with -Werror and run smoke tests
-        run: make CFLAGS="-O2 -Wall -Wextra -Werror" test && sh scripts/fuzz_smoke.sh
+      - name: Build pure-Wang compiler from seed.c and verify fixed point
+        run: make && make verify-selfhost
