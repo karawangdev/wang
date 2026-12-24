@@ -272,6 +272,7 @@ fn main() {
     let target = arg_val("--target", "macos-arm64")
     let is_linux: bool = target == "linux-arm64"
     let is_win: bool = target == "windows-arm64"
+    let is_x64: bool = target == "linux-x86_64"
     var sys_reg = 16
     var sys_write = 4
     var sys_exit = 1
@@ -285,6 +286,122 @@ fn main() {
     if !fs_exists(in_path) {
         eprint("wang_arm64: file not found: " + in_path)
         os_exit(1)
+    }
+
+    // Target 3: Linux x86_64 ELF64 (tiny static executable, zero cc/clang/ld/libc)
+    if is_x64 {
+        let xlines = fs_read_lines(in_path)
+        var xdata: [i64] = []
+        var xstrs: [str] = []
+        var xoffs: [i64] = []
+        var xlens: [i64] = []
+        var xpool: i64 = 0
+        var xexit: i64 = 0
+        for rln in xlines {
+            let xl = str_trim(rln)
+            if str_starts_with(xl, "print(\"") {
+                let xrest = str_sub(xl, 7, str_len(xl))
+                let xq = str_index_of(xrest, "\"")
+                if xq >= 0 {
+                    var xm = str_sub(xrest, 0, xq)
+                    xm = str_replace(xm, "\\n", "\n") + "\n"
+                    push(xoffs, xpool)
+                    push(xlens, str_len(xm))
+                    push(xstrs, xm)
+                    xpool = xpool + str_len(xm)
+                }
+            } else if str_starts_with(xl, "return ") {
+                let xrv = str_trim(str_sub(xl, 7, str_len(xl)))
+                if str_is_i64(xrv) {
+                    xexit = str_to_i64(xrv)
+                }
+            }
+        }
+        // Code: per print -> mov eax,1; mov edi,1; lea rsi,[rip+disp]; mov edx,len; syscall (24 bytes)
+        //       exit      -> mov edi,xexit; mov eax,60; syscall (12 bytes)
+        let xcode_sz = len(xstrs) * 24 + 12
+        var xci: i64 = 0
+        while xci < len(xstrs) {
+            let xl_n = xlens[xci]
+            let xdisp = (xcode_sz + xoffs[xci]) - (xci * 24 + 17)
+            // mov eax, 1 (B8 01 00 00 00)
+            push(xdata, 184)
+            xdata = emit_u32_le(xdata, 1)
+            // mov edi, 1 (BF 01 00 00 00)
+            push(xdata, 191)
+            xdata = emit_u32_le(xdata, 1)
+            // lea rsi, [rip + xdisp] (48 8D 35 disp32)
+            push(xdata, 72)
+            push(xdata, 141)
+            push(xdata, 53)
+            xdata = emit_u32_le(xdata, xdisp)
+            // mov edx, len (BA len32)
+            push(xdata, 186)
+            xdata = emit_u32_le(xdata, xl_n)
+            // syscall (0F 05)
+            push(xdata, 15)
+            push(xdata, 5)
+            xci = xci + 1
+        }
+        // mov edi, xexit (BF exit32)
+        push(xdata, 191)
+        xdata = emit_u32_le(xdata, xexit)
+        // mov eax, 60 (B8 3C 00 00 00)
+        push(xdata, 184)
+        xdata = emit_u32_le(xdata, 60)
+        // syscall (0F 05)
+        push(xdata, 15)
+        push(xdata, 5)
+        let xtot = 120 + len(xdata) + xpool
+        var xb: [i64] = []
+        // Elf64_Ehdr (64 bytes, EM_X86_64 = 62)
+        push(xb, 127)
+        push(xb, 69)
+        push(xb, 76)
+        push(xb, 70)
+        push(xb, 2) // ELFCLASS64
+        push(xb, 1) // ELFDATA2LSB
+        push(xb, 1) // EV_CURRENT
+        xb = emit_zeros(xb, 9)
+        xb = emit_u16_le(xb, 2)             // ET_EXEC
+        xb = emit_u16_le(xb, 62)            // EM_X86_64
+        xb = emit_u32_le(xb, 1)             // EV_CURRENT
+        xb = emit_u64_le(xb, 4194424, 0)    // e_entry = 0x400078
+        xb = emit_u64_le(xb, 64, 0)         // e_phoff = 64
+        xb = emit_u64_le(xb, 0, 0)          // e_shoff = 0
+        xb = emit_u32_le(xb, 0)             // e_flags
+        xb = emit_u16_le(xb, 64)            // e_ehsize
+        xb = emit_u16_le(xb, 56)            // e_phentsize
+        xb = emit_u16_le(xb, 1)             // e_phnum
+        xb = emit_u16_le(xb, 0)
+        xb = emit_u16_le(xb, 0)
+        xb = emit_u16_le(xb, 0)
+        // Elf64_Phdr (56 bytes)
+        xb = emit_u32_le(xb, 1)             // PT_LOAD
+        xb = emit_u32_le(xb, 5)             // PF_R | PF_X
+        xb = emit_u64_le(xb, 0, 0)
+        xb = emit_u64_le(xb, 4194304, 0)    // p_vaddr = 0x400000
+        xb = emit_u64_le(xb, 4194304, 0)
+        xb = emit_u64_le(xb, xtot, 0)
+        xb = emit_u64_le(xb, xtot, 0)
+        xb = emit_u64_le(xb, 65536, 0)
+        for bval in xdata { push(xb, bval) }
+        for xs in xstrs {
+            let xsn = str_len(xs)
+            var xsi: i64 = 0
+            while xsi < xsn {
+                push(xb, str_byte(xs, xsi))
+                xsi = xsi + 1
+            }
+        }
+        let ok_x = fs_write_bytes(out_path, xb)
+        if !ok_x {
+            eprint("wang_arm64: failed to write " + out_path)
+            os_exit(1)
+        }
+        let _chx = proc_run("chmod +x " + out_path)
+        print(f"Built raw Linux x86_64 ELF64 (zero cc/clang/ld/libc): {out_path} ({xtot}B total)")
+        return
     }
 
     let lines = fs_read_lines(in_path)
