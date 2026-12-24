@@ -2149,7 +2149,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static inline void wg_buf_u64(WgBuf *b, long long v) { char t[24]; int k = 0; unsigned long long uv = (unsigned long long)v; do { t[k++] = (char)('0' + (uv % 10)); uv /= 10; } while (uv); if (b->len + (size_t)k > b->cap) { size_t nc = b->cap ? b->cap * 2 : 32768; while (nc < b->len + (size_t)k) nc *= 2; b->data = (char *)realloc(b->data, nc); b->cap = nc; } while (k > 0) b->data[b->len++] = t[--k]; }")
         push(out, "static inline void wg_wall(int fd, const char *s, size_t n) { size_t o = 0; while (o < n) { ssize_t w = write(fd, s + o, n - o); if (w <= 0) break; o += (size_t)w; } }")
         push(out, "static bool wg_bin_ext(const char *nm, size_t nl) { const char *d = NULL; for (size_t i = nl; i > 0; i--) if (nm[i-1] == '.') { d = nm + i - 1; break; } if (!d) return false; static const char *e[] = {\".o\",\".a\",\".so\",\".dylib\",\".png\",\".jpg\",\".gif\",\".webp\",\".pdf\",\".zip\",\".tar\",\".gz\",\".xz\",\".wasm\",\".bin\",\".exe\",\".pyc\",NULL}; for (int i = 0; e[i]; i++) if (strcmp(d, e[i]) == 0) return true; return false; }")
-        push(out, "static inline long wg_cnt_nl(const unsigned char *p, const unsigned char *end) { long c = 0; while (p < end) { const unsigned char *q = (const unsigned char *)memchr(p, '\\n', (size_t)(end - p)); if (!q) break; c++; p = q + 1; } return c; }")
+        push(out, "static inline long wg_cnt_nl(const unsigned char *p, const unsigned char *end) { long c = 0;")
+        push(out, "#if defined(__ARM_NEON) || defined(__aarch64__)")
+        push(out, "uint8x16_t nl = vdupq_n_u8('\\n'); while (p + 64 <= end) { uint8x16_t a = vdupq_n_u8(0); for (int k = 0; k < 63 && p + 64 <= end; k++, p += 64) { a = vsubq_u8(a, vaddq_u8(vaddq_u8(vceqq_u8(vld1q_u8(p), nl), vceqq_u8(vld1q_u8(p+16), nl)), vaddq_u8(vceqq_u8(vld1q_u8(p+32), nl), vceqq_u8(vld1q_u8(p+48), nl)))); } c += (long)vaddlvq_u8(a); }")
+        push(out, "#endif")
+        push(out, "while (p < end) { const unsigned char *q = (const unsigned char *)memchr(p, '\\n', (size_t)(end - p)); if (!q) break; c++; p = q + 1; } return c; }")
         push(out, "static inline const unsigned char *wg_fpat(const unsigned char *buf, size_t len, const char *pat, size_t pl, long *nlo) { if (!pl || len < pl) { if (nlo) *nlo = 0; return NULL; } unsigned char c0 = (unsigned char)pat[0]; if (pl == 1) { const unsigned char *h = (const unsigned char *)memchr(buf, c0, len); if (h && nlo) *nlo = wg_cnt_nl(buf, h); return h; } unsigned char cl = (unsigned char)pat[pl - 1]; const unsigned char *p = buf, *end = buf + len - pl + 1; long nt = 0;")
         push(out, "#if defined(__ARM_NEON) || defined(__aarch64__)")
         push(out, "uint8x16_t v0 = vdupq_n_u8(c0), v1 = vdupq_n_u8(cl), vnl = vdupq_n_u8('\\n'), acc = vdupq_n_u8(0); int ac = 0;")
@@ -2341,18 +2345,33 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         return
     }
     if cmd == "run" {
-        let tmp_c = "/tmp/wang_mini_run.c"
-        let tmp_b = "/tmp/wang_mini_run.bin"
-        let _ok = fs_write(tmp_c, c_code)
-        var rcc = "cc -O3 " + tmp_c + " -o " + tmp_b
-        if u_grep { rcc = rcc + " -lpthread" }
-        let _o1 = proc_run(rcc)
-        if proc_last_code() != 0 {
-            let _rm1 = fs_remove(tmp_c)
-            eprint("wangc_mini: C compiler failed")
-            os_exit(1)
+        // Persistent FNV-1a content-hash build cache in ~/.cache/wang
+        var h: i64 = 1469598103
+        let clen = str_len(c_code)
+        var hi: i64 = 0
+        while hi < clen {
+            h = (h * 16777619 + str_byte(c_code, hi)) % 2147483647
+            if h < 0 { h = h + 2147483647 }
+            hi = hi + 1
         }
-        var run_cmd = tmp_b
+        let home = env_get("HOME")
+        let cache_dir = home + "/.cache/wang"
+        let cache_bin = cache_dir + "/run_" + i64_to_str(clen) + "_" + i64_to_str(h) + ".bin"
+        var use_bin = cache_bin
+        if !fs_exists(cache_bin) {
+            let _mkc = proc_run("mkdir -p " + cache_dir)
+            let tmp_c = "/tmp/wang_mini_run.c"
+            let _ok = fs_write(tmp_c, c_code)
+            var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin
+            if u_grep { rcc = rcc + " -lpthread" }
+            let _o1 = proc_run(rcc)
+            let _rm1 = fs_remove(tmp_c)
+            if proc_last_code() != 0 {
+                eprint("wangc: C compiler failed")
+                os_exit(1)
+            }
+        }
+        var run_cmd = use_bin
         let rpos = args_pos()
         var ri: i64 = 2
         while ri < len(rpos) {
@@ -2361,8 +2380,6 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         let _o2 = proc_run(run_cmd)
         let rc2 = proc_last_code()
-        let _rm2 = fs_remove(tmp_c)
-        let _rm3 = fs_remove(tmp_b)
         if rc2 != 0 {
             os_exit(1)
         }
