@@ -1,0 +1,340 @@
+// bootstrap/lexer.wg - Self-hosting Step 1: Wang lexer written in pure Wang v2.6.0
+// Usage: lexer <file.wg> [--json]
+
+enum TokKind {
+    Fn,
+    Struct,
+    Enum,
+    Impl,
+    Match,
+    Import,
+    Let,
+    Var,
+    If,
+    Else,
+    While,
+    For,
+    In,
+    Return,
+    Defer,
+    Break,
+    Continue,
+    True,
+    False,
+    Ident,
+    Int,
+    Float,
+    Str,
+    FStr,
+    Op,
+    Punct,
+    Eof,
+}
+
+impl TokKind {
+    fn label(self) -> str {
+        match self {
+            .Fn => "FN",
+            .Struct => "STRUCT",
+            .Enum => "ENUM",
+            .Impl => "IMPL",
+            .Match => "MATCH",
+            .Import => "IMPORT",
+            .Let => "LET",
+            .Var => "VAR",
+            .If => "IF",
+            .Else => "ELSE",
+            .While => "WHILE",
+            .For => "FOR",
+            .In => "IN",
+            .Return => "RETURN",
+            .Defer => "DEFER",
+            .Break => "BREAK",
+            .Continue => "CONTINUE",
+            .True => "TRUE",
+            .False => "FALSE",
+            .Ident => "IDENT",
+            .Int => "INT",
+            .Float => "FLOAT",
+            .Str => "STR",
+            .FStr => "FSTR",
+            .Op => "OP",
+            .Punct => "PUNCT",
+            .Eof => "EOF",
+        }
+    }
+}
+
+struct Token {
+    kind: TokKind,
+    text: str,
+    line: i64,
+    col: i64,
+}
+
+impl Token {
+    fn format_text(self) -> str {
+        f"{self.line}:{self.col}\t{self.kind.label()}\t{self.text}"
+    }
+
+    fn format_json(self) -> str {
+        "{\"kind\":" + json_quote(self.kind.label()) + ",\"text\":" + json_quote(self.text) + ",\"line\":" + i64_to_str(self.line) + ",\"col\":" + i64_to_str(self.col) + "}"
+    }
+}
+
+fn is_digit(ch: str) -> bool {
+    str_contains("0123456789", ch)
+}
+
+fn is_alpha(ch: str) -> bool {
+    str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch)
+}
+
+fn is_alnum(ch: str) -> bool {
+    is_alpha(ch) || is_digit(ch)
+}
+
+fn keyword_kind(w: str) -> TokKind {
+    if w == "fn" { return TokKind::Fn }
+    if w == "struct" { return TokKind::Struct }
+    if w == "enum" { return TokKind::Enum }
+    if w == "impl" { return TokKind::Impl }
+    if w == "match" { return TokKind::Match }
+    if w == "import" { return TokKind::Import }
+    if w == "let" { return TokKind::Let }
+    if w == "var" { return TokKind::Var }
+    if w == "if" { return TokKind::If }
+    if w == "else" { return TokKind::Else }
+    if w == "while" { return TokKind::While }
+    if w == "for" { return TokKind::For }
+    if w == "in" { return TokKind::In }
+    if w == "return" { return TokKind::Return }
+    if w == "defer" { return TokKind::Defer }
+    if w == "break" { return TokKind::Break }
+    if w == "continue" { return TokKind::Continue }
+    if w == "true" { return TokKind::True }
+    if w == "false" { return TokKind::False }
+    TokKind::Ident
+}
+
+fn is_two_char_op(op: str) -> bool {
+    op == "::" || op == "=>" || op == ".." || op == "->" ||
+    op == "==" || op == "!=" || op == "<=" || op == ">=" ||
+    op == "&&" || op == "||" || op == "|>" ||
+    op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%="
+}
+
+fn is_punct(ch: str) -> bool {
+    str_contains("(){}[],:.;=", ch)
+}
+
+fn tokenize(src: str) -> [Token] {
+    var toks: [Token] = []
+    let n = len(src)
+    var i = 0
+    var line = 1
+    var col = 1
+
+    while i < n {
+        let c = src[i..i + 1]
+        if c == " " || c == "\t" || c == "\r" {
+            i += 1
+            col += 1
+            continue
+        }
+        if c == "\n" {
+            i += 1
+            line += 1
+            col = 1
+            continue
+        }
+        if c == "/" && i + 1 < n && src[i + 1..i + 2] == "/" {
+            while i < n && src[i..i + 1] != "\n" {
+                i += 1
+                col += 1
+            }
+            continue
+        }
+        if c == "/" && i + 1 < n && src[i + 1..i + 2] == "*" {
+            i += 2
+            col += 2
+            while i + 1 < n && src[i..i + 2] != "*/" {
+                if src[i..i + 1] == "\n" {
+                    line += 1
+                    col = 1
+                } else {
+                    col += 1
+                }
+                i += 1
+            }
+            if i + 1 >= n {
+                eprint(f"error[W0103] {line}:{col}: unterminated block comment")
+                os_exit(1)
+            }
+            i += 2
+            col += 2
+            continue
+        }
+
+        let sl = line
+        let sc = col
+
+        if c == "\"" || (c == "f" && i + 1 < n && src[i + 1..i + 2] == "\"") {
+            let is_f = c == "f"
+            let start = i
+            if is_f {
+                i += 1
+                col += 1
+            }
+            i += 1
+            col += 1
+            var bdepth = 0
+            var closed = false
+            while i < n {
+                let ch = src[i..i + 1]
+                if bdepth == 0 && ch == "\"" {
+                    i += 1
+                    col += 1
+                    closed = true
+                    break
+                }
+                if ch == "\n" {
+                    eprint(f"error[W0102] {sl}:{sc}: unterminated string literal")
+                    os_exit(1)
+                }
+                if is_f && ch == "{" {
+                    if bdepth == 0 && i + 1 < n && src[i + 1..i + 2] == "{" {
+                        i += 2
+                        col += 2
+                        continue
+                    }
+                    bdepth += 1
+                    i += 1
+                    col += 1
+                    continue
+                }
+                if is_f && ch == "}" {
+                    if bdepth == 0 && i + 1 < n && src[i + 1..i + 2] == "}" {
+                        i += 2
+                        col += 2
+                        continue
+                    }
+                    if bdepth > 0 {
+                        bdepth -= 1
+                    }
+                    i += 1
+                    col += 1
+                    continue
+                }
+                if ch == "\\" && bdepth == 0 {
+                    if i + 1 < n && src[i + 1..i + 2] == "x" {
+                        i += 4
+                        col += 4
+                    } else {
+                        i += 2
+                        col += 2
+                    }
+                } else {
+                    i += 1
+                    col += 1
+                }
+            }
+            if !closed {
+                eprint(f"error[W0102] {sl}:{sc}: unterminated string literal")
+                os_exit(1)
+            }
+            let kind = if is_f { TokKind::FStr } else { TokKind::Str }
+            push(toks, Token { kind, text: src[start..i], line: sl, col: sc })
+            continue
+        }
+
+        if is_digit(c) {
+            let start = i
+            var is_flt = false
+            while i < n && is_digit(src[i..i + 1]) {
+                i += 1
+                col += 1
+            }
+            if i + 1 < n && src[i..i + 1] == "." && is_digit(src[i + 1..i + 2]) {
+                is_flt = true
+                i += 1
+                col += 1
+                while i < n && is_digit(src[i..i + 1]) {
+                    i += 1
+                    col += 1
+                }
+            }
+            let kind = if is_flt { TokKind::Float } else { TokKind::Int }
+            push(toks, Token { kind, text: src[start..i], line: sl, col: sc })
+            continue
+        }
+
+        if is_alpha(c) {
+            let start = i
+            while i < n && is_alnum(src[i..i + 1]) {
+                i += 1
+                col += 1
+            }
+            let w = src[start..i]
+            push(toks, Token { kind: keyword_kind(w), text: w, line: sl, col: sc })
+            continue
+        }
+
+        if i + 1 < n {
+            let two = src[i..i + 2]
+            if is_two_char_op(two) {
+                push(toks, Token { kind: TokKind::Op, text: two, line: sl, col: sc })
+                i += 2
+                col += 2
+                continue
+            }
+        }
+
+        if is_punct(c) {
+            push(toks, Token { kind: TokKind::Punct, text: c, line: sl, col: sc })
+            i += 1
+            col += 1
+            continue
+        }
+
+        if str_contains("+-*/%<>!?", c) {
+            push(toks, Token { kind: TokKind::Op, text: c, line: sl, col: sc })
+            i += 1
+            col += 1
+            continue
+        }
+
+        eprint(f"error[W0103] {sl}:{sc}: unexpected character '{c}'")
+        os_exit(1)
+    }
+
+    push(toks, Token { kind: TokKind::Eof, text: "", line, col })
+    toks
+}
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: lexer <file.wg> [--json]")
+        os_exit(1)
+    }
+    let path = pos[0]
+    if !fs_exists(path) {
+        eprint(f"lexer: file not found: {path}")
+        os_exit(1)
+    }
+    let src = fs_read(path)
+    let toks = tokenize(src)
+    let as_json = arg_has("--json")
+    if as_json {
+        var items: [str] = []
+        for t in toks {
+            push(items, t.format_json())
+        }
+        print("{\"file\":" + json_quote(path) + ",\"count\":" + i64_to_str(len(toks)) + ",\"tokens\":[" + str_join(items, ",") + "]}")
+    } else {
+        for t in toks {
+            print(t.format_text())
+        }
+    }
+}
