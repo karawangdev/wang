@@ -21,6 +21,8 @@ Wang intentionally stays small and focused instead of bundling an HTTP server, d
 
 ## Benchmarks (`v2.4.0`–`v2.6.0`)
 
+![Wang v2.6.0 CLI Benchmarks](assets/benchmarks.svg)
+
 Measured on Apple Silicon macOS (8 cores, `wangc build --strip` compiles with `cc -O3 -march=native`; lower is faster):
 
 | Workload | Methodology | Wang | Comparison | Ratio |
