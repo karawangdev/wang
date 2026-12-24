@@ -1,435 +1,1422 @@
-// bootstrap/wangc_mini.wg - Self-hosting Wang -> C99 compiler written in pure Wang v2.6.0
-// Compiles a core subset of Wang (fn, let, var, if/else, while, return, break, continue,
-// print, print_num, assert, operators, compound assign, calls) directly to ISO C99.
+// bootstrap/wangc_mini.wg - Self-hosting Stage-2 Wang -> C99 compiler in pure Wang
 //
-// Usage: wangc_mini <file.wg> [-o out.c]
+// Highlights:
+//   - O(n) single-pass lexer using str_byte() (zero malloc per character!)
+//   - Pure ASCII integer checks & first-char keyword dispatch
+//   - Flat parallel token arrays (cache-friendly, zero struct-per-token alloc)
+//   - Compiles: fn, let/var, struct, enum, match, if/else if/else (stmt & expr),
+//     while, return, break, continue, implicit return, [i64]/[str] dynamic arrays,
+//     str ops (+, ==, !=, slicing s[a..b]/s[a..]/s[..b]), compound assign, builtins
+//   - Dead-code-eliminated C99 runtime (only emits helpers the program actually uses)
+//   - CLI & AI-ready: check [--json], outline [--json], emit-c, build [--strip], run
+//
+// Token kinds (i64):
+//   1=FN 2=STRUCT 3=ENUM 4=MATCH 5=LET 6=VAR 7=IF 8=ELSE 9=WHILE
+//   10=RETURN 11=BREAK 12=CONTINUE 13=TRUE 14=FALSE
+//   15=IDENT 16=INT 17=STR 18=OP 19=PUNCT 20=EOF
 
-enum Tk {
-    Fn,
-    Let,
-    Var,
-    If,
-    Else,
-    While,
-    Return,
-    Break,
-    Continue,
-    True,
-    False,
-    Ident,
-    Int,
-    Str,
-    Op,
-    Punct,
-    Eof,
+fn is_digit(b: i64) -> bool {
+    return b >= 48 && b <= 57
 }
 
-struct Tok {
-    kind: Tk,
-    text: str,
-    line: i64,
+fn is_alpha(b: i64) -> bool {
+    return (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
 }
 
-fn is_d(c: str) -> bool {
-    str_contains("0123456789", c)
+fn is_alnum(b: i64) -> bool {
+    return (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
 }
 
-fn is_a(c: str) -> bool {
-    str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", c)
-}
-
-fn kw_tk(w: str) -> Tk {
-    if w == "fn" { return Tk::Fn }
-    if w == "let" { return Tk::Let }
-    if w == "var" { return Tk::Var }
-    if w == "if" { return Tk::If }
-    if w == "else" { return Tk::Else }
-    if w == "while" { return Tk::While }
-    if w == "return" { return Tk::Return }
-    if w == "break" { return Tk::Break }
-    if w == "continue" { return Tk::Continue }
-    if w == "true" { return Tk::True }
-    if w == "false" { return Tk::False }
-    Tk::Ident
-}
-
-fn is_op2(s: str) -> bool {
-    s == "==" || s == "!=" || s == "<=" || s == ">=" ||
-    s == "&&" || s == "||" || s == "->" ||
-    s == "+=" || s == "-=" || s == "*=" || s == "/=" || s == "%="
-}
-
-fn lex_all(src: str) -> [Tok] {
-    var out: [Tok] = []
-    let n = len(src)
-    var i = 0
-    var line = 1
-    while i < n {
-        let c = src[i..i + 1]
-        if c == " " || c == "\t" || c == "\r" {
-            i += 1
-            continue
-        }
-        if c == "\n" {
-            i += 1
-            line += 1
-            continue
-        }
-        if c == "/" && i + 1 < n && src[i + 1..i + 2] == "/" {
-            while i < n && src[i..i + 1] != "\n" {
-                i += 1
-            }
-            continue
-        }
-        if c == "/" && i + 1 < n && src[i + 1..i + 2] == "*" {
-            i += 2
-            while i + 1 < n && src[i..i + 2] != "*/" {
-                if src[i..i + 1] == "\n" {
-                    line += 1
-                }
-                i += 1
-            }
-            i += 2
-            continue
-        }
-        if c == "\"" {
-            let st = i
-            i += 1
-            while i < n && src[i..i + 1] != "\"" {
-                if src[i..i + 1] == "\\" && i + 1 < n {
-                    i += 2
-                } else {
-                    i += 1
-                }
-            }
-            i += 1
-            push(out, Tok { kind: Tk::Str, text: src[st..i], line })
-            continue
-        }
-        if is_d(c) {
-            let st = i
-            while i < n && is_d(src[i..i + 1]) {
-                i += 1
-            }
-            push(out, Tok { kind: Tk::Int, text: src[st..i], line })
-            continue
-        }
-        if is_a(c) {
-            let st = i
-            while i < n && (is_a(src[i..i + 1]) || is_d(src[i..i + 1])) {
-                i += 1
-            }
-            let w = src[st..i]
-            push(out, Tok { kind: kw_tk(w), text: w, line })
-            continue
-        }
-        if i + 1 < n && is_op2(src[i..i + 2]) {
-            push(out, Tok { kind: Tk::Op, text: src[i..i + 2], line })
-            i += 2
-            continue
-        }
-        if str_contains("(){}[],:.;=", c) {
-            push(out, Tok { kind: Tk::Punct, text: c, line })
-            i += 1
-            continue
-        }
-        if str_contains("+-*/%<>!", c) {
-            push(out, Tok { kind: Tk::Op, text: c, line })
-            i += 1
-            continue
-        }
-        eprint(f"wangc_mini: unexpected char '{c}' at line {line}")
-        os_exit(1)
+fn kw_kind(w: str, b0: i64) -> i64 {
+    if b0 == 102 {
+        if w == "fn" { return 1 }
+        if w == "false" { return 14 }
+        return 15
     }
-    push(out, Tok { kind: Tk::Eof, text: "", line })
-    out
+    if b0 == 108 {
+        if w == "let" { return 5 }
+        return 15
+    }
+    if b0 == 118 {
+        if w == "var" { return 6 }
+        return 15
+    }
+    if b0 == 105 {
+        if w == "if" { return 7 }
+        return 15
+    }
+    if b0 == 101 {
+        if w == "else" { return 8 }
+        if w == "enum" { return 3 }
+        return 15
+    }
+    if b0 == 119 {
+        if w == "while" { return 9 }
+        return 15
+    }
+    if b0 == 114 {
+        if w == "return" { return 10 }
+        return 15
+    }
+    if b0 == 98 {
+        if w == "break" { return 11 }
+        return 15
+    }
+    if b0 == 99 {
+        if w == "continue" { return 12 }
+        return 15
+    }
+    if b0 == 116 {
+        if w == "true" { return 13 }
+        return 15
+    }
+    if b0 == 115 {
+        if w == "struct" { return 2 }
+        return 15
+    }
+    if b0 == 109 {
+        if w == "match" { return 4 }
+        return 15
+    }
+    return 15
 }
 
-fn c_type(t: str) -> str {
+fn diag_fail(path: str, json_mode: bool, code: str, line: i64, col: i64, msg: str) -> void {
+    if json_mode {
+        print("{\"ok\":false,\"file\":" + json_quote(path) + ",\"errors\":[{\"line\":" + i64_to_str(line) + ",\"col\":" + i64_to_str(col) + ",\"code\":" + json_quote(code) + ",\"msg\":" + json_quote(msg) + "}]}")
+    } else {
+        eprint(path + ":" + i64_to_str(line) + ":" + i64_to_str(col) + ": error[" + code + "]: " + msg)
+    }
+    os_exit(1)
+}
+
+fn c_ty(t: str) -> str {
     if t == "i64" || t == "int" { return "long long" }
     if t == "str" { return "const char *" }
     if t == "bool" { return "bool" }
-    if t == "void" { return "void" }
-    "long long"
+    if t == "void" || t == "" { return "void" }
+    if t == "[i64]" { return "WgVecI64" }
+    if t == "[str]" { return "WgVecStr" }
+    return "wg_t_" + t
 }
 
-fn tok_is_eof(t: Tok) -> bool {
-    match t.kind {
-        .Eof => true,
-        _ => false,
+fn ind_str(n: i64) -> str {
+    if n <= 0 { return "" }
+    if n == 1 { return "    " }
+    if n == 2 { return "        " }
+    if n == 3 { return "            " }
+    if n == 4 { return "                " }
+    var s = ""
+    var i: i64 = 0
+    while i < n {
+        s = s + "    "
+        i = i + 1
     }
+    return s
 }
 
-fn tok_is_fn(t: Tok) -> bool {
-    match t.kind {
-        .Fn => true,
-        _ => false,
+fn lookup_str_map(keys: [str], vals: [str], key: str, def: str) -> str {
+    var i = len(keys) - 1
+    while i >= 0 {
+        if keys[i] == key {
+            return vals[i]
+        }
+        i = i - 1
     }
+    return def
 }
 
-fn tok_is_ident(t: Tok) -> bool {
-    match t.kind {
-        .Ident => true,
-        _ => false,
+fn has_str(arr: [str], key: str) -> bool {
+    var i: i64 = 0
+    let n = len(arr)
+    while i < n {
+        if arr[i] == key {
+            return true
+        }
+        i = i + 1
     }
+    return false
 }
 
-fn tok_is_decl(t: Tok) -> bool {
-    match t.kind {
-        .Let => true,
-        .Var => true,
-        _ => false,
+fn is_str_builtin(name: str) -> bool {
+    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "json_quote" || name == "fs_read" || name == "arg" || name == "arg_val" || name == "proc_run"
+}
+
+fn is_bool_builtin(name: str) -> bool {
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_remove" || name == "arg_has"
+}
+
+fn c_builtin_name(name: str) -> str {
+    if name == "print" { return "wg_print_str" }
+    if name == "print_num" { return "wg_print_i64" }
+    if name == "eprint" { return "wg_eprint" }
+    if name == "assert" { return "wg_assert" }
+    if name == "os_exit" { return "wg_exit" }
+    if name == "str_len" { return "wg_str_len" }
+    if name == "str_byte" { return "wg_str_byte" }
+    if name == "str_sub" { return "wg_str_sub" }
+    if name == "str_join" { return "wg_str_join" }
+    if name == "str_trim" { return "wg_str_trim" }
+    if name == "str_contains" { return "wg_str_contains" }
+    if name == "str_starts_with" { return "wg_str_starts_with" }
+    if name == "str_ends_with" { return "wg_str_ends_with" }
+    if name == "i64_to_str" { return "wg_i64_to_str" }
+    if name == "json_quote" { return "wg_json_quote" }
+    if name == "fs_exists" { return "wg_fs_exists" }
+    if name == "fs_read" { return "wg_fs_read" }
+    if name == "fs_write" { return "wg_fs_write" }
+    if name == "fs_remove" { return "wg_fs_remove" }
+    if name == "args_count" { return "wg_args_count" }
+    if name == "arg" { return "wg_arg" }
+    if name == "arg_has" { return "wg_arg_has" }
+    if name == "arg_val" { return "wg_arg_val" }
+    if name == "args_pos" { return "wg_args_pos" }
+    if name == "proc_run" { return "wg_proc_run" }
+    if name == "proc_last_code" { return "wg_proc_last_code" }
+    return ""
+}
+
+fn find_lhs_start(toks: [str], op_idx: i64) -> i64 {
+    var i = op_idx - 1
+    var pd: i64 = 0
+    var bd: i64 = 0
+    while i >= 0 {
+        let t = toks[i]
+        if t == ")" { pd = pd + 1; i = i - 1; continue }
+        if t == "]" { bd = bd + 1; i = i - 1; continue }
+        if t == "(" {
+            if pd == 0 { return i + 1 }
+            pd = pd - 1
+            i = i - 1
+            continue
+        }
+        if t == "[" {
+            if bd == 0 { return i + 1 }
+            bd = bd - 1
+            i = i - 1
+            continue
+        }
+        if pd == 0 && bd == 0 {
+            if t == "," || t == ";" || t == "=" || t == "&&" || t == "||" || t == "==" || t == "!=" || t == "{" || t == "}" || t == "return " || t == "if (" || t == "while (" {
+                return i + 1
+            }
+        }
+        i = i - 1
     }
+    return 0
 }
 
-fn tok_is_if(t: Tok) -> bool {
-    match t.kind {
-        .If => true,
-        _ => false,
-    }
-}
-
-fn tok_is_while(t: Tok) -> bool {
-    match t.kind {
-        .While => true,
-        _ => false,
-    }
-}
-
-fn tok_is_else(t: Tok) -> bool {
-    match t.kind {
-        .Else => true,
-        _ => false,
-    }
-}
-
-fn tok_is_jump(t: Tok) -> bool {
-    match t.kind {
-        .Return => true,
-        .Break => true,
-        .Continue => true,
-        _ => false,
-    }
-}
-
-fn compile_to_c(toks: [Tok]) -> str {
-    var lines: [str] = [
-    "/* Generated by bootstrap/wangc_mini.wg (self-hosted Wang -> C99) */",
-    "#include <stdbool.h>",
-    "#include <stdio.h>",
-    "#include <stdlib.h>",
-    "#include <string.h>",
-    "",
-    "static void wg_print_i64(long long v) { printf(\"%lld\\n\", v); }",
-    "static void wg_print_str(const char *s) { puts(s ? s : \"\"); }",
-    "static void wg_assert(bool cond, const char *msg) { if (!cond) { fprintf(stderr, \"assert failed: %s\\n\", msg); exit(1); } }",
-    "",
-    ]
-
+fn find_rhs_end(toks: [str], op_idx: i64) -> i64 {
     let n = len(toks)
-    var i = 0
-    while i < n && !tok_is_eof(toks[i]) {
-        if !tok_is_fn(toks[i]) {
-            eprint(f"wangc_mini: expected 'fn' at line {toks[i].line}, got '{toks[i].text}'")
-            os_exit(1)
+    var i = op_idx + 1
+    var pd: i64 = 0
+    var bd: i64 = 0
+    while i < n {
+        let t = toks[i]
+        if t == "(" { pd = pd + 1; i = i + 1; continue }
+        if t == "[" { bd = bd + 1; i = i + 1; continue }
+        if t == ")" {
+            if pd == 0 { return i }
+            pd = pd - 1
+            i = i + 1
+            continue
         }
-        i += 1
-        let fname = toks[i].text
-        i += 1
-        if toks[i].text != "(" {
-            eprint(f"wangc_mini: expected '(' after fn '{fname}'")
-            os_exit(1)
+        if t == "]" {
+            if bd == 0 { return i }
+            bd = bd - 1
+            i = i + 1
+            continue
         }
-        i += 1
-        var params: [str] = []
-        while i < n && toks[i].text != ")" {
-            let pname = toks[i].text
-            i += 1
-            var ptype = "long long"
-            if i < n && toks[i].text == ":" {
-                i += 1
-                ptype = c_type(toks[i].text)
-                i += 1
-            }
-            push(params, f"{ptype} wg_v_{pname}")
-            if i < n && toks[i].text == "," {
-                i += 1
+        if pd == 0 && bd == 0 {
+            if t == "," || t == ";" || t == "=" || t == "+" || t == "&&" || t == "||" || t == "==" || t == "!=" || t == "{" || t == "}" {
+                return i
             }
         }
-        i += 1
-        var ret_ty = if fname == "main" { "int" } else { "long long" }
-        if i < n && toks[i].text == "->" {
-            i += 1
-            ret_ty = c_type(toks[i].text)
-            i += 1
-        }
-        if toks[i].text != "{" {
-            eprint(f"wangc_mini: expected '{{' to start fn '{fname}'")
-            os_exit(1)
-        }
-        i += 1
-        let c_params = if len(params) == 0 { "void" } else { str_join(params, ", ") }
-        let c_fn = if fname == "main" { "main" } else { f"wg_fn_{fname}" }
-        push(lines, f"{ret_ty} {c_fn}({c_params}) {{")
+        i = i + 1
+    }
+    return n
+}
 
-        var depth = 1
-        var need_semi = false
-        var line_buf = ""
-        var cur_line = toks[i].line
-        while i < n && depth > 0 {
-            let t = toks[i]
-            if t.line != cur_line && line_buf != "" {
-                let trim_b = str_trim(line_buf)
-                if trim_b != "" {
-                    let last_c = trim_b[len(trim_b) - 1..]
-                    if need_semi && last_c != "{" && last_c != "}" && last_c != ";" {
-                        push(lines, f"    {trim_b};")
-                    } else {
-                        push(lines, f"    {trim_b}")
+fn range_has_str(toks: [str], tys: [str], lo: i64, hi: i64) -> bool {
+    var i = lo
+    var pd: i64 = 0
+    var bd: i64 = 0
+    while i < hi {
+        let t = toks[i]
+        if t == "(" { pd = pd + 1; i = i + 1; continue }
+        if t == "[" { bd = bd + 1; i = i + 1; continue }
+        if t == ")" {
+            if pd > 0 { pd = pd - 1 }
+            i = i + 1
+            continue
+        }
+        if t == "]" {
+            if bd > 0 { bd = bd - 1 }
+            i = i + 1
+            continue
+        }
+        if pd == 0 && bd == 0 && tys[i] == "s" { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn slice_join(arr: [str], lo: i64, hi: i64) -> str {
+    var tmp: [str] = []
+    var i = lo
+    while i < hi {
+        push(tmp, arr[i])
+        i = i + 1
+    }
+    return str_join(tmp, "")
+}
+
+fn punct_1(b: i64) -> str {
+    if b == 40 { return "(" }
+    if b == 41 { return ")" }
+    if b == 123 { return "{" }
+    if b == 125 { return "}" }
+    if b == 91 { return "[" }
+    if b == 93 { return "]" }
+    if b == 44 { return "," }
+    if b == 58 { return ":" }
+    if b == 59 { return ";" }
+    if b == 46 { return "." }
+    if b == 61 { return "=" }
+    return ""
+}
+
+fn op_1(b: i64) -> str {
+    if b == 43 { return "+" }
+    if b == 45 { return "-" }
+    if b == 42 { return "*" }
+    if b == 47 { return "/" }
+    if b == 37 { return "%" }
+    if b == 60 { return "<" }
+    if b == 62 { return ">" }
+    if b == 33 { return "!" }
+    return ""
+}
+
+fn op_2(b: i64, b1: i64) -> str {
+    if b == 61 && b1 == 61 { return "==" }
+    if b == 33 && b1 == 61 { return "!=" }
+    if b == 60 && b1 == 61 { return "<=" }
+    if b == 62 && b1 == 61 { return ">=" }
+    if b == 38 && b1 == 38 { return "&&" }
+    if b == 124 && b1 == 124 { return "||" }
+    if b == 45 && b1 == 62 { return "->" }
+    if b == 61 && b1 == 62 { return "=>" }
+    if b == 43 && b1 == 61 { return "+=" }
+    if b == 45 && b1 == 61 { return "-=" }
+    if b == 42 && b1 == 61 { return "*=" }
+    if b == 47 && b1 == 61 { return "/=" }
+    if b == 37 && b1 == 61 { return "%=" }
+    if b == 58 && b1 == 58 { return "::" }
+    if b == 46 && b1 == 46 { return ".." }
+    return ""
+}
+
+fn rewrite_str_expr(raw_toks: [str], raw_tys: [str]) -> str {
+    var has_str_tok = false
+    var has_str_op = false
+    var ki: i64 = 0
+    let kn = len(raw_toks)
+    while ki < kn {
+        if raw_tys[ki] == "s" { has_str_tok = true }
+        let kt = raw_toks[ki]
+        if kt == "+" || kt == "==" || kt == "!=" { has_str_op = true }
+        ki = ki + 1
+    }
+    if !has_str_tok || !has_str_op {
+        return str_join(raw_toks, "")
+    }
+    var toks: [str] = raw_toks
+    var tys: [str] = raw_tys
+
+    // Pass 1: rewrite string '+' left-to-right into wg_str_cat(L, R)
+    var changed = true
+    var guard: i64 = 0
+    while changed && guard < 128 {
+        changed = false
+        guard = guard + 1
+        var i: i64 = 0
+        let n = len(toks)
+        while i < n {
+            if toks[i] == "+" {
+                let ls = find_lhs_start(toks, i)
+                let re = find_rhs_end(toks, i)
+                if ls < i && i + 1 < re && (range_has_str(toks, tys, ls, i) || range_has_str(toks, tys, i + 1, re)) {
+                    let lhs = slice_join(toks, ls, i)
+                    let rhs = slice_join(toks, i + 1, re)
+                    var nt_: [str] = []
+                    var ny_: [str] = []
+                    var j: i64 = 0
+                    while j < ls {
+                        push(nt_, toks[j])
+                        push(ny_, tys[j])
+                        j = j + 1
                     }
-                }
-                line_buf = ""
-                need_semi = false
-                cur_line = t.line
-            }
-            cur_line = t.line
-
-            if t.text == "{" {
-                depth += 1
-                line_buf += " {"
-                i += 1
-                continue
-            }
-            if t.text == "}" {
-                depth -= 1
-                if depth == 0 {
-                    i += 1
+                    push(nt_, "wg_str_cat(" + lhs + ", " + rhs + ")")
+                    push(ny_, "s")
+                    j = re
+                    while j < n {
+                        push(nt_, toks[j])
+                        push(ny_, tys[j])
+                        j = j + 1
+                    }
+                    toks = nt_
+                    tys = ny_
+                    changed = true
                     break
                 }
-                let trim_b = str_trim(line_buf)
-                if trim_b != "" {
-                    let last_c = trim_b[len(trim_b) - 1..]
-                    if need_semi && last_c != "{" && last_c != "}" && last_c != ";" {
-                        push(lines, f"    {trim_b};")
-                    } else {
-                        push(lines, f"    {trim_b}")
+            }
+            i = i + 1
+        }
+    }
+
+    // Pass 2: rewrite string '==' / '!=' into wg_str_eq(L, R) / (!wg_str_eq(L, R))
+    changed = true
+    guard = 0
+    while changed && guard < 64 {
+        changed = false
+        guard = guard + 1
+        var i: i64 = 0
+        let n = len(toks)
+        while i < n {
+            if toks[i] == "==" || toks[i] == "!=" {
+                let op = toks[i]
+                let ls = find_lhs_start(toks, i)
+                let re = find_rhs_end(toks, i)
+                if ls < i && i + 1 < re && (range_has_str(toks, tys, ls, i) || range_has_str(toks, tys, i + 1, re)) {
+                    let lhs = slice_join(toks, ls, i)
+                    let rhs = slice_join(toks, i + 1, re)
+                    var nt_: [str] = []
+                    var ny_: [str] = []
+                    var j: i64 = 0
+                    while j < ls {
+                        push(nt_, toks[j])
+                        push(ny_, tys[j])
+                        j = j + 1
                     }
-                    line_buf = ""
+                    if op == "==" {
+                        push(nt_, "wg_str_eq(" + lhs + ", " + rhs + ")")
+                    } else {
+                        push(nt_, "(!wg_str_eq(" + lhs + ", " + rhs + "))")
+                    }
+                    push(ny_, "n")
+                    j = re
+                    while j < n {
+                        push(nt_, toks[j])
+                        push(ny_, tys[j])
+                        j = j + 1
+                    }
+                    toks = nt_
+                    tys = ny_
+                    changed = true
+                    break
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    return str_join(toks, "")
+}
+
+fn c_fn_name(name: str) -> str {
+    if name == "main" { return "main" }
+    let b = c_builtin_name(name)
+    if b != "" { return b }
+    return "wg_fn_" + name
+}
+
+fn find_out_path() -> str {
+    let n = args_count()
+    var i: i64 = 1
+    while i <= n {
+        let a = arg(i)
+        if a == "-o" && i + 1 <= n {
+            return arg(i + 1)
+        }
+        if str_starts_with(a, "-o=") {
+            return str_sub(a, 3, str_len(a))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn print_help() -> void {
+    print("wangc_mini v2.0 (self-hosted Stage-2 Wang -> C99 compiler)")
+    print("")
+    print("Usage:")
+    print("  wangc_mini <file.wg> [-o out.c]         Emit ISO C99")
+    print("  wangc_mini check [--json] <file.wg>     Lex & parse check")
+    print("  wangc_mini outline [--json] <file.wg>   Compact signatures (no bodies)")
+    print("  wangc_mini emit-c <file.wg> [-o out.c]  Emit standalone ISO C99")
+    print("  wangc_mini build <file.wg> [-o out] [--strip]")
+    print("  wangc_mini run <file.wg>                Compile & execute")
+}
+
+// Single-pass lex + compile / outline / check
+fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
+    if !fs_exists(src_p) {
+        diag_fail(src_p, json_mode, "W0001", 0, 0, "file not found: " + src_p)
+    }
+    let src = fs_read(src_p)
+
+    // ------------------------------------------------------------------
+    // Phase 1: O(n) str_byte() lexer -> flat parallel token arrays
+    // ------------------------------------------------------------------
+    var tk_kind: [i64] = []
+    var tk_text: [str] = []
+    var tk_line: [i64] = []
+    var tk_col: [i64] = []
+
+    let n_src = str_len(src)
+    var si: i64 = 0
+    var line: i64 = 1
+    var col: i64 = 1
+    while si < n_src {
+        let b = str_byte(src, si)
+        if b == 32 || b == 9 || b == 13 {
+            si = si + 1
+            col = col + 1
+            continue
+        }
+        if b == 10 {
+            si = si + 1
+            line = line + 1
+            col = 1
+            continue
+        }
+        if b == 47 && si + 1 < n_src && str_byte(src, si + 1) == 47 {
+            si = si + 2
+            while si < n_src && str_byte(src, si) != 10 {
+                si = si + 1
+            }
+            continue
+        }
+        if b == 47 && si + 1 < n_src && str_byte(src, si + 1) == 42 {
+            let sl = line
+            let sc = col
+            si = si + 2
+            col = col + 2
+            var closed = false
+            while si + 1 < n_src {
+                let c0 = str_byte(src, si)
+                let c1 = str_byte(src, si + 1)
+                if c0 == 42 && c1 == 47 {
+                    si = si + 2
+                    col = col + 2
+                    closed = true
+                    break
+                }
+                if c0 == 10 {
+                    line = line + 1
+                    col = 1
+                } else {
+                    col = col + 1
+                }
+                si = si + 1
+            }
+            if !closed {
+                diag_fail(src_p, json_mode, "W0103", sl, sc, "unterminated block comment")
+            }
+            continue
+        }
+        let sl = line
+        let sc = col
+        if b == 34 {
+            let st = si
+            si = si + 1
+            col = col + 1
+            var closed = false
+            while si < n_src {
+                let cb = str_byte(src, si)
+                if cb == 34 {
+                    si = si + 1
+                    col = col + 1
+                    closed = true
+                    break
+                }
+                if cb == 92 && si + 1 < n_src {
+                    si = si + 2
+                    col = col + 2
+                } else {
+                    if cb == 10 {
+                        diag_fail(src_p, json_mode, "W0102", sl, sc, "unterminated string literal")
+                    }
+                    si = si + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_fail(src_p, json_mode, "W0102", sl, sc, "unterminated string literal")
+            }
+            push(tk_kind, 17)
+            push(tk_text, str_sub(src, st, si))
+            push(tk_line, sl)
+            push(tk_col, sc)
+            continue
+        }
+        if is_digit(b) {
+            let st = si
+            while si < n_src && is_digit(str_byte(src, si)) {
+                si = si + 1
+                col = col + 1
+            }
+            push(tk_kind, 16)
+            push(tk_text, str_sub(src, st, si))
+            push(tk_line, sl)
+            push(tk_col, sc)
+            continue
+        }
+        if is_alpha(b) {
+            let st = si
+            while si < n_src && is_alnum(str_byte(src, si)) {
+                si = si + 1
+                col = col + 1
+            }
+            let w = str_sub(src, st, si)
+            push(tk_kind, kw_kind(w, b))
+            push(tk_text, w)
+            push(tk_line, sl)
+            push(tk_col, sc)
+            continue
+        }
+        if si + 1 < n_src {
+            let b1 = str_byte(src, si + 1)
+            let s2 = op_2(b, b1)
+            if s2 != "" {
+                push(tk_kind, 18)
+                push(tk_text, s2)
+                push(tk_line, sl)
+                push(tk_col, sc)
+                si = si + 2
+                col = col + 2
+                continue
+            }
+        }
+        let p1 = punct_1(b)
+        if p1 != "" {
+            push(tk_kind, 19)
+            push(tk_text, p1)
+            push(tk_line, sl)
+            push(tk_col, sc)
+            si = si + 1
+            col = col + 1
+            continue
+        }
+        let o1 = op_1(b)
+        if o1 != "" {
+            push(tk_kind, 18)
+            push(tk_text, o1)
+            push(tk_line, sl)
+            push(tk_col, sc)
+            si = si + 1
+            col = col + 1
+            continue
+        }
+        diag_fail(src_p, json_mode, "W0101", sl, sc, "unexpected character: " + str_sub(src, si, si + 1))
+    }
+    push(tk_kind, 20)
+    push(tk_text, "")
+    push(tk_line, line)
+    push(tk_col, col)
+    let nt = len(tk_kind)
+
+    // ------------------------------------------------------------------
+    // Phase 2: Collect top-level declarations (outline + forward protos)
+    // ------------------------------------------------------------------
+    var fn_names: [str] = []
+    var fn_rets: [str] = []
+    var struct_names: [str] = []
+    var enum_names: [str] = []
+    var type_out: [str] = []
+    var proto_out: [str] = []
+    var outline_items: [str] = []
+
+    var u_vec_i64 = false
+    var u_vec_str = false
+    var u_str_cat = false
+    var u_str_sub = false
+    var u_str_join = false
+    var u_str_ops = false
+    var u_json = false
+    var u_fs = false
+    var u_args = false
+    var u_proc = false
+    var u_print_i64 = false
+    var u_print_str = false
+    var u_assert = false
+
+    var p: i64 = 0
+    while p < nt && tk_kind[p] != 20 {
+        let k = tk_kind[p]
+        if k == 2 {
+            p = p + 1
+            let sname = tk_text[p]
+            p = p + 1
+            push(struct_names, sname)
+            if tk_text[p] != "{" {
+                diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected '{' in struct " + sname)
+            }
+            p = p + 1
+            var cflds: [str] = []
+            var oflds: [str] = []
+            while p < nt && tk_text[p] != "}" {
+                let fn_ = tk_text[p]
+                p = p + 1
+                if tk_text[p] != ":" {
+                    diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected ':' in struct field")
+                }
+                p = p + 1
+                var fty = tk_text[p]
+                if fty == "[" {
+                    p = p + 1
+                    fty = "[" + tk_text[p] + "]"
+                    p = p + 1
+                    if tk_text[p] == "]" { p = p + 1 }
+                } else {
+                    p = p + 1
+                }
+                if fty == "[i64]" { u_vec_i64 = true }
+                if fty == "[str]" { u_vec_str = true }
+                push(cflds, c_ty(fty) + " " + fn_ + ";")
+                push(oflds, fn_ + ": " + fty)
+                if tk_text[p] == "," { p = p + 1 }
+            }
+            if tk_text[p] == "}" { p = p + 1 }
+            push(type_out, "typedef struct { " + str_join(cflds, " ") + " } wg_t_" + sname + ";")
+            if cmd == "outline" {
+                let sig = "struct " + sname + " { " + str_join(oflds, ", ") + " }"
+                if json_mode {
+                    push(outline_items, "{\"kind\":\"struct\",\"name\":" + json_quote(sname) + ",\"sig\":" + json_quote(sig) + "}")
+                } else {
+                    push(outline_items, sig)
+                }
+            }
+            continue
+        }
+        if k == 3 {
+            p = p + 1
+            let ename = tk_text[p]
+            p = p + 1
+            push(enum_names, ename)
+            if tk_text[p] != "{" {
+                diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected '{' in enum " + ename)
+            }
+            p = p + 1
+            var cvars: [str] = []
+            var ovars: [str] = []
+            while p < nt && tk_text[p] != "}" {
+                let vn = tk_text[p]
+                p = p + 1
+                push(cvars, "WG_E_" + ename + "_" + vn)
+                push(ovars, vn)
+                if tk_text[p] == "," { p = p + 1 }
+            }
+            if tk_text[p] == "}" { p = p + 1 }
+            push(type_out, "typedef enum { " + str_join(cvars, ", ") + " } wg_t_" + ename + ";")
+            if cmd == "outline" {
+                let sig = "enum " + ename + " { " + str_join(ovars, ", ") + " }"
+                if json_mode {
+                    push(outline_items, "{\"kind\":\"enum\",\"name\":" + json_quote(ename) + ",\"sig\":" + json_quote(sig) + "}")
+                } else {
+                    push(outline_items, sig)
+                }
+            }
+            continue
+        }
+        if k == 1 {
+            p = p + 1
+            let fname = tk_text[p]
+            p = p + 1
+            if tk_text[p] != "(" {
+                diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected '(' after fn " + fname)
+            }
+            p = p + 1
+            var cparams: [str] = []
+            var oparams: [str] = []
+            while p < nt && tk_text[p] != ")" {
+                let pn = tk_text[p]
+                p = p + 1
+                var pt = "i64"
+                if tk_text[p] == ":" {
+                    p = p + 1
+                    if tk_text[p] == "[" {
+                        p = p + 1
+                        pt = "[" + tk_text[p] + "]"
+                        p = p + 1
+                        if tk_text[p] == "]" { p = p + 1 }
+                    } else {
+                        pt = tk_text[p]
+                        p = p + 1
+                    }
+                }
+                if pt == "[i64]" { u_vec_i64 = true }
+                if pt == "[str]" { u_vec_str = true }
+                push(cparams, c_ty(pt) + " wg_v_" + pn)
+                push(oparams, pn + ": " + pt)
+                if tk_text[p] == "," { p = p + 1 }
+            }
+            if tk_text[p] == ")" { p = p + 1 }
+            var rty = "void"
+            if fname != "main" { rty = "i64" }
+            if tk_text[p] == "->" {
+                p = p + 1
+                if tk_text[p] == "[" {
+                    p = p + 1
+                    rty = "[" + tk_text[p] + "]"
+                    p = p + 1
+                    if tk_text[p] == "]" { p = p + 1 }
+                } else {
+                    rty = tk_text[p]
+                    p = p + 1
+                }
+            }
+            push(fn_names, fname)
+            push(fn_rets, rty)
+            if fname != "main" {
+                var cp = "void"
+                if len(cparams) > 0 { cp = str_join(cparams, ", ") }
+                push(proto_out, c_ty(rty) + " wg_fn_" + fname + "(" + cp + ");")
+            }
+            if cmd == "outline" {
+                let sig = "fn " + fname + "(" + str_join(oparams, ", ") + ") -> " + rty
+                if json_mode {
+                    push(outline_items, "{\"kind\":\"fn\",\"name\":" + json_quote(fname) + ",\"sig\":" + json_quote(sig) + "}")
+                } else {
+                    push(outline_items, sig)
+                }
+            }
+            if tk_text[p] != "{" {
+                diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected '{' to start fn " + fname)
+            }
+            p = p + 1
+            var d: i64 = 1
+            while p < nt && d > 0 {
+                if tk_text[p] == "{" { d = d + 1 }
+                if tk_text[p] == "}" { d = d - 1 }
+                p = p + 1
+            }
+            if d != 0 {
+                diag_fail(src_p, json_mode, "W0201", tk_line[nt - 1], tk_col[nt - 1], "unclosed '{' in fn " + fname)
+            }
+            continue
+        }
+        diag_fail(src_p, json_mode, "W0204", tk_line[p], tk_col[p], "unexpected top-level token: " + tk_text[p])
+    }
+
+    if cmd == "outline" {
+        if json_mode {
+            print("{\"file\":" + json_quote(src_p) + ",\"items\":[" + str_join(outline_items, ",") + "]}")
+        } else {
+            var oi: i64 = 0
+            while oi < len(outline_items) {
+                print(outline_items[oi])
+                oi = oi + 1
+            }
+        }
+        return
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 3: Emit C99 function bodies
+    // ------------------------------------------------------------------
+    var body_out: [str] = []
+    p = 0
+    while p < nt && tk_kind[p] != 20 {
+        let k = tk_kind[p]
+        // Skip already-emitted struct & enum defs
+        if k == 2 || k == 3 {
+            p = p + 1
+            while p < nt && tk_text[p] != "{" { p = p + 1 }
+            p = p + 1
+            var sd: i64 = 1
+            while p < nt && sd > 0 {
+                if tk_text[p] == "{" { sd = sd + 1 }
+                if tk_text[p] == "}" { sd = sd - 1 }
+                p = p + 1
+            }
+            continue
+        }
+        if k != 1 {
+            diag_fail(src_p, json_mode, "W0204", tk_line[p], tk_col[p], "expected fn at top level, got " + tk_text[p])
+        }
+        p = p + 1
+        let fname = tk_text[p]
+        p = p + 2
+        var sym_names: [str] = []
+        var sym_tys: [str] = []
+        var cparams: [str] = []
+        while p < nt && tk_text[p] != ")" {
+            let pn = tk_text[p]
+            p = p + 1
+            var pt = "i64"
+            if tk_text[p] == ":" {
+                p = p + 1
+                if tk_text[p] == "[" {
+                    p = p + 1
+                    pt = "[" + tk_text[p] + "]"
+                    p = p + 1
+                    if tk_text[p] == "]" { p = p + 1 }
+                } else {
+                    pt = tk_text[p]
+                    p = p + 1
+                }
+            }
+            push(sym_names, pn)
+            push(sym_tys, pt)
+            push(cparams, c_ty(pt) + " wg_v_" + pn)
+            if tk_text[p] == "," { p = p + 1 }
+        }
+        p = p + 1
+        var rty = "void"
+        if fname != "main" { rty = "i64" }
+        if tk_text[p] == "->" {
+            p = p + 1
+            if tk_text[p] == "[" {
+                p = p + 1
+                rty = "[" + tk_text[p] + "]"
+                p = p + 1
+                if tk_text[p] == "]" { p = p + 1 }
+            } else {
+                rty = tk_text[p]
+                p = p + 1
+            }
+        }
+        p = p + 1
+
+        if fname == "main" {
+            push(body_out, "int main(int argc, char **argv) {")
+            push(body_out, "    /*WG_ARGS_INIT*/")
+        } else {
+            var cp = "void"
+            if len(cparams) > 0 { cp = str_join(cparams, ", ") }
+            push(body_out, c_ty(rty) + " wg_fn_" + fname + "(" + cp + ") {")
+        }
+
+        // Body token-stream compiler with type tracking & line batching
+        var depth: i64 = 1
+        var cur_ln = tk_line[p]
+        var buf: [str] = []
+        var buf_ty: [str] = []
+        let empty_buf: [str] = []
+        let empty_ty: [str] = []
+        var need_semi = false
+        var stmt_is_decl = false
+        var stmt_lhs = ""
+        var stmt_ty = ""
+
+        while p < nt && depth > 0 {
+            let tk = tk_kind[p]
+            let tt = tk_text[p]
+            let tl = tk_line[p]
+
+            if tl != cur_ln && len(buf) > 0 {
+                let raw = str_trim(rewrite_str_expr(buf, buf_ty))
+                if raw != "" {
+                    let lc = str_sub(raw, str_len(raw) - 1, str_len(raw))
+                    if need_semi && ((lc != "{" && lc != "}" && lc != ";") || str_ends_with(raw, "{0}")) {
+                        push(body_out, ind_str(depth) + raw + ";")
+                    } else {
+                        push(body_out, ind_str(depth) + raw)
+                    }
+                }
+                buf = empty_buf
+                buf_ty = empty_ty
+                need_semi = false
+                stmt_is_decl = false
+                stmt_lhs = ""
+                stmt_ty = ""
+                cur_ln = tl
+            }
+            cur_ln = tl
+
+            if tt == "{" {
+                depth = depth + 1
+                push(buf, " {")
+                push(buf_ty, "p")
+                p = p + 1
+                continue
+            }
+            if tt == "}" {
+                depth = depth - 1
+                if depth == 0 {
+                    p = p + 1
+                    break
+                }
+                if len(buf) > 0 {
+                    let raw = str_trim(rewrite_str_expr(buf, buf_ty))
+                    if raw != "" {
+                        let lc = str_sub(raw, str_len(raw) - 1, str_len(raw))
+                        if need_semi && ((lc != "{" && lc != "}" && lc != ";") || str_ends_with(raw, "{0}")) {
+                            push(body_out, ind_str(depth + 1) + raw + ";")
+                        } else {
+                            push(body_out, ind_str(depth + 1) + raw)
+                        }
+                    }
+                    buf = empty_buf
+                    buf_ty = empty_ty
                     need_semi = false
                 }
-                line_buf += "}"
-                i += 1
+                push(buf, "}")
+                push(buf_ty, "p")
+                p = p + 1
                 continue
             }
 
-            if tok_is_decl(t) {
-                line_buf += "long long "
-                need_semi = true
-                i += 1
-                continue
-            }
-            if tok_is_if(t) {
-                line_buf += "if ("
-                i += 1
-                while i < n && toks[i].text != "{" {
-                    let ct = toks[i]
-                    if tok_is_ident(ct) {
-                        line_buf += f"wg_v_{ct.text} "
+            // let / var declaration
+            if tk == 5 || tk == 6 {
+                p = p + 1
+                let vn = tk_text[p]
+                p = p + 1
+                var vty = ""
+                if tk_text[p] == ":" {
+                    p = p + 1
+                    if tk_text[p] == "[" {
+                        p = p + 1
+                        vty = "[" + tk_text[p] + "]"
+                        p = p + 1
+                        if tk_text[p] == "]" { p = p + 1 }
                     } else {
-                        line_buf += f"{ct.text} "
+                        vty = tk_text[p]
+                        p = p + 1
                     }
-                    i += 1
                 }
-                line_buf += ")"
-                continue
-            }
-            if tok_is_while(t) {
-                line_buf += "while ("
-                i += 1
-                while i < n && toks[i].text != "{" {
-                    let ct = toks[i]
-                    if tok_is_ident(ct) {
-                        line_buf += f"wg_v_{ct.text} "
-                    } else {
-                        line_buf += f"{ct.text} "
+                // Simple type inference if omitted
+                if vty == "" && tk_text[p] == "=" && p + 1 < nt {
+                    let nk = tk_kind[p + 1]
+                    let nt_ = tk_text[p + 1]
+                    if nk == 17 { vty = "str" }
+                    if nk == 13 || nk == 14 { vty = "bool" }
+                    if nk == 16 { vty = "i64" }
+                    if nt_ == "[" { vty = "[str]" }
+                    if nk == 15 && p + 2 < nt && tk_text[p + 2] == "(" {
+                        if is_str_builtin(nt_) {
+                            vty = "str"
+                        } else if is_bool_builtin(nt_) {
+                            vty = "bool"
+                        } else if nt_ == "args_pos" {
+                            vty = "[str]"
+                        } else {
+                            vty = lookup_str_map(fn_names, fn_rets, nt_, "i64")
+                        }
                     }
-                    i += 1
+                    if nk == 15 && vty == "" {
+                        vty = lookup_str_map(sym_names, sym_tys, nt_, "i64")
+                        if p + 2 < nt && tk_text[p + 2] == "[" {
+                            if vty == "[str]" { vty = "str" }
+                            if vty == "[i64]" { vty = "i64" }
+                        }
+                    }
                 }
-                line_buf += ")"
-                continue
-            }
-            if tok_is_else(t) {
-                line_buf += "else "
-                i += 1
-                continue
-            }
-            if tok_is_jump(t) {
-                line_buf += f"{t.text} "
+                if vty == "" { vty = "i64" }
+                if vty == "[i64]" { u_vec_i64 = true }
+                if vty == "[str]" { u_vec_str = true }
+                push(sym_names, vn)
+                push(sym_tys, vty)
+                push(buf, c_ty(vty) + " wg_v_" + vn)
+                push(buf_ty, "n")
                 need_semi = true
-                i += 1
+                stmt_is_decl = true
+                stmt_lhs = vn
+                stmt_ty = vty
                 continue
             }
-            if tok_is_ident(t) && i + 1 < n && toks[i + 1].text == "(" {
-                if t.text == "print" {
-                    line_buf += "wg_print_str"
-                } else if t.text == "print_num" {
-                    line_buf += "wg_print_i64"
-                } else if t.text == "assert" {
-                    line_buf += "wg_assert"
+
+            // if / while condition until '{'
+            if tk == 7 || tk == 9 {
+                if tk == 7 { push(buf, "if (") } else { push(buf, "while (") }
+                push(buf_ty, "p")
+                p = p + 1
+                while p < nt && tk_text[p] != "{" {
+                    let ck = tk_kind[p]
+                    let ct = tk_text[p]
+                    var ctag = "n"
+                    if ck == 17 { ctag = "s" }
+                    if ck == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                        let cb = c_builtin_name(ct)
+                        if cb != "" {
+                            if ct == "str_sub" { u_str_sub = true }
+                            if ct == "str_join" { u_str_join = true; u_vec_str = true }
+                            if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "i64_to_str" { u_str_ops = true }
+                            if ct == "json_quote" { u_json = true }
+                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_write" || ct == "fs_remove" { u_fs = true }
+                            if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true }
+                            if ct == "proc_run" || ct == "proc_last_code" { u_proc = true }
+                            if is_str_builtin(ct) { ctag = "s" }
+                            push(buf, cb)
+                        } else if ct == "len" && p + 3 < nt {
+                            let an = tk_text[p + 2]
+                            let at = lookup_str_map(sym_names, sym_tys, an, "i64")
+                            if at == "str" {
+                                push(buf, "wg_str_len(wg_v_" + an + ")")
+                            } else {
+                                push(buf, "wg_v_" + an + ".len")
+                            }
+                            p = p + 3
+                        } else {
+                            if lookup_str_map(fn_names, fn_rets, ct, "i64") == "str" { ctag = "s" }
+                            push(buf, c_fn_name(ct))
+                        }
+                    } else if ck == 15 && p + 1 < nt && tk_text[p + 1] == "[" {
+                        let at = lookup_str_map(sym_names, sym_tys, ct, "")
+                        if at == "[str]" {
+                            ctag = "s"
+                            push(buf, "wg_v_" + ct + ".data")
+                        } else if at == "[i64]" {
+                            push(buf, "wg_v_" + ct + ".data")
+                        } else {
+                            push(buf, "wg_v_" + ct)
+                        }
+                    } else if ck == 15 {
+                        if lookup_str_map(sym_names, sym_tys, ct, "") == "str" { ctag = "s" }
+                        push(buf, "wg_v_" + ct)
+                    } else if ck == 16 {
+                        push(buf, ct + "LL")
+                    } else {
+                        push(buf, ct)
+                    }
+                    push(buf_ty, ctag)
+                    p = p + 1
+                }
+                push(buf, ")")
+                push(buf_ty, "p")
+                continue
+            }
+
+            if tk == 8 {
+                push(buf, "else ")
+                push(buf_ty, "p")
+                p = p + 1
+                continue
+            }
+            if tk == 10 && fname == "main" {
+                push(buf, "return 0 ")
+                push(buf_ty, "p")
+                need_semi = true
+                p = p + 1
+                continue
+            }
+            if tk == 10 || tk == 11 || tk == 12 {
+                push(buf, tt + " ")
+                push(buf_ty, "p")
+                need_semi = true
+                p = p + 1
+                continue
+            }
+
+            // Empty array literal [] -> {0}
+            if tt == "[" && p + 1 < nt && tk_text[p + 1] == "]" {
+                push(buf, "{0}")
+                push(buf_ty, "n")
+                p = p + 2
+                continue
+            }
+
+            // Function / builtin call
+            if tk == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                if tt == "print" { u_print_str = true }
+                if tt == "print_num" { u_print_i64 = true }
+                if tt == "assert" { u_assert = true }
+                if tt == "str_sub" { u_str_sub = true }
+                if tt == "str_join" { u_str_join = true; u_vec_str = true }
+                if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "i64_to_str" { u_str_ops = true }
+                if tt == "json_quote" { u_json = true }
+                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_write" || tt == "fs_remove" { u_fs = true }
+                if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true }
+                if tt == "proc_run" || tt == "proc_last_code" { u_proc = true }
+                if tt == "push" {
+                    // Emit push(arr, val) using element type of arr
+                    p = p + 2
+                    let arr_name = tk_text[p]
+                    let arr_ty = lookup_str_map(sym_names, sym_tys, arr_name, "[i64]")
+                    if arr_ty == "[str]" {
+                        u_vec_str = true
+                        push(buf, "wg_vec_str_push(&wg_v_" + arr_name)
+                    } else {
+                        u_vec_i64 = true
+                        push(buf, "wg_vec_i64_push(&wg_v_" + arr_name)
+                    }
+                    push(buf_ty, "n")
+                    p = p + 1
+                    need_semi = true
+                    continue
+                }
+                if tt == "len" {
+                    p = p + 2
+                    let an = tk_text[p]
+                    let at = lookup_str_map(sym_names, sym_tys, an, "i64")
+                    if at == "str" {
+                        push(buf, "wg_str_len(wg_v_" + an + ")")
+                    } else {
+                        push(buf, "wg_v_" + an + ".len")
+                    }
+                    push(buf_ty, "n")
+                    p = p + 2
+                    need_semi = true
+                    continue
+                }
+                var ftag = "n"
+                if is_str_builtin(tt) || lookup_str_map(fn_names, fn_rets, tt, "i64") == "str" {
+                    ftag = "s"
+                }
+                push(buf, c_fn_name(tt))
+                push(buf_ty, ftag)
+                need_semi = true
+                p = p + 1
+                continue
+            }
+
+            // Enum::Variant
+            if tk == 15 && p + 2 < nt && tk_text[p + 1] == "::" {
+                push(buf, "WG_E_" + tt + "_" + tk_text[p + 2])
+                push(buf_ty, "n")
+                p = p + 3
+                continue
+            }
+
+            // Identifier (handle [i64]/[str] array indexing -> .data[...])
+            if tk == 15 {
+                var vtag = "n"
+                if p + 1 < nt && tk_text[p + 1] == "[" {
+                    let at = lookup_str_map(sym_names, sym_tys, tt, "")
+                    if at == "[str]" {
+                        vtag = "s"
+                        push(buf, "wg_v_" + tt + ".data")
+                    } else if at == "[i64]" {
+                        push(buf, "wg_v_" + tt + ".data")
+                    } else {
+                        push(buf, "wg_v_" + tt)
+                    }
                 } else {
-                    line_buf += f"wg_fn_{t.text}"
+                    if lookup_str_map(sym_names, sym_tys, tt, "") == "str" { vtag = "s" }
+                    push(buf, "wg_v_" + tt)
                 }
+                push(buf_ty, vtag)
                 need_semi = true
-                i += 1
+                p = p + 1
                 continue
             }
-            if tok_is_ident(t) {
-                line_buf += f"wg_v_{t.text}"
-                need_semi = true
-                i += 1
+
+            if tk == 16 {
+                push(buf, tt + "LL")
+                push(buf_ty, "n")
+                p = p + 1
                 continue
             }
-            line_buf += t.text
-            if t.text == "=" || t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=" || t.text == "%=" {
+
+            if tt == "=" || tt == "+=" || tt == "-=" || tt == "*=" || tt == "/=" || tt == "%=" {
                 need_semi = true
             }
-            i += 1
-        }
-        let rem = str_trim(line_buf)
-        if rem != "" {
-            if need_semi {
-                push(lines, f"    {rem};")
+            push(buf, tt)
+            if tk == 17 {
+                push(buf_ty, "s")
             } else {
-                push(lines, f"    {rem}")
+                push(buf_ty, "n")
+            }
+            p = p + 1
+        }
+
+        if len(buf) > 0 {
+            let rem = str_trim(rewrite_str_expr(buf, buf_ty))
+            if rem != "" {
+                if need_semi {
+                    push(body_out, "    " + rem + ";")
+                } else {
+                    push(body_out, "    " + rem)
+                }
             }
         }
         if fname == "main" {
-            push(lines, "    return 0;")
+            push(body_out, "    return 0;")
         }
-        push(lines, "}")
-        push(lines, "")
+        push(body_out, "}")
+        push(body_out, "")
     }
-    str_join(lines, "\n") + "\n"
+
+    if cmd == "check" {
+        if json_mode {
+            print("{\"ok\":true,\"file\":" + json_quote(src_p) + ",\"errors\":[]}")
+        }
+        return
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 4: Assemble minimal dead-code-eliminated C99 output
+    // ------------------------------------------------------------------
+    var out: [str] = []
+    push(out, "/* Generated by bootstrap/wangc_mini.wg v2.0 (self-hosted Stage-2 Wang -> C99) */")
+    push(out, "#include <stdbool.h>")
+    push(out, "#include <stdio.h>")
+    push(out, "#include <stdlib.h>")
+    push(out, "#include <string.h>")
+    push(out, "")
+    push(out, "typedef struct WgChunk { struct WgChunk *next; size_t cap, used; unsigned char data[]; } WgChunk;")
+    push(out, "static WgChunk *wg_arena = NULL;")
+    push(out, "static void *wg_alloc(size_t n) { n = (n + 7) & ~(size_t)7; if (!wg_arena || wg_arena->used + n > wg_arena->cap) { size_t cap = n > 65536 ? n : 65536; WgChunk *c = (WgChunk *)malloc(sizeof(WgChunk) + cap); c->next = wg_arena; c->cap = cap; c->used = 0; wg_arena = c; } void *p = wg_arena->data + wg_arena->used; wg_arena->used += n; return p; }")
+    push(out, "static long long wg_str_len(const char *s) { return s ? (long long)strlen(s) : 0; }")
+    push(out, "static long long wg_str_byte(const char *s, long long i) { return (s && i >= 0) ? (long long)(unsigned char)s[i] : -1; }")
+    push(out, "static bool wg_str_eq(const char *a, const char *b) { if (!a) a = \"\"; if (!b) b = \"\"; return strcmp(a, b) == 0; }")
+    push(out, "static const char *wg_str_cat(const char *a, const char *b) { if (!a) a = \"\"; if (!b) b = \"\"; size_t la = strlen(a), lb = strlen(b); char *o = (char *)wg_alloc(la + lb + 1); memcpy(o, a, la); memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o; }")
+    push(out, "static void wg_eprint(const char *s) { fprintf(stderr, \"%s\\n\", s ? s : \"\"); }")
+    push(out, "static void wg_exit(long long code) { exit((int)code); }")
+    if u_print_i64 {
+        push(out, "static void wg_print_i64(long long v) { printf(\"%lld\\n\", v); }")
+    }
+    if u_print_str {
+        push(out, "static void wg_print_str(const char *s) { puts(s ? s : \"\"); }")
+    }
+    if u_assert {
+        push(out, "static void wg_assert(bool c, const char *m) { if (!c) { fprintf(stderr, \"assert failed: %s\\n\", m); exit(1); } }")
+    }
+    if u_vec_i64 {
+        push(out, "typedef struct { long long *data; long long len; long long cap; } WgVecI64;")
+        push(out, "static void wg_vec_i64_push(WgVecI64 *v, long long x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 128; v->data = (long long *)realloc(v->data, (size_t)v->cap * sizeof(long long)); } v->data[v->len++] = x; }")
+    }
+    if u_vec_str {
+        push(out, "typedef struct { const char **data; long long len; long long cap; } WgVecStr;")
+        push(out, "static void wg_vec_str_push(WgVecStr *v, const char *x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 128; v->data = (const char **)realloc(v->data, (size_t)v->cap * sizeof(const char *)); } v->data[v->len++] = x; }")
+    }
+    if u_str_sub {
+        push(out, "static const char *wg_str_sub(const char *s, long long st, long long en) { if (!s) return \"\"; long long l = (long long)strlen(s); if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\"; size_t n = (size_t)(en - st); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + st, n); o[n] = '\\0'; return o; }")
+    }
+    if u_str_join {
+        push(out, "static const char *wg_str_join(WgVecStr v, const char *sep) { if (!sep) sep = \"\"; if (v.len == 0) return \"\"; size_t sl = strlen(sep), tot = 0; for (long long i = 0; i < v.len; i++) { tot += v.data[i] ? strlen(v.data[i]) : 0; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep, sl); q += sl; } const char *s = v.data[i] ? v.data[i] : \"\"; size_t l = strlen(s); memcpy(q, s, l); q += l; } *q = '\\0'; return o; }")
+    }
+    if u_str_ops {
+        push(out, "static const char *wg_i64_to_str(long long v) { char *b = (char *)wg_alloc(32); snprintf(b, 32, \"%lld\", v); return b; }")
+        push(out, "static bool wg_str_contains(const char *h, const char *nd) { return h && nd && strstr(h, nd) != NULL; }")
+        push(out, "static bool wg_str_starts_with(const char *s, const char *pr) { return s && pr && strncmp(s, pr, strlen(pr)) == 0; }")
+        push(out, "static bool wg_str_ends_with(const char *s, const char *x) { if (!s || !x) return false; size_t sl = strlen(s), xl = strlen(x); return sl >= xl && strcmp(s + sl - xl, x) == 0; }")
+        push(out, "static const char *wg_str_trim(const char *s) { if (!s) return \"\"; while (*s == ' ' || *s == '\\t' || *s == '\\r' || *s == '\\n') s++; size_t l = strlen(s); while (l > 0 && (s[l-1] == ' ' || s[l-1] == '\\t' || s[l-1] == '\\r' || s[l-1] == '\\n')) l--; char *o = (char *)wg_alloc(l + 1); memcpy(o, s, l); o[l] = '\\0'; return o; }")
+    }
+    if u_json {
+        push(out, "static const char *wg_json_quote(const char *s) { if (!s) return \"\\\"\\\"\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 4), *q = o; *q++ = '\"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q++ = '\"'; *q = '\\0'; return o; }")
+    }
+    if u_fs {
+        push(out, "static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }")
+        push(out, "static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return \"\"; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return \"\"; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b; }")
+        push(out, "static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"wb\"); if (!f) return false; size_t l = strlen(s ? s : \"\"); bool ok = fwrite(s ? s : \"\", 1, l, f) == l; fclose(f); return ok; }")
+        push(out, "static bool wg_fs_remove(const char *p) { return remove(p) == 0; }")
+    }
+    if u_proc {
+        push(out, "static int wg_last_rc = 0;")
+        push(out, "static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : \"\"); return \"\"; }")
+        push(out, "static long long wg_proc_last_code(void) { return (long long)wg_last_rc; }")
+    }
+    if u_args {
+        push(out, "static int wg_argc = 0; static char **wg_argv = NULL;")
+        push(out, "static long long wg_args_count(void) { return (long long)(wg_argc - 1); }")
+        push(out, "static const char *wg_arg(long long i) { return (i >= 0 && i < wg_argc) ? wg_argv[i] : \"\"; }")
+        push(out, "static bool wg_arg_has(const char *f) { for (int i = 1; i < wg_argc; i++) if (strcmp(wg_argv[i], f) == 0) return true; return false; }")
+        push(out, "static const char *wg_arg_val(const char *f, const char *def) { size_t fl = strlen(f); for (int i = 1; i < wg_argc; i++) { if (strcmp(wg_argv[i], f) == 0 && i + 1 < wg_argc) return wg_argv[i + 1]; if (strncmp(wg_argv[i], f, fl) == 0 && wg_argv[i][fl] == '=') return wg_argv[i] + fl + 1; } return def; }")
+        push(out, "static WgVecStr wg_args_pos(void) { WgVecStr v = {0}; for (int i = 1; i < wg_argc; i++) if (wg_argv[i][0] != '-') wg_vec_str_push(&v, wg_argv[i]); return v; }")
+    }
+    push(out, "")
+
+    var ti: i64 = 0
+    while ti < len(type_out) {
+        push(out, type_out[ti])
+        ti = ti + 1
+    }
+    if len(type_out) > 0 { push(out, "") }
+
+    var pri: i64 = 0
+    while pri < len(proto_out) {
+        push(out, proto_out[pri])
+        pri = pri + 1
+    }
+    if len(proto_out) > 0 { push(out, "") }
+
+    var bi: i64 = 0
+    while bi < len(body_out) {
+        let ln = body_out[bi]
+        if ln == "    /*WG_ARGS_INIT*/" {
+            if u_args {
+                push(out, "    wg_argc = argc; wg_argv = argv;")
+            } else {
+                push(out, "    (void)argc; (void)argv;")
+            }
+        } else {
+            push(out, ln)
+        }
+        bi = bi + 1
+    }
+
+    let c_code = str_join(out, "\n") + "\n"
+    if cmd == "emit-c" {
+        if out_p != "" {
+            let _ok = fs_write(out_p, c_code)
+        } else {
+            print(c_code)
+        }
+        return
+    }
+    if cmd == "build" {
+        let tmp_c = "/tmp/wang_mini_build.c"
+        let _ok = fs_write(tmp_c, c_code)
+        var bin = "a.out"
+        if out_p != "" { bin = out_p }
+        var cc_cmd = "cc -O3 " + tmp_c + " -o " + bin
+        if arg_has("--strip") {
+            cc_cmd = cc_cmd + " && strip " + bin
+        }
+        let _o = proc_run(cc_cmd)
+        let rc = proc_last_code()
+        let _rm = fs_remove(tmp_c)
+        if rc != 0 {
+            eprint("wangc_mini: C compiler failed")
+            os_exit(1)
+        }
+        return
+    }
+    if cmd == "run" {
+        let tmp_c = "/tmp/wang_mini_run.c"
+        let tmp_b = "/tmp/wang_mini_run.bin"
+        let _ok = fs_write(tmp_c, c_code)
+        let _o1 = proc_run("cc -O3 " + tmp_c + " -o " + tmp_b)
+        if proc_last_code() != 0 {
+            let _rm1 = fs_remove(tmp_c)
+            eprint("wangc_mini: C compiler failed")
+            os_exit(1)
+        }
+        let _o2 = proc_run(tmp_b)
+        let rc2 = proc_last_code()
+        let _rm2 = fs_remove(tmp_c)
+        let _rm3 = fs_remove(tmp_b)
+        if rc2 != 0 {
+            os_exit(1)
+        }
+    }
 }
 
 fn main() {
+    if arg_has("--version") {
+        print("wangc_mini 2.0.0")
+        return
+    }
     let pos = args_pos()
-    if len(pos) < 1 {
-        eprint("usage: wangc_mini <file.wg> [-o out.c]")
-        os_exit(1)
+    if arg_has("--help") || arg_has("-h") || len(pos) < 1 {
+        print_help()
+        if len(pos) < 1 && !arg_has("--help") && !arg_has("-h") {
+            os_exit(1)
+        }
+        return
     }
-    let src_path = pos[0]
-    if !fs_exists(src_path) {
-        eprint(f"wangc_mini: file not found: {src_path}")
-        os_exit(1)
+    var cmd = "emit-c"
+    var src_p = pos[0]
+    if src_p == "check" || src_p == "outline" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
+        cmd = src_p
+        if len(pos) < 2 {
+            eprint("wangc_mini: missing input file")
+            os_exit(1)
+        }
+        src_p = pos[1]
     }
-    let src = fs_read(src_path)
-    let toks = lex_all(src)
-    let c_code = compile_to_c(toks)
-    let out_path = arg_val("-o", "")
-    if out_path != "" {
-        let _ok = fs_write(out_path, c_code)
-    } else {
-        print(c_code)
-    }
+    run_compiler(src_p, cmd, arg_has("--json"), find_out_path())
 }

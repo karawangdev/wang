@@ -79,6 +79,7 @@ static const BuiltinSig g_builtins[] = {
     { "str_pad_right",   2, { TY_STR, TY_I64 }, TY_STR, false },
     { "str_contains",    2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_len",         1, { TY_STR }, TY_I64, false },
+    { "str_byte",        2, { TY_STR, TY_I64 }, TY_I64, false },
     { "str_starts_with", 2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_ends_with",   2, { TY_STR, TY_STR }, TY_BOOL, false },
     { "str_trim",        1, { TY_STR }, TY_STR, false },
@@ -140,7 +141,7 @@ static void mark_builtin_need(RuntimeNeeds *n, const char *name) {
     else if (strcmp(name, "json_escape") == 0 || strcmp(name, "json_quote") == 0 || strcmp(name, "json_get") == 0) n->use_json = true;
     else if (strcmp(name, "str_repeat") == 0 || strcmp(name, "str_pad_left") == 0 || strcmp(name, "str_pad_right") == 0) n->use_str_fmt = true;
     else if (strcmp(name, "str_contains") == 0) n->use_str_contains = true;
-    else if (strcmp(name, "str_len") == 0) n->use_str_len = true;
+    else if (strcmp(name, "str_len") == 0 || strcmp(name, "str_byte") == 0) n->use_str_len = true;
     else if (strcmp(name, "str_starts_with") == 0 || strcmp(name, "str_ends_with") == 0 ||
              strcmp(name, "str_trim") == 0 || strcmp(name, "str_replace") == 0) n->use_str_ops = true;
     else if (strcmp(name, "str_upper") == 0 || strcmp(name, "str_lower") == 0 || strcmp(name, "str_index_of") == 0) n->use_str_case = true;

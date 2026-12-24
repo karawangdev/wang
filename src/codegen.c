@@ -449,6 +449,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");
+        fprintf(out, "static long long str_byte(const char *s, long long i) { return (s && i >= 0) ? (long long)(unsigned char)s[i] : -1; }\n");
     }
     if (n->use_str_ops) {
         fprintf(out, "static bool str_starts_with(const char *s, const char *p) { if (!s || !p) return false; size_t pl = strlen(p); return strncmp(s, p, pl) == 0; }\n");
