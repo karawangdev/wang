@@ -147,15 +147,15 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "json_quote" || name == "fs_read" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str"
+    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "json_quote" || name == "fs_read" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_remove" || name == "fs_append" || name == "fs_write_lines" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_remove" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
-    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "map_keys"
+    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "map_keys" || name == "sort_str"
 }
 
 fn c_builtin_name(name: str) -> str {
@@ -206,6 +206,19 @@ fn c_builtin_name(name: str) -> str {
     if name == "map_set_str" { return "wg_map_set_str" }
     if name == "map_get_str" { return "wg_map_get_str" }
     if name == "map_keys" { return "wg_map_keys" }
+    if name == "path_join" { return "wg_path_join" }
+    if name == "path_dir" { return "wg_path_dir" }
+    if name == "path_base" { return "wg_path_base" }
+    if name == "path_ext" { return "wg_path_ext" }
+    if name == "fs_cwd" { return "wg_fs_cwd" }
+    if name == "fs_size" { return "wg_fs_size" }
+    if name == "fs_is_dir" { return "wg_fs_is_dir" }
+    if name == "env_get" { return "wg_env_get" }
+    if name == "is_tty_stdout" { return "wg_is_tty_stdout" }
+    if name == "is_tty_stdin" { return "wg_is_tty_stdin" }
+    if name == "time_ms" { return "wg_time_ms" }
+    if name == "sort_str" { return "wg_sort_str" }
+    if name == "sort_i64" { return "wg_sort_i64" }
     return ""
 }
 
@@ -894,6 +907,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_str_extra = false
     var u_map = false
     var u_fs_lines = false
+    var u_sys = false
     var u_print_i64 = false
     var u_print_str = false
     var u_assert = false
@@ -1665,6 +1679,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true }
                             if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                            if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "time_ms" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if is_str_builtin(ct) { ctag = "s" }
                             push(buf, cb)
                         } else if ct == "len" && p + 3 < nt {
@@ -1751,6 +1766,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true }
                 if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "time_ms" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "push" {
                     // Emit push(arr, val) using element type of arr
                     p = p + 2
@@ -2085,6 +2101,26 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_map_get_str(long long id, const char *k) { WgMapE *e = wg_map_slot(id, k, false); return (e && e->sv) ? e->sv : \"\"; }")
         push(out, "static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].used) wg_vec_str_push(&v, m->e[i].k); return v; }")
     }
+    if u_sys {
+        push(out, "#include <sys/stat.h>")
+        push(out, "#include <sys/time.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "static const char *wg_path_join(const char *a, const char *b) { if (!a || !*a) return b ? b : \"\"; if (!b || !*b) return a; size_t la = strlen(a), lb = strlen(b); bool sep = a[la - 1] != '/'; char *o = (char *)wg_alloc(la + lb + 2); memcpy(o, a, la); if (sep) o[la++] = '/'; memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o; }")
+        push(out, "static const char *wg_path_dir(const char *p) { if (!p || !*p) return \".\"; const char *sl = strrchr(p, '/'); if (!sl) return \".\"; if (sl == p) return \"/\"; size_t n = (size_t)(sl - p); char *o = (char *)wg_alloc(n + 1); memcpy(o, p, n); o[n] = '\\0'; return o; }")
+        push(out, "static const char *wg_path_base(const char *p) { if (!p) return \"\"; const char *sl = strrchr(p, '/'); return sl ? sl + 1 : p; }")
+        push(out, "static const char *wg_path_ext(const char *p) { const char *b = wg_path_base(p); const char *d = strrchr(b, '.'); return d ? d : \"\"; }")
+        push(out, "static const char *wg_fs_cwd(void) { char buf[4096]; if (!getcwd(buf, sizeof(buf))) return \"\"; size_t l = strlen(buf); char *o = (char *)wg_alloc(l + 1); memcpy(o, buf, l + 1); return o; }")
+        push(out, "static long long wg_fs_size(const char *p) { struct stat st; return (p && stat(p, &st) == 0) ? (long long)st.st_size : -1; }")
+        push(out, "static bool wg_fs_is_dir(const char *p) { struct stat st; return p && stat(p, &st) == 0 && S_ISDIR(st.st_mode); }")
+        push(out, "static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : \"\"; }")
+        push(out, "static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }")
+        push(out, "static bool wg_is_tty_stdin(void) { return isatty(STDIN_FILENO) != 0; }")
+        push(out, "static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }")
+        push(out, "static int wg_cmp_str(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : \"\", sb ? sb : \"\"); }")
+        push(out, "static int wg_cmp_i64(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }")
+        push(out, "static WgVecStr wg_sort_str(WgVecStr v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(const char *), wg_cmp_str); return v; }")
+        push(out, "static WgVecI64 wg_sort_i64(WgVecI64 v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(long long), wg_cmp_i64); return v; }")
+    }
     if u_args {
         push(out, "static int wg_argc = 0; static char **wg_argv = NULL;")
         push(out, "static long long wg_args_count(void) { return (long long)(wg_argc - 1); }")
@@ -2317,6 +2353,17 @@ fn main() {
         if has_cc { print("[ok] cc found") } else { print("[missing] cc") }
         if has_git { print("[ok] git found") } else { print("[missing] git") }
         if !has_cc { os_exit(1) }
+        return
+    }
+    if src_p == "cache" {
+        var sub = "stats"
+        if len(pos) >= 2 { sub = pos[1] }
+        if sub == "clean" {
+            let _rm = proc_run("rm -rf \"$HOME/.cache/wang\"")
+            print("Cleared ~/.cache/wang")
+        } else {
+            let _du = proc_run("du -sh \"$HOME/.cache/wang\" 2>/dev/null || echo '0B  ~/.cache/wang'")
+        }
         return
     }
     if src_p == "init" {
