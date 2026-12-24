@@ -159,8 +159,28 @@ cc -O3 "$TMPD/v4.c" -o "$TMPD/v4"
 diff -u "$TMPD/v4_c.out" "$TMPD/v4_wg.out"
 
 "$TMPD/wangc_s2" doctor | grep -q "\[ok\] cc found"
+"$TMPD/wangc_s2" cache stats > /dev/null
 "$TMPD/wangc_s2" init "$TMPD/newapp" > /dev/null
 test -f "$TMPD/newapp/wang.toml" && test -f "$TMPD/newapp/src/main.wg" && test -f "$TMPD/newapp/tests/main_test.wg"
+
+cat << 'EOF' > "$TMPD/v5.wg"
+fn main() {
+    let p = path_join("src", "main.wg")
+    assert(p == "src/main.wg", "path_join")
+    assert(path_base(p) == "main.wg", "path_base")
+    assert(path_ext(p) == ".wg", "path_ext")
+    assert(path_dir(p) == "src", "path_dir")
+    assert(fs_size("bootstrap/seed.c") > 1000, "fs_size")
+    let xs = sort_str(str_split("c,a,b", ","))
+    assert(str_join(xs, ",") == "a,b,c", "sort_str")
+    print("v5_ok")
+}
+EOF
+"$TMPD/wangc_s2" emit-c "$TMPD/v5.wg" -o "$TMPD/v5.c"
+cc -O3 "$TMPD/v5.c" -o "$TMPD/v5"
+./wangc run "$TMPD/v5.wg" > "$TMPD/v5_c.out"
+"$TMPD/v5" > "$TMPD/v5_wg.out"
+diff -u "$TMPD/v5_c.out" "$TMPD/v5_wg.out"
 
 if [ -f bootstrap/seed.c ]; then
     cc -O3 bootstrap/seed.c -o "$TMPD/wangc_seed"
