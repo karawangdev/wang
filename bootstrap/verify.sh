@@ -132,4 +132,40 @@ cc -O3 "$TMPD/v3.c" -o "$TMPD/v3"
 "$TMPD/v3" > "$TMPD/v3_wg.out"
 diff -u "$TMPD/v3_c.out" "$TMPD/v3_wg.out"
 
-echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c + fmt + AI JSON + import/fstr/test/impl/match/defer parity)."
+# 7. Stage-2 v4: tagged enum + if let .Ok(v) + doctor + init + seed.c bootstrap check
+cat << 'EOF' > "$TMPD/v4.wg"
+enum Res {
+    Ok(i64),
+    Err(str),
+}
+
+fn main() {
+    let r = Res::Ok(42)
+    if let .Ok(v) = r {
+        assert(v == 42, "tagged enum if let")
+        print_num(v)
+    }
+    let e = Res::Err("nope")
+    if let .Err(msg) = e {
+        assert(msg == "nope", "tagged enum err")
+        print(msg)
+    }
+}
+EOF
+"$TMPD/wangc_s2" emit-c "$TMPD/v4.wg" -o "$TMPD/v4.c"
+cc -O3 "$TMPD/v4.c" -o "$TMPD/v4"
+./wangc run "$TMPD/v4.wg" > "$TMPD/v4_c.out"
+"$TMPD/v4" > "$TMPD/v4_wg.out"
+diff -u "$TMPD/v4_c.out" "$TMPD/v4_wg.out"
+
+"$TMPD/wangc_s2" doctor | grep -q "\[ok\] cc found"
+"$TMPD/wangc_s2" init "$TMPD/newapp" > /dev/null
+test -f "$TMPD/newapp/wang.toml" && test -f "$TMPD/newapp/src/main.wg" && test -f "$TMPD/newapp/tests/main_test.wg"
+
+if [ -f bootstrap/seed.c ]; then
+    cc -O3 bootstrap/seed.c -o "$TMPD/wangc_seed"
+    "$TMPD/wangc_seed" emit-c bootstrap/wangc_mini.wg -o "$TMPD/seed_check.c"
+    diff -u bootstrap/seed.c "$TMPD/seed_check.c"
+fi
+
+echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c==seed.c + fmt + AI JSON + import/fstr/test/impl/match/defer/tagged-enum/if-let/doctor/init)."
