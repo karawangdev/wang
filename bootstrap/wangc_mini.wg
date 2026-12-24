@@ -13,7 +13,7 @@
 // Token kinds (i64):
 //   1=FN 2=STRUCT 3=ENUM 4=MATCH 5=LET 6=VAR 7=IF 8=ELSE 9=WHILE
 //   10=RETURN 11=BREAK 12=CONTINUE 13=TRUE 14=FALSE
-//   15=IDENT 16=INT 17=STR 18=OP 19=PUNCT 20=EOF 21=FOR 22=IN
+//   15=IDENT 16=INT 17=STR 18=OP 19=PUNCT 20=EOF 21=FOR 22=IN 23=FSTR
 
 fn is_digit(b: i64) -> bool {
     return b >= 48 && b <= 57
@@ -484,25 +484,188 @@ fn find_out_path() -> str {
     return ""
 }
 
+fn dir_of(path: str) -> str {
+    var i = str_len(path) - 1
+    while i >= 0 {
+        if str_byte(path, i) == 47 {
+            if i == 0 { return "/" }
+            return str_sub(path, 0, i)
+        }
+        i = i - 1
+    }
+    return "."
+}
+
+fn load_with_imports(entry: str) -> str {
+    var chunks: [str] = []
+    var seen: [str] = []
+    var queue: [str] = []
+    push(queue, entry)
+    var qi: i64 = 0
+    while qi < len(queue) {
+        let cur_p = queue[qi]
+        qi = qi + 1
+        if has_str(seen, cur_p) { continue }
+        push(seen, cur_p)
+        if !fs_exists(cur_p) { continue }
+        let base_d = dir_of(cur_p)
+        let txt = fs_read(cur_p)
+        let tn = str_len(txt)
+        var li: i64 = 0
+        var kept: [str] = []
+        while li < tn {
+            let ls = li
+            while li < tn && str_byte(txt, li) != 10 {
+                li = li + 1
+            }
+            let le = li
+            if li < tn && str_byte(txt, li) == 10 {
+                li = li + 1
+            }
+            let ln = str_trim(str_sub(txt, ls, le))
+            if str_starts_with(ln, "import ") {
+                let q1 = str_index_of(ln, "\"")
+                if q1 >= 0 {
+                    let rest = str_sub(ln, q1 + 1, str_len(ln))
+                    let q2 = str_index_of(rest, "\"")
+                    if q2 >= 0 {
+                        let rel = str_sub(rest, 0, q2)
+                        var full = rel
+                        if str_starts_with(rel, "./") {
+                            full = base_d + "/" + str_sub(rel, 2, str_len(rel))
+                        } else if !str_starts_with(rel, "/") {
+                            full = base_d + "/" + rel
+                        }
+                        if !has_str(seen, full) {
+                            push(queue, full)
+                        }
+                        continue
+                    }
+                }
+            }
+            push(kept, str_sub(txt, ls, le))
+        }
+        push(chunks, str_join(kept, "\n"))
+    }
+    var rev: [str] = []
+    var ri = len(chunks) - 1
+    while ri >= 0 {
+        push(rev, chunks[ri])
+        ri = ri - 1
+    }
+    return str_join(rev, "\n") + "\n"
+}
+
+fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_rets: [str]) -> str {
+    let n = str_len(raw)
+    if n < 3 { return "\"\"" }
+    var i: i64 = 2
+    let end_i = n - 1
+    var parts: [str] = []
+    var lit_st: i64 = 2
+    while i < end_i {
+        let ch = str_byte(raw, i)
+        if ch == 123 {
+            if i + 1 < end_i && str_byte(raw, i + 1) == 123 {
+                i = i + 2
+                continue
+            }
+            if i > lit_st {
+                push(parts, "\"" + str_sub(raw, lit_st, i) + "\"")
+            }
+            let ex_st = i + 1
+            var d: i64 = 1
+            i = i + 1
+            while i < end_i && d > 0 {
+                let ec = str_byte(raw, i)
+                if ec == 123 { d = d + 1 }
+                if ec == 125 { d = d - 1 }
+                i = i + 1
+            }
+            let ex_raw = str_trim(str_sub(raw, ex_st, i - 1))
+            var ex_ty = "i64"
+            if str_byte(ex_raw, 0) == 34 {
+                ex_ty = "str"
+            } else {
+                let lp = str_index_of(ex_raw, "(")
+                if lp > 0 {
+                    let cn = str_trim(str_sub(ex_raw, 0, lp))
+                    if is_str_builtin(cn) {
+                        ex_ty = "str"
+                    } else {
+                        ex_ty = lookup_str_map(fn_names, fn_rets, cn, "i64")
+                    }
+                } else {
+                    ex_ty = lookup_str_map(sym_names, sym_tys, ex_raw, "i64")
+                }
+            }
+            var c_ex = ""
+            if str_byte(ex_raw, 0) == 34 {
+                c_ex = ex_raw
+            } else if is_digit(str_byte(ex_raw, 0)) || (str_byte(ex_raw, 0) == 45 && str_len(ex_raw) > 1 && is_digit(str_byte(ex_raw, 1))) {
+                c_ex = ex_raw + "LL"
+            } else {
+                let lp = str_index_of(ex_raw, "(")
+                if lp > 0 {
+                    let cn = str_trim(str_sub(ex_raw, 0, lp))
+                    let args_s = str_sub(ex_raw, lp + 1, str_len(ex_raw) - 1)
+                    if cn == "len" {
+                        let an = str_trim(args_s)
+                        if lookup_str_map(sym_names, sym_tys, an, "i64") == "str" {
+                            c_ex = "wg_str_len(wg_v_" + an + ")"
+                        } else {
+                            c_ex = "wg_v_" + an + ".len"
+                        }
+                    } else {
+                        c_ex = c_fn_name(cn) + "(wg_v_" + str_trim(args_s) + ")"
+                    }
+                } else {
+                    c_ex = "wg_v_" + ex_raw
+                }
+            }
+            if ex_ty == "str" {
+                push(parts, c_ex)
+            } else {
+                push(parts, "wg_i64_to_str(" + c_ex + ")")
+            }
+            lit_st = i
+            continue
+        }
+        i = i + 1
+    }
+    if end_i > lit_st {
+        push(parts, "\"" + str_sub(raw, lit_st, end_i) + "\"")
+    }
+    if len(parts) == 0 { return "\"\"" }
+    var res = parts[0]
+    var pi: i64 = 1
+    while pi < len(parts) {
+        res = "wg_str_cat(" + res + ", " + parts[pi] + ")"
+        pi = pi + 1
+    }
+    return res
+}
+
 fn print_help() -> void {
-    print("wangc_mini v2.0 (self-hosted Stage-2 Wang -> C99 compiler)")
+    print("wangc_mini v2.2 (self-hosted Stage-2 Wang -> C99 compiler)")
     print("")
     print("Usage:")
     print("  wangc_mini <file.wg> [-o out.c]         Emit ISO C99")
     print("  wangc_mini check [--json] <file.wg>     Lex & parse check")
     print("  wangc_mini outline [--json] <file.wg>   Compact signatures (no bodies)")
     print("  wangc_mini fmt [--check|--stdout] <f>   Canonical 4-space formatter")
+    print("  wangc_mini test [--json] <file.wg>      Run all fn test_*() functions")
     print("  wangc_mini emit-c <file.wg> [-o out.c]  Emit standalone ISO C99")
     print("  wangc_mini build <file.wg> [-o out] [--strip]")
     print("  wangc_mini run <file.wg>                Compile & execute")
 }
 
-// Single-pass lex + compile / outline / check
+// Single-pass lex + compile / outline / check / test
 fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if !fs_exists(src_p) {
         diag_fail(src_p, json_mode, "W0001", 0, 0, "file not found: " + src_p)
     }
-    let src = fs_read(src_p)
+    let src = load_with_imports(src_p)
 
     // ------------------------------------------------------------------
     // Phase 1: O(n) str_byte() lexer -> flat parallel token arrays
@@ -566,6 +729,39 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         let sl = line
         let sc = col
+        if b == 102 && si + 1 < n_src && str_byte(src, si + 1) == 34 {
+            let st = si
+            si = si + 2
+            col = col + 2
+            var closed = false
+            while si < n_src {
+                let cb = str_byte(src, si)
+                if cb == 34 {
+                    si = si + 1
+                    col = col + 1
+                    closed = true
+                    break
+                }
+                if cb == 92 && si + 1 < n_src {
+                    si = si + 2
+                    col = col + 2
+                } else {
+                    if cb == 10 {
+                        diag_fail(src_p, json_mode, "W0102", sl, sc, "unterminated f-string literal")
+                    }
+                    si = si + 1
+                    col = col + 1
+                }
+            }
+            if !closed {
+                diag_fail(src_p, json_mode, "W0102", sl, sc, "unterminated f-string literal")
+            }
+            push(tk_kind, 23)
+            push(tk_text, str_sub(src, st, si))
+            push(tk_line, sl)
+            push(tk_col, sc)
+            continue
+        }
         if b == 34 {
             let st = si
             si = si + 1
@@ -1032,7 +1228,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if vty == "" && tk_text[p] == "=" && p + 1 < nt {
                     let nk = tk_kind[p + 1]
                     let nt_ = tk_text[p + 1]
-                    if nk == 17 { vty = "str" }
+                    if nk == 17 || nk == 23 { vty = "str" }
                     if nk == 13 || nk == 14 { vty = "bool" }
                     if nk == 16 { vty = "i64" }
                     if nt_ == "[" { vty = "[str]" }
@@ -1313,6 +1509,15 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
+            if tk == 23 {
+                u_str_ops = true
+                push(buf, lower_fstr(tt, sym_names, sym_tys, fn_names, fn_rets))
+                push(buf_ty, "s")
+                need_semi = true
+                p = p + 1
+                continue
+            }
+
             if tk == 16 {
                 push(buf, tt + "LL")
                 push(buf_ty, "n")
@@ -1491,6 +1696,55 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         bi = bi + 1
     }
 
+    if cmd == "test" {
+        var tests: [str] = []
+        var ti2: i64 = 0
+        while ti2 < len(fn_names) {
+            if str_starts_with(fn_names[ti2], "test_") {
+                push(tests, fn_names[ti2])
+            }
+            ti2 = ti2 + 1
+        }
+        push(out, "int main(void) {")
+        if json_mode {
+            push(out, "    long long _pass = 0; printf(\"{\\\"ok\\\":true,\\\"file\\\":\\\"" + src_p + "\\\",\\\"passed\\\":%lld,\\\"tests\\\":[\", (long long)" + i64_to_str(len(tests)) + ");")
+            var tii: i64 = 0
+            while tii < len(tests) {
+                let tn = tests[tii]
+                push(out, "    wg_fn_" + tn + "(); _pass++;")
+                if tii > 0 { push(out, "    printf(\",\");") }
+                push(out, "    printf(\"{\\\"name\\\":\\\"" + tn + "\\\",\\\"ok\\\":true}\");")
+                tii = tii + 1
+            }
+            push(out, "    printf(\"]}\\n\"); return 0;")
+        } else {
+            var tii: i64 = 0
+            while tii < len(tests) {
+                let tn = tests[tii]
+                push(out, "    wg_fn_" + tn + "();")
+                tii = tii + 1
+            }
+            push(out, "    printf(\"Passed " + i64_to_str(len(tests)) + "/" + i64_to_str(len(tests)) + " tests.\\n\"); return 0;")
+        }
+        push(out, "}")
+        let test_c = str_join(out, "\n") + "\n"
+        let tmp_tc = "/tmp/wang_mini_test.c"
+        let tmp_tb = "/tmp/wang_mini_test.bin"
+        let _okt = fs_write(tmp_tc, test_c)
+        let _ot1 = proc_run("cc -O3 " + tmp_tc + " -o " + tmp_tb)
+        if proc_last_code() != 0 {
+            let _rmt1 = fs_remove(tmp_tc)
+            eprint("wangc_mini: C compiler failed")
+            os_exit(1)
+        }
+        let _ot2 = proc_run(tmp_tb)
+        let rct = proc_last_code()
+        let _rmt2 = fs_remove(tmp_tc)
+        let _rmt3 = fs_remove(tmp_tb)
+        if rct != 0 { os_exit(1) }
+        return
+    }
+
     let c_code = str_join(out, "\n") + "\n"
     if cmd == "emit-c" {
         if out_p != "" {
@@ -1614,7 +1868,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc_mini 2.1.0")
+        print("wangc_mini 2.2.0")
         return
     }
     let pos = args_pos()
@@ -1627,7 +1881,7 @@ fn main() {
     }
     var cmd = "emit-c"
     var src_p = pos[0]
-    if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
+    if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
         cmd = src_p
         if len(pos) < 2 {
             eprint("wangc_mini: missing input file")
