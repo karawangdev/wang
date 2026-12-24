@@ -57,6 +57,7 @@ static bool wg_fs_remove(const char *p) { return remove(p) == 0; }
 #include <fcntl.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 static int wg_last_rc = 0;
 static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : ""); return ""; }
@@ -81,7 +82,35 @@ static const char *wg_http_sock(const char *url, const char *dst, int *ok_out) {
     outb[len] = '\0'; close(fd); *ok_out = 1; return outb;
 }
 static const char *wg_http_get(const char *url) { if (!url || !*url) { wg_last_rc = -1; return ""; } int ok = 0; const char *fast = wg_http_sock(url, NULL, &ok); if (ok) { wg_last_rc = 0; return fast; } const char *qu = wg_shell_quote(url); size_t n = strlen(qu) + 64; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, "curl -fsSL --retry 2 --max-time 20 %s", qu); return wg_proc_capture(cmd); }
-static bool wg_http_download(const char *url, const char *dst) { if (!url || !dst || !*url || !*dst) { wg_last_rc = -1; return false; } int ok = 0; (void)wg_http_sock(url, dst, &ok); if (ok) { wg_last_rc = 0; return true; } const char *qu = wg_shell_quote(url), *qd = wg_shell_quote(dst); size_t n = strlen(qu) + strlen(qd) + 80; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, "curl -fSL -C - --retry 3 --progress-bar -o %s %s", qd, qu); wg_last_rc = system(cmd); return wg_last_rc == 0; }
+static bool wg_http_download(const char *url, const char *dst) {
+    if (!url || !dst || !*url || !*dst) { wg_last_rc = -1; return false; }
+    int ok = 0; (void)wg_http_sock(url, dst, &ok); if (ok) { wg_last_rc = 0; return true; }
+    const char *qu = wg_shell_quote(url);
+    const char *cl = strstr(url, "clen=");
+    if (strstr(url, "googlevideo.com") && cl) {
+        long long total = strtoll(cl + 5, NULL, 10);
+        if (total > 0) {
+            FILE *outf = fopen(dst, "wb"); if (!outf) { wg_last_rc = -1; return false; }
+            long long chunk = 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);
+            while (pos < total) {
+                long long end = pos + chunk - 1; if (end >= total) end = total - 1;
+                snprintf(cmd, cn, "curl -fsSL --retry 2 -H 'Range: bytes=%lld-%lld' %s", pos, end, qu);
+                FILE *fp = popen(cmd, "r"); if (!fp) { free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; }
+                long long got = 0; size_t r; while ((r = fread(buf, 1, sizeof(buf), fp)) > 0) { if (fwrite(buf, 1, r, outf) != r) { pclose(fp); free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; } got += (long long)r; }
+                int rc = pclose(fp);
+                if (rc != 0 || got == 0) { if (got == 0 && chunk > 65536LL) { chunk /= 2; if (chunk < 65536LL) chunk = 65536LL; continue; } free(cmd); fclose(outf); unlink(dst); wg_last_rc = rc ? rc : -1; return false; }
+                pos += got; if (isatty(STDERR_FILENO)) { fprintf(stderr, "\r%5.1f%% (%lld / %lld bytes)", (double)pos * 100.0 / (double)total, pos, total); fflush(stderr); }
+            }
+            if (isatty(STDERR_FILENO)) fprintf(stderr, "\n");
+            free(cmd); fclose(outf); wg_last_rc = 0; return true;
+        }
+    }
+    const char *qd = wg_shell_quote(dst); size_t n = strlen(qu) + strlen(qd) + 128; char *cmd = (char *)wg_alloc(n);
+    struct stat st; bool exists = (stat(dst, &st) == 0 && st.st_size > 0);
+    if (exists) snprintf(cmd, n, "curl -fSL -C - --retry 3 --progress-bar -o %s %s", qd, qu);
+    else snprintf(cmd, n, "curl -fSL --retry 3 --progress-bar -o %s %s", qd, qu);
+    wg_last_rc = system(cmd); return wg_last_rc == 0;
+}
 static WgVecStr wg_str_split(const char *s, const char *sep) { WgVecStr v = {0}; if (!s) return v; if (!sep || !*sep) { wg_vec_str_push(&v, s); return v; } size_t sl = strlen(sep); const char *p = s; while (1) { const char *h = strstr(p, sep); if (!h) { wg_vec_str_push(&v, p); break; } size_t n = (size_t)(h - p); char *o = (char *)wg_alloc(n + 1); memcpy(o, p, n); o[n] = '\0'; wg_vec_str_push(&v, o); p = h + sl; } return v; }
 static const char *wg_str_replace(const char *s, const char *from, const char *to) { if (!s || !from || !to || !*from) return s ? s : ""; size_t fl = strlen(from), tl = strlen(to), cap = strlen(s) + 32, len = 0; char *o = (char *)malloc(cap); const char *p = s; while (*p) { const char *h = strstr(p, from); size_t ch = h ? (size_t)(h - p) : strlen(p); if (len + ch + tl + 1 > cap) { while (len + ch + tl + 1 > cap) cap *= 2; o = (char *)realloc(o, cap); } memcpy(o + len, p, ch); len += ch; if (!h) break; memcpy(o + len, to, tl); len += tl; p = h + fl; } o[len] = '\0'; return o; }
 static const char *wg_str_upper(const char *s) { if (!s) return ""; size_t l = strlen(s); char *o = (char *)wg_alloc(l + 1); for (size_t i = 0; i < l; i++) o[i] = (s[i] >= 'a' && s[i] <= 'z') ? (char)(s[i] - 32) : s[i]; o[l] = '\0'; return o; }
@@ -2617,6 +2646,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
         wg_vec_str_push(&wg_v_out,"#include <netdb.h>");
         wg_vec_str_push(&wg_v_out,"#include <sys/socket.h>");
+        wg_vec_str_push(&wg_v_out,"#include <sys/stat.h>");
         wg_vec_str_push(&wg_v_out,"#include <unistd.h>");
         wg_vec_str_push(&wg_v_out,"static int wg_last_rc = 0;");
         wg_vec_str_push(&wg_v_out,"static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : \"\"); return \"\"; }");
@@ -2641,7 +2671,35 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         wg_vec_str_push(&wg_v_out,"    outb[len] = '\\0'; close(fd); *ok_out = 1; return outb;");
         wg_vec_str_push(&wg_v_out,"}");
         wg_vec_str_push(&wg_v_out,"static const char *wg_http_get(const char *url) { if (!url || !*url) { wg_last_rc = -1; return \"\"; } int ok = 0; const char *fast = wg_http_sock(url, NULL, &ok); if (ok) { wg_last_rc = 0; return fast; } const char *qu = wg_shell_quote(url); size_t n = strlen(qu) + 64; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, \"curl -fsSL --retry 2 --max-time 20 %s\", qu); return wg_proc_capture(cmd); }");
-        wg_vec_str_push(&wg_v_out,"static bool wg_http_download(const char *url, const char *dst) { if (!url || !dst || !*url || !*dst) { wg_last_rc = -1; return false; } int ok = 0; (void)wg_http_sock(url, dst, &ok); if (ok) { wg_last_rc = 0; return true; } const char *qu = wg_shell_quote(url), *qd = wg_shell_quote(dst); size_t n = strlen(qu) + strlen(qd) + 80; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, \"curl -fSL -C - --retry 3 --progress-bar -o %s %s\", qd, qu); wg_last_rc = system(cmd); return wg_last_rc == 0; }");
+        wg_vec_str_push(&wg_v_out,"static bool wg_http_download(const char *url, const char *dst) {");
+        wg_vec_str_push(&wg_v_out,"    if (!url || !dst || !*url || !*dst) { wg_last_rc = -1; return false; }");
+        wg_vec_str_push(&wg_v_out,"    int ok = 0; (void)wg_http_sock(url, dst, &ok); if (ok) { wg_last_rc = 0; return true; }");
+        wg_vec_str_push(&wg_v_out,"    const char *qu = wg_shell_quote(url);");
+        wg_vec_str_push(&wg_v_out,"    const char *cl = strstr(url, \"clen=\");");
+        wg_vec_str_push(&wg_v_out,"    if (strstr(url, \"googlevideo.com\") && cl) {");
+        wg_vec_str_push(&wg_v_out,"        long long total = strtoll(cl + 5, NULL, 10);");
+        wg_vec_str_push(&wg_v_out,"        if (total > 0) {");
+        wg_vec_str_push(&wg_v_out,"            FILE *outf = fopen(dst, \"wb\"); if (!outf) { wg_last_rc = -1; return false; }");
+        wg_vec_str_push(&wg_v_out,"            long long chunk = 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);");
+        wg_vec_str_push(&wg_v_out,"            while (pos < total) {");
+        wg_vec_str_push(&wg_v_out,"                long long end = pos + chunk - 1; if (end >= total) end = total - 1;");
+        wg_vec_str_push(&wg_v_out,"                snprintf(cmd, cn, \"curl -fsSL --retry 2 -H 'Range: bytes=%lld-%lld' %s\", pos, end, qu);");
+        wg_vec_str_push(&wg_v_out,"                FILE *fp = popen(cmd, \"r\"); if (!fp) { free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; }");
+        wg_vec_str_push(&wg_v_out,"                long long got = 0; size_t r; while ((r = fread(buf, 1, sizeof(buf), fp)) > 0) { if (fwrite(buf, 1, r, outf) != r) { pclose(fp); free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; } got += (long long)r; }");
+        wg_vec_str_push(&wg_v_out,"                int rc = pclose(fp);");
+        wg_vec_str_push(&wg_v_out,"                if (rc != 0 || got == 0) { if (got == 0 && chunk > 65536LL) { chunk /= 2; if (chunk < 65536LL) chunk = 65536LL; continue; } free(cmd); fclose(outf); unlink(dst); wg_last_rc = rc ? rc : -1; return false; }");
+        wg_vec_str_push(&wg_v_out,"                pos += got; if (isatty(STDERR_FILENO)) { fprintf(stderr, \"\\r%5.1f%% (%lld / %lld bytes)\", (double)pos * 100.0 / (double)total, pos, total); fflush(stderr); }");
+        wg_vec_str_push(&wg_v_out,"            }");
+        wg_vec_str_push(&wg_v_out,"            if (isatty(STDERR_FILENO)) fprintf(stderr, \"\\n\");");
+        wg_vec_str_push(&wg_v_out,"            free(cmd); fclose(outf); wg_last_rc = 0; return true;");
+        wg_vec_str_push(&wg_v_out,"        }");
+        wg_vec_str_push(&wg_v_out,"    }");
+        wg_vec_str_push(&wg_v_out,"    const char *qd = wg_shell_quote(dst); size_t n = strlen(qu) + strlen(qd) + 128; char *cmd = (char *)wg_alloc(n);");
+        wg_vec_str_push(&wg_v_out,"    struct stat st; bool exists = (stat(dst, &st) == 0 && st.st_size > 0);");
+        wg_vec_str_push(&wg_v_out,"    if (exists) snprintf(cmd, n, \"curl -fSL -C - --retry 3 --progress-bar -o %s %s\", qd, qu);");
+        wg_vec_str_push(&wg_v_out,"    else snprintf(cmd, n, \"curl -fSL --retry 3 --progress-bar -o %s %s\", qd, qu);");
+        wg_vec_str_push(&wg_v_out,"    wg_last_rc = system(cmd); return wg_last_rc == 0;");
+        wg_vec_str_push(&wg_v_out,"}");
     }
         if (wg_v_u_str_extra) {
         wg_vec_str_push(&wg_v_out,"static WgVecStr wg_str_split(const char *s, const char *sep) { WgVecStr v = {0}; if (!s) return v; if (!sep || !*sep) { wg_vec_str_push(&v, s); return v; } size_t sl = strlen(sep); const char *p = s; while (1) { const char *h = strstr(p, sep); if (!h) { wg_vec_str_push(&v, p); break; } size_t n = (size_t)(h - p); char *o = (char *)wg_alloc(n + 1); memcpy(o, p, n); o[n] = '\\0'; wg_vec_str_push(&v, o); p = h + sl; } return v; }");
