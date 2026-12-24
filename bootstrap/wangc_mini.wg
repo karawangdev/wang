@@ -148,11 +148,11 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "fs_read" || name == "read_all_stdin" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
+    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "fs_read" || name == "read_all_stdin" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -200,6 +200,10 @@ fn c_builtin_name(name: str) -> str {
     if name == "arg_val" { return "wg_arg_val" }
     if name == "args_pos" { return "wg_args_pos" }
     if name == "proc_run" { return "wg_proc_run" }
+    if name == "proc_capture" { return "wg_proc_capture" }
+    if name == "shell_quote" { return "wg_shell_quote" }
+    if name == "http_get" { return "wg_http_get" }
+    if name == "http_download" { return "wg_http_download" }
     if name == "proc_last_code" { return "wg_proc_last_code" }
     if name == "str_split" { return "wg_str_split" }
     if name == "str_replace" { return "wg_str_replace" }
@@ -1842,7 +1846,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
-                            if ct == "proc_run" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "proc_run" || ct == "proc_capture" || ct == "shell_quote" || ct == "http_get" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
@@ -1934,7 +1938,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
-                if tt == "proc_run" || tt == "proc_last_code" { u_proc = true }
+                if tt == "proc_run" || tt == "proc_capture" || tt == "shell_quote" || tt == "http_get" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                 if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
@@ -2264,6 +2268,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static int wg_last_rc = 0;")
         push(out, "static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : \"\"); return \"\"; }")
         push(out, "static long long wg_proc_last_code(void) { return (long long)wg_last_rc; }")
+        push(out, "static const char *wg_shell_quote(const char *s) { if (!s) return \"''\"; size_t l = strlen(s), cap = l * 4 + 3; char *o = (char *)wg_alloc(cap), *q = o; *q++ = '\\''; for (size_t i = 0; i < l; i++) { if (s[i] == '\\'') { memcpy(q, \"'\\\\''\", 4); q += 4; } else { *q++ = s[i]; } } *q++ = '\\''; *q = '\\0'; return o; }")
+        push(out, "static const char *wg_proc_capture(const char *c) { if (!c || !*c) { wg_last_rc = -1; return \"\"; } FILE *fp = popen(c, \"r\"); if (!fp) { wg_last_rc = -1; return \"\"; } size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) { pclose(fp); wg_last_rc = -1; return \"\"; } while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) { pclose(fp); wg_last_rc = -1; return \"\"; } } size_t r = fread(b + len, 1, 4096, fp); len += r; if (r < 4096) break; } b[len] = '\\0'; wg_last_rc = pclose(fp); return b; }")
+        push(out, "static const char *wg_http_get(const char *url) { if (!url || !*url) { wg_last_rc = -1; return \"\"; } const char *qu = wg_shell_quote(url); size_t n = strlen(qu) + 64; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, \"curl -fsSL --retry 2 --max-time 20 %s\", qu); return wg_proc_capture(cmd); }")
+        push(out, "static bool wg_http_download(const char *url, const char *dst) { if (!url || !dst || !*url || !*dst) { wg_last_rc = -1; return false; } const char *qu = wg_shell_quote(url), *qd = wg_shell_quote(dst); size_t n = strlen(qu) + strlen(qd) + 80; char *cmd = (char *)wg_alloc(n); snprintf(cmd, n, \"curl -fSL -C - --retry 3 --progress-bar -o %s %s\", qd, qu); wg_last_rc = system(cmd); return wg_last_rc == 0; }")
     }
     if u_str_extra {
         push(out, "static WgVecStr wg_str_split(const char *s, const char *sep) { WgVecStr v = {0}; if (!s) return v; if (!sep || !*sep) { wg_vec_str_push(&v, s); return v; } size_t sl = strlen(sep); const char *p = s; while (1) { const char *h = strstr(p, sep); if (!h) { wg_vec_str_push(&v, p); break; } size_t n = (size_t)(h - p); char *o = (char *)wg_alloc(n + 1); memcpy(o, p, n); o[n] = '\\0'; wg_vec_str_push(&v, o); p = h + sl; } return v; }")
