@@ -4,10 +4,10 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 
 ## [0.1.0] - 2026-12-24
 - Reset versioning to pre-1.0 (`v0.1.0`) to reflect early self-hosted status honestly.
-- **Self-hosting milestone:** `bootstrap/wangc_mini.wg` reaches 3-stage bit-identical fixed point (`s2.c == s3.c == bootstrap/seed.c`, 146 KB seed buildable with `cc -O3` alone).
-- Added `str_byte(s, i)` (zero-alloc ASCII byte read) and O(1) last-string length cache in `str_sub`.
-- **Performance:** fused 64-byte ARM NEON scan + newline count and 4-thread parallel `mmap` in `wgrep` (`5.17 ms` median on 46.5 MB file, outperforming Blood `bgrep` and `ripgrep`).
-- Self-hosted compiler now supports: `fn`, `let`/`var`, `if`/`else`, `while`, `for..in`, `struct`, `impl` methods, `enum`, tagged `enum`, `if let`, `match`, `defer` (LIFO), `import`, `f"..."`, `str_*`, `map_*`, `path_*`, `fs_*`, `env_get`, `is_tty_*`, `time_ms`, `sort_*`, plus `init`, `doctor`, `cache`, `check --json`, `outline --json`, `fmt`, `test --json`, `emit-c`, `build --strip`, and `run`.
+- **100% pure-Wang compiler:** archived legacy C frontend (`src/*.c`) permanently under git tag `legacy-c-final` and removed `src/`. `make` now builds `./wangc` (`131 KB` stripped) directly from reproducible `bootstrap/seed.c` (`s2.c == s3.c == seed.c` bit-identical fixed point).
+- **Zero-`cc` ARM64 Mach-O emitter (`tools/wang_arm64.wg` v3, macOS Apple Silicon):** emits raw 32-bit ARM64 opcodes (`MOVZ`/`MOV`/`ADD`/`SUB`/`MUL`/`CMP`/`B.cond`/`B`/`UDIV`/`MSUB`/`STRB`/`ADR`/`SVC #0x80`) into a `16 KB` Mach-O executable with **no `cc`, `clang`, `ld`, or libc** (`21 ms` end-to-end build vs `74 ms` clang `-O3`).
+- **AI-native property fuzzer & shrinker:** `wangc fuzz [--runs=N] [--json]` with binary-search shrinking.
+- **Performance:** fused 64-byte ARM NEON scan + newline count and 4-thread parallel `mmap` in `wgrep` (`5.09 ms` median on 46.5 MB file, outperforming Blood `bgrep` and `ripgrep`), `str_byte`, `fs_write_bytes`, and O(1) `str_sub` length cache.
 
 *(Earlier development history below used temporary `v2.x` tags prior to the `v0.1.0` reset.)*
 

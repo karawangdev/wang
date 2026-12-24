@@ -1,12 +1,14 @@
-// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code v2 (macOS Apple Silicon)
+// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code v3 (macOS Apple Silicon)
 // Compiles core Wang directly to raw 32-bit ARM64 opcodes inside a minimal 16 KB Mach-O
-// executable — NO cc, NO clang, NO ld, NO assembler!
+// executable — NO cc, NO clang, NO ld, NO assembler, NO libc!
 //
 // Supported subset:
 //   - Multiple print("...") statements (raw SYS_write + PC-relative ADR x1 fixups)
+//   - print_num(expr) (native ARM64 UDIV/MSUB decimal converter + stack buffer + SYS_write)
 //   - Integer variables: let x = expr / var y = expr (ARM64 registers x19..x27)
 //   - Assignment: y = expr
 //   - Arithmetic: +, -, * (literals & variables -> real ARM64 MOVZ/ADD/SUB/MUL)
+//   - Control flow: if a <op> b { ... } and while a <op> b { ... } (==, !=, <, <=, >, >=)
 //   - return expr (raw SYS_exit with computed register value in x0)
 //
 // Usage: wang_arm64 <input.wg> -o <output>
@@ -63,7 +65,22 @@ fn find_reg(names: [str], regs: [i64], key: str) -> i64 {
     return -1
 }
 
-// ARM64 32-bit instruction encoders (verified opcodes)
+fn patch_at(code: [i64], idx: i64, val: i64) -> [i64] {
+    var out: [i64] = []
+    var i: i64 = 0
+    let n = len(code)
+    while i < n {
+        if i == idx {
+            push(out, val)
+        } else {
+            push(out, code[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Verified ARM64 32-bit instruction encoders
 fn arm_movz(rd: i64, imm16: i64) -> i64 {
     var im = imm16
     if im < 0 { im = 0 }
@@ -87,13 +104,59 @@ fn arm_mul_reg(rd: i64, rn: i64, rm: i64) -> i64 {
     return 2600500224 + rm * 65536 + rn * 32 + rd
 }
 
+fn arm_cmp_reg(rn: i64, rm: i64) -> i64 {
+    return 3942645791 + rm * 65536 + rn * 32
+}
+
+// Branch conditional forward/backward by instruction offset (signed delta)
+fn arm_b_cond(cond: i64, delta_insns: i64) -> i64 {
+    var imm19 = delta_insns
+    if imm19 < 0 {
+        imm19 = imm19 + 524288 // 2^19 two's complement
+    }
+    return 1409286144 + imm19 * 32 + cond
+}
+
+// Unconditional branch by instruction offset (signed delta)
+fn arm_b(delta_insns: i64) -> i64 {
+    var imm26 = delta_insns
+    if imm26 < 0 {
+        imm26 = imm26 + 67108864 // 2^26 two's complement
+    }
+    return 335544320 + imm26
+}
+
 fn arm_adr_x1(imm: i64) -> i64 {
     let immlo = imm % 4
     let immhi = imm / 4
     return 268435457 + immlo * 536870912 + immhi * 32
 }
 
-// Load operand (integer literal or variable) into scratch register `dst`
+fn arm_udiv(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2596276224 + rm * 65536 + rn * 32 + rd
+}
+
+fn arm_msub(rd: i64, rn: i64, rm: i64, ra: i64) -> i64 {
+    return 2600501248 + rm * 65536 + ra * 1024 + rn * 32 + rd
+}
+
+fn arm_add_imm(rd: i64, rn: i64, imm12: i64) -> i64 {
+    return 2432696320 + imm12 * 1024 + rn * 32 + rd
+}
+
+fn arm_sub_sp(imm12: i64) -> i64 {
+    return 3506439167 + imm12 * 1024
+}
+
+fn arm_add_sp(imm12: i64) -> i64 {
+    return 2432697343 + imm12 * 1024
+}
+
+// STRB Wt, [Xn, Xm]
+fn arm_strb_idx(rt: i64, rn: i64, rm: i64) -> i64 {
+    return 941647872 + rm * 65536 + rn * 32 + rt
+}
+
 fn emit_load_atom(code: [i64], atom: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
     var c = code
     let a = str_trim(atom)
@@ -110,38 +173,85 @@ fn emit_load_atom(code: [i64], atom: str, dst: i64, names: [str], regs: [i64]) -
     return c
 }
 
-// Compile simple expression: atom OR `atom (+|-|*) atom` into register `dst`
 fn emit_expr(code: [i64], expr: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
     var c = code
     let e = str_trim(expr)
     let plus_i = str_index_of(e, "+")
     if plus_i > 0 {
-        let lhs = str_sub(e, 0, plus_i)
-        let rhs = str_sub(e, plus_i + 1, str_len(e))
-        c = emit_load_atom(c, lhs, 9, names, regs)
-        c = emit_load_atom(c, rhs, 10, names, regs)
+        c = emit_load_atom(c, str_sub(e, 0, plus_i), 9, names, regs)
+        c = emit_load_atom(c, str_sub(e, plus_i + 1, str_len(e)), 10, names, regs)
         push(c, arm_add_reg(dst, 9, 10))
         return c
     }
     let mul_i = str_index_of(e, "*")
     if mul_i > 0 {
-        let lhs = str_sub(e, 0, mul_i)
-        let rhs = str_sub(e, mul_i + 1, str_len(e))
-        c = emit_load_atom(c, lhs, 9, names, regs)
-        c = emit_load_atom(c, rhs, 10, names, regs)
+        c = emit_load_atom(c, str_sub(e, 0, mul_i), 9, names, regs)
+        c = emit_load_atom(c, str_sub(e, mul_i + 1, str_len(e)), 10, names, regs)
         push(c, arm_mul_reg(dst, 9, 10))
         return c
     }
     let sub_i = str_index_of(e, "-")
     if sub_i > 0 {
-        let lhs = str_sub(e, 0, sub_i)
-        let rhs = str_sub(e, sub_i + 1, str_len(e))
-        c = emit_load_atom(c, lhs, 9, names, regs)
-        c = emit_load_atom(c, rhs, 10, names, regs)
+        c = emit_load_atom(c, str_sub(e, 0, sub_i), 9, names, regs)
+        c = emit_load_atom(c, str_sub(e, sub_i + 1, str_len(e)), 10, names, regs)
         push(c, arm_sub_reg(dst, 9, 10))
         return c
     }
     return emit_load_atom(c, e, dst, names, regs)
+}
+
+// Emit CMP lhs, rhs and return INVERTED ARM64 cond code (to skip body when false)
+fn emit_cond_inv(code: [i64], cond_str: str, names: [str], regs: [i64]) -> [i64] {
+    var c = code
+    var op = ""
+    var oi: i64 = -1
+    var inv_cond: i64 = 1 // default NE
+    if str_index_of(cond_str, "<=") > 0 { op = "<="; oi = str_index_of(cond_str, "<="); inv_cond = 12 } // GT
+    else if str_index_of(cond_str, ">=") > 0 { op = ">="; oi = str_index_of(cond_str, ">="); inv_cond = 11 } // LT
+    else if str_index_of(cond_str, "==") > 0 { op = "=="; oi = str_index_of(cond_str, "=="); inv_cond = 1 }  // NE
+    else if str_index_of(cond_str, "!=") > 0 { op = "!="; oi = str_index_of(cond_str, "!="); inv_cond = 0 }  // EQ
+    else if str_index_of(cond_str, "<") > 0 { op = "<"; oi = str_index_of(cond_str, "<"); inv_cond = 10 }    // GE
+    else if str_index_of(cond_str, ">") > 0 { op = ">"; oi = str_index_of(cond_str, ">"); inv_cond = 13 }    // LE
+    if oi > 0 {
+        let lhs = str_sub(cond_str, 0, oi)
+        let rhs = str_sub(cond_str, oi + str_len(op), str_len(cond_str))
+        c = emit_load_atom(c, lhs, 9, names, regs)
+        c = emit_load_atom(c, rhs, 10, names, regs)
+        push(c, arm_cmp_reg(9, 10))
+    }
+    push(c, inv_cond) // caller pops last element as inv_cond!
+    return c
+}
+
+// Native ARM64 print_num(expr): converts unsigned 64-bit integer to decimal on stack & SYS_write
+fn emit_print_num(code: [i64], expr: str, names: [str], regs: [i64]) -> [i64] {
+    var c = emit_expr(code, expr, 11, names, regs) // x11 = value
+    push(c, arm_sub_sp(32))                        // reserve 32B stack buf
+    push(c, arm_movz(12, 31))                      // x12 = index = 31
+    push(c, arm_movz(13, 10))                      // x13 = '\n' (10)
+    push(c, arm_add_imm(14, 31, 0))                // x14 = sp (Wait: add x14, sp, #0)
+    push(c, arm_strb_idx(13, 14, 12))              // buf[31] = '\n'
+    push(c, arm_movz(15, 10))                      // x15 = divisor 10
+    // loop at +0:
+    push(c, arm_udiv(9, 11, 15))                   // x9 = val / 10
+    push(c, arm_msub(10, 9, 15, 11))               // x10 = val - (x9 * 10)
+    push(c, arm_add_imm(10, 10, 48))               // x10 += '0'
+    push(c, arm_movz(13, 1))                       // x13 = 1
+    push(c, arm_sub_reg(12, 12, 13))               // x12 -= 1
+    push(c, arm_strb_idx(10, 14, 12))              // buf[x12] = digit
+    push(c, arm_mov_reg(11, 9))                    // val = x9
+    push(c, arm_movz(13, 0))                       // x13 = 0
+    push(c, arm_cmp_reg(11, 13))                   // cmp val, 0
+    push(c, arm_b_cond(1, -9))                     // b.ne loop (back 9 insns to udiv!)
+    // write(1, sp + x12, 32 - x12)
+    push(c, arm_movz(0, 1))                        // stdout
+    push(c, arm_add_reg(1, 14, 12))                // ptr = sp + x12
+    push(c, arm_movz(13, 32))
+    push(c, arm_sub_reg(2, 13, 12))                // len = 32 - x12
+    push(c, arm_movz(16, 4))                       // SYS_write
+    push(c, 3556773889)                            // svc #0x80
+    push(c, arm_add_sp(32))                        // restore sp
+    return c
 }
 
 fn main() {
@@ -161,21 +271,110 @@ fn main() {
     var code: [i64] = []
     var var_names: [str] = []
     var var_regs: [i64] = []
-    var next_reg: i64 = 19 // x19..x27 callee-saved
+    var next_reg: i64 = 19
 
-    // String pool + ADR fixup positions (index into `code`)
     var str_pool: [str] = []
     var str_fix_idx: [i64] = []
     var str_offsets: [i64] = []
     var pool_len: i64 = 0
     var has_exit = false
 
+    // Simple block stack for `if` (kind=1) and `while` (kind=2)
+    var blk_kind: [i64] = []
+    var blk_start: [i64] = []
+    var blk_jidx: [i64] = []
+    var blk_cond: [i64] = []
+
     for raw_ln in lines {
         let ln = str_trim(raw_ln)
-        if ln == "" || str_starts_with(ln, "//") || str_starts_with(ln, "fn ") || ln == "}" || ln == "{" {
+        if ln == "" || str_starts_with(ln, "//") || str_starts_with(ln, "fn ") || ln == "{" {
             continue
         }
-        // print("...")
+        if ln == "}" {
+            if len(blk_kind) > 0 {
+                let top = len(blk_kind) - 1
+                let bk = blk_kind[top]
+                let bs = blk_start[top]
+                let bj = blk_jidx[top]
+                let bc = blk_cond[top]
+                // Pop stack
+                var nk: [i64] = []
+                var ns: [i64] = []
+                var nj: [i64] = []
+                var nc: [i64] = []
+                var bi: i64 = 0
+                while bi < top {
+                    push(nk, blk_kind[bi])
+                    push(ns, blk_start[bi])
+                    push(nj, blk_jidx[bi])
+                    push(nc, blk_cond[bi])
+                    bi = bi + 1
+                }
+                blk_kind = nk
+                blk_start = ns
+                blk_jidx = nj
+                blk_cond = nc
+
+                if bk == 2 {
+                    // while: jump back to loop condition start
+                    let back = bs - len(code)
+                    push(code, arm_b(back))
+                }
+                let exit_pc = len(code)
+                code = patch_at(code, bj, arm_b_cond(bc, exit_pc - bj))
+            }
+            continue
+        }
+        if str_starts_with(ln, "while ") {
+            let lb = str_index_of(ln, "{")
+            var cond_s = str_sub(ln, 6, str_len(ln))
+            if lb > 6 { cond_s = str_sub(ln, 6, lb) }
+            let start_pc = len(code)
+            code = emit_cond_inv(code, str_trim(cond_s), var_names, var_regs)
+            let inv_c = code[len(code) - 1]
+            // Pop inv_c from code
+            var trimmed: [i64] = []
+            var ti: i64 = 0
+            while ti < len(code) - 1 {
+                push(trimmed, code[ti])
+                ti = ti + 1
+            }
+            code = trimmed
+            push(blk_kind, 2)
+            push(blk_start, start_pc)
+            push(blk_jidx, len(code))
+            push(blk_cond, inv_c)
+            push(code, arm_b_cond(inv_c, 0))
+            continue
+        }
+        if str_starts_with(ln, "if ") {
+            let lb = str_index_of(ln, "{")
+            var cond_s = str_sub(ln, 3, str_len(ln))
+            if lb > 3 { cond_s = str_sub(ln, 3, lb) }
+            code = emit_cond_inv(code, str_trim(cond_s), var_names, var_regs)
+            let inv_c = code[len(code) - 1]
+            var trimmed: [i64] = []
+            var ti: i64 = 0
+            while ti < len(code) - 1 {
+                push(trimmed, code[ti])
+                ti = ti + 1
+            }
+            code = trimmed
+            push(blk_kind, 1)
+            push(blk_start, 0)
+            push(blk_jidx, len(code))
+            push(blk_cond, inv_c)
+            push(code, arm_b_cond(inv_c, 0))
+            continue
+        }
+        if str_starts_with(ln, "print_num(") {
+            let rp = str_index_of(ln, ")")
+            if rp > 10 {
+                let expr = str_sub(ln, 10, rp)
+                code = emit_print_num(code, expr, var_names, var_regs)
+            }
+            continue
+        }
         if str_starts_with(ln, "print(\"") {
             let rest = str_sub(ln, 7, str_len(ln))
             let qend = str_index_of(rest, "\"")
@@ -183,46 +382,39 @@ fn main() {
                 var msg = str_sub(rest, 0, qend)
                 msg = str_replace(msg, "\\n", "\n") + "\n"
                 let mlen = str_len(msg)
-                push(code, arm_movz(0, 1))              // movz x0, #1 (stdout)
-                push(str_fix_idx, len(code))            // fixup index for adr x1, #imm
-                push(str_offsets, pool_len)             // offset within string pool
+                push(code, arm_movz(0, 1))
+                push(str_fix_idx, len(code))
+                push(str_offsets, pool_len)
                 push(str_pool, msg)
                 pool_len = pool_len + mlen
-                push(code, 268435457)                   // placeholder adr x1, #0
-                push(code, arm_movz(2, mlen))           // movz x2, #mlen
-                push(code, arm_movz(16, 4))             // movz x16, #4 (SYS_write)
-                push(code, 3556773889)                  // svc #0x80
+                push(code, 268435457)
+                push(code, arm_movz(2, mlen))
+                push(code, arm_movz(16, 4))
+                push(code, 3556773889)
             }
             continue
         }
-        // let x = expr / var y = expr
         if str_starts_with(ln, "let ") || str_starts_with(ln, "var ") {
             let eq = str_index_of(ln, "=")
             if eq > 4 {
                 let vname = str_trim(str_sub(ln, 4, eq))
                 let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
                 var reg = next_reg
-                if next_reg <= 27 {
-                    next_reg = next_reg + 1
-                } else {
-                    reg = 27
-                }
+                if next_reg <= 27 { next_reg = next_reg + 1 } else { reg = 27 }
                 push(var_names, vname)
                 push(var_regs, reg)
                 code = emit_expr(code, rhs, reg, var_names, var_regs)
             }
             continue
         }
-        // return expr
         if str_starts_with(ln, "return ") {
             let rhs = str_trim(str_sub(ln, 7, str_len(ln)))
             code = emit_expr(code, rhs, 0, var_names, var_regs)
-            push(code, arm_movz(16, 1))                 // movz x16, #1 (SYS_exit)
-            push(code, 3556773889)                      // svc #0x80
+            push(code, arm_movz(16, 1))
+            push(code, 3556773889)
             has_exit = true
             continue
         }
-        // assignment: y = expr
         let eq = str_index_of(ln, "=")
         if eq > 0 {
             let vname = str_trim(str_sub(ln, 0, eq))
@@ -241,41 +433,28 @@ fn main() {
         push(code, 3556773889)
     }
 
-    // Patch all PC-relative ADR x1 instructions now that code length is known
+    // Patch all PC-relative ADR x1 instructions
     let code_bytes = len(code) * 4
     var fi: i64 = 0
     while fi < len(str_fix_idx) {
         let idx = str_fix_idx[fi]
-        let pc_off = idx * 4
-        let target_off = code_bytes + str_offsets[fi]
-        let imm = target_off - pc_off
-        // Replace code[idx]
-        var patched: [i64] = []
-        var ci: i64 = 0
-        while ci < len(code) {
-            if ci == idx {
-                push(patched, arm_adr_x1(imm))
-            } else {
-                push(patched, code[ci])
-            }
-            ci = ci + 1
-        }
-        code = patched
+        let imm = (code_bytes + str_offsets[fi]) - (idx * 4)
+        code = patch_at(code, idx, arm_adr_x1(imm))
         fi = fi + 1
     }
 
-    // Emit Mach-O 64-bit executable (16 KB page, __PAGEZERO + __TEXT + __LINKEDIT)
+    // Emit Mach-O 64-bit executable (16 KB page)
     var b: [i64] = []
-    b = emit_u32_le(b, 4277009103) // MH_MAGIC_64
-    b = emit_u32_le(b, 16777228)   // CPU_TYPE_ARM64
-    b = emit_u32_le(b, 0)          // CPU_SUBTYPE_ARM64_ALL
-    b = emit_u32_le(b, 2)          // MH_EXECUTE
-    b = emit_u32_le(b, 7)          // ncmds
-    b = emit_u32_le(b, 432)        // sizeofcmds
-    b = emit_u32_le(b, 2097285)    // flags
-    b = emit_u32_le(b, 0)          // reserved
+    b = emit_u32_le(b, 4277009103)
+    b = emit_u32_le(b, 16777228)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 2)
+    b = emit_u32_le(b, 7)
+    b = emit_u32_le(b, 432)
+    b = emit_u32_le(b, 2097285)
+    b = emit_u32_le(b, 0)
 
-    // __PAGEZERO (72B)
+    // __PAGEZERO
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 72)
     b = emit_ascii_pad(b, "__PAGEZERO", 16)
@@ -288,7 +467,7 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // __TEXT (72B + 80B section_64 = 152B)
+    // __TEXT
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 152)
     b = emit_ascii_pad(b, "__TEXT", 16)
@@ -301,7 +480,7 @@ fn main() {
     b = emit_u32_le(b, 1)
     b = emit_u32_le(b, 0)
 
-    // section_64 __text (80B)
+    // __text section
     b = emit_ascii_pad(b, "__text", 16)
     b = emit_ascii_pad(b, "__TEXT", 16)
     b = emit_u64_le(b, 1024, 1)
@@ -315,19 +494,19 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // LC_LOAD_DYLINKER (32B)
+    // LC_LOAD_DYLINKER
     b = emit_u32_le(b, 14)
     b = emit_u32_le(b, 32)
     b = emit_u32_le(b, 12)
     b = emit_ascii_pad(b, "/usr/lib/dyld", 20)
 
-    // LC_MAIN (24B)
+    // LC_MAIN
     b = emit_u32_le(b, 2147483688)
     b = emit_u32_le(b, 24)
     b = emit_u64_le(b, 1024, 0)
     b = emit_u64_le(b, 0, 0)
 
-    // LC_BUILD_VERSION (24B)
+    // LC_BUILD_VERSION
     b = emit_u32_le(b, 50)
     b = emit_u32_le(b, 24)
     b = emit_u32_le(b, 1)
@@ -335,7 +514,7 @@ fn main() {
     b = emit_u32_le(b, 983040)
     b = emit_u32_le(b, 0)
 
-    // LC_LOAD_DYLIB (56B)
+    // LC_LOAD_DYLIB
     b = emit_u32_le(b, 12)
     b = emit_u32_le(b, 56)
     b = emit_u32_le(b, 24)
@@ -344,7 +523,7 @@ fn main() {
     b = emit_u32_le(b, 65536)
     b = emit_ascii_pad(b, "/usr/lib/libSystem.B.dylib", 32)
 
-    // __LINKEDIT (72B)
+    // __LINKEDIT
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 72)
     b = emit_ascii_pad(b, "__LINKEDIT", 16)
@@ -357,16 +536,11 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // Pad headers to 0x400
     let hdr_len = len(b)
     b = emit_zeros(b, 1024 - hdr_len)
-
-    // Emit raw ARM64 instructions
     for insn in code {
         b = emit_u32_le(b, insn)
     }
-
-    // Emit string pool
     for s in str_pool {
         let sn = str_len(s)
         var si: i64 = 0
@@ -375,18 +549,15 @@ fn main() {
             si = si + 1
         }
     }
-
-    // Pad to 16 KB page
     let cur_sz = len(b)
     if cur_sz < 16384 {
         b = emit_zeros(b, 16384 - cur_sz)
     }
-
     let ok = fs_write_bytes(out_path, b)
     if !ok {
         eprint("wang_arm64: failed to write " + out_path)
         os_exit(1)
     }
     let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
-    print(f"Built raw ARM64 Mach-O v2 (zero cc/clang/ld): {out_path} ({code_bytes}B code, {pool_len}B data)")
+    print(f"Built raw ARM64 Mach-O v3 (zero cc/clang/ld/libc): {out_path} ({code_bytes}B code, {pool_len}B data)")
 }

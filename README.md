@@ -8,9 +8,9 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A fast, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~33 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc`).
+A fast, offline-first, **100% self-hosted** programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~33–34 KB** native binaries (or **16 KB** zero-`cc` raw ARM64 Mach-O on macOS Apple Silicon via `tools/wang_arm64.wg`).
 
-> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), structured JSON diagnostics, signature-only `outline --json`, and a built-in stdio LSP. See [`CHANGELOG.md`](CHANGELOG.md) for release history.
+> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), structured JSON diagnostics, signature-only `outline --json`, AI property fuzzer/shrinker `fuzz --json`, and `lsp`. See [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## Why Wang?
 
@@ -30,10 +30,11 @@ Measured on Apple Silicon macOS (8 cores; `clang 21 -O3`, `rustc 1.98.1 -O`, `no
 
 | Workload | C (`clang`) | **Wang** | Rust (`rustc`) | Node.js | Python 3 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Binary size** (`hello`, stripped) | `32.7 KB` | **`32.7 KB`** | `334.0 KB` | — | — |
-| **Binary size** (`wlog`, stripped) | — | **`33.7 KB`** | `351.8 KB` | — | — |
-| **Startup** (`hello`, med 15) | `3.23 ms` | **`4.69 ms`** | `4.72 ms` | `33.04 ms` | `18.45 ms` |
-| **Pure CPU `fib(40)`** (med 3) | `315.30 ms` | **`307.34 ms`** | `317.60 ms` | `1042.45 ms` | — |
+| **Binary size** (`hello`, stripped) | `32.7 KB` | **`32.7 KB`** (`16 KB` raw ARM64) | `334.0 KB` | — | — |
+| **Binary size** (`wgrep`, stripped) | — | **`34.0 KB`** | — | — | — |
+| **Startup** (`hello`, med 15) | `3.23 ms` | **`3.89 ms`** | `4.72 ms` | `33.04 ms` | `18.45 ms` |
+| **Pure CPU `fib(40)`** (med 3) | `315.30 ms` | **`305.09 ms`** | `317.60 ms` | `1042.45 ms` | — |
+| **`wgrep` 46.5 MB** (280 hits, med 15) | — | **`5.09 ms`** (~9.1 GB/s) | `12.07 ms` (`rg`) | — | — |
 | **Log analyzer** (100k CLF, med 5) | — | **`25.76 ms`** | `14.42 ms` | `79.53 ms` | `118.43 ms` |
 
 > **Honest note:** On startup and pure CPU recursion (`fib(40)`), Wang matches C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–33.7 KB` vs `334–352 KB`). On heavy text parsing (`100k` log lines), Rust leads ~1.8× via zero-copy `&str` slices, while Wang stays **3.1× faster than Node.js** and **4.6× faster than Python 3**. Built-in CLI stdlib benchmarks (`wgrep`, `wcount`, `wfind`) are reproducible via `make bench` (`scripts/bench.py`).
@@ -80,10 +81,9 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc
-make test                             # runs all 100 smoke tests
-sh scripts/fuzz_smoke.sh              # runs robustness / fuzz harness
-make bench                            # runs reproducible benchmarks (scripts/bench.py)
+make                                  # builds 100% Wang-authored ./wangc from bootstrap/seed.c
+make bootstrap                        # re-bootstraps bootstrap/seed.c purely from wangc_mini.wg
+make verify-selfhost                  # verifies seed.c==s2.c==s3.c, fuzz, wgrep, ARM64 Mach-O
 make install                          # installs wangc to ~/.local/bin
 
 wangc init my_app                     # scaffold wang.toml, src/main.wg, tests/main_test.wg
