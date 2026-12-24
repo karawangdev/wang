@@ -65,7 +65,13 @@ fn main() {
 
 ## Install
 
-One-line install (Linux & macOS, requires `cc` and `git`):
+Via Homebrew:
+
+```bash
+brew install karawangdev/tap/wang
+```
+
+Or one-line install (Linux & macOS, requires `cc` and `git`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | sh
