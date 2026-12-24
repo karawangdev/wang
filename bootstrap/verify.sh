@@ -19,7 +19,7 @@ strip "$TMPD/wangc_s2"
 diff -u "$TMPD/s2.c" "$TMPD/s3.c"
 
 # 2. Version, doctor, cache, init, lsp
-"$TMPD/wangc_s2" --version | grep -q "wangc 0.1.0"
+"$TMPD/wangc_s2" --version | grep -q "wangc 0.1.1"
 "$TMPD/wangc_s2" doctor | grep -q "\[ok\] cc found"
 "$TMPD/wangc_s2" cache stats > /dev/null
 "$TMPD/wangc_s2" init "$TMPD/newapp" > /dev/null

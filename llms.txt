@@ -1,4 +1,4 @@
-# Wang (.wg) v0.1.0 — AI Reference
+# Wang (.wg) v0.1.1 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.

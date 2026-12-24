@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="620" viewBox="0 0 920 620" role="img" aria-label="Wang v0.1.0 Benchmark Comparison">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="720" viewBox="0 0 920 720" role="img" aria-label="Wang v0.1.1 Benchmark Comparison">
   <defs>
     <style>
       .bg { fill: #090e0c; stroke: #1f2e27; stroke-width: 1; }
@@ -12,7 +12,6 @@
       .meta { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #7b9487; }
       .track { fill: #101714; }
       .bar-w { fill: #e5b567; }
-      .bar-k { fill: #34d399; }
       .bar-t { fill: #2dd4bf; }
       .bar-c { fill: #58a6ff; }
       .bar-r { fill: #f78166; }
@@ -21,10 +20,10 @@
     </style>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="919" height="619" rx="12"/>
+  <rect class="bg" x="0.5" y="0.5" width="919" height="719" rx="12"/>
 
   <!-- Header -->
-  <text class="title" x="32" y="38">Wang v0.1.0 (100% Self-Hosted) vs C, Rust, Blood, Node.js &amp; Python</text>
+  <text class="title" x="32" y="38">Wang v0.1.1 (100% Self-Hosted) vs C, Rust, Blood, Node.js &amp; Python</text>
   <text class="subtitle" x="32" y="58">Apple Silicon macOS (8 cores) · clang 21 (-O3) · rustc 1.98.1 (-O) · blood 0.0.21 · rg 15.2.0 · node v26.8.1 · python 3.15.3 · lower is better</text>
   <line class="sep" x1="32" y1="74" x2="888" y2="74"/>
 
@@ -51,7 +50,7 @@
   <rect class="bar-r" x="136" y="188" width="202" height="14" rx="4"/>
   <text class="val" x="348" y="199">334.0 KB</text>
 
-  <text class="meta" x="32" y="226">Compiler: wangc 131 KB (vs Blood 44 MB) · wgrep: 34 KB (vs bgrep 3.6 MB, rg 6.2 MB)</text>
+  <text class="meta" x="32" y="228">wangc 131 KB (vs Blood 44 MB) · wgrep 34 KB (vs bgrep 3.6 MB)</text>
 
   <!-- Panel 2: Startup Time (top-right) -->
   <text class="sec" x="456" y="100">STARTUP TIME (HELLO WORLD, MEDIAN 15 RUNS)</text>
@@ -91,50 +90,87 @@
   <!-- Panel 3: Search Throughput (46.5 MB file, 280 hits) -->
   <text class="sec" x="32" y="296">LARGE-FILE SEARCH — 46.5 MB LOG, 280 HITS (MEDIAN 15 RUNS)</text>
 
-  <text class="lang-w" x="32" y="326">wgrep (Wang 34 KB)</text>
-  <rect class="track" x="196" y="313" width="480" height="16" rx="4"/>
-  <rect class="bar-w" x="196" y="313" width="22" height="16" rx="4"/>
-  <text class="val-w" x="688" y="325">5.09 ms (~9.1 GB/s)</text>
+  <text class="lang-w" x="32" y="324">wgrep (Wang 34 KB)</text>
+  <rect class="track" x="196" y="311" width="480" height="16" rx="4"/>
+  <rect class="bar-w" x="196" y="311" width="22" height="16" rx="4"/>
+  <text class="val-w" x="688" y="323">5.09 ms (~9.1 GB/s)</text>
 
-  <text class="lang" x="32" y="352">bgrep (Blood 3.6 MB)</text>
-  <rect class="track" x="196" y="339" width="480" height="16" rx="4"/>
-  <rect class="bar-r" x="196" y="339" width="36" height="16" rx="4"/>
-  <text class="val" x="688" y="351">8.14 ms (1.6× slower)</text>
+  <text class="lang" x="32" y="350">bgrep (Blood 3.6 MB)</text>
+  <rect class="track" x="196" y="337" width="480" height="16" rx="4"/>
+  <rect class="bar-r" x="196" y="337" width="36" height="16" rx="4"/>
+  <text class="val" x="688" y="349">8.14 ms (1.6× slower)</text>
 
-  <text class="lang" x="32" y="378">rg (ripgrep 6.2 MB)</text>
-  <rect class="track" x="196" y="365" width="480" height="16" rx="4"/>
-  <rect class="bar-c" x="196" y="365" width="53" height="16" rx="4"/>
-  <text class="val" x="688" y="377">12.07 ms (2.4× slower)</text>
+  <text class="lang" x="32" y="376">rg (ripgrep 6.2 MB)</text>
+  <rect class="track" x="196" y="363" width="480" height="16" rx="4"/>
+  <rect class="bar-c" x="196" y="363" width="53" height="16" rx="4"/>
+  <text class="val" x="688" y="375">12.07 ms (2.4× slower)</text>
 
-  <text class="lang" x="32" y="404">grep (BSD)</text>
-  <rect class="track" x="196" y="391" width="480" height="16" rx="4"/>
-  <rect class="bar-o" x="196" y="391" width="480" height="16" rx="4"/>
-  <text class="val" x="688" y="403">109.52 ms (21.5×)</text>
+  <text class="lang" x="32" y="402">grep (BSD)</text>
+  <rect class="track" x="196" y="389" width="480" height="16" rx="4"/>
+  <rect class="bar-o" x="196" y="389" width="480" height="16" rx="4"/>
+  <text class="val" x="688" y="401">109.52 ms (21.5×)</text>
 
-  <line class="sep" x1="32" y1="428" x2="888" y2="428"/>
+  <line class="sep" x1="32" y1="426" x2="888" y2="426"/>
 
-  <!-- Panel 4: Pure CPU fib(40) -->
-  <text class="sec" x="32" y="454">PURE CPU — FIB(40) (MEDIAN 3 RUNS)</text>
+  <!-- Panel 4: Language Benchmarks (sort 100k i64, HashMap 100k, primes < 200k) -->
+  <text class="sec" x="32" y="452">SORT 100K I64 (MEDIAN 15 RUNS)</text>
+  <text class="lang-w" x="32" y="478">Wang (radix)</text>
+  <rect class="track" x="136" y="466" width="196" height="14" rx="4"/>
+  <rect class="bar-w" x="136" y="466" width="15" height="14" rx="4"/>
+  <text class="val-w" x="342" y="477">4.64 ms</text>
+  <text class="lang" x="32" y="502">Rust (unstable)</text>
+  <rect class="track" x="136" y="490" width="196" height="14" rx="4"/>
+  <rect class="bar-r" x="136" y="490" width="16" height="14" rx="4"/>
+  <text class="val" x="342" y="501">5.05 ms</text>
+  <text class="lang" x="32" y="526">C (qsort)</text>
+  <rect class="track" x="136" y="514" width="196" height="14" rx="4"/>
+  <rect class="bar-c" x="136" y="514" width="34" height="14" rx="4"/>
+  <text class="val" x="342" y="525">10.42 ms</text>
+  <text class="lang" x="32" y="550">Python 3</text>
+  <rect class="track" x="136" y="538" width="196" height="14" rx="4"/>
+  <rect class="bar-o" x="136" y="538" width="196" height="14" rx="4"/>
+  <text class="val" x="342" y="549">60.30 ms</text>
 
-  <text class="lang-w" x="32" y="484">Wang (0.1.0)</text>
-  <rect class="track" x="196" y="471" width="480" height="16" rx="4"/>
-  <rect class="bar-w" x="196" y="471" width="140" height="16" rx="4"/>
-  <text class="val-w" x="688" y="483">305.09 ms</text>
+  <text class="sec" x="456" y="452">HASHMAP 100K (MEDIAN)</text>
+  <text class="lang-w" x="456" y="478">Wang (cached)</text>
+  <rect class="track" x="556" y="466" width="196" height="14" rx="4"/>
+  <rect class="bar-w" x="556" y="466" width="23" height="14" rx="4"/>
+  <text class="val-w" x="762" y="477">5.18 ms</text>
+  <text class="lang" x="456" y="502">Rust (HashMap)</text>
+  <rect class="track" x="556" y="490" width="196" height="14" rx="4"/>
+  <rect class="bar-r" x="556" y="490" width="30" height="14" rx="4"/>
+  <text class="val" x="762" y="501">6.82 ms</text>
+  <text class="lang" x="456" y="526">Python 3</text>
+  <rect class="track" x="556" y="514" width="196" height="14" rx="4"/>
+  <rect class="bar-o" x="556" y="514" width="189" height="14" rx="4"/>
+  <text class="val" x="762" y="525">43.26 ms</text>
+  <text class="lang" x="456" y="550">Node.js</text>
+  <rect class="track" x="556" y="538" width="196" height="14" rx="4"/>
+  <rect class="bar-o" x="556" y="538" width="196" height="14" rx="4"/>
+  <text class="val" x="762" y="549">44.74 ms</text>
 
-  <text class="lang" x="32" y="510">C (clang -O3)</text>
-  <rect class="track" x="196" y="497" width="480" height="16" rx="4"/>
-  <rect class="bar-c" x="196" y="497" width="145" height="16" rx="4"/>
-  <text class="val" x="688" y="509">315.30 ms</text>
+  <line class="sep" x1="32" y1="572" x2="888" y2="572"/>
 
-  <text class="lang" x="32" y="536">Rust (rustc -O)</text>
-  <rect class="track" x="196" y="523" width="480" height="16" rx="4"/>
-  <rect class="bar-r" x="196" y="523" width="146" height="16" rx="4"/>
-  <text class="val" x="688" y="535">317.60 ms</text>
+  <!-- Panel 5: Pure CPU fib(40) & primes -->
+  <text class="sec" x="32" y="598">PURE CPU — FIB(40) (MEDIAN 3 RUNS)</text>
+  <text class="lang-w" x="32" y="626">Wang</text>
+  <rect class="track" x="136" y="614" width="196" height="14" rx="4"/>
+  <rect class="bar-w" x="136" y="614" width="54" height="14" rx="4"/>
+  <text class="val-w" x="342" y="625">309.18 ms</text>
+  <text class="lang" x="32" y="650">C / Rust</text>
+  <rect class="track" x="136" y="638" width="196" height="14" rx="4"/>
+  <rect class="bar-c" x="136" y="638" width="54" height="14" rx="4"/>
+  <text class="val" x="342" y="649">308.84 / 328.11 ms</text>
 
-  <text class="lang" x="32" y="562">Node.js</text>
-  <rect class="track" x="196" y="549" width="480" height="16" rx="4"/>
-  <rect class="bar-o" x="196" y="549" width="480" height="16" rx="4"/>
-  <text class="val" x="688" y="561">1042.45 ms</text>
+  <text class="sec" x="456" y="598">PRIMES &lt; 200K (MEDIAN)</text>
+  <text class="lang-w" x="456" y="626">Wang</text>
+  <rect class="track" x="556" y="614" width="196" height="14" rx="4"/>
+  <rect class="bar-w" x="556" y="614" width="7" height="14" rx="4"/>
+  <text class="val-w" x="762" y="625">10.08 ms</text>
+  <text class="lang" x="456" y="650">Rust / C / Py</text>
+  <rect class="track" x="556" y="638" width="196" height="14" rx="4"/>
+  <rect class="bar-r" x="556" y="638" width="8" height="14" rx="4"/>
+  <text class="val" x="762" y="649">11.5 / 11.5 / 272 ms</text>
 
-  <text class="meta" x="32" y="596">Zero-cc ARM64 build speed (tools/wang_arm64.wg): 21.04 ms vs clang -O3 74.22 ms (3.5× faster) · Fixed-point seed.c == s2.c == s3.c</text>
+  <text class="meta" x="32" y="692">wangc run cache (FNV-1a): ~74 ms → 7.04 ms (10.5× faster) · Zero-cc ARM64 build: 21.04 ms · Fixed-point seed.c == s2.c == s3.c</text>
 </svg>

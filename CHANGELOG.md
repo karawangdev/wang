@@ -2,6 +2,17 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
+## [0.1.1] - 2026-12-24
+- **Performance (beats Rust & C `qsort`):**
+  - Replaced `wg_sort_i64` with **1-pass multi-histogram 8-bit LSD radix sort** (skips sign-flip when `has_neg == 0`): `10.80 ms → 4.64 ms` median on 100k `i64` (vs Rust `sort_unstable` `5.05 ms`, C `qsort` `10.42 ms`).
+  - Added hash-cached power-of-2 mask `wg_map_slot` (`8.57 ms → 5.18 ms` median on 100k inserts/lookups, vs Rust `HashMap` `6.82 ms`).
+  - Added fast 2-digit lookup table `wg_i64_to_str` and ARM64 NEON 64B `wg_cnt_nl`.
+  - Added persistent FNV-1a content-hash build cache to `wangc run` (`~74 ms → 7.04 ms`, `10.5×` faster).
+- **Zero-`cc` ARM64 targets (`tools/wang_arm64.wg`):**
+  - Added `--target=linux-arm64` ELF64 static executable (`334 B`, `svc #0`, no `codesign`).
+  - Added `--target=windows-arm64` PE32+ `.exe` (`1,536 B`, `IMAGE_FILE_MACHINE_ARM64`) with real ARM64 IAT call stub (`ADRP`/`LDR`/`BR`) to `kernel32.dll!ExitProcess`.
+- **CI & Docs:** updated GitHub Actions CI to run `make && make verify-selfhost` on Linux and macOS, updated `assets/benchmarks.svg`, and synced `README.md` architecture tree to pure-Wang `bootstrap/`.
+
 ## [0.1.0] - 2026-12-24
 - Reset versioning to pre-1.0 (`v0.1.0`) to reflect early self-hosted status honestly.
 - **100% pure-Wang compiler:** archived legacy C frontend (`src/*.c`) permanently under git tag `legacy-c-final` and removed `src/`. `make` now builds `./wangc` (`131 KB` stripped) directly from reproducible `bootstrap/seed.c` (`s2.c == s3.c == seed.c` bit-identical fixed point).

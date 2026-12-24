@@ -33,11 +33,15 @@ Measured on Apple Silicon macOS (8 cores; `clang 21 -O3`, `rustc 1.98.1 -O`, `no
 | **Binary size** (`hello`, stripped) | `32.7 KB` | **`32.7 KB`** (`16 KB` raw ARM64) | `334.0 KB` | — | — |
 | **Binary size** (`wgrep`, stripped) | — | **`34.0 KB`** | — | — | — |
 | **Startup** (`hello`, med 15) | `3.23 ms` | **`3.89 ms`** | `4.72 ms` | `33.04 ms` | `18.45 ms` |
-| **Pure CPU `fib(40)`** (med 3) | `315.30 ms` | **`305.09 ms`** | `317.60 ms` | `1042.45 ms` | — |
+| **Pure CPU `fib(40)`** (med 3) | `308.84 ms` | **`309.18 ms`** | `328.11 ms` | `1117.44 ms` | — |
+| **Primes `< 200k`** | `11.50 ms` | **`10.08 ms`** | `11.49 ms` | `49.03 ms` | `271.86 ms` |
+| **Sort `100k i64`** (med 15) | `10.42 ms` (`qsort`) | **`4.64 ms`** (radix) | `5.05 ms` | `57.20 ms` | `60.30 ms` |
+| **HashMap `100k`** | — | **`5.18 ms`** | `6.82 ms` | `44.74 ms` | `43.26 ms` |
 | **`wgrep` 46.5 MB** (280 hits, med 15) | — | **`5.09 ms`** (~9.1 GB/s) | `12.07 ms` (`rg`) | — | — |
+| **`wangc run` (cached)** | — | **`7.04 ms`** (`10.5×`) | — | — | — |
 | **Log analyzer** (100k CLF, med 5) | — | **`25.76 ms`** | `14.42 ms` | `79.53 ms` | `118.43 ms` |
 
-> **Honest note:** On startup and pure CPU recursion (`fib(40)`), Wang matches C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–33.7 KB` vs `334–352 KB`). On heavy text parsing (`100k` log lines), Rust leads ~1.8× via zero-copy `&str` slices, while Wang stays **3.1× faster than Node.js** and **4.6× faster than Python 3**. Built-in CLI stdlib benchmarks (`wgrep`, `wcount`, `wfind`) are reproducible via `make bench` (`scripts/bench.py`).
+> **Honest note:** On startup, `fib(40)`, `primes < 200k`, `sort 100k i64` (1-pass multi-histogram radix), and `HashMap 100k`, Wang matches or beats C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–34 KB` vs `334 KB`). On heavy text parsing (`100k` log lines), Rust leads ~1.8× via zero-copy `&str` slices, while Wang stays **3.1× faster than Node.js** and **4.6× faster than Python 3**. Built-in CLI stdlib benchmarks (`wgrep`, `wcount`, `wfind`) are reproducible via `make bench` (`scripts/bench.py`).
 
 ## Quick Example
 
@@ -103,16 +107,16 @@ Syntax highlighting for `.wg` (and sister language `.kr`) is available in [`kara
 
 ## Compiler Architecture
 
+Wang is **100% self-hosted**. The legacy C frontend is archived at git tag `legacy-c-final`.
+
 ```text
-src/
-├── wangc.h     # Shared types, AST, and module interfaces
-├── util.c      # Memory, path, type, and JSON/LSP diagnostic helpers
-├── lexer.c     # Tokenizer and \xNN escape validation
-├── parser.c    # Recursive-descent parser, module loader, and AST free
-├── checker.c   # Static type checker, builtins, and exhaustiveness checks
-├── codegen.c   # Selective C99 runtime, SIMD helpers, and AST code generator
-├── lsp.c       # Minimal stdio JSON-RPC LSP (diagnostics, hover, symbols, completion)
-└── main.c      # CLI (init, doctor, cache, fmt, outline, check, emit-c, build, run, test, lsp)
+bootstrap/
+├── wangc_mini.wg   # Pure-Wang self-hosted compiler (lexer, parser, checker, codegen, CLI, LSP, fuzzer)
+├── lexer.wg        # Pure-Wang tokenizer module
+├── seed.c          # Reproducible C99 bootstrap artifact (bit-identical: seed.c == s2.c == s3.c)
+└── verify.sh       # End-to-end fixed-point, fuzz, wgrep, and ARM64 verification
+tools/
+└── wang_arm64.wg   # Zero-cc raw ARM64 emitter (macos-arm64 Mach-O, linux-arm64 ELF64, windows-arm64 PE32+)
 ```
 
 ## Diagnostics
