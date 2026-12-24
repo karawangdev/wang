@@ -1149,8 +1149,13 @@ EOF
 ./wangc run /tmp/wang_v26.wg
 rm -f /tmp/wang_v26.wg
 
-echo "[100/100] Testing examples/wrepo.wg (summary & todos --json)..."
+echo "[100/101] Testing examples/wrepo.wg (summary & todos --json)..."
 ./wangc run examples/wrepo.wg summary src --json --top=3 | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["files"]>=1 and len(d["extensions"])>=1'
 ./wangc run examples/wrepo.wg todos examples --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "total" in d and "items" in d'
 
-echo "All 100 Wang v2.6.0 smoke tests passed!"
+echo "[101/101] Testing str_byte zero-alloc byte indexing..."
+printf 'fn main() { assert(str_byte("AZ0", 0) == 65 && str_byte("AZ0", 2) == 48 && str_byte("AZ0", -1) == -1, "str_byte") }\n' > /tmp/wang_str_byte.wg
+./wangc run /tmp/wang_str_byte.wg
+rm -f /tmp/wang_str_byte.wg
+
+echo "All 101 Wang smoke tests passed!"

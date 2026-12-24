@@ -269,8 +269,10 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     if (n->use_conv) {
         fprintf(out, "static const char *i64_to_str(long long v) { char *b = wg_alloc(32); snprintf(b, 32, \"%%lld\", v); return b; }\n");
         fprintf(out, "static const char *f64_to_str(double v) { char *b = wg_alloc(64); snprintf(b, 64, \"%%g\", v); return b; }\n");
+        fprintf(out, "static const char *wg_sub_last_s = NULL; static long long wg_sub_last_l = 0;\n");
         fprintf(out, "static const char *str_sub(const char *s, long long st, long long en) {\n");
-        fprintf(out, "    if (!s) return \"\"; long long l = (long long)strlen(s);\n");
+        fprintf(out, "    if (!s) return \"\";\n");
+        fprintf(out, "    long long l = (s == wg_sub_last_s) ? wg_sub_last_l : (wg_sub_last_s = s, wg_sub_last_l = (long long)strlen(s));\n");
         fprintf(out, "    if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\";\n");
         fprintf(out, "    size_t n = (size_t)(en - st); char *b = wg_alloc(n + 1); memcpy(b, s + st, n); b[n] = '\\0'; return b;\n}\n");
     }
@@ -449,6 +451,7 @@ static void emit_runtime(FILE *out, const RuntimeNeeds *n, bool is_test, bool te
     }
     if (n->use_str_len) {
         fprintf(out, "static long long str_len(const char *s) { return s ? (long long)strlen(s) : 0; }\n");
+        fprintf(out, "static long long str_byte(const char *s, long long i) { return (s && i >= 0) ? (long long)(unsigned char)s[i] : -1; }\n");
     }
     if (n->use_str_ops) {
         fprintf(out, "static bool str_starts_with(const char *s, const char *p) { if (!s || !p) return false; size_t pl = strlen(p); return strncmp(s, p, pl) == 0; }\n");
