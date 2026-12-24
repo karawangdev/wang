@@ -19,28 +19,21 @@ Wang intentionally stays small and focused instead of bundling an HTTP server, d
 
 > **Non-goals:** For web/HTTP/WebSocket backends, embedded databases, heavy async concurrency, or GPU/ML workloads, use a broader platform (e.g. Go or Rust).
 
-## Benchmarks (`v2.4.0`–`v2.6.0`)
+## Benchmarks (`v2.6.0`)
 
-![Wang v2.6.0 CLI Benchmarks](assets/benchmarks.svg)
+![Wang v2.6.0 vs C, Rust, Node.js and Python](assets/benchmarks.svg)
 
-Measured on Apple Silicon macOS (8 cores, `wangc build --strip` compiles with `cc -O3 -march=native`; lower is faster):
+Measured on Apple Silicon macOS (8 cores; `clang 21 -O3`, `rustc 1.98.1 -O`, `node v26.8.1`, `python 3.15.3`, `wangc 2.6.0 build --strip`; lower is faster):
 
-| Workload | Methodology | Wang | Comparison | Ratio |
-| :--- | :--- | :---: | :---: | :--- |
-| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `5.87 ms` (`wgrep`) | `rg`: `9.09 ms` | ~1.55× faster |
-| **Search nested repo** (`"fn "`) | 15 runs, 2 warmups | **`9.02 ms`** (`34.8 KB`) | `rg`: `14.38 ms` | **~1.6× faster** |
-| **Find nested repo** | 15 runs, 2 warmups | **`6.54 ms`** (`33.2 KB`) | `find`: `13.47 ms` | **~2.1× faster** |
-| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`15.24 ms`** (`wcount`) | `wc -l`: `57.55 ms` | **~3.8× faster** |
-| **Pure CPU `fib(40)`** | `make bench`, 1 run | **`304.81 ms`** | Node.js: `1009.81 ms` | **~3.3× faster** |
-| **TODO scan** (*pure Wang*) | 10 runs, 2 warmups | **`21.45 ms`** (`34.0 KB`) | Node: `57.22 ms` · Py: `69.88 ms` | **~2.7× vs Node · ~3.3× vs Py** |
-| **Log analysis** (100k CLF, *pure Wang*) | 5 runs, 1 warmup | **`25.72 ms`** (`33.7 KB`) | Python 3: `115.69 ms` | **~4.5× faster** |
-| **Word frequency** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`39.15 ms`** (`33.8 KB`) | Python 3: `175.71 ms` | **~4.5× faster** |
-| **Duplicate count** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`12.66 ms`** (`33.7 KB`) | Python 3: `43.51 ms` | **~3.4× faster** |
-| **Disk usage** (nested repo, *pure Wang*) | 10 runs, 2 warmups | **`7.46 ms`** (`33.8 KB`) | Python 3: `27.53 ms` | **~3.7× faster** |
-| **Line diff** (20k lines, *pure Wang*) | 10 runs, 2 warmups | **`6.09 ms`** (`33.5 KB`) | Python 3: `25.46 ms` | **~4.2× faster** |
-| **Hex dump** (4 KB binary, *pure Wang*) | 10 runs, 2 warmups | `5.23 ms` (`33.6 KB`) | `xxd`: `3.01 ms` | ~1.7× behind C `xxd` |
+| Workload | C (`clang`) | **Wang** | Rust (`rustc`) | Node.js | Python 3 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Binary size** (`hello`, stripped) | `32.7 KB` | **`32.7 KB`** | `334.0 KB` | — | — |
+| **Binary size** (`wlog`, stripped) | — | **`33.7 KB`** | `351.8 KB` | — | — |
+| **Startup** (`hello`, med 15) | `3.23 ms` | **`4.69 ms`** | `4.72 ms` | `33.04 ms` | `18.45 ms` |
+| **Pure CPU `fib(40)`** (med 3) | `315.30 ms` | **`307.34 ms`** | `317.60 ms` | `1042.45 ms` | — |
+| **Log analyzer** (100k CLF, med 5) | — | **`25.76 ms`** | `14.42 ms` | `79.53 ms` | `118.43 ms` |
 
-> **Methodology note:** `fib(40)`, `wtodo`, `wlog`, `wstat`, `wuniq`, `wdu`, `wdiff`, and `whex` measure **pure Wang code** compiled to C99 (with Node.js/Python given the same fast-path skip optimization in `wtodo`). `wgrep`, `wcount`, and `wfind` wrap Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`/`d_namlen`, parallel `pthread` dir walk). On tiny flat dirs like `src/` (~7 files), `wfind` vs `find` is startup-bound (~3.4 ms).
+> **Honest note:** On startup and pure CPU recursion (`fib(40)`), Wang matches C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–33.7 KB` vs `334–352 KB`). On heavy text parsing (`100k` log lines), Rust leads ~1.8× via zero-copy `&str` slices, while Wang stays **3.1× faster than Node.js** and **4.6× faster than Python 3**. Built-in C99 CLI stdlib tools (`wgrep`, `wcount`, `wfind`) are also reproducible via `make bench` (`scripts/bench.py`).
 
 ## CLI Examples Suite (`examples/`)
 
