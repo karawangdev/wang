@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to **Wang (`.wg`)** are documented in this file.
+
+## [2.6.0] - 2026-12-24
+- Added `str_repeat(s, n)`, `str_pad_left(s, w)`, `str_pad_right(s, w)`, `json_quote(s)`, and `proc_last_code()`.
+- Added `examples/wrepo.wg` (multi-subcommand repository summary & TODO auditor).
+- Expanded smoke test suite to 100/100 passing tests.
+
+## [2.5.0] - 2026-12-24
+- Added `if` / `else if` / `else` expressions (`let x = if ok { a } else { b }`) and implicit return for trailing `if`/`else`.
+- Added `map` type alias (resolves to `i64` handle for cleaner signatures).
+
+## [2.4.0] - 2026-12-24
+- Upgraded `str_contains` with ARM NEON 2-byte SIMD prefilter (scalar fallback preserved).
+- Added binary file I/O: `fs_read_bytes(path)` and `fs_write_bytes(path, [i64])`.
+- Added `env_set`, `fs_home`, `term_width`, and `wangc build --strip`.
+- Added `textDocument/documentSymbol` and `textDocument/completion` to `wangc lsp`.
+- Added `examples/wtree.wg`, `examples/wenv.wg`, `examples/wjq.wg`, and `scripts/fuzz_smoke.sh`.
+- Added 6 pure-Wang CLI tools (`wstat`, `wuniq`, `whex`, `wtask`, `wdu`, `wdiff`).
+
+## [2.3.0] - 2026-12-24
+- Added CLI toolkit: `is_tty_stdout`, `is_tty_stdin`, `read_all_stdin`, `arg_has`, `arg_val`, `args_pos`, `sort_str`, `sort_i64`, `path_join`/`dir`/`base`/`ext`, `fs_cwd`, `fs_size`, `glob_match`.
+- Added token-saving syntax: open slices `s[a..]`/`s[..b]`, struct field shorthand `User { name, age }`, `.Variant` shorthand in `match`/`if let`, implicit return on trailing expr/`match`, `map_inc`, `map_get_or`.
+- Added minimal built-in stdio JSON-RPC LSP (`wangc lsp`: `publishDiagnostics` + `hover`).
+
+## [2.2.0] - 2026-12-23
+- Added lightweight `impl` blocks and methods on `struct` and `enum` (`Type::fn(...)` and `obj.method(...)`).
+
+## [2.1.0] - 2026-12-23
+- Upgraded `wcount` with overflow-safe ARM NEON 64-byte line counting and `wfind` with buffered 64 KB `write()`.
+- Added `wangc cache [stats|clean]`, actionable `"hint"` in `check --json`, `outline --json --symbol <name>`, `test --json` assertion `line`/`col`, and `fmt --stdin`.
+- Added `embed_bytes`, `proc_status`, `fs_temp_path`, `s[a..b]` slices, and `|>` pipe operator.
+
+## [2.0.0] - 2026-12-23
+- Fixed `defer` execution on `break`/`continue` (scoped to innermost loop) and forbade escaping jumps/`?` inside `defer` (`W0304`).
+- Eliminated `-Wparentheses-equality` warnings in generated C99 code.
+- Added `eprint`, `read_line`, `sleep_ms`, compile-time `embed_file`, and persistent content-hash build cache for `wangc run`/`test`.
+
+## [1.11.0] - 2026-12-23
+- Added block-scoped `defer` and `if let` pattern matching.
+
+## [1.10.0] - 2026-12-23
+- Added tagged enums (`Result`/`Option`), `match` expressions, postfix `?` propagation, and `wgrep` turbo (ARM NEON, `openat`, `fstat` skip, parallel dir walk).
