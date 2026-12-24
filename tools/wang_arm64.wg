@@ -402,15 +402,37 @@ fn main() {
                 var msg = str_sub(rest, 0, qend)
                 msg = str_replace(msg, "\\n", "\n") + "\n"
                 let mlen = str_len(msg)
-                push(code, arm_movz(0, 1))
-                push(str_fix_idx, len(code))
-                push(str_offsets, pool_len)
-                push(str_pool, msg)
-                pool_len = pool_len + mlen
-                push(code, 268435457)
-                push(code, arm_movz(2, mlen))
-                push(code, arm_movz(sys_reg, sys_write))
-                push(code, svc_insn)
+                if is_win {
+                    // GetStdHandle(STD_OUTPUT_HANDLE = -11) -> x0
+                    push(code, 3506471935) // sub sp, sp, #32
+                    push(code, 310378816)  // movn w0, #10 (-11)
+                    push(code, 2952790032) // adrp x16, #0x1000
+                    push(code, 4181731856) // ldr x16, [x16, #0x50] (GetStdHandle)
+                    push(code, 3594453504) // blr x16
+                    // WriteFile(x0, msg, mlen, sp, NULL)
+                    push(str_fix_idx, len(code))
+                    push(str_offsets, pool_len)
+                    push(str_pool, msg)
+                    pool_len = pool_len + mlen
+                    push(code, 268435457)  // patched with ADR x1, #imm
+                    push(code, arm_movz(2, mlen))
+                    push(code, 2432697315) // add x3, sp, #0 (lpNumberOfBytesWritten)
+                    push(code, 3531603972) // movz x4, #0 (lpOverlapped)
+                    push(code, 2952790032) // adrp x16, #0x1000
+                    push(code, 4181732880) // ldr x16, [x16, #0x58] (WriteFile)
+                    push(code, 3594453504) // blr x16
+                    push(code, 2432730111) // add sp, sp, #32
+                } else {
+                    push(code, arm_movz(0, 1))
+                    push(str_fix_idx, len(code))
+                    push(str_offsets, pool_len)
+                    push(str_pool, msg)
+                    pool_len = pool_len + mlen
+                    push(code, 268435457)
+                    push(code, arm_movz(2, mlen))
+                    push(code, arm_movz(sys_reg, sys_write))
+                    push(code, svc_insn)
+                }
             }
             continue
         }
@@ -431,9 +453,9 @@ fn main() {
             let rhs = str_trim(str_sub(ln, 7, str_len(ln)))
             code = emit_expr(code, rhs, 0, var_names, var_regs)
             if is_win {
-                // ADRP x16, #0x1000; LDR x16, [x16, #0x38]; BR x16 -> kernel32.dll!ExitProcess
+                // ADRP x16, #0x1000; LDR x16, [x16, #0x48]; BR x16 -> kernel32.dll!ExitProcess
                 push(code, 2952790032)
-                push(code, 4181728784)
+                push(code, 4181730832)
                 push(code, 3592356352)
             } else {
                 push(code, arm_movz(sys_reg, sys_exit))
@@ -457,9 +479,9 @@ fn main() {
     if !has_exit {
         push(code, arm_movz(0, 0))
         if is_win {
-            // ADRP x16, #0x1000; LDR x16, [x16, #0x38]; BR x16 -> kernel32.dll!ExitProcess
+            // ADRP x16, #0x1000; LDR x16, [x16, #0x48]; BR x16 -> kernel32.dll!ExitProcess
             push(code, 2952790032)
-            push(code, 4181728784)
+            push(code, 4181730832)
             push(code, 3592356352)
         } else {
             push(code, arm_movz(sys_reg, sys_exit))
@@ -552,7 +574,7 @@ fn main() {
         // Pad headers to 0x200 (512 bytes)
         let whl = len(wb)
         wb = emit_zeros(wb, 512 - whl)
-        // .text @ 0x200 (512 bytes): ARM64 machine code (exits via IAT ExitProcess stub)
+        // .text @ 0x200 (512 bytes): ARM64 machine code + string pool (IAT stubs for kernel32)
         var w_written: i64 = 0
         for insn in code {
             if w_written < 508 {
@@ -560,25 +582,42 @@ fn main() {
                 w_written = w_written + 4
             }
         }
+        for s in str_pool {
+            let sn = str_len(s)
+            var si: i64 = 0
+            while si < sn && w_written < 512 {
+                push(wb, str_byte(s, si))
+                w_written = w_written + 1
+                si = si + 1
+            }
+        }
         wb = emit_zeros(wb, 512 - w_written)
-        // .idata @ 0x400 (512 bytes): minimal Import Directory for kernel32.dll!ExitProcess
+        // .idata @ 0x400 (512 bytes): kernel32.dll!{ExitProcess, GetStdHandle, WriteFile}
         wb = emit_u32_le(wb, 8232)        // OriginalFirstThunk (ILT @ 0x2028)
         wb = emit_u32_le(wb, 0)           // TimeDateStamp
         wb = emit_u32_le(wb, 0)           // ForwarderChain
-        wb = emit_u32_le(wb, 8264)        // Name RVA ("kernel32.dll" @ 0x2048)
-        wb = emit_u32_le(wb, 8248)        // FirstThunk (IAT @ 0x2038)
+        wb = emit_u32_le(wb, 8296)        // Name RVA ("kernel32.dll" @ 0x2068)
+        wb = emit_u32_le(wb, 8264)        // FirstThunk (IAT @ 0x2048)
         wb = emit_zeros(wb, 20)           // Null terminator IDT
-        // ILT @ 0x2028 (16 bytes)
-        wb = emit_u64_le(wb, 8280, 0)     // Hint/Name RVA (0x2058)
+        // ILT @ 0x2028 (32 bytes)
+        wb = emit_u64_le(wb, 8312, 0)     // ExitProcess Hint/Name (0x2078)
+        wb = emit_u64_le(wb, 8328, 0)     // GetStdHandle Hint/Name (0x2088)
+        wb = emit_u64_le(wb, 8344, 0)     // WriteFile Hint/Name (0x2098)
         wb = emit_u64_le(wb, 0, 0)
-        // IAT @ 0x2038 (16 bytes)
-        wb = emit_u64_le(wb, 8280, 0)     // Hint/Name RVA (0x2058)
+        // IAT @ 0x2048 (32 bytes)
+        wb = emit_u64_le(wb, 8312, 0)
+        wb = emit_u64_le(wb, 8328, 0)
+        wb = emit_u64_le(wb, 8344, 0)
         wb = emit_u64_le(wb, 0, 0)
-        // DLL name @ 0x2048 (16 bytes)
+        // DLL name @ 0x2068 (16 bytes)
         wb = emit_ascii_pad(wb, "kernel32.dll", 16)
-        // Hint/Name @ 0x2058 (16 bytes)
+        // Hint/Name entries @ 0x2078, 0x2088, 0x2098 (16 bytes each)
         wb = emit_u16_le(wb, 0)
         wb = emit_ascii_pad(wb, "ExitProcess", 14)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_ascii_pad(wb, "GetStdHandle", 14)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_ascii_pad(wb, "WriteFile", 14)
         // Pad .idata to 512 bytes
         let wid = len(wb)
         wb = emit_zeros(wb, 1536 - wid)
@@ -587,7 +626,7 @@ fn main() {
             eprint("wang_arm64: failed to write " + out_path)
             os_exit(1)
         }
-        print(f"Built raw Windows ARM64 PE32+ (.exe, IAT ExitProcess): {out_path} ({len(wb)}B total)")
+        print(f"Built raw Windows ARM64 PE32+ (.exe, IAT GetStdHandle/WriteFile/ExitProcess): {out_path} ({len(wb)}B total)")
         return
     }
 

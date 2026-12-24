@@ -33,53 +33,128 @@ struct ParsedLog {
 }
 
 fn parse_jsonl(line: str) -> ParsedLog {
-    let st_s = json_get(line, "status")
+    let key_st = "\"status\":"
+    let idx_st = str_index_of(line, key_st)
     var st = 0
-    if st_s != "" && str_is_i64(st_s) {
-        st = str_to_i64(st_s)
+    if idx_st >= 0 {
+        var i = idx_st + str_len(key_st)
+        let n = str_len(line)
+        while i < n && (str_byte(line, i) == 32 || str_byte(line, i) == 34) {
+            i += 1
+        }
+        while i < n {
+            let d = str_byte(line, i)
+            if d >= 48 && d <= 57 {
+                st = st * 10 + (d - 48)
+                i += 1
+            } else {
+                break
+            }
+        }
     }
-    var p = json_get(line, "path")
-    if p == "" {
-        p = json_get(line, "url")
+    var p = ""
+    let idx_p = str_index_of(line, "\"path\":\"")
+    if idx_p >= 0 {
+        let s = idx_p + 8
+        let rest = str_sub(line, s, str_len(line))
+        let q = str_index_of(rest, "\"")
+        if q >= 0 {
+            p = str_sub(rest, 0, q)
+        }
+    } else {
+        let idx_u = str_index_of(line, "\"url\":\"")
+        if idx_u >= 0 {
+            let s = idx_u + 7
+            let rest = str_sub(line, s, str_len(line))
+            let q = str_index_of(rest, "\"")
+            if q >= 0 {
+                p = str_sub(rest, 0, q)
+            }
+        }
     }
     return ParsedLog { status: st, path: p }
 }
 
 fn parse_clf(line: str) -> ParsedLog {
-    // Common/Combined Log Format: ... "GET /path HTTP/1.1" 200 1234
-    let q1 = str_index_of(line, "\"")
+    // Fast byte-scan CLF parser: ... "GET /path HTTP/1.1" 200 1234
+    let n = str_len(line)
+    var q1 = -1
+    var i = 0
+    while i < n {
+        if str_byte(line, i) == 34 {
+            q1 = i
+            break
+        }
+        i += 1
+    }
     if q1 < 0 {
         return ParsedLog { status: 0, path: "" }
     }
-    let after_q1 = line[q1 + 1..]
-    let q2 = str_index_of(after_q1, "\"")
+    var sp1 = -1
+    var sp2 = -1
+    var q2 = -1
+    i = q1 + 1
+    while i < n {
+        let ch = str_byte(line, i)
+        if ch == 32 {
+            if sp1 < 0 {
+                sp1 = i
+            } else if sp2 < 0 {
+                sp2 = i
+            }
+        } else if ch == 34 {
+            q2 = i
+            break
+        }
+        i += 1
+    }
     if q2 < 0 {
         return ParsedLog { status: 0, path: "" }
     }
-    let req = after_q1[..q2]
-    let req_parts = str_split(req, " ")
     var path = ""
-    if len(req_parts) >= 2 {
-        path = req_parts[1]
+    if sp1 >= 0 {
+        var end_p = q2
+        if sp2 > sp1 {
+            end_p = sp2
+        }
+        path = str_sub(line, sp1 + 1, end_p)
     }
-    let tail = after_q1[q2 + 1..] |> str_trim
-    let tail_parts = str_split(tail, " ")
+    i = q2 + 1
+    while i < n && str_byte(line, i) == 32 {
+        i += 1
+    }
     var st = 0
-    if len(tail_parts) >= 1 && str_is_i64(tail_parts[0]) {
-        st = str_to_i64(tail_parts[0])
+    while i < n {
+        let d = str_byte(line, i)
+        if d >= 48 && d <= 57 {
+            st = st * 10 + (d - 48)
+            i += 1
+        } else {
+            break
+        }
     }
-    ParsedLog { status: st, path }
+    return ParsedLog { status: st, path: path }
 }
 
 fn parse_line(line: str) -> ParsedLog {
-    let t = line |> str_trim
-    if t == "" {
+    if str_len(line) == 0 {
         return ParsedLog { status: 0, path: "" }
     }
-    if str_starts_with(t, "{") {
-        return parse_jsonl(t)
+    let b0 = str_byte(line, 0)
+    if b0 == 123 {
+        return parse_jsonl(line)
     }
-    parse_clf(t)
+    if b0 == 32 || b0 == 9 || b0 == 13 {
+        let t = str_trim(line)
+        if t == "" {
+            return ParsedLog { status: 0, path: "" }
+        }
+        if str_starts_with(t, "{") {
+            return parse_jsonl(t)
+        }
+        return parse_clf(t)
+    }
+    return parse_clf(line)
 }
 
 fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
@@ -105,7 +180,7 @@ fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
         }
         map_set_i64(used, best_k, 1)
         if as_json {
-            push(json_items, "{\"path\":\"" + json_escape(best_k) + "\",\"count\":" + i64_to_str(best_v) + "}")
+            push(json_items, "{\"path\":\"" + str_replace(str_replace(best_k, "\\", "\\\\"), "\"", "\\\"") + "\",\"count\":" + i64_to_str(best_v) + "}")
         } else {
             print(f"  {best_v}  {best_k}")
         }
@@ -135,7 +210,7 @@ fn main() {
                 top_n = str_to_i64(nstr)
             }
         } else if str_starts_with(a, "--top=") {
-            let nstr = a[6..]
+            let nstr = str_sub(a, 6, str_len(a))
             if str_is_i64(nstr) {
                 top_n = str_to_i64(nstr)
             }
@@ -164,28 +239,86 @@ fn main() {
     var co = 0
 
     for line in lines {
-        let entry = parse_line(line)
-        if entry.status == 0 && entry.path == "" {
+        var st: i64 = 0
+        var path: str = ""
+        let n = str_len(line)
+        if n > 0 && str_byte(line, 0) != 123 {
+            var q1 = -1
+            var k = 0
+            while k < n {
+                if str_byte(line, k) == 34 {
+                    q1 = k
+                    break
+                }
+                k += 1
+            }
+            if q1 >= 0 {
+                var sp1 = -1
+                var sp2 = -1
+                var q2 = -1
+                k = q1 + 1
+                while k < n {
+                    let ch = str_byte(line, k)
+                    if ch == 32 {
+                        if sp1 < 0 {
+                            sp1 = k
+                        } else if sp2 < 0 {
+                            sp2 = k
+                        }
+                    } else if ch == 34 {
+                        q2 = k
+                        break
+                    }
+                    k += 1
+                }
+                if q2 >= 0 {
+                    if sp1 >= 0 {
+                        var end_p = q2
+                        if sp2 > sp1 {
+                            end_p = sp2
+                        }
+                        path = str_sub(line, sp1 + 1, end_p)
+                    }
+                    k = q2 + 1
+                    while k < n && str_byte(line, k) == 32 {
+                        k += 1
+                    }
+                    while k < n {
+                        let d = str_byte(line, k)
+                        if d >= 48 && d <= 57 {
+                            st = st * 10 + (d - 48)
+                            k += 1
+                        } else {
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            let entry = parse_line(line)
+            st = entry.status
+            path = entry.path
+        }
+        if st == 0 && path == "" {
             continue
         }
-        let cls = StatusClass::from_code(entry.status)
-        if only_errors {
-            match cls {
-                .ClientErr => print(line),
-                .ServerErr => print(line),
-                _ => {},
-            }
+        if only_errors && st >= 400 && st < 600 {
+            print(line)
         }
-        match cls {
-            .Ok => c2 += 1,
-            .Redirect => c3 += 1,
-            .ClientErr => c4 += 1,
-            .ServerErr => c5 += 1,
-            .Other => co += 1,
+        if st >= 200 && st < 300 {
+            c2 += 1
+        } else if st >= 300 && st < 400 {
+            c3 += 1
+        } else if st >= 400 && st < 500 {
+            c4 += 1
+        } else if st >= 500 && st < 600 {
+            c5 += 1
+        } else {
+            co += 1
         }
         total += 1
-        if entry.path != "" {
-            let _c = map_inc(path_counts, entry.path)
+        if path != "" {
+            let _c = map_inc(path_counts, path)
         }
     }
 

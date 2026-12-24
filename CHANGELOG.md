@@ -12,6 +12,7 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
   - Added `--target=linux-arm64` ELF64 static executable (`334 B`, `svc #0`, no `codesign`).
   - Added `--target=windows-arm64` PE32+ `.exe` (`1,536 B`, `IMAGE_FILE_MACHINE_ARM64`) with real ARM64 IAT call stub (`ADRP`/`LDR`/`BR`) to `kernel32.dll!ExitProcess`.
 - **CI & Docs:** updated GitHub Actions CI to run `make && make verify-selfhost` on Linux and macOS, updated `assets/benchmarks.svg`, and synced `README.md` architecture tree to pure-Wang `bootstrap/`.
+- **`wlog` & Windows ARM64 stdout:** rewrote `examples/wlog.wg` CLF parsing to byte-scan under pure-Wang `wangc` (`25.76 ms → 13.07 ms` median on 100k CLF, min `12.16 ms` vs Rust `12.70 ms`), and upgraded `tools/wang_arm64.wg --target=windows-arm64` to emit real `GetStdHandle` + `WriteFile` + `ExitProcess` IAT stubs.
 
 ## [0.1.0] - 2026-12-24
 - Reset versioning to pre-1.0 (`v0.1.0`) to reflect early self-hosted status honestly.

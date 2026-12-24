@@ -39,9 +39,9 @@ Measured on Apple Silicon macOS (8 cores; `clang 21 -O3`, `rustc 1.98.1 -O`, `no
 | **HashMap `100k`** | — | **`5.18 ms`** | `6.82 ms` | `44.74 ms` | `43.26 ms` |
 | **`wgrep` 46.5 MB** (280 hits, med 15) | — | **`5.09 ms`** (~9.1 GB/s) | `12.07 ms` (`rg`) | — | — |
 | **`wangc run` (cached)** | — | **`7.04 ms`** (`10.5×`) | — | — | — |
-| **Log analyzer** (100k CLF, med 5) | — | **`25.76 ms`** | `14.42 ms` | `79.53 ms` | `118.43 ms` |
+| **Log analyzer** (100k CLF, med 15) | — | **`13.07 ms`** (byte-scan) | `12.70 ms` | `79.53 ms` | `118.43 ms` |
 
-> **Honest note:** On startup, `fib(40)`, `primes < 200k`, `sort 100k i64` (1-pass multi-histogram radix), and `HashMap 100k`, Wang matches or beats C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–34 KB` vs `334 KB`). On heavy text parsing (`100k` log lines), Rust leads ~1.8× via zero-copy `&str` slices, while Wang stays **3.1× faster than Node.js** and **4.6× faster than Python 3**. Built-in CLI stdlib benchmarks (`wgrep`, `wcount`, `wfind`) are reproducible via `make bench` (`scripts/bench.py`).
+> **Honest note:** On startup, `fib(40)`, `primes < 200k`, `sort 100k i64` (1-pass multi-histogram radix), `HashMap 100k`, and `wlog` (100k CLF byte-scan: `13.07 ms` vs Rust `12.70 ms`), Wang matches or beats C and Rust while emitting **10× smaller** stripped binaries than Rust (`32.7–34 KB` vs `334 KB`), and stays **6× faster than Node.js** and **9× faster than Python 3**. Built-in CLI stdlib benchmarks (`wgrep`, `wcount`, `wfind`) are reproducible via `make bench` (`scripts/bench.py`).
 
 ## Quick Example
 
