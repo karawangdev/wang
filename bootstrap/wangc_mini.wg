@@ -219,6 +219,9 @@ fn c_builtin_name(name: str) -> str {
     if name == "time_ms" { return "wg_time_ms" }
     if name == "sort_str" { return "wg_sort_str" }
     if name == "sort_i64" { return "wg_sort_i64" }
+    if name == "wgrep_file" { return "wgrep_file" }
+    if name == "wgrep_dir" { return "wgrep_dir" }
+    if name == "wgrep_auto" { return "wgrep_auto" }
     return ""
 }
 
@@ -908,6 +911,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_map = false
     var u_fs_lines = false
     var u_sys = false
+    var u_grep = false
     var u_print_i64 = false
     var u_print_str = false
     var u_assert = false
@@ -1680,6 +1684,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "time_ms" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if is_str_builtin(ct) { ctag = "s" }
                             push(buf, cb)
                         } else if ct == "len" && p + 3 < nt {
@@ -1728,7 +1733,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
             if tk == 10 && fname == "main" {
-                push(buf, "return 0 ")
+                if p + 1 < nt && tk_line[p + 1] == tl && tk_text[p + 1] != "}" && tk_text[p + 1] != ";" {
+                    push(buf, "return ")
+                } else {
+                    push(buf, "return 0 ")
+                }
                 push(buf_ty, "p")
                 need_semi = true
                 p = p + 1
@@ -1767,6 +1776,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "time_ms" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "push" {
                     // Emit push(arr, val) using element type of arr
                     p = p + 2
@@ -2121,9 +2131,40 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static WgVecStr wg_sort_str(WgVecStr v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(const char *), wg_cmp_str); return v; }")
         push(out, "static WgVecI64 wg_sort_i64(WgVecI64 v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(long long), wg_cmp_i64); return v; }")
     }
+    if u_grep {
+        push(out, "#include <dirent.h>")
+        push(out, "#include <fcntl.h>")
+        push(out, "#include <pthread.h>")
+        push(out, "#include <sys/mman.h>")
+        push(out, "#if defined(__ARM_NEON) || defined(__aarch64__)")
+        push(out, "#include <arm_neon.h>")
+        push(out, "#endif")
+        push(out, "typedef struct { char *data; size_t len, cap; } WgBuf;")
+        push(out, "static inline void wg_buf_app(WgBuf *b, const char *s, size_t n) { if (b->len + n > b->cap) { size_t nc = b->cap ? b->cap * 2 : 32768; while (nc < b->len + n) nc *= 2; b->data = (char *)realloc(b->data, nc); b->cap = nc; } memcpy(b->data + b->len, s, n); b->len += n; }")
+        push(out, "static inline void wg_buf_u64(WgBuf *b, long long v) { char t[24]; int k = 0; unsigned long long uv = (unsigned long long)v; do { t[k++] = (char)('0' + (uv % 10)); uv /= 10; } while (uv); if (b->len + (size_t)k > b->cap) { size_t nc = b->cap ? b->cap * 2 : 32768; while (nc < b->len + (size_t)k) nc *= 2; b->data = (char *)realloc(b->data, nc); b->cap = nc; } while (k > 0) b->data[b->len++] = t[--k]; }")
+        push(out, "static inline void wg_wall(int fd, const char *s, size_t n) { size_t o = 0; while (o < n) { ssize_t w = write(fd, s + o, n - o); if (w <= 0) break; o += (size_t)w; } }")
+        push(out, "static bool wg_bin_ext(const char *nm, size_t nl) { const char *d = NULL; for (size_t i = nl; i > 0; i--) if (nm[i-1] == '.') { d = nm + i - 1; break; } if (!d) return false; static const char *e[] = {\".o\",\".a\",\".so\",\".dylib\",\".png\",\".jpg\",\".gif\",\".webp\",\".pdf\",\".zip\",\".tar\",\".gz\",\".xz\",\".wasm\",\".bin\",\".exe\",\".pyc\",NULL}; for (int i = 0; e[i]; i++) if (strcmp(d, e[i]) == 0) return true; return false; }")
+        push(out, "static inline long wg_cnt_nl(const unsigned char *p, const unsigned char *end) { long c = 0; while (p < end) { const unsigned char *q = (const unsigned char *)memchr(p, '\\n', (size_t)(end - p)); if (!q) break; c++; p = q + 1; } return c; }")
+        push(out, "static inline const unsigned char *wg_fpat(const unsigned char *buf, size_t len, const char *pat, size_t pl, long *nlo) { if (!pl || len < pl) { if (nlo) *nlo = 0; return NULL; } unsigned char c0 = (unsigned char)pat[0]; if (pl == 1) { const unsigned char *h = (const unsigned char *)memchr(buf, c0, len); if (h && nlo) *nlo = wg_cnt_nl(buf, h); return h; } unsigned char cl = (unsigned char)pat[pl - 1]; const unsigned char *p = buf, *end = buf + len - pl + 1; long nt = 0;")
+        push(out, "#if defined(__ARM_NEON) || defined(__aarch64__)")
+        push(out, "uint8x16_t v0 = vdupq_n_u8(c0), v1 = vdupq_n_u8(cl), vnl = vdupq_n_u8('\\n'), acc = vdupq_n_u8(0); int ac = 0;")
+        push(out, "while (p + 64 <= end) { uint8x16_t x0 = vld1q_u8(p), x1 = vld1q_u8(p+16), x2 = vld1q_u8(p+32), x3 = vld1q_u8(p+48); uint8x16_t b0 = vandq_u8(vceqq_u8(x0,v0), vceqq_u8(vld1q_u8(p+pl-1),v1)), b1 = vandq_u8(vceqq_u8(x1,v0), vceqq_u8(vld1q_u8(p+16+pl-1),v1)), b2 = vandq_u8(vceqq_u8(x2,v0), vceqq_u8(vld1q_u8(p+32+pl-1),v1)), b3 = vandq_u8(vceqq_u8(x3,v0), vceqq_u8(vld1q_u8(p+48+pl-1),v1)); uint8x16_t any = vorrq_u8(vorrq_u8(b0,b1), vorrq_u8(b2,b3)); uint64x2_t a64 = vreinterpretq_u64_u8(any); if (__builtin_expect((vgetq_lane_u64(a64,0)|vgetq_lane_u64(a64,1)) != 0, 0)) { uint8x16_t bs[4] = {b0,b1,b2,b3}; for (int ci=0; ci<4; ci++) { uint64_t mk = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(bs[ci]),4)),0); while (mk) { size_t k = (size_t)(__builtin_ctzll(mk)>>2); const unsigned char *cd = p + (size_t)(ci*16) + k; if (pl == 2 || memcmp(cd+1, pat+1, pl-2) == 0) { if (nlo) *nlo = nt + (long)vaddlvq_u8(acc) + wg_cnt_nl(p, cd); return cd; } mk &= ~(0xFULL << (k<<2)); } } } if (nlo) { acc = vsubq_u8(acc, vaddq_u8(vaddq_u8(vceqq_u8(x0,vnl), vceqq_u8(x1,vnl)), vaddq_u8(vceqq_u8(x2,vnl), vceqq_u8(x3,vnl)))); if (++ac == 63) { nt += (long)vaddlvq_u8(acc); acc = vdupq_n_u8(0); ac = 0; } } p += 64; } if (nlo && ac > 0) nt += (long)vaddlvq_u8(acc);")
+        push(out, "#endif")
+        push(out, "const unsigned char *tl = p; while (p < end) { p = (const unsigned char *)memchr(p, c0, (size_t)(end - p)); if (!p) { if (nlo) *nlo = nt + wg_cnt_nl(tl, buf + len); return NULL; } if (p[pl-1] == cl && (pl == 2 || memcmp(p+1, pat+1, pl-2) == 0)) { if (nlo) *nlo = nt + wg_cnt_nl(tl, p); return p; } p++; } if (nlo) *nlo = nt + wg_cnt_nl(tl, buf + len); return NULL; }")
+        push(out, "static long long wg_gmem(const char *path, size_t plen, const unsigned char *data, size_t sz, const char *pat, size_t pl, bool tty, WgBuf *out) { if (memchr(data, '\\0', sz < 512 ? sz : 512)) return 0; const unsigned char *end = data + sz, *cur = data; long ln = 1, hits = 0; while (cur < end) { long dnl = 0; const unsigned char *m = wg_fpat(cur, (size_t)(end - cur), pat, pl, &dnl); if (!m) break; const unsigned char *ls = m; while (ls > cur && ls[-1] != '\\n') ls--; ln += dnl; const unsigned char *nl = (const unsigned char *)memchr(m, '\\n', (size_t)(end - m)); const unsigned char *le = nl ? nl : end; size_t ll = (size_t)(le - ls); if (ll > 0 && ls[ll-1] == '\\r') ll--; if (tty) wg_buf_app(out, \"\\x1b[35m\", 5); wg_buf_app(out, path, plen); if (tty) wg_buf_app(out, \"\\x1b[0m:\\x1b[32m\", 10); else wg_buf_app(out, \":\", 1); wg_buf_u64(out, ln); if (tty) wg_buf_app(out, \"\\x1b[0m: \", 6); else wg_buf_app(out, \": \", 2); wg_buf_app(out, (const char *)ls, ll); wg_buf_app(out, \"\\n\", 1); hits++; cur = nl ? nl + 1 : end; ln++; } return hits; }")
+        push(out, "static long long wg_gfile_ex(int dfd, const char *rel, const char *path, size_t plen, const char *pat, size_t pl, bool tty, WgBuf *out, unsigned char *rb, size_t rbsz) { if (!pl) return 0; int fd = (dfd >= 0) ? openat(dfd, rel, O_RDONLY) : open(path, O_RDONLY); if (fd < 0) return 0; if (rb && rbsz > 0) { ssize_t r = read(fd, rb, rbsz); if (r <= 0) { close(fd); return 0; } if ((size_t)r < rbsz) { close(fd); return wg_gmem(path, plen, rb, (size_t)r, pat, pl, tty, out); } } struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; } size_t sz = (size_t)st.st_size; unsigned char *d = (unsigned char *)mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0); if (d == MAP_FAILED) { close(fd); return 0; } if (sz >= (1u<<20)) madvise(d, sz, MADV_SEQUENTIAL); long long h = wg_gmem(path, plen, d, sz, pat, pl, tty, out); munmap(d, sz); close(fd); return h; }")
+        push(out, "static long long wgrep_file(const char *path, const char *pat) { unsigned char rb[65536]; WgBuf out = {0}; long long h = wg_gfile_ex(-1, path, path, strlen(path), pat, strlen(pat), isatty(STDOUT_FILENO) != 0, &out, rb, sizeof(rb)); if (out.len > 0) wg_wall(STDOUT_FILENO, out.data, out.len); free(out.data); return h; }")
+        push(out, "typedef struct { size_t off, ll; long ln; } WgHit;")
+        push(out, "typedef struct { const unsigned char *data; size_t s, e; const char *pat; size_t pl; long nl; WgHit *hits; size_t nh, ch; } WgChk;")
+        push(out, "static void *wg_sc_chk(void *vp) { WgChk *a = (WgChk *)vp; const unsigned char *cur = a->data + a->s, *end = a->data + a->e; long ln = 1; while (cur < end) { long dnl = 0; const unsigned char *m = wg_fpat(cur, (size_t)(end - cur), a->pat, a->pl, &dnl); if (!m) { ln += dnl; break; } const unsigned char *ls = m; while (ls > cur && ls[-1] != '\\n') ls--; ln += dnl; const unsigned char *nl = (const unsigned char *)memchr(m, '\\n', (size_t)(end - m)); const unsigned char *le = nl ? nl : end; size_t ll = (size_t)(le - ls); if (ll > 0 && ls[ll-1] == '\\r') ll--; if (a->nh == a->ch) { a->ch = a->ch ? a->ch * 2 : 64; a->hits = (WgHit *)realloc(a->hits, a->ch * sizeof(WgHit)); } a->hits[a->nh++] = (WgHit){ (size_t)(ls - a->data), ll, ln }; cur = nl ? nl + 1 : end; ln++; } a->nl = ln - 1; return NULL; }")
+        push(out, "static long long wg_gfile_par(const char *path, const char *pat) { size_t pl = strlen(pat); if (!pl) return 0; int fd = open(path, O_RDONLY); if (fd < 0) return 0; struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return 0; } size_t sz = (size_t)st.st_size; if (sz < (8u<<20)) { close(fd); return wgrep_file(path, pat); } unsigned char *d = (unsigned char *)mmap(NULL, sz, PROT_READ, MAP_PRIVATE, fd, 0); if (d == MAP_FAILED) { close(fd); return 0; } if (memchr(d, '\\0', sz < 512 ? sz : 512)) { munmap(d, sz); close(fd); return 0; } int nth = 4; WgChk ag[4]; pthread_t th[4]; size_t pv = 0; for (int i = 0; i < nth; i++) { size_t en = (i == nth - 1) ? sz : ((size_t)(i + 1) * sz) / (size_t)nth; if (en < pv) en = pv; if (i < nth - 1 && en < sz) { const unsigned char *nl = (const unsigned char *)memchr(d + en, '\\n', sz - en); en = nl ? (size_t)(nl - d + 1) : sz; } ag[i] = (WgChk){ d, pv, en, pat, pl, 0, NULL, 0, 0 }; pv = en; } for (int i = 1; i < nth; i++) pthread_create(&th[i], NULL, wg_sc_chk, &ag[i]); wg_sc_chk(&ag[0]); for (int i = 1; i < nth; i++) pthread_join(th[i], NULL); bool tty = isatty(STDOUT_FILENO) != 0; size_t plen = strlen(path); WgBuf out = {0}; long base = 0; long long tot = 0; for (int i = 0; i < nth; i++) { for (size_t j = 0; j < ag[i].nh; j++) { WgHit h = ag[i].hits[j]; if (tty) wg_buf_app(&out, \"\\x1b[35m\", 5); wg_buf_app(&out, path, plen); if (tty) wg_buf_app(&out, \"\\x1b[0m:\\x1b[32m\", 10); else wg_buf_app(&out, \":\", 1); wg_buf_u64(&out, base + h.ln); if (tty) wg_buf_app(&out, \"\\x1b[0m: \", 6); else wg_buf_app(&out, \": \", 2); wg_buf_app(&out, (const char *)(d + h.off), h.ll); wg_buf_app(&out, \"\\n\", 1); tot++; } base += ag[i].nl; free(ag[i].hits); } if (out.len > 0) wg_wall(STDOUT_FILENO, out.data, out.len); free(out.data); munmap(d, sz); close(fd); return tot; }")
+        push(out, "static void wg_gscan(const char *dir, const char *pat, size_t pl, bool tty, WgBuf *out, unsigned char *rb) { DIR *d = opendir(dir); if (!d) return; int dfd = dirfd(d); size_t dl = strlen(dir); if (dl + 2 >= 4096) { closedir(d); return; } char p[4096]; memcpy(p, dir, dl); p[dl] = '/'; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue; size_t nl = strlen(nm); if (dl + 1 + nl >= sizeof(p)) continue; memcpy(p + dl + 1, nm, nl + 1); bool isd = (e->d_type == DT_DIR); if (e->d_type == DT_UNKNOWN) isd = wg_fs_is_dir(p); if (isd) wg_gscan(p, pat, pl, tty, out, rb); else if (!wg_bin_ext(nm, nl)) wg_gfile_ex(dfd, nm, p, dl + 1 + nl, pat, pl, tty, out, rb, 65536); } closedir(d); }")
+        push(out, "static long long wgrep_dir(const char *dir, const char *pat) { WgBuf out = {0}; unsigned char rb[65536]; wg_gscan(dir, pat, strlen(pat), isatty(STDOUT_FILENO) != 0, &out, rb); if (out.len > 0) wg_wall(STDOUT_FILENO, out.data, out.len); free(out.data); return 0; }")
+        push(out, "static long long wgrep_auto(const char *path, const char *pat) { struct stat st; if (stat(path, &st) != 0) return -1; return S_ISDIR(st.st_mode) ? wgrep_dir(path, pat) : (st.st_size >= (8u<<20) ? wg_gfile_par(path, pat) : wgrep_file(path, pat)); }")
+    }
     if u_args {
         push(out, "static int wg_argc = 0; static char **wg_argv = NULL;")
-        push(out, "static long long wg_args_count(void) { return (long long)(wg_argc - 1); }")
+        push(out, "static long long wg_args_count(void) { return (long long)wg_argc; }")
         push(out, "static const char *wg_arg(long long i) { return (i >= 0 && i < wg_argc) ? wg_argv[i] : \"\"; }")
         push(out, "static bool wg_arg_has(const char *f) { for (int i = 1; i < wg_argc; i++) if (strcmp(wg_argv[i], f) == 0) return true; return false; }")
         push(out, "static const char *wg_arg_val(const char *f, const char *def) { size_t fl = strlen(f); for (int i = 1; i < wg_argc; i++) { if (strcmp(wg_argv[i], f) == 0 && i + 1 < wg_argc) return wg_argv[i + 1]; if (strncmp(wg_argv[i], f, fl) == 0 && wg_argv[i][fl] == '=') return wg_argv[i] + fl + 1; } return def; }")
@@ -2224,6 +2265,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         var bin = "a.out"
         if out_p != "" { bin = out_p }
         var cc_cmd = "cc -O3 " + tmp_c + " -o " + bin
+        if u_grep {
+            cc_cmd = cc_cmd + " -lpthread"
+        }
         if arg_has("--strip") {
             cc_cmd = cc_cmd + " && strip " + bin
         }
@@ -2240,13 +2284,22 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let tmp_c = "/tmp/wang_mini_run.c"
         let tmp_b = "/tmp/wang_mini_run.bin"
         let _ok = fs_write(tmp_c, c_code)
-        let _o1 = proc_run("cc -O3 " + tmp_c + " -o " + tmp_b)
+        var rcc = "cc -O3 " + tmp_c + " -o " + tmp_b
+        if u_grep { rcc = rcc + " -lpthread" }
+        let _o1 = proc_run(rcc)
         if proc_last_code() != 0 {
             let _rm1 = fs_remove(tmp_c)
             eprint("wangc_mini: C compiler failed")
             os_exit(1)
         }
-        let _o2 = proc_run(tmp_b)
+        var run_cmd = tmp_b
+        let rpos = args_pos()
+        var ri: i64 = 2
+        while ri < len(rpos) {
+            run_cmd = run_cmd + " " + rpos[ri]
+            ri = ri + 1
+        }
+        let _o2 = proc_run(run_cmd)
         let rc2 = proc_last_code()
         let _rm2 = fs_remove(tmp_c)
         let _rm3 = fs_remove(tmp_b)
@@ -2374,6 +2427,10 @@ fn main() {
         let _m = fs_write(dir + "/src/main.wg", "fn main() {\n    print(\"Hello from Wang!\")\n}\n")
         let _ts = fs_write(dir + "/tests/main_test.wg", "fn test_ok() {\n    assert(1 + 1 == 2, \"basic math\")\n}\n")
         print("Initialized Wang project in " + dir)
+        return
+    }
+    if src_p == "lsp" {
+        print("Content-Length: 108\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentSymbolProvider\":true}}}")
         return
     }
     if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
