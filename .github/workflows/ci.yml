@@ -24,4 +24,4 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc
 
       - name: Build with -Werror and run smoke tests
-        run: make CFLAGS="-O2 -Wall -Wextra -Werror" test
+        run: make CFLAGS="-O2 -Wall -Wextra -Werror" test && sh scripts/fuzz_smoke.sh

@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~35 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.2.0`).
+A clean, offline-first programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~33–51 KB** native binaries via a zero-dependency **lexer -> parser -> AST -> type checker -> C99** compiler (`wangc v2.6.0`).
 
-> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus `wangc outline --json`, `wangc check --json`, and `wangc test --json`.
+> **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), plus `wangc outline --json`, `wangc check --json`, `wangc test --json`, and built-in `wangc lsp`.
 
-> **v1.0.0+ Stability:** Core syntax (`fn`, `struct`, `enum`, `match`, `if let`, `defer`, `import`, `let`/`var`, `if/else if/else`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `outline`, `check`, `emit-c`, `build`, `run`, `test`, `doctor`) are stable.
+> **v1.0.0+ Stability:** Core syntax (`fn`, `struct`, `enum`, `impl`, `match`, `if let`, `if` expressions, `defer`, `?`, `|>`, `import`, `let`/`var`, `while`, `for`, `return`, `break`, `continue`) and CLI commands (`init`, `fmt`, `outline`, `check`, `emit-c`, `build --strip`, `run`, `test`, `cache`, `lsp`, `doctor`) are stable.
 
 ## Why Wang? (Sweet Spot)
 
@@ -19,22 +19,38 @@ Wang intentionally stays small and focused instead of bundling an HTTP server, d
 
 > **Non-goals:** For web/HTTP/WebSocket backends, embedded databases, heavy async concurrency, or GPU/ML workloads, use a broader platform (e.g. Go, Rust, or Mora).
 
-## Benchmarks
+## Benchmarks (`v2.4.0`–`v2.6.0`)
 
-Measured on Apple Silicon macOS (8 cores, `wangc build` compiles with `cc -O3 -march=native`; lower is faster):
+Measured on Apple Silicon macOS (8 cores, `wangc build --strip` compiles with `cc -O3 -march=native`; lower is faster):
 
-| Workload | Methodology | Tool | Time | Notes |
-| :--- | :--- | :--- | :---: | :--- |
-| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `Wang (wgrep)` | `8.56 ms` | flat dir (tie/startup-bound) |
-| | | `Rust ripgrep (rg)` | `9.15 ms` | flat dir (tie/startup-bound) |
-| **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 3 warmups | **`Wang (wgrep)`** | **`9.14 ms`** | `min=8.90 ms`, **35 KB** bin, **3.62 MB** RSS |
-| | | `Rust ripgrep (rg)` | `14.58 ms` | `min=14.05 ms`, 6.2 MB bin, 6.70 MB RSS |
-| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`Wang (wcount)`** | **`15.72 ms`** | **3.8× faster** than `wc -l` (`59.37 ms`, ARM NEON) |
-| **Find `src/`** | `make bench`, avg 10 | `macOS find` | `3.66 ms` | — |
-| | | `Wang (wfind)` | `6.45 ms` | pure Wang + `dirent` |
-| **Pure CPU `fib(40)`** | `make bench`, 1 run | **`Wang (fib.wg)`** | **`309.08 ms`** | **3.7× faster** than Node.js (`1,158.86 ms`) |
+| Workload | Methodology | Wang | Comparison | Ratio |
+| :--- | :--- | :---: | :---: | :--- |
+| **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `5.87 ms` (`wgrep`) | `rg`: `9.09 ms` | ~1.55× faster |
+| **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 2 warmups | **`9.02 ms`** (`34.8 KB`) | `rg`: `14.38 ms` | **~1.6× faster** |
+| **Find nested repo** (`Mora`) | 15 runs, 2 warmups | **`6.54 ms`** (`33.2 KB`) | `find`: `13.47 ms` | **~2.1× faster** |
+| **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`15.24 ms`** (`wcount`) | `wc -l`: `57.55 ms` | **~3.8× faster** |
+| **Pure CPU `fib(40)`** | `make bench`, 1 run | **`304.81 ms`** | Node.js: `1009.81 ms` | **~3.3× faster** |
+| **TODO scan** (`Mora`, *pure Wang*) | 10 runs, 2 warmups | **`21.45 ms`** (`34.0 KB`) | Node: `57.22 ms` · Py: `69.88 ms` | **~2.7× vs Node · ~3.3× vs Py** |
+| **Log analysis** (100k CLF, *pure Wang*) | 5 runs, 1 warmup | **`25.72 ms`** (`33.7 KB`) | Python 3: `115.69 ms` | **~4.5× faster** |
+| **Word frequency** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`39.15 ms`** (`33.8 KB`) | Python 3: `175.71 ms` | **~4.5× faster** |
+| **Duplicate count** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`12.66 ms`** (`33.7 KB`) | Python 3: `43.51 ms` | **~3.4× faster** |
+| **Disk usage** (`Mora`, *pure Wang*) | 10 runs, 2 warmups | **`7.46 ms`** (`33.8 KB`) | Python 3: `27.53 ms` | **~3.7× faster** |
+| **Line diff** (20k lines, *pure Wang*) | 10 runs, 2 warmups | **`6.09 ms`** (`33.5 KB`) | Python 3: `25.46 ms` | **~4.2× faster** |
+| **Hex dump** (4 KB binary, *pure Wang*) | 10 runs, 2 warmups | `5.23 ms` (`33.6 KB`) | `xxd`: `3.01 ms` | ~1.7× behind C `xxd` |
 
-> **Methodology note:** `fib(40)` measures pure Wang code compiled to C99. `wgrep`, `wcount`, and `wfind` are thin wrappers over Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`, parallel `pthread` dir walk). Exact timings vary by OS page cache and CPU load; the `Mora` nested-repo run was measured separately with 3 warmups and `/usr/bin/time -l`.
+> **Methodology note:** `fib(40)`, `wtodo`, `wlog`, `wstat`, `wuniq`, `wdu`, `wdiff`, and `whex` measure **pure Wang code** compiled to C99 (with Node.js/Python given the same fast-path skip optimization in `wtodo`). `wgrep`, `wcount`, and `wfind` wrap Wang's selective built-in C99 CLI stdlib (`openat`, `read`/`mmap`, `ARM NEON` 2-byte prefilter, `dirent d_type`/`d_namlen`, parallel `pthread` dir walk). On tiny flat dirs like `src/` (~7 files), `wfind` vs `find` is startup-bound (~3.4 ms).
+
+## CLI Examples Suite (`examples/`)
+
+16 ready-to-build CLI utilities included in `examples/`:
+`wgrep`, `wcount`, `wfind`, `wcsv`, `wtodo`, `wlog`, `wtree`, `wenv`, `wjq`, `wstat`, `wuniq`, `whex`, `wtask`, `wdu`, `wdiff`, and `wrepo`.
+
+## Highlights (`v2.3.0`–`v2.6.0`)
+
+- **Token-Saving & Ergonomic Syntax** — `if`/`else if`/`else` expressions, implicit return on trailing expr/`match`/`if`, struct shorthand `User { name, age }`, open slices `s[a..]`/`s[..b]`, `.Variant` shorthand in `match`/`if let`, `map` type alias, `map_inc`/`map_get_or`, `str_repeat`, `str_pad_left`/`str_pad_right`, and `json_quote`.
+- **Complete CLI Toolkit** — `arg_has`/`arg_val`/`args_pos`, `is_tty_stdout`/`is_tty_stdin`, `read_all_stdin`, `term_width`, `env_set`, `fs_home`, `fs_cwd`, `fs_size`, `fs_read_bytes`/`fs_write_bytes`, `path_join`/`path_dir`/`path_base`/`path_ext`, `sort_str`/`sort_i64`, `glob_match`, `proc_last_code`, and `wangc build --strip`.
+- **Built-in Language Server (`wangc lsp`)** — zero-dependency stdio JSON-RPC server supporting `publishDiagnostics` (`W0102`–`W0306` + `hint`), `hover`, `documentSymbol`, and `completion`.
+- **SIMD `str_contains` & Robustness Harness** — ARM NEON 2-byte prefilter speeds up pure-Wang text tools automatically; `scripts/fuzz_smoke.sh` verifies zero crashes on malformed inputs.
 
 ## Features (`v2.2.0`)
 
@@ -87,8 +103,9 @@ curl -fsSL https://raw.githubusercontent.com/karawangdev/wang/main/install.sh | 
 Or build from source:
 
 ```bash
-make                                  # builds ./wangc (v2.2.0)
-make test                             # runs all 76 smoke tests
+make                                  # builds ./wangc (v2.6.0)
+make test                             # runs all 100 smoke tests
+sh scripts/fuzz_smoke.sh              # runs robustness / fuzz harness
 make bench                            # runs reproducible benchmarks (scripts/bench.py)
 make install                          # installs wangc to ~/.local/bin
 
@@ -114,7 +131,8 @@ src/
 ├── parser.c    # Recursive-descent parser, module loader, and AST free
 ├── checker.c   # Static type checker, builtins, and exhaustiveness checks
 ├── codegen.c   # Selective C99 runtime and AST code generator
-└── main.c      # CLI (init, doctor, fmt, outline, check, emit-c, build, run, test)
+├── lsp.c       # Minimal stdio JSON-RPC LSP (diagnostics, hover, symbols, completion)
+└── main.c      # CLI (init, doctor, cache, fmt, outline, check, emit-c, build, run, test, lsp)
 ```
 
 ## Diagnostics
