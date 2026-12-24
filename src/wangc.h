@@ -14,7 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WANG_VERSION "2.6.0"
+#define WANG_VERSION "0.1.0"
 
 /* ============================================================
  * Shared Types & AST

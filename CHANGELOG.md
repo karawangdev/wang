@@ -2,6 +2,15 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
+## [0.1.0] - 2026-12-24
+- Reset versioning to pre-1.0 (`v0.1.0`) to reflect early self-hosted status honestly.
+- **Self-hosting milestone:** `bootstrap/wangc_mini.wg` reaches 3-stage bit-identical fixed point (`s2.c == s3.c == bootstrap/seed.c`, 146 KB seed buildable with `cc -O3` alone).
+- Added `str_byte(s, i)` (zero-alloc ASCII byte read) and O(1) last-string length cache in `str_sub`.
+- **Performance:** fused 64-byte ARM NEON scan + newline count and 4-thread parallel `mmap` in `wgrep` (`5.17 ms` median on 46.5 MB file, outperforming Blood `bgrep` and `ripgrep`).
+- Self-hosted compiler now supports: `fn`, `let`/`var`, `if`/`else`, `while`, `for..in`, `struct`, `impl` methods, `enum`, tagged `enum`, `if let`, `match`, `defer` (LIFO), `import`, `f"..."`, `str_*`, `map_*`, `path_*`, `fs_*`, `env_get`, `is_tty_*`, `time_ms`, `sort_*`, plus `init`, `doctor`, `cache`, `check --json`, `outline --json`, `fmt`, `test --json`, `emit-c`, `build --strip`, and `run`.
+
+*(Earlier development history below used temporary `v2.x` tags prior to the `v0.1.0` reset.)*
+
 ## [2.6.0] - 2026-12-24
 - Added `str_repeat(s, n)`, `str_pad_left(s, w)`, `str_pad_right(s, w)`, `json_quote(s)`, and `proc_last_code()`.
 - Added `examples/wrepo.wg` (multi-subcommand repository summary & TODO auditor).

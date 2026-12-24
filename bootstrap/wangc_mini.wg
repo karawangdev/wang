@@ -2332,7 +2332,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc_mini 2.3.0")
+        print("wangc_mini 0.1.0")
         return
     }
     let pos = args_pos()

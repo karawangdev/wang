@@ -2579,7 +2579,7 @@ const char * wg_fn_fmt_source(const char * wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wg_arg_has("--version")) {
-        wg_print_str("wangc_mini 2.3.0");
+        wg_print_str("wangc_mini 0.1.0");
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
