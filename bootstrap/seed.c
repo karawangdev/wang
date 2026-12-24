@@ -31,7 +31,23 @@ static double wg_str_to_f64(const char *s) { return s ? strtod(s, NULL) : 0.0; }
 static const char *wg_json_escape(const char *s) { if (!s) return ""; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '"') { *q++ = '\\'; *q++ = '"'; } else if (c == '\\') { *q++ = '\\'; *q++ = '\\'; } else if (c == '\n') { *q++ = '\\'; *q++ = 'n'; } else if (c == '\r') { *q++ = '\\'; *q++ = 'r'; } else if (c == '\t') { *q++ = '\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q = '\0'; return o; }
 static const char *wg_json_quote(const char *s) { if (!s) return "\"\""; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 4), *q = o; *q++ = '"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '"') { *q++ = '\\'; *q++ = '"'; } else if (c == '\\') { *q++ = '\\'; *q++ = '\\'; } else if (c == '\n') { *q++ = '\\'; *q++ = 'n'; } else if (c == '\r') { *q++ = '\\'; *q++ = 'r'; } else if (c == '\t') { *q++ = '\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q++ = '"'; *q = '\0'; return o; }
 static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return ""; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++; if (*q == '"') { q++; const char *vs = q; while (*q && *q != '"') { if (*q == '\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '"') { q++; while (*q && *q != '"') { if (*q == '\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\n' && *q != '\r' && *q != '\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } } p = ks; } return ""; }
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/clonefile.h>
+#endif
 static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return false; fclose(f); return true; }
+static WgVecI64 wg_fs_read_bytes(const char *p) { WgVecI64 v = {0}; FILE *f = fopen(p, "rb"); if (!f) return v; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz <= 0) { fclose(f); return v; } unsigned char *b = (unsigned char *)malloc((size_t)sz); size_t nr = fread(b, 1, (size_t)sz, f); fclose(f); v.data = (long long *)malloc(nr * sizeof(long long)); v.len = (long long)nr; v.cap = (long long)nr; for (size_t i = 0; i < nr; i++) v.data[i] = (long long)b[i]; free(b); return v; }
+static bool wg_fs_cat(const char *p) { int fd = open(p, O_RDONLY); if (fd < 0) return false; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } close(fd); return r >= 0; }
+static long long wg_fs_copy(const char *src, const char *dst) {
+    struct stat st; if (!src || !dst || stat(src, &st) != 0) return -1;
+#ifdef __APPLE__
+    unlink(dst); if (clonefile(src, dst, 0) == 0) return (long long)st.st_size;
+#endif
+    int in = open(src, O_RDONLY); if (in < 0) return -1; int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (out < 0) { close(in); return -1; } char buf[65536]; long long tot = 0; ssize_t r; while ((r = read(in, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(out, buf + off, (size_t)(r - off)); if (w <= 0) { close(in); close(out); return -1; } off += w; } tot += r; } close(in); close(out); return r < 0 ? -1 : tot;
+}
+static bool wg_fs_tail(const char *p, long long n) { if (n <= 0) return true; int fd = open(p, O_RDONLY); if (fd < 0) return false; off_t sz = lseek(fd, 0, SEEK_END); if (sz <= 0) { close(fd); return true; } off_t pos = sz, start = 0; long long nl = 0; char buf[8192]; bool skip_end = true; while (pos > 0 && nl < n) { size_t chunk = (size_t)(pos > (off_t)sizeof(buf) ? (off_t)sizeof(buf) : pos); pos -= (off_t)chunk; if (lseek(fd, pos, SEEK_SET) < 0) break; ssize_t r = read(fd, buf, chunk); if (r <= 0) break; for (ssize_t i = r - 1; i >= 0; i--) { if (buf[i] == '\n') { if (skip_end && pos + i + 1 == sz) { skip_end = false; continue; } skip_end = false; if (++nl == n) { start = pos + i + 1; goto dump; } } else { skip_end = false; } } } dump: if (lseek(fd, start, SEEK_SET) >= 0) { char o[65536]; ssize_t r; while ((r = read(fd, o, sizeof(o))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, o + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } } close(fd); return true; }
 static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return ""; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return ""; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\0'; fclose(f); return b; }
 static const char *wg_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) return ""; while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) return ""; } size_t r = fread(b + len, 1, 4096, stdin); len += r; if (r < 4096) break; } b[len] = '\0'; return b; }
 static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, "wb"); if (!f) return false; size_t l = strlen(s ? s : ""); bool ok = fwrite(s ? s : "", 1, l, f) == l; fclose(f); return ok; }
@@ -276,7 +292,7 @@ bool wg_fn_is_str_builtin(const char * wg_v_name) {
 }
 
 bool wg_fn_is_bool_builtin(const char * wg_v_name) {
-    return wg_str_eq(wg_v_name, "str_contains")||wg_str_eq(wg_v_name, "str_starts_with")||wg_str_eq(wg_v_name, "str_ends_with")||wg_str_eq(wg_v_name, "fs_exists")||wg_str_eq(wg_v_name, "fs_write")||wg_str_eq(wg_v_name, "fs_write_bytes")||wg_str_eq(wg_v_name, "fs_remove")||wg_str_eq(wg_v_name, "fs_mkdir")||wg_str_eq(wg_v_name, "fs_append")||wg_str_eq(wg_v_name, "fs_write_lines")||wg_str_eq(wg_v_name, "fs_is_dir")||wg_str_eq(wg_v_name, "is_tty_stdout")||wg_str_eq(wg_v_name, "is_tty_stdin")||wg_str_eq(wg_v_name, "arg_has")||wg_str_eq(wg_v_name, "str_is_i64")||wg_str_eq(wg_v_name, "map_has");
+    return wg_str_eq(wg_v_name, "str_contains")||wg_str_eq(wg_v_name, "str_starts_with")||wg_str_eq(wg_v_name, "str_ends_with")||wg_str_eq(wg_v_name, "fs_exists")||wg_str_eq(wg_v_name, "fs_write")||wg_str_eq(wg_v_name, "fs_write_bytes")||wg_str_eq(wg_v_name, "fs_remove")||wg_str_eq(wg_v_name, "fs_mkdir")||wg_str_eq(wg_v_name, "fs_append")||wg_str_eq(wg_v_name, "fs_write_lines")||wg_str_eq(wg_v_name, "fs_is_dir")||wg_str_eq(wg_v_name, "fs_cat")||wg_str_eq(wg_v_name, "fs_tail")||wg_str_eq(wg_v_name, "is_tty_stdout")||wg_str_eq(wg_v_name, "is_tty_stdin")||wg_str_eq(wg_v_name, "arg_has")||wg_str_eq(wg_v_name, "str_is_i64")||wg_str_eq(wg_v_name, "map_has");
 }
 
 bool wg_fn_is_arr_str_builtin(const char * wg_v_name) {
@@ -284,7 +300,7 @@ bool wg_fn_is_arr_str_builtin(const char * wg_v_name) {
 }
 
 bool wg_fn_is_arr_i64_builtin(const char * wg_v_name) {
-    return wg_str_eq(wg_v_name, "sort_i64");
+    return wg_str_eq(wg_v_name, "sort_i64")||wg_str_eq(wg_v_name, "fs_read_bytes");
 }
 
 const char * wg_fn_c_builtin_name(const char * wg_v_name) {
@@ -329,6 +345,14 @@ const char * wg_fn_c_builtin_name(const char * wg_v_name) {
         if (wg_str_eq(wg_v_name, "fs_exists")) {return "wg_fs_exists";
     }
         if (wg_str_eq(wg_v_name, "fs_read")) {return "wg_fs_read";
+    }
+        if (wg_str_eq(wg_v_name, "fs_read_bytes")) {return "wg_fs_read_bytes";
+    }
+        if (wg_str_eq(wg_v_name, "fs_cat")) {return "wg_fs_cat";
+    }
+        if (wg_str_eq(wg_v_name, "fs_copy")) {return "wg_fs_copy";
+    }
+        if (wg_str_eq(wg_v_name, "fs_tail")) {return "wg_fs_tail";
     }
         if (wg_str_eq(wg_v_name, "read_all_stdin")) {return "wg_read_all_stdin";
     }
@@ -2122,7 +2146,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                             }
                                 if (wg_str_eq(wg_v_ct, "json_quote")||wg_str_eq(wg_v_ct, "json_escape")||wg_str_eq(wg_v_ct, "json_get")) {wg_v_u_json=true;
                             }
-                                if (wg_str_eq(wg_v_ct, "fs_exists")||wg_str_eq(wg_v_ct, "fs_read")||wg_str_eq(wg_v_ct, "fs_write")||wg_str_eq(wg_v_ct, "fs_write_bytes")||wg_str_eq(wg_v_ct, "fs_remove")||wg_str_eq(wg_v_ct, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                                if (wg_str_eq(wg_v_ct, "fs_exists")||wg_str_eq(wg_v_ct, "fs_read")||wg_str_eq(wg_v_ct, "fs_read_bytes")||wg_str_eq(wg_v_ct, "fs_write")||wg_str_eq(wg_v_ct, "fs_write_bytes")||wg_str_eq(wg_v_ct, "fs_remove")||wg_str_eq(wg_v_ct, "fs_cat")||wg_str_eq(wg_v_ct, "fs_copy")||wg_str_eq(wg_v_ct, "fs_tail")||wg_str_eq(wg_v_ct, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, "args_count")||wg_str_eq(wg_v_ct, "arg")||wg_str_eq(wg_v_ct, "arg_has")||wg_str_eq(wg_v_ct, "arg_val")||wg_str_eq(wg_v_ct, "args_pos")) {wg_v_u_args=true;wg_v_u_vec_str=true;
                             }
@@ -2228,7 +2252,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 }
                     if (wg_str_eq(wg_v_tt, "json_quote")||wg_str_eq(wg_v_tt, "json_escape")||wg_str_eq(wg_v_tt, "json_get")) {wg_v_u_json=true;
                 }
-                    if (wg_str_eq(wg_v_tt, "fs_exists")||wg_str_eq(wg_v_tt, "fs_read")||wg_str_eq(wg_v_tt, "fs_write")||wg_str_eq(wg_v_tt, "fs_write_bytes")||wg_str_eq(wg_v_tt, "fs_remove")||wg_str_eq(wg_v_tt, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_tt, "fs_exists")||wg_str_eq(wg_v_tt, "fs_read")||wg_str_eq(wg_v_tt, "fs_read_bytes")||wg_str_eq(wg_v_tt, "fs_write")||wg_str_eq(wg_v_tt, "fs_write_bytes")||wg_str_eq(wg_v_tt, "fs_remove")||wg_str_eq(wg_v_tt, "fs_cat")||wg_str_eq(wg_v_tt, "fs_copy")||wg_str_eq(wg_v_tt, "fs_tail")||wg_str_eq(wg_v_tt, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, "args_count")||wg_str_eq(wg_v_tt, "arg")||wg_str_eq(wg_v_tt, "arg_has")||wg_str_eq(wg_v_tt, "arg_val")||wg_str_eq(wg_v_tt, "args_pos")) {wg_v_u_args=true;wg_v_u_vec_str=true;
                 }
@@ -2531,7 +2555,23 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         wg_vec_str_push(&wg_v_out,"static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '\"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '\"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; const char *vs = q; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = ks; } return \"\"; }");
     }
         if (wg_v_u_fs) {
+        wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
+        wg_vec_str_push(&wg_v_out,"#include <sys/stat.h>");
+        wg_vec_str_push(&wg_v_out,"#include <unistd.h>");
+        wg_vec_str_push(&wg_v_out,"#ifdef __APPLE__");
+        wg_vec_str_push(&wg_v_out,"#include <sys/clonefile.h>");
+        wg_vec_str_push(&wg_v_out,"#endif");
         wg_vec_str_push(&wg_v_out,"static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }");
+        wg_vec_str_push(&wg_v_out,"static WgVecI64 wg_fs_read_bytes(const char *p) { WgVecI64 v = {0}; FILE *f = fopen(p, \"rb\"); if (!f) return v; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz <= 0) { fclose(f); return v; } unsigned char *b = (unsigned char *)malloc((size_t)sz); size_t nr = fread(b, 1, (size_t)sz, f); fclose(f); v.data = (long long *)malloc(nr * sizeof(long long)); v.len = (long long)nr; v.cap = (long long)nr; for (size_t i = 0; i < nr; i++) v.data[i] = (long long)b[i]; free(b); return v; }");
+        wg_vec_str_push(&wg_v_out,"static bool wg_fs_cat(const char *p) { int fd = open(p, O_RDONLY); if (fd < 0) return false; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } close(fd); return r >= 0; }");
+        wg_vec_str_push(&wg_v_out,"static long long wg_fs_copy(const char *src, const char *dst) {");
+        wg_vec_str_push(&wg_v_out,"    struct stat st; if (!src || !dst || stat(src, &st) != 0) return -1;");
+        wg_vec_str_push(&wg_v_out,"#ifdef __APPLE__");
+        wg_vec_str_push(&wg_v_out,"    unlink(dst); if (clonefile(src, dst, 0) == 0) return (long long)st.st_size;");
+        wg_vec_str_push(&wg_v_out,"#endif");
+        wg_vec_str_push(&wg_v_out,"    int in = open(src, O_RDONLY); if (in < 0) return -1; int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (out < 0) { close(in); return -1; } char buf[65536]; long long tot = 0; ssize_t r; while ((r = read(in, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(out, buf + off, (size_t)(r - off)); if (w <= 0) { close(in); close(out); return -1; } off += w; } tot += r; } close(in); close(out); return r < 0 ? -1 : tot;");
+        wg_vec_str_push(&wg_v_out,"}");
+        wg_vec_str_push(&wg_v_out,"static bool wg_fs_tail(const char *p, long long n) { if (n <= 0) return true; int fd = open(p, O_RDONLY); if (fd < 0) return false; off_t sz = lseek(fd, 0, SEEK_END); if (sz <= 0) { close(fd); return true; } off_t pos = sz, start = 0; long long nl = 0; char buf[8192]; bool skip_end = true; while (pos > 0 && nl < n) { size_t chunk = (size_t)(pos > (off_t)sizeof(buf) ? (off_t)sizeof(buf) : pos); pos -= (off_t)chunk; if (lseek(fd, pos, SEEK_SET) < 0) break; ssize_t r = read(fd, buf, chunk); if (r <= 0) break; for (ssize_t i = r - 1; i >= 0; i--) { if (buf[i] == '\\n') { if (skip_end && pos + i + 1 == sz) { skip_end = false; continue; } skip_end = false; if (++nl == n) { start = pos + i + 1; goto dump; } } else { skip_end = false; } } } dump: if (lseek(fd, start, SEEK_SET) >= 0) { char o[65536]; ssize_t r; while ((r = read(fd, o, sizeof(o))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, o + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } } close(fd); return true; }");
         wg_vec_str_push(&wg_v_out,"static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return \"\"; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return \"\"; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b; }");
         wg_vec_str_push(&wg_v_out,"static const char *wg_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) return \"\"; while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) return \"\"; } size_t r = fread(b + len, 1, 4096, stdin); len += r; if (r < 4096) break; } b[len] = '\\0'; return b; }");
         wg_vec_str_push(&wg_v_out,"static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"wb\"); if (!f) return false; size_t l = strlen(s ? s : \"\"); bool ok = fwrite(s ? s : \"\", 1, l, f) == l; fclose(f); return ok; }");

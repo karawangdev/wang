@@ -1,30 +1,25 @@
-// wcat - Pure Wang concatenate & print files (mini cat)
+// wcat - Pure Wang streaming concatenate & print files (mini cat)
 // Usage: wcat <file> [file2 ...]   (reads stdin when no file is given)
-
-fn dump(raw: str) {
-    var s = raw
-    if str_ends_with(s, "\n") {
-        s = str_sub(s, 0, str_len(s) - 1)
-    }
-    print(s)
-}
 
 fn main() {
     let pos = args_pos()
     if len(pos) == 0 {
         let raw = read_all_stdin()
         if raw != "" {
-            dump(raw)
+            if str_ends_with(raw, "\n") {
+                print(str_sub(raw, 0, str_len(raw) - 1))
+            } else {
+                print(raw)
+            }
         }
     } else {
         var i = 0
         while i < len(pos) {
             let f = pos[i]
-            if !fs_exists(f) {
+            if !fs_cat(f) {
                 eprint(f"wcat: {f}: No such file or directory")
                 os_exit(1)
             }
-            dump(fs_read(f))
             i += 1
         }
     }

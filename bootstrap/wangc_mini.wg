@@ -152,7 +152,7 @@ fn is_str_builtin(name: str) -> bool {
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -160,7 +160,7 @@ fn is_arr_str_builtin(name: str) -> bool {
 }
 
 fn is_arr_i64_builtin(name: str) -> bool {
-    return name == "sort_i64"
+    return name == "sort_i64" || name == "fs_read_bytes"
 }
 
 fn c_builtin_name(name: str) -> str {
@@ -185,6 +185,10 @@ fn c_builtin_name(name: str) -> str {
     if name == "json_get" { return "wg_json_get" }
     if name == "fs_exists" { return "wg_fs_exists" }
     if name == "fs_read" { return "wg_fs_read" }
+    if name == "fs_read_bytes" { return "wg_fs_read_bytes" }
+    if name == "fs_cat" { return "wg_fs_cat" }
+    if name == "fs_copy" { return "wg_fs_copy" }
+    if name == "fs_tail" { return "wg_fs_tail" }
     if name == "read_all_stdin" { return "wg_read_all_stdin" }
     if name == "fs_write" { return "wg_fs_write" }
     if name == "fs_write_bytes" { return "wg_fs_write_bytes" }
@@ -1836,7 +1840,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_join" { u_str_join = true; u_vec_str = true }
                             if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "i64_to_str" || ct == "f64_to_str" || ct == "str_to_f64" { u_str_ops = true }
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" { u_json = true }
-                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
+                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "proc_run" || ct == "proc_last_code" { u_proc = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -1928,7 +1932,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_join" { u_str_join = true; u_vec_str = true }
                 if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "i64_to_str" || tt == "f64_to_str" || tt == "str_to_f64" { u_str_ops = true }
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" { u_json = true }
-                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
+                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "proc_run" || tt == "proc_last_code" { u_proc = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -2233,7 +2237,23 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '\"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '\"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; const char *vs = q; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = ks; } return \"\"; }")
     }
     if u_fs {
+        push(out, "#include <fcntl.h>")
+        push(out, "#include <sys/stat.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "#ifdef __APPLE__")
+        push(out, "#include <sys/clonefile.h>")
+        push(out, "#endif")
         push(out, "static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }")
+        push(out, "static WgVecI64 wg_fs_read_bytes(const char *p) { WgVecI64 v = {0}; FILE *f = fopen(p, \"rb\"); if (!f) return v; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz <= 0) { fclose(f); return v; } unsigned char *b = (unsigned char *)malloc((size_t)sz); size_t nr = fread(b, 1, (size_t)sz, f); fclose(f); v.data = (long long *)malloc(nr * sizeof(long long)); v.len = (long long)nr; v.cap = (long long)nr; for (size_t i = 0; i < nr; i++) v.data[i] = (long long)b[i]; free(b); return v; }")
+        push(out, "static bool wg_fs_cat(const char *p) { int fd = open(p, O_RDONLY); if (fd < 0) return false; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } close(fd); return r >= 0; }")
+        push(out, "static long long wg_fs_copy(const char *src, const char *dst) {")
+        push(out, "    struct stat st; if (!src || !dst || stat(src, &st) != 0) return -1;")
+        push(out, "#ifdef __APPLE__")
+        push(out, "    unlink(dst); if (clonefile(src, dst, 0) == 0) return (long long)st.st_size;")
+        push(out, "#endif")
+        push(out, "    int in = open(src, O_RDONLY); if (in < 0) return -1; int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (out < 0) { close(in); return -1; } char buf[65536]; long long tot = 0; ssize_t r; while ((r = read(in, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(out, buf + off, (size_t)(r - off)); if (w <= 0) { close(in); close(out); return -1; } off += w; } tot += r; } close(in); close(out); return r < 0 ? -1 : tot;")
+        push(out, "}")
+        push(out, "static bool wg_fs_tail(const char *p, long long n) { if (n <= 0) return true; int fd = open(p, O_RDONLY); if (fd < 0) return false; off_t sz = lseek(fd, 0, SEEK_END); if (sz <= 0) { close(fd); return true; } off_t pos = sz, start = 0; long long nl = 0; char buf[8192]; bool skip_end = true; while (pos > 0 && nl < n) { size_t chunk = (size_t)(pos > (off_t)sizeof(buf) ? (off_t)sizeof(buf) : pos); pos -= (off_t)chunk; if (lseek(fd, pos, SEEK_SET) < 0) break; ssize_t r = read(fd, buf, chunk); if (r <= 0) break; for (ssize_t i = r - 1; i >= 0; i--) { if (buf[i] == '\\n') { if (skip_end && pos + i + 1 == sz) { skip_end = false; continue; } skip_end = false; if (++nl == n) { start = pos + i + 1; goto dump; } } else { skip_end = false; } } } dump: if (lseek(fd, start, SEEK_SET) >= 0) { char o[65536]; ssize_t r; while ((r = read(fd, o, sizeof(o))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, o + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } } close(fd); return true; }")
         push(out, "static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return \"\"; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return \"\"; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b; }")
         push(out, "static const char *wg_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) return \"\"; while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) return \"\"; } size_t r = fread(b + len, 1, 4096, stdin); len += r; if (r < 4096) break; } b[len] = '\\0'; return b; }")
         push(out, "static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"wb\"); if (!f) return false; size_t l = strlen(s ? s : \"\"); bool ok = fwrite(s ? s : \"\", 1, l, f) == l; fclose(f); return ok; }")

@@ -7,13 +7,13 @@ fn parse_key(line: str) -> str {
         return ""
     }
     if str_starts_with(t, "export ") {
-        t = t[7..] |> str_trim
+        t = str_sub(t, 7, str_len(t)) |> str_trim
     }
     let eq = str_index_of(t, "=")
     if eq <= 0 {
         return ""
     }
-    t[..eq] |> str_trim
+    return str_sub(t, 0, eq) |> str_trim
 }
 
 fn load_env_keys(path: str) -> i64 {
@@ -25,7 +25,7 @@ fn load_env_keys(path: str) -> i64 {
             let _c = map_inc(m, k)
         }
     }
-    m
+    return m
 }
 
 fn main() {
@@ -56,9 +56,9 @@ fn main() {
             push(missing, k)
         }
     }
-    for k in map_keys(env_keys) |> sort_str {
-        if map_get_i64(env_keys, k) > 1 {
-            push(dupes, k)
+    for k2 in map_keys(env_keys) |> sort_str {
+        if map_get_i64(env_keys, k2) > 1 {
+            push(dupes, k2)
         }
     }
 

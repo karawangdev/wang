@@ -22,8 +22,8 @@ fn main() {
         if col <= 0 {
             continue
         }
-        let name = t[..col] |> str_trim
-        let cmd = t[col + 1..] |> str_trim
+        let name = str_sub(t, 0, col) |> str_trim
+        let cmd = str_sub(t, col + 1, str_len(t)) |> str_trim
         if name != "" && cmd != "" {
             if !map_has(tasks, name) {
                 push(names, name)
@@ -35,7 +35,8 @@ fn main() {
     if len(pos) < 1 {
         print("Available tasks:")
         for n in names |> sort_str {
-            print(f"  {n}: {map_get_str(tasks, n)}")
+            let v = map_get_str(tasks, n)
+            print(f"  {n}: {v}")
         }
         return
     }
@@ -46,10 +47,10 @@ fn main() {
         os_exit(1)
     }
     let cmd_str = map_get_str(tasks, target)
-    let argv = str_split(cmd_str, " ")
     let t0 = time_ms()
     print(f"==> {target}: {cmd_str}")
-    let rc = proc_status(argv)
+    let _o = proc_run(cmd_str)
+    let rc = proc_last_code()
     let dt = time_ms() - t0
     if rc != 0 {
         eprint(f"FAIL: {target} exited {rc} ({dt} ms)")
