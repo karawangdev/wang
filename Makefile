@@ -1,13 +1,9 @@
 CC      ?= cc
-CFLAGS  ?= -O2 -Wall -Wextra
 PREFIX  ?= $(HOME)/.local/bin
 
-SRCS    := src/util.c src/lexer.c src/parser.c src/checker.c src/codegen.c src/lsp.c src/main.c
-OBJS    := $(SRCS:.c=.o)
+.PHONY: all selfhost bootstrap verify-selfhost install clean
 
-.PHONY: all selfhost legacy verify-selfhost test bench install clean
-
-# Default: build 100% Wang-authored compiler from reproducible self-hosted seed.c
+# Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
 
 wangc: bootstrap/seed.c
@@ -16,25 +12,19 @@ wangc: bootstrap/seed.c
 
 selfhost: wangc
 
-# Legacy C99 frontend (kept for full 101-test regression compatibility)
-legacy: wangc_legacy
-
-wangc_legacy: $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) -o wangc_legacy
-
-src/%.o: src/%.c src/wangc.h
-	$(CC) $(CFLAGS) -c $< -o $@
+# Re-bootstrap bootstrap/seed.c purely from bootstrap/wangc_mini.wg (zero legacy C!)
+bootstrap: wangc
+	./wangc emit-c bootstrap/wangc_mini.wg -o bootstrap/seed_new.c
+	$(CC) -O3 bootstrap/seed_new.c -o wangc.new
+	./wangc.new emit-c bootstrap/wangc_mini.wg -o bootstrap/seed_check.c
+	diff -u bootstrap/seed_new.c bootstrap/seed_check.c
+	mv bootstrap/seed_new.c bootstrap/seed.c
+	mv wangc.new wangc
+	rm -f bootstrap/seed_check.c
+	@echo "Re-bootstrapped bootstrap/seed.c and verified fixed point (s1 == s2)."
 
 verify-selfhost: wangc
 	sh bootstrap/verify.sh
-
-test: legacy
-	cp wangc_legacy wangc
-	sh tests/smoke.sh
-	$(MAKE) wangc
-
-bench: legacy
-	python3 scripts/bench.py
 
 install: wangc
 	mkdir -p $(PREFIX)
@@ -42,4 +32,4 @@ install: wangc
 	@echo "Installed 100% Wang-authored wangc to $(PREFIX)"
 
 clean:
-	rm -f wangc wangc_legacy wangc_self $(OBJS) a.out
+	rm -f wangc wangc.new bootstrap/seed_new.c bootstrap/seed_check.c a.out

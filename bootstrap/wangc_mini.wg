@@ -1112,6 +1112,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         if k == 1 {
             p = p + 1
             let fname = tk_text[p]
+            if has_str(fn_names, fname) {
+                diag_fail(src_p, json_mode, "W0303", tk_line[p], tk_col[p], "duplicate function declaration: " + fname)
+            }
             p = p + 1
             if tk_text[p] != "(" {
                 diag_fail(src_p, json_mode, "W0201", tk_line[p], tk_col[p], "expected '(' after fn " + fname)
@@ -2385,7 +2388,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc_mini 0.1.0")
+        print("wangc 0.1.0 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

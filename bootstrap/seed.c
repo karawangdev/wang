@@ -1324,6 +1324,9 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
             if (wg_v_k==1LL) {
             wg_v_p=wg_v_p+1LL;
             const char * wg_v_fname=wg_v_tk_text.data[wg_v_p];
+                if (wg_fn_has_str(wg_v_fn_names,wg_v_fname)) {
+                wg_fn_diag_fail(wg_v_src_p,wg_v_json_mode,"W0303",wg_v_tk_line.data[wg_v_p],wg_v_tk_col.data[wg_v_p],wg_str_cat("duplicate function declaration: ", wg_v_fname));
+            }
             wg_v_p=wg_v_p+1LL;
                 if ((!wg_str_eq(wg_v_tk_text.data[wg_v_p], "("))) {
                 wg_fn_diag_fail(wg_v_src_p,wg_v_json_mode,"W0201",wg_v_tk_line.data[wg_v_p],wg_v_tk_col.data[wg_v_p],wg_str_cat("expected '(' after fn ", wg_v_fname));
@@ -2638,7 +2641,7 @@ const char * wg_fn_fmt_source(const char * wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wg_arg_has("--version")) {
-        wg_print_str("wangc_mini 0.1.0");
+        wg_print_str("wangc 0.1.0 (pure-Wang self-hosted)");
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
