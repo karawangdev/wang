@@ -17,7 +17,7 @@ Wang intentionally stays small and focused instead of bundling an HTTP server, d
 - **Single-binary utilities** — ship one self-contained **~35 KB** executable with assets baked in at compile time via `embed_file("path")`, zero runtime required.
 - **Built for AI coding agents** — `wangc outline --json` (signature-only repo reading), multi-error `check --json`, and `test --json` cut agent round-trips and tokens.
 
-> **Non-goals:** For web/HTTP/WebSocket backends, embedded databases, heavy async concurrency, or GPU/ML workloads, use a broader platform (e.g. Go, Rust, or Mora).
+> **Non-goals:** For web/HTTP/WebSocket backends, embedded databases, heavy async concurrency, or GPU/ML workloads, use a broader platform (e.g. Go or Rust).
 
 ## Benchmarks (`v2.4.0`–`v2.6.0`)
 
@@ -28,15 +28,15 @@ Measured on Apple Silicon macOS (8 cores, `wangc build --strip` compiles with `c
 | Workload | Methodology | Wang | Comparison | Ratio |
 | :--- | :--- | :---: | :---: | :--- |
 | **Search `src/`** (`"fn "`) | `make bench`, avg 5 | `5.87 ms` (`wgrep`) | `rg`: `9.09 ms` | ~1.55× faster |
-| **Search nested repo** (`Mora`, `"fn "`) | 15 runs, 2 warmups | **`9.02 ms`** (`34.8 KB`) | `rg`: `14.38 ms` | **~1.6× faster** |
-| **Find nested repo** (`Mora`) | 15 runs, 2 warmups | **`6.54 ms`** (`33.2 KB`) | `find`: `13.47 ms` | **~2.1× faster** |
+| **Search nested repo** (`"fn "`) | 15 runs, 2 warmups | **`9.02 ms`** (`34.8 KB`) | `rg`: `14.38 ms` | **~1.6× faster** |
+| **Find nested repo** | 15 runs, 2 warmups | **`6.54 ms`** (`33.2 KB`) | `find`: `13.47 ms` | **~2.1× faster** |
 | **Count 1M lines** (`50.5 MB`) | `make bench`, avg 3 | **`15.24 ms`** (`wcount`) | `wc -l`: `57.55 ms` | **~3.8× faster** |
 | **Pure CPU `fib(40)`** | `make bench`, 1 run | **`304.81 ms`** | Node.js: `1009.81 ms` | **~3.3× faster** |
-| **TODO scan** (`Mora`, *pure Wang*) | 10 runs, 2 warmups | **`21.45 ms`** (`34.0 KB`) | Node: `57.22 ms` · Py: `69.88 ms` | **~2.7× vs Node · ~3.3× vs Py** |
+| **TODO scan** (*pure Wang*) | 10 runs, 2 warmups | **`21.45 ms`** (`34.0 KB`) | Node: `57.22 ms` · Py: `69.88 ms` | **~2.7× vs Node · ~3.3× vs Py** |
 | **Log analysis** (100k CLF, *pure Wang*) | 5 runs, 1 warmup | **`25.72 ms`** (`33.7 KB`) | Python 3: `115.69 ms` | **~4.5× faster** |
 | **Word frequency** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`39.15 ms`** (`33.8 KB`) | Python 3: `175.71 ms` | **~4.5× faster** |
 | **Duplicate count** (100k lines, *pure Wang*) | 5 runs, 2 warmups | **`12.66 ms`** (`33.7 KB`) | Python 3: `43.51 ms` | **~3.4× faster** |
-| **Disk usage** (`Mora`, *pure Wang*) | 10 runs, 2 warmups | **`7.46 ms`** (`33.8 KB`) | Python 3: `27.53 ms` | **~3.7× faster** |
+| **Disk usage** (nested repo, *pure Wang*) | 10 runs, 2 warmups | **`7.46 ms`** (`33.8 KB`) | Python 3: `27.53 ms` | **~3.7× faster** |
 | **Line diff** (20k lines, *pure Wang*) | 10 runs, 2 warmups | **`6.09 ms`** (`33.5 KB`) | Python 3: `25.46 ms` | **~4.2× faster** |
 | **Hex dump** (4 KB binary, *pure Wang*) | 10 runs, 2 warmups | `5.23 ms` (`33.6 KB`) | `xxd`: `3.01 ms` | ~1.7× behind C `xxd` |
 

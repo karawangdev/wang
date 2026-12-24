@@ -35,7 +35,7 @@
   <text class="subtitle" x="32" y="98">BUILT-IN C99 CLI STDLIB (ARM NEON / MMAP / PTHREAD)</text>
 
   <!-- Row 1: wgrep vs rg -->
-  <text class="label" x="32" y="128">Search nested repo (Mora)</text>
+  <text class="label" x="32" y="128">Search nested repo ("fn ")</text>
   <rect class="track" x="255" y="114" width="250" height="12" rx="4"/>
   <rect class="bar-w" x="255" y="114" width="157" height="12" rx="4"/>
   <text class="val-w" x="515" y="124">9.02 ms</text>
@@ -46,7 +46,7 @@
   <text class="badge" x="800" y="132" text-anchor="middle">1.6× faster</text>
 
   <!-- Row 2: wfind vs find -->
-  <text class="label" x="32" y="176">Find nested repo (Mora)</text>
+  <text class="label" x="32" y="176">Find nested repo</text>
   <rect class="track" x="255" y="162" width="250" height="12" rx="4"/>
   <rect class="bar-w" x="255" y="162" width="121" height="12" rx="4"/>
   <text class="val-w" x="515" y="172">6.54 ms</text>
@@ -73,7 +73,7 @@
   <text class="subtitle" x="32" y="282">PURE WANG CODE COMPILED TO C99 (NO CUSTOM C WRAPPER)</text>
 
   <!-- Row 4: wtodo vs Python (and Node note) -->
-  <text class="label" x="32" y="312">TODO scan (Mora)</text>
+  <text class="label" x="32" y="312">TODO scan (nested repo)</text>
   <rect class="track" x="255" y="298" width="250" height="12" rx="4"/>
   <rect class="bar-w" x="255" y="298" width="77" height="12" rx="4"/>
   <text class="val-w" x="515" y="308">21.45 ms</text>
