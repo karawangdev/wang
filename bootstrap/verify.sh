@@ -90,4 +90,46 @@ fn test_str() {
 EOF
 "$TMPD/wangc_s2" test --json "$TMPD/unit_test.wg" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True and d["passed"] == 2 and len(d["tests"]) == 2'
 
-echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c + fmt + AI JSON + import/fstr/test + parity)."
+# 6. Stage-2 v3 parity: struct + impl methods + Type::new + enum + match (.Variant) + defer (LIFO)
+cat << 'EOF' > "$TMPD/v3.wg"
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Point {
+    fn new(x: i64, y: i64) -> Point {
+        return Point { x, y }
+    }
+
+    fn sum(self) -> i64 {
+        return self.x + self.y
+    }
+}
+
+enum State {
+    Idle,
+    Run,
+    Done,
+}
+
+fn main() {
+    defer print("defer_1")
+    defer print("defer_2")
+    let p = Point::new(19, 23)
+    assert(p.sum() == 42, "impl method")
+    let s = State::Run
+    match s {
+        .Idle => print("idle"),
+        .Run => print("run_ok"),
+        _ => print("other"),
+    }
+}
+EOF
+"$TMPD/wangc_s2" emit-c "$TMPD/v3.wg" -o "$TMPD/v3.c"
+cc -O3 "$TMPD/v3.c" -o "$TMPD/v3"
+./wangc run "$TMPD/v3.wg" > "$TMPD/v3_c.out"
+"$TMPD/v3" > "$TMPD/v3_wg.out"
+diff -u "$TMPD/v3_c.out" "$TMPD/v3_wg.out"
+
+echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c + fmt + AI JSON + import/fstr/test/impl/match/defer parity)."
