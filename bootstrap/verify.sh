@@ -153,12 +153,27 @@ fn fuzz_limit(x: i64) -> void {
 EOF
 "$TMPD/wangc_s2" fuzz --json --runs=50 "$TMPD/fuzz_bad.wg" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["shrunk"] == 7' || true
 
-# 10. Zero-cc raw ARM64 Mach-O test (macOS arm64 only)
+# 10. Zero-cc raw ARM64 Mach-O v2 test: multi-print + registers + ALU (macOS arm64 only)
 if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && [ -f tools/wang_arm64.wg ]; then
     "$TMPD/wangc_s2" build --strip tools/wang_arm64.wg -o "$TMPD/wang_arm64"
-    printf 'fn main() {\n    print("raw_arm64_ok")\n    return 0\n}\n' > "$TMPD/raw.wg"
+    cat << 'EOF' > "$TMPD/raw.wg"
+fn main() {
+    print("raw_arm64_line1")
+    let a = 6
+    let b = 7
+    var c = a * b
+    c = c + 10
+    c = c - 3
+    print("raw_arm64_line2")
+    return c
+}
+EOF
     "$TMPD/wang_arm64" "$TMPD/raw.wg" -o "$TMPD/raw_bin" > /dev/null
-    test "$("$TMPD/raw_bin")" = "raw_arm64_ok"
+    rc=0
+    "$TMPD/raw_bin" > "$TMPD/raw.out" || rc=$?
+    test "$rc" -eq 49
+    grep -q "raw_arm64_line1" "$TMPD/raw.out"
+    grep -q "raw_arm64_line2" "$TMPD/raw.out"
 fi
 
 echo "100% pure-Wang fixed-point verification passed (seed.c==s2.c==s3.c, fuzz, zero-cc ARM64 Mach-O!)."
