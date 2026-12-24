@@ -11,7 +11,7 @@
 //   - Control flow: if a <op> b { ... } and while a <op> b { ... } (==, !=, <, <=, >, >=)
 //   - return expr (raw SYS_exit with computed register value in x0)
 //
-// Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64]
+// Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64|windows-arm64]
 
 fn emit_u16_le(buf: [i64], v: i64) -> [i64] {
     var out = buf
@@ -271,6 +271,7 @@ fn main() {
     let out_path = arg_val("-o", "a.out")
     let target = arg_val("--target", "macos-arm64")
     let is_linux: bool = target == "linux-arm64"
+    let is_win: bool = target == "windows-arm64"
     var sys_reg = 16
     var sys_write = 4
     var sys_exit = 1
@@ -460,6 +461,120 @@ fn main() {
         let imm = (code_bytes + str_offsets[fi]) - (idx * 4)
         code = patch_at(code, idx, arm_adr_x1(imm))
         fi = fi + 1
+    }
+
+    // Target 2: Windows ARM64 PE32+ (.exe, IMAGE_FILE_MACHINE_ARM64 = 0xAA64, ExitProcess import)
+    if is_win {
+        var wb: [i64] = []
+        // 0x0000: DOS header (64 bytes), e_lfanew = 0x40 (64)
+        push(wb, 77) // 'M'
+        push(wb, 90) // 'Z'
+        wb = emit_zeros(wb, 58)
+        wb = emit_u32_le(wb, 64) // e_lfanew = 0x40
+        // 0x0040: PE signature (4 bytes)
+        push(wb, 80) // 'P'
+        push(wb, 69) // 'E'
+        push(wb, 0)
+        push(wb, 0)
+        // 0x0044: COFF header (20 bytes)
+        wb = emit_u16_le(wb, 43620)       // Machine = IMAGE_FILE_MACHINE_ARM64 (0xAA64)
+        wb = emit_u16_le(wb, 2)           // NumberOfSections = 2 (.text, .idata)
+        wb = emit_u32_le(wb, 0)           // TimeDateStamp
+        wb = emit_u32_le(wb, 0)           // PointerToSymbolTable
+        wb = emit_u32_le(wb, 0)           // NumberOfSymbols
+        wb = emit_u16_le(wb, 240)         // SizeOfOptionalHeader (PE32+)
+        wb = emit_u16_le(wb, 34)          // Characteristics (EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE)
+        // 0x0058: Optional Header PE32+ (240 bytes)
+        wb = emit_u16_le(wb, 523)         // Magic = PE32+ (0x020B)
+        push(wb, 14)                      // MajorLinkerVersion
+        push(wb, 0)                       // MinorLinkerVersion
+        wb = emit_u32_le(wb, 512)         // SizeOfCode
+        wb = emit_u32_le(wb, 512)         // SizeOfInitializedData
+        wb = emit_u32_le(wb, 0)           // SizeOfUninitializedData
+        wb = emit_u32_le(wb, 4096)        // AddressOfEntryPoint = 0x1000 (.text)
+        wb = emit_u32_le(wb, 4096)        // BaseOfCode = 0x1000
+        wb = emit_u64_le(wb, 0, 1)        // ImageBase = 0x100000000
+        wb = emit_u32_le(wb, 4096)        // SectionAlignment = 0x1000
+        wb = emit_u32_le(wb, 512)         // FileAlignment = 0x200
+        wb = emit_u16_le(wb, 10)          // MajorOperatingSystemVersion
+        wb = emit_u16_le(wb, 0)           // MinorOperatingSystemVersion
+        wb = emit_u16_le(wb, 0)           // MajorImageVersion
+        wb = emit_u16_le(wb, 0)           // MinorImageVersion
+        wb = emit_u16_le(wb, 10)          // MajorSubsystemVersion
+        wb = emit_u16_le(wb, 0)           // MinorSubsystemVersion
+        wb = emit_u32_le(wb, 0)           // Win32VersionValue
+        wb = emit_u32_le(wb, 12288)       // SizeOfImage = 0x3000
+        wb = emit_u32_le(wb, 512)         // SizeOfHeaders = 0x200
+        wb = emit_u32_le(wb, 0)           // CheckSum
+        wb = emit_u16_le(wb, 3)           // Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI (console)
+        wb = emit_u16_le(wb, 33120)       // DllCharacteristics (NX_COMPAT | HIGH_ENTROPY_VA | DYNAMIC_BASE)
+        wb = emit_u64_le(wb, 1048576, 0)  // SizeOfStackReserve = 1 MB
+        wb = emit_u64_le(wb, 4096, 0)     // SizeOfStackCommit
+        wb = emit_u64_le(wb, 1048576, 0)  // SizeOfHeapReserve
+        wb = emit_u64_le(wb, 4096, 0)     // SizeOfHeapCommit
+        wb = emit_u32_le(wb, 0)           // LoaderFlags
+        wb = emit_u32_le(wb, 16)          // NumberOfRvaAndSizes = 16
+        // Data Directories (16 * 8 = 128 bytes)
+        wb = emit_zeros(wb, 8)            // [0] Export
+        wb = emit_u32_le(wb, 8192)        // [1] Import Table RVA = 0x2000 (.idata)
+        wb = emit_u32_le(wb, 40)          // [1] Import Table Size
+        wb = emit_zeros(wb, 8 * 14)       // [2..15] zero
+        // Section header 1: .text (40 bytes)
+        wb = emit_ascii_pad(wb, ".text", 8)
+        wb = emit_u32_le(wb, 512)         // VirtualSize
+        wb = emit_u32_le(wb, 4096)        // VirtualAddress = 0x1000
+        wb = emit_u32_le(wb, 512)         // SizeOfRawData
+        wb = emit_u32_le(wb, 512)         // PointerToRawData = 0x200
+        wb = emit_zeros(wb, 12)           // Relocs/Linenums
+        wb = emit_u32_le(wb, 1610612768)  // IMAGE_SCN_MEM_EXECUTE | MEM_READ | CNT_CODE (0x60000020)
+        // Section header 2: .idata (40 bytes)
+        wb = emit_ascii_pad(wb, ".idata", 8)
+        wb = emit_u32_le(wb, 512)         // VirtualSize
+        wb = emit_u32_le(wb, 8192)        // VirtualAddress = 0x2000
+        wb = emit_u32_le(wb, 512)         // SizeOfRawData
+        wb = emit_u32_le(wb, 1024)        // PointerToRawData = 0x400
+        wb = emit_zeros(wb, 12)           // Relocs/Linenums
+        wb = emit_u32_le(wb, 3221225536)  // IMAGE_SCN_MEM_WRITE | MEM_READ | CNT_INITIALIZED_DATA (0xC0000040)
+        // Pad headers to 0x200 (512 bytes)
+        let whl = len(wb)
+        wb = emit_zeros(wb, 512 - whl)
+        // .text @ 0x200 (512 bytes): ARM64 machine code (ends with ret -> returns exit code in x0)
+        var w_written: i64 = 0
+        for insn in code {
+            if w_written < 508 {
+                wb = emit_u32_le(wb, insn)
+                w_written = w_written + 4
+            }
+        }
+        wb = emit_zeros(wb, 512 - w_written)
+        // .idata @ 0x400 (512 bytes): minimal Import Directory for kernel32.dll!ExitProcess
+        wb = emit_u32_le(wb, 8232)        // OriginalFirstThunk (ILT @ 0x2028)
+        wb = emit_u32_le(wb, 0)           // TimeDateStamp
+        wb = emit_u32_le(wb, 0)           // ForwarderChain
+        wb = emit_u32_le(wb, 8264)        // Name RVA ("kernel32.dll" @ 0x2048)
+        wb = emit_u32_le(wb, 8248)        // FirstThunk (IAT @ 0x2038)
+        wb = emit_zeros(wb, 20)           // Null terminator IDT
+        // ILT @ 0x2028 (16 bytes)
+        wb = emit_u64_le(wb, 8280, 0)     // Hint/Name RVA (0x2058)
+        wb = emit_u64_le(wb, 0, 0)
+        // IAT @ 0x2038 (16 bytes)
+        wb = emit_u64_le(wb, 8280, 0)     // Hint/Name RVA (0x2058)
+        wb = emit_u64_le(wb, 0, 0)
+        // DLL name @ 0x2048 (16 bytes)
+        wb = emit_ascii_pad(wb, "kernel32.dll", 16)
+        // Hint/Name @ 0x2058 (16 bytes)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_ascii_pad(wb, "ExitProcess", 14)
+        // Pad .idata to 512 bytes
+        let wid = len(wb)
+        wb = emit_zeros(wb, 1536 - wid)
+        let ok_w = fs_write_bytes(out_path, wb)
+        if !ok_w {
+            eprint("wang_arm64: failed to write " + out_path)
+            os_exit(1)
+        }
+        print(f"Built raw Windows ARM64 PE32+ (.exe): {out_path} ({len(wb)}B total)")
+        return
     }
 
     // Target 1: Linux ARM64 ELF64 (tiny ~250-byte static executable, no codesign!)
