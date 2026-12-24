@@ -847,7 +847,7 @@ static Type check_expr(Checker *c, Expr *e) {
                     FILE *fp = fopen(full, "rb");
                     if (!fp) {
                         char msg[512];
-                        snprintf(msg, sizeof(msg), "embed_file: cannot open '%s'", full);
+                        snprintf(msg, sizeof(msg), "embed_file: cannot open '%.400s'", full);
                         c_error(c, "W0202", e->args[0]->line, e->args[0]->col, msg);
                         return e->ty = ty_prim(TY_STR);
                     }
@@ -917,7 +917,7 @@ static Type check_expr(Checker *c, Expr *e) {
                     FILE *fp = fopen(full, "rb");
                     if (!fp) {
                         char msg[512];
-                        snprintf(msg, sizeof(msg), "embed_bytes: cannot open '%s'", full);
+                        snprintf(msg, sizeof(msg), "embed_bytes: cannot open '%.400s'", full);
                         c_error(c, "W0202", e->args[0]->line, e->args[0]->col, msg);
                         return e->ty = ty_array(ty_prim(TY_I64));
                     }
