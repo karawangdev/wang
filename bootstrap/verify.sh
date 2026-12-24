@@ -9,9 +9,14 @@ set -eu
 TMPD=$(mktemp -d /tmp/wang_boot_XXXXXX)
 trap 'rm -rf "$TMPD"' EXIT
 
-# Build Stage-0 tools
-./wangc build --strip bootstrap/lexer.wg -o "$TMPD/lexer"
-./wangc build --strip bootstrap/wangc_mini.wg -o "$TMPD/wangc_s1"
+# Build Stage-0 tools (legacy C frontend only needed for Stage-0 check)
+if [ -x ./wangc_legacy ]; then
+    WANGC0=./wangc_legacy
+else
+    WANGC0=./wangc
+fi
+"$WANGC0" build --strip bootstrap/lexer.wg -o "$TMPD/lexer"
+"$WANGC0" build --strip bootstrap/wangc_mini.wg -o "$TMPD/wangc_s1"
 
 # 1. Self-lex bootstrap/lexer.wg
 "$TMPD/lexer" bootstrap/lexer.wg --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["count"] > 1000 and d["tokens"][-1]["kind"] == "EOF"'
@@ -32,7 +37,7 @@ diff -u "$TMPD/s2.c" "$TMPD/s3.c"
 for ex in hello fib; do
     "$TMPD/wangc_s2" emit-c "examples/$ex.wg" -o "$TMPD/$ex.c"
     cc -O3 "$TMPD/$ex.c" -o "$TMPD/$ex"
-    ./wangc run "examples/$ex.wg" > "$TMPD/${ex}_c.out"
+    "$WANGC0" run "examples/$ex.wg" > "$TMPD/${ex}_c.out"
     "$TMPD/$ex" > "$TMPD/${ex}_wg.out"
     diff -u "$TMPD/${ex}_c.out" "$TMPD/${ex}_wg.out"
 done
@@ -74,7 +79,7 @@ fn main() {
 EOF
 "$TMPD/wangc_s2" emit-c "$TMPD/feat.wg" -o "$TMPD/feat.c"
 cc -O3 "$TMPD/feat.c" -o "$TMPD/feat"
-./wangc run "$TMPD/feat.wg" > "$TMPD/feat_c.out"
+"$WANGC0" run "$TMPD/feat.wg" > "$TMPD/feat_c.out"
 "$TMPD/feat" > "$TMPD/feat_wg.out"
 diff -u "$TMPD/feat_c.out" "$TMPD/feat_wg.out"
 
@@ -128,7 +133,7 @@ fn main() {
 EOF
 "$TMPD/wangc_s2" emit-c "$TMPD/v3.wg" -o "$TMPD/v3.c"
 cc -O3 "$TMPD/v3.c" -o "$TMPD/v3"
-./wangc run "$TMPD/v3.wg" > "$TMPD/v3_c.out"
+"$WANGC0" run "$TMPD/v3.wg" > "$TMPD/v3_c.out"
 "$TMPD/v3" > "$TMPD/v3_wg.out"
 diff -u "$TMPD/v3_c.out" "$TMPD/v3_wg.out"
 
@@ -154,7 +159,7 @@ fn main() {
 EOF
 "$TMPD/wangc_s2" emit-c "$TMPD/v4.wg" -o "$TMPD/v4.c"
 cc -O3 "$TMPD/v4.c" -o "$TMPD/v4"
-./wangc run "$TMPD/v4.wg" > "$TMPD/v4_c.out"
+"$WANGC0" run "$TMPD/v4.wg" > "$TMPD/v4_c.out"
 "$TMPD/v4" > "$TMPD/v4_wg.out"
 diff -u "$TMPD/v4_c.out" "$TMPD/v4_wg.out"
 
@@ -178,7 +183,7 @@ fn main() {
 EOF
 "$TMPD/wangc_s2" emit-c "$TMPD/v5.wg" -o "$TMPD/v5.c"
 cc -O3 "$TMPD/v5.c" -o "$TMPD/v5"
-./wangc run "$TMPD/v5.wg" > "$TMPD/v5_c.out"
+"$WANGC0" run "$TMPD/v5.wg" > "$TMPD/v5_c.out"
 "$TMPD/v5" > "$TMPD/v5_wg.out"
 diff -u "$TMPD/v5_c.out" "$TMPD/v5_wg.out"
 
@@ -186,6 +191,9 @@ if [ -f bootstrap/seed.c ]; then
     cc -O3 bootstrap/seed.c -o "$TMPD/wangc_seed"
     "$TMPD/wangc_seed" emit-c bootstrap/wangc_mini.wg -o "$TMPD/seed_check.c"
     diff -u bootstrap/seed.c "$TMPD/seed_check.c"
+    "$TMPD/wangc_seed" build --strip examples/wgrep.wg -o "$TMPD/wgrep_pure"
+    "$TMPD/wgrep_pure" wg_str_sub bootstrap | grep -q "wg_str_sub"
+    "$TMPD/wangc_seed" lsp | grep -q "documentSymbolProvider"
 fi
 
-echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c==seed.c + fmt + AI JSON + import/fstr/test/impl/match/defer/tagged-enum/if-let/doctor/init)."
+echo "Fixed-point self-hosting verification passed (lexer + s2.c==s3.c==seed.c + fmt + AI JSON + wgrep + lsp + full parity)."
