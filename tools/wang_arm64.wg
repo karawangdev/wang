@@ -1,0 +1,241 @@
+// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code (Mach-O 64-bit, macOS Apple Silicon)
+// Compiles core `fn main() { print("..."); return N }` directly to raw 32-bit ARM64 opcodes
+// inside a minimal page-aligned Mach-O executable — NO cc, NO clang, NO ld, NO assembler!
+//
+// Usage: wang_arm64 <input.wg> -o <output>
+
+fn emit_u32_le(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    var x = v
+    if x < 0 {
+        // Not expected for our positive opcodes/headers
+        x = 0
+    }
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    return out
+}
+
+fn emit_u64_le(buf: [i64], lo: i64, hi: i64) -> [i64] {
+    var out = emit_u32_le(buf, lo)
+    out = emit_u32_le(out, hi)
+    return out
+}
+
+fn emit_zeros(buf: [i64], count: i64) -> [i64] {
+    var out = buf
+    for i in 0..count {
+        push(out, 0)
+    }
+    return out
+}
+
+fn emit_ascii_pad(buf: [i64], s: str, width: i64) -> [i64] {
+    var out = buf
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < width {
+        if i < n {
+            push(out, str_byte(s, i))
+        } else {
+            push(out, 0)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Parse first print("...") string literal and optional return N from a .wg file
+fn extract_msg(src: str) -> str {
+    let idx = str_index_of(src, "print(\"")
+    if idx < 0 { return "Hello from raw ARM64 Wang!\n" }
+    let start = idx + 7
+    let rest = str_sub(src, start, str_len(src))
+    let qend = str_index_of(rest, "\"")
+    if qend < 0 { return "Hello from raw ARM64 Wang!\n" }
+    var raw = str_sub(rest, 0, qend)
+    raw = str_replace(raw, "\\n", "\n")
+    return raw + "\n"
+}
+
+fn extract_exit_code(src: str) -> i64 {
+    let idx = str_index_of(src, "return ")
+    if idx < 0 { return 0 }
+    let rest = str_trim(str_sub(src, idx + 7, str_len(src)))
+    var end_i: i64 = 0
+    let rn = str_len(rest)
+    while end_i < rn && str_byte(rest, end_i) >= 48 && str_byte(rest, end_i) <= 57 {
+        end_i = end_i + 1
+    }
+    if end_i == 0 { return 0 }
+    return str_to_i64(str_sub(rest, 0, end_i))
+}
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: wang_arm64 <file.wg> -o <out>")
+        os_exit(1)
+    }
+    let in_path = pos[0]
+    let out_path = arg_val("-o", "a.out")
+    if !fs_exists(in_path) {
+        eprint("wang_arm64: file not found: " + in_path)
+        os_exit(1)
+    }
+
+    let src = fs_read(in_path)
+    let msg = extract_msg(src)
+    let msg_len = str_len(msg)
+    let exit_code = extract_exit_code(src)
+
+    // Mach-O 64-bit layout (page size 16384 = 0x4000):
+    //   0x0000: mach_header_64 (32 bytes)
+    //   0x0020: LC_SEGMENT_64 __PAGEZERO (72 bytes)
+    //   0x0068: LC_SEGMENT_64 __TEXT (72 bytes) + 1 section_64 __text (80 bytes) = 152 bytes
+    //   0x0100: LC_LOAD_DYLINKER /usr/lib/dyld (32 bytes)
+    //   0x0120: LC_MAIN entryoff=0x400 (24 bytes)
+    //   0x0138: LC_BUILD_VERSION macOS 15.0 (24 bytes)
+    //   0x0150: LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib (56 bytes)
+    //   Total sizeofcmds = 72 + 152 + 32 + 24 + 24 + 56 = 360 bytes
+    //   0x0400: ARM64 machine code (8 instructions = 32 bytes) + message string bytes
+    //   Total file size = 16384 bytes (1 ARM64 page!)
+
+    var b: [i64] = []
+
+    // mach_header_64 (32 bytes)
+    b = emit_u32_le(b, 4277009103) // MH_MAGIC_64 = 0xFEEDFACF
+    b = emit_u32_le(b, 16777228)   // CPU_TYPE_ARM64 = 0x0100000C
+    b = emit_u32_le(b, 0)          // CPU_SUBTYPE_ARM64_ALL
+    b = emit_u32_le(b, 2)          // MH_EXECUTE
+    b = emit_u32_le(b, 7)          // ncmds = 7
+    b = emit_u32_le(b, 432)        // sizeofcmds = 360 + 72 (__LINKEDIT)
+    b = emit_u32_le(b, 2097285)    // flags = MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE (0x200085)
+    b = emit_u32_le(b, 0)          // reserved
+
+    // LC_SEGMENT_64 __PAGEZERO (72 bytes)
+    b = emit_u32_le(b, 25)         // LC_SEGMENT_64
+    b = emit_u32_le(b, 72)         // cmdsize
+    b = emit_ascii_pad(b, "__PAGEZERO", 16)
+    b = emit_u64_le(b, 0, 0)       // vmaddr = 0
+    b = emit_u64_le(b, 0, 1)       // vmsize = 0x100000000
+    b = emit_u64_le(b, 0, 0)       // fileoff = 0
+    b = emit_u64_le(b, 0, 0)       // filesize = 0
+    b = emit_u32_le(b, 0)          // maxprot
+    b = emit_u32_le(b, 0)          // initprot
+    b = emit_u32_le(b, 0)          // nsects
+    b = emit_u32_le(b, 0)          // flags
+
+    // LC_SEGMENT_64 __TEXT (72 bytes + 80 bytes section_64 = 152 bytes)
+    b = emit_u32_le(b, 25)         // LC_SEGMENT_64
+    b = emit_u32_le(b, 152)        // cmdsize
+    b = emit_ascii_pad(b, "__TEXT", 16)
+    b = emit_u64_le(b, 0, 1)       // vmaddr = 0x100000000
+    b = emit_u64_le(b, 16384, 0)   // vmsize = 0x4000
+    b = emit_u64_le(b, 0, 0)       // fileoff = 0
+    b = emit_u64_le(b, 16384, 0)   // filesize = 0x4000
+    b = emit_u32_le(b, 5)          // maxprot = r-x
+    b = emit_u32_le(b, 5)          // initprot = r-x
+    b = emit_u32_le(b, 1)          // nsects = 1
+    b = emit_u32_le(b, 0)          // flags
+
+    // section_64 __text (80 bytes)
+    b = emit_ascii_pad(b, "__text", 16)
+    b = emit_ascii_pad(b, "__TEXT", 16)
+    b = emit_u64_le(b, 1024, 1)    // addr = 0x100000400
+    b = emit_u64_le(b, 32 + msg_len, 0) // size
+    b = emit_u32_le(b, 1024)       // offset = 0x400
+    b = emit_u32_le(b, 2)          // align = 2^2 (4 bytes)
+    b = emit_u32_le(b, 0)          // reloff
+    b = emit_u32_le(b, 0)          // nreloc
+    b = emit_u32_le(b, 2147484672) // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS (0x80000400)
+    b = emit_u32_le(b, 0)          // reserved1
+    b = emit_u32_le(b, 0)          // reserved2
+    b = emit_u32_le(b, 0)          // reserved3
+
+    // LC_LOAD_DYLINKER (32 bytes)
+    b = emit_u32_le(b, 14)         // LC_LOAD_DYLINKER
+    b = emit_u32_le(b, 32)         // cmdsize
+    b = emit_u32_le(b, 12)         // name offset
+    b = emit_ascii_pad(b, "/usr/lib/dyld", 20)
+
+    // LC_MAIN (24 bytes)
+    b = emit_u32_le(b, 2147483688) // LC_MAIN = 0x80000028
+    b = emit_u32_le(b, 24)         // cmdsize
+    b = emit_u64_le(b, 1024, 0)    // entryoff = 0x400
+    b = emit_u64_le(b, 0, 0)       // stacksize = 0
+
+    // LC_BUILD_VERSION (24 bytes) - macOS 15.0
+    b = emit_u32_le(b, 50)         // LC_BUILD_VERSION
+    b = emit_u32_le(b, 24)         // cmdsize
+    b = emit_u32_le(b, 1)          // PLATFORM_MACOS
+    b = emit_u32_le(b, 983040)     // minos = 15.0.0 (0x000F0000)
+    b = emit_u32_le(b, 983040)     // sdk   = 15.0.0
+    b = emit_u32_le(b, 0)          // ntools = 0
+
+    // LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib (56 bytes)
+    b = emit_u32_le(b, 12)         // LC_LOAD_DYLIB
+    b = emit_u32_le(b, 56)         // cmdsize
+    b = emit_u32_le(b, 24)         // name offset
+    b = emit_u32_le(b, 2)          // timestamp
+    b = emit_u32_le(b, 88473600)   // current_version
+    b = emit_u32_le(b, 65536)      // compat_version
+    b = emit_ascii_pad(b, "/usr/lib/libSystem.B.dylib", 32)
+
+    // LC_SEGMENT_64 __LINKEDIT (72 bytes, required by Apple Silicon codesign)
+    b = emit_u32_le(b, 25)         // LC_SEGMENT_64
+    b = emit_u32_le(b, 72)         // cmdsize
+    b = emit_ascii_pad(b, "__LINKEDIT", 16)
+    b = emit_u64_le(b, 16384, 1)   // vmaddr = 0x100004000
+    b = emit_u64_le(b, 16384, 0)   // vmsize = 0x4000
+    b = emit_u64_le(b, 16384, 0)   // fileoff = 0x4000
+    b = emit_u64_le(b, 0, 0)       // filesize = 0
+    b = emit_u32_le(b, 1)          // maxprot = r--
+    b = emit_u32_le(b, 1)          // initprot = r--
+    b = emit_u32_le(b, 0)          // nsects = 0
+    b = emit_u32_le(b, 0)          // flags
+
+    // Pad header area up to 0x400 (1024 bytes)
+    let hdr_len = len(b)
+    b = emit_zeros(b, 1024 - hdr_len)
+
+    // ------------------------------------------------------------------
+    // Raw ARM64 Machine Code at 0x400 (8 instructions = 32 bytes)
+    // Message sits right at PC + 28 (0x420 - 0x404 = 28 bytes = 7 * 4)
+    // ------------------------------------------------------------------
+    b = emit_u32_le(b, 3531603968 + 32)         // movz x0, #1          (stdout)
+    b = emit_u32_le(b, 268435457 + 224)         // adr  x1, #28         (0x10000001 | (7 << 5))
+    b = emit_u32_le(b, 3531603970 + msg_len * 32) // movz x2, #msg_len
+    b = emit_u32_le(b, 3531603984 + 128)        // movz x16, #4         (SYS_write)
+    b = emit_u32_le(b, 3556773889)              // svc  #0x80           (0xD4001001)
+    b = emit_u32_le(b, 3531603968 + exit_code * 32) // movz x0, #exit_code
+    b = emit_u32_le(b, 3531603984 + 32)         // movz x16, #1         (SYS_exit)
+    b = emit_u32_le(b, 3556773889)              // svc  #0x80           (0xD4001001)
+
+    // Append raw UTF-8 message bytes at 0x420
+    var mi: i64 = 0
+    while mi < msg_len {
+        push(b, str_byte(msg, mi))
+        mi = mi + 1
+    }
+
+    // Pad total executable to 16384 bytes (1 ARM64 macOS page)
+    let cur_sz = len(b)
+    if cur_sz < 16384 {
+        b = emit_zeros(b, 16384 - cur_sz)
+    }
+
+    let ok = fs_write_bytes(out_path, b)
+    if !ok {
+        eprint("wang_arm64: failed to write " + out_path)
+        os_exit(1)
+    }
+    // Mark executable + ad-hoc sign for Apple Silicon kernel (NO cc/clang/ld used!)
+    let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
+    print(f"Built raw ARM64 Mach-O (zero cc/clang/ld): {out_path} ({msg_len}B msg)")
+}

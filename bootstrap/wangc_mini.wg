@@ -151,7 +151,7 @@ fn is_str_builtin(name: str) -> bool {
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_remove" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -177,6 +177,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "fs_exists" { return "wg_fs_exists" }
     if name == "fs_read" { return "wg_fs_read" }
     if name == "fs_write" { return "wg_fs_write" }
+    if name == "fs_write_bytes" { return "wg_fs_write_bytes" }
     if name == "fs_remove" { return "wg_fs_remove" }
     if name == "args_count" { return "wg_args_count" }
     if name == "arg" { return "wg_arg" }
@@ -1679,7 +1680,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_join" { u_str_join = true; u_vec_str = true }
                             if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "i64_to_str" { u_str_ops = true }
                             if ct == "json_quote" { u_json = true }
-                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_write" || ct == "fs_remove" { u_fs = true }
+                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true }
                             if ct == "proc_run" || ct == "proc_last_code" { u_proc = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -1771,7 +1772,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_join" { u_str_join = true; u_vec_str = true }
                 if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "i64_to_str" { u_str_ops = true }
                 if tt == "json_quote" { u_json = true }
-                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_write" || tt == "fs_remove" { u_fs = true }
+                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true }
                 if tt == "proc_run" || tt == "proc_last_code" { u_proc = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -2075,6 +2076,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }")
         push(out, "static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return \"\"; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return \"\"; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b; }")
         push(out, "static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"wb\"); if (!f) return false; size_t l = strlen(s ? s : \"\"); bool ok = fwrite(s ? s : \"\", 1, l, f) == l; fclose(f); return ok; }")
+        push(out, "static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, \"wb\"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }")
         push(out, "static bool wg_fs_remove(const char *p) { return remove(p) == 0; }")
     }
     if u_proc {
@@ -2250,6 +2252,61 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let _rmt2 = fs_remove(tmp_tc)
         let _rmt3 = fs_remove(tmp_tb)
         if rct != 0 { os_exit(1) }
+        return
+    }
+
+    if cmd == "fuzz" {
+        var fz_fns: [str] = []
+        var fi2: i64 = 0
+        while fi2 < len(fn_names) {
+            if str_starts_with(fn_names[fi2], "fuzz_") {
+                push(fz_fns, fn_names[fi2])
+            }
+            fi2 = fi2 + 1
+        }
+        let runs_s = arg_val("--runs", "200")
+        var fz_runs = runs_s
+        if fz_runs == "" { fz_runs = "200" }
+        push(out, "#include <sys/wait.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "static unsigned long long wg_fz_state = 88172645463325252ULL;")
+        push(out, "static long long wg_fz_next(void) { unsigned long long x = wg_fz_state; x ^= x << 13; x ^= x >> 7; x ^= x << 17; wg_fz_state = x; return (long long)(x & 0x7FFFFFFFULL); }")
+        push(out, "static int wg_fz_try(void (*fn)(long long), long long v) { pid_t pid = fork(); if (pid == 0) { freopen(\"/dev/null\", \"w\", stderr); fn(v); _exit(0); } int st = 0; waitpid(pid, &st, 0); return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 1; }")
+        push(out, "static long long wg_fz_shrink(void (*fn)(long long), long long bad) { long long lo = 0, hi = bad; for (int s = 0; s < 40 && lo < hi; s++) { long long mid = lo + (hi - lo) / 2; if (wg_fz_try(fn, mid)) hi = mid; else lo = mid + 1; } return hi; }")
+        push(out, "int main(void) {")
+        push(out, "    long long runs = strtoll(\"" + fz_runs + "\", NULL, 10); if (runs < 1) runs = 200;")
+        var fii: i64 = 0
+        while fii < len(fz_fns) {
+            let fnm = fz_fns[fii]
+            push(out, "    for (long long k = 0; k < runs; k++) { long long v = (k < 16) ? k : (wg_fz_next() % 10000); if (wg_fz_try((void (*)(long long))wg_fn_" + fnm + ", v)) { long long sh = wg_fz_shrink((void (*)(long long))wg_fn_" + fnm + ", v);")
+            if json_mode {
+                push(out, "        printf(\"{\\\"ok\\\":false,\\\"file\\\":\\\"" + src_p + "\\\",\\\"fn\\\":\\\"" + fnm + "\\\",\\\"failing\\\":%lld,\\\"shrunk\\\":%lld,\\\"runs\\\":%lld}\\n\", v, sh, k + 1); return 1; } }")
+            } else {
+                push(out, "        printf(\"FAIL " + fnm + ": failing=%lld shrunk=%lld (after %lld runs)\\n\", v, sh, k + 1); return 1; } }")
+            }
+            fii = fii + 1
+        }
+        if json_mode {
+            push(out, "    printf(\"{\\\"ok\\\":true,\\\"file\\\":\\\"" + src_p + "\\\",\\\"passed\\\":" + i64_to_str(len(fz_fns)) + ",\\\"runs\\\":%lld}\\n\", runs); return 0;")
+        } else {
+            push(out, "    printf(\"Fuzz passed: " + i64_to_str(len(fz_fns)) + " properties x %lld runs.\\n\", runs); return 0;")
+        }
+        push(out, "}")
+        let fz_c = str_join(out, "\n") + "\n"
+        let tmp_fc = "/tmp/wang_mini_fuzz.c"
+        let tmp_fb = "/tmp/wang_mini_fuzz.bin"
+        let _okf = fs_write(tmp_fc, fz_c)
+        let _of1 = proc_run("cc -O3 " + tmp_fc + " -o " + tmp_fb)
+        if proc_last_code() != 0 {
+            let _rmf1 = fs_remove(tmp_fc)
+            eprint("wangc: C compiler failed")
+            os_exit(1)
+        }
+        let _of2 = proc_run(tmp_fb)
+        let rcf = proc_last_code()
+        let _rmf2 = fs_remove(tmp_fc)
+        let _rmf3 = fs_remove(tmp_fb)
+        if rcf != 0 { os_exit(1) }
         return
     }
 
@@ -2436,7 +2493,7 @@ fn main() {
         print("Content-Length: 108\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentSymbolProvider\":true}}}")
         return
     }
-    if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
+    if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "fuzz" || src_p == "emit-c" || src_p == "build" || src_p == "run" {
         cmd = src_p
         if len(pos) < 2 {
             eprint("wangc_mini: missing input file")
