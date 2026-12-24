@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="KaraWang Monogram Icon">
+  <defs>
+    <linearGradient id="kw" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="52%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#E5B567"/>
+    </linearGradient>
+    <linearGradient id="sq" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#16201C"/>
+      <stop offset="100%" stop-color="#090E0C"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="url(#sq)" stroke="#1F2E27" stroke-width="4"/>
+  <rect x="18" y="18" width="220" height="220" rx="42" fill="none" stroke="url(#kw)" stroke-width="2" opacity="0.32"/>
+  <path d="M52 60 L52 196" fill="none" stroke="#34D399" stroke-width="22" stroke-linecap="round"/>
+  <path d="M52 128 L110 64" fill="none" stroke="#34D399" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M62 124 L116 194 L142 112 L170 194 L206 64" fill="none" stroke="url(#kw)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="142" cy="112" r="8" fill="#090E0C" stroke="#2DD4BF" stroke-width="4.5"/>
+</svg>

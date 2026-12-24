@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="800" alt="Kara &amp; Wang — KarawangDev Languages" />
+</p>
+
 # Wang (`.wg`)
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
