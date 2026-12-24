@@ -1,83 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="210" viewBox="0 0 800 210" role="img" aria-label="Kara &amp; Wang — KarawangDev Languages">
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="160" viewBox="0 0 580 160" role="img" aria-label="Kara &amp; Wang">
   <defs>
-    <linearGradient id="kw-flow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="52%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#E5B567"/>
-    </linearGradient>
-    <linearGradient id="bridge" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="50%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#E5B567"/>
-    </linearGradient>
-    <linearGradient id="bg-card" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#090E0C"/>
-      <stop offset="100%" stop-color="#101714"/>
-    </linearGradient>
-    <linearGradient id="badge-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#16201C"/>
-      <stop offset="100%" stop-color="#090E0C"/>
-    </linearGradient>
     <style>
-      .word-kara { font: 800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #E4ECE7; letter-spacing: 3px; }
-      .word-wang { font: 800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #E4ECE7; letter-spacing: 3px; }
-      .ext-k { font: 700 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #34D399; }
-      .ext-w { font: 700 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #E5B567; }
-      .sub { font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #7B9487; letter-spacing: 0.4px; }
-      .pill-text { font: 700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #B3C5BB; letter-spacing: 0.8px; }
+      .word-k { font: 800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #34D399; letter-spacing: 0.5px; }
+      .word-w { font: 800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #E5B567; letter-spacing: 0.5px; }
+      .sub { font: 500 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #7B9487; letter-spacing: 0.6px; }
     </style>
   </defs>
 
-  <!-- Outer Sanggabuana dark card -->
-  <rect x="0.5" y="0.5" width="799" height="209" rx="18" fill="url(#bg-card)" stroke="#1F2E27" stroke-width="1.5"/>
+  <rect x="0.5" y="0.5" width="579" height="159" rx="16" fill="#090E0C" stroke="#1F2E27" stroke-width="1"/>
 
-  <!-- Subtle diagonal ridge accent -->
-  <path d="M560 209 L700 0 L799 0 L799 209 Z" fill="#16201C" opacity="0.35"/>
-
-  <!-- Left Interlocking K + W Emblem -->
-  <g transform="translate(36, 33)">
-    <rect x="0" y="0" width="144" height="144" rx="30" fill="url(#badge-bg)" stroke="#1F2E27" stroke-width="2"/>
-    <!-- Subtle inner glow ring -->
-    <rect x="8" y="8" width="128" height="128" rx="23" fill="none" stroke="url(#kw-flow)" stroke-width="1.2" opacity="0.32"/>
-
-    <!-- K stem (Kara - Emerald) -->
-    <path d="M30 34 L30 110" fill="none" stroke="#34D399" stroke-width="12" stroke-linecap="round"/>
-    <!-- K upper arm -->
-    <path d="M30 72 L62 36" fill="none" stroke="#34D399" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
-    <!-- Interlocking continuous ribbon: K lower leg flows directly into W! -->
-    <path d="M36 70 L66 108 L80 62 L96 108 L115 36" fill="none" stroke="url(#kw-flow)" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <!-- Subtle apex node showing the Kara -> Wang seam -->
-    <circle cx="80" cy="62" r="4.5" fill="#090E0C" stroke="#2DD4BF" stroke-width="2.5"/>
+  <g transform="translate(96, 80) scale(0.56)">
+    <polygon points="-92,8 -24,-60 2,-34 -40,8 14,62 -24,62 -58,28 -92,62" fill="#34D399"/>
+    <polygon points="92,-8 24,60 -2,34 40,-8 -14,-62 24,-62 58,-28 92,-62" fill="#E5B567"/>
+    <polygon points="-18,-5 18,-5 0,-23" fill="#2DD4BF"/>
+    <polygon points="-18,5 18,5 0,23" fill="#2DD4BF"/>
   </g>
 
-  <!-- Connected Wordmark: KARA ———— WANG -->
-  <g transform="translate(216, 0)">
-    <!-- KARA -->
-    <text class="word-kara" x="0" y="102">KARA</text>
-    <!-- Continuous flowing connector bar joining KARA and WANG -->
-    <path d="M162 87 C184 87, 190 73, 208 73 C226 73, 232 87, 254 87" fill="none" stroke="url(#bridge)" stroke-width="5" stroke-linecap="round"/>
-    <circle cx="162" cy="87" r="4" fill="#34D399"/>
-    <circle cx="208" cy="73" r="4.5" fill="#090E0C" stroke="#2DD4BF" stroke-width="2.5"/>
-    <circle cx="254" cy="87" r="4" fill="#E5B567"/>
-    <!-- WANG -->
-    <text class="word-wang" x="268" y="102">WANG</text>
-
-    <!-- File extension chips under each half -->
-    <rect x="2" y="118" width="52" height="22" rx="6" fill="#16201C" stroke="#34D399" stroke-opacity="0.45"/>
-    <text class="ext-k" x="28" y="133" text-anchor="middle">.kr</text>
-    <text class="sub" x="64" y="133">Edge / IoT</text>
-
-    <rect x="270" y="118" width="52" height="22" rx="6" fill="#16201C" stroke="#E5B567" stroke-opacity="0.45"/>
-    <text class="ext-w" x="296" y="133" text-anchor="middle">.wg</text>
-    <text class="sub" x="332" y="133">CLI / Utilities</text>
-
-    <!-- Bottom subtitle -->
-    <line x1="2" y1="156" x2="540" y2="156" stroke="#1F2E27" stroke-width="1"/>
-    <text class="sub" x="2" y="177">Offline-first sister languages · Zero-dependency C99 · ~33 KB native binaries</text>
-
-    <!-- Brand tag top-right -->
-    <rect x="408" y="28" width="132" height="24" rx="12" fill="#16201C" stroke="#1F2E27"/>
-    <circle cx="422" cy="40" r="3.5" fill="#34D399"/>
-    <text class="pill-text" x="480" y="44" text-anchor="middle">KARAWANGDEV</text>
-  </g>
+  <text x="180" y="88"><tspan class="word-k">kara</tspan><tspan class="word-w">wang</tspan></text>
+  <text class="sub" x="182" y="114">karawangdev · .kr / .wg · c99</text>
 </svg>
