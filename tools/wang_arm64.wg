@@ -1,0 +1,392 @@
+// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code v2 (macOS Apple Silicon)
+// Compiles core Wang directly to raw 32-bit ARM64 opcodes inside a minimal 16 KB Mach-O
+// executable — NO cc, NO clang, NO ld, NO assembler!
+//
+// Supported subset:
+//   - Multiple print("...") statements (raw SYS_write + PC-relative ADR x1 fixups)
+//   - Integer variables: let x = expr / var y = expr (ARM64 registers x19..x27)
+//   - Assignment: y = expr
+//   - Arithmetic: +, -, * (literals & variables -> real ARM64 MOVZ/ADD/SUB/MUL)
+//   - return expr (raw SYS_exit with computed register value in x0)
+//
+// Usage: wang_arm64 <input.wg> -o <output>
+
+fn emit_u32_le(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    var x = v
+    if x < 0 { x = 0 }
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    return out
+}
+
+fn emit_u64_le(buf: [i64], lo: i64, hi: i64) -> [i64] {
+    var out = emit_u32_le(buf, lo)
+    out = emit_u32_le(out, hi)
+    return out
+}
+
+fn emit_zeros(buf: [i64], count: i64) -> [i64] {
+    var out = buf
+    for i in 0..count {
+        push(out, 0)
+    }
+    return out
+}
+
+fn emit_ascii_pad(buf: [i64], s: str, width: i64) -> [i64] {
+    var out = buf
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < width {
+        if i < n {
+            push(out, str_byte(s, i))
+        } else {
+            push(out, 0)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn find_reg(names: [str], regs: [i64], key: str) -> i64 {
+    var i = len(names) - 1
+    while i >= 0 {
+        if names[i] == key { return regs[i] }
+        i = i - 1
+    }
+    return -1
+}
+
+// ARM64 32-bit instruction encoders (verified opcodes)
+fn arm_movz(rd: i64, imm16: i64) -> i64 {
+    var im = imm16
+    if im < 0 { im = 0 }
+    if im > 65535 { im = im % 65536 }
+    return 3531603968 + im * 32 + rd
+}
+
+fn arm_mov_reg(rd: i64, rm: i64) -> i64 {
+    return 2852127712 + rm * 65536 + rd
+}
+
+fn arm_add_reg(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2332033024 + rm * 65536 + rn * 32 + rd
+}
+
+fn arm_sub_reg(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 3405774848 + rm * 65536 + rn * 32 + rd
+}
+
+fn arm_mul_reg(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2600500224 + rm * 65536 + rn * 32 + rd
+}
+
+fn arm_adr_x1(imm: i64) -> i64 {
+    let immlo = imm % 4
+    let immhi = imm / 4
+    return 268435457 + immlo * 536870912 + immhi * 32
+}
+
+// Load operand (integer literal or variable) into scratch register `dst`
+fn emit_load_atom(code: [i64], atom: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
+    var c = code
+    let a = str_trim(atom)
+    if str_is_i64(a) {
+        push(c, arm_movz(dst, str_to_i64(a)))
+        return c
+    }
+    let r = find_reg(names, regs, a)
+    if r >= 0 {
+        push(c, arm_mov_reg(dst, r))
+        return c
+    }
+    push(c, arm_movz(dst, 0))
+    return c
+}
+
+// Compile simple expression: atom OR `atom (+|-|*) atom` into register `dst`
+fn emit_expr(code: [i64], expr: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
+    var c = code
+    let e = str_trim(expr)
+    let plus_i = str_index_of(e, "+")
+    if plus_i > 0 {
+        let lhs = str_sub(e, 0, plus_i)
+        let rhs = str_sub(e, plus_i + 1, str_len(e))
+        c = emit_load_atom(c, lhs, 9, names, regs)
+        c = emit_load_atom(c, rhs, 10, names, regs)
+        push(c, arm_add_reg(dst, 9, 10))
+        return c
+    }
+    let mul_i = str_index_of(e, "*")
+    if mul_i > 0 {
+        let lhs = str_sub(e, 0, mul_i)
+        let rhs = str_sub(e, mul_i + 1, str_len(e))
+        c = emit_load_atom(c, lhs, 9, names, regs)
+        c = emit_load_atom(c, rhs, 10, names, regs)
+        push(c, arm_mul_reg(dst, 9, 10))
+        return c
+    }
+    let sub_i = str_index_of(e, "-")
+    if sub_i > 0 {
+        let lhs = str_sub(e, 0, sub_i)
+        let rhs = str_sub(e, sub_i + 1, str_len(e))
+        c = emit_load_atom(c, lhs, 9, names, regs)
+        c = emit_load_atom(c, rhs, 10, names, regs)
+        push(c, arm_sub_reg(dst, 9, 10))
+        return c
+    }
+    return emit_load_atom(c, e, dst, names, regs)
+}
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: wang_arm64 <file.wg> -o <out>")
+        os_exit(1)
+    }
+    let in_path = pos[0]
+    let out_path = arg_val("-o", "a.out")
+    if !fs_exists(in_path) {
+        eprint("wang_arm64: file not found: " + in_path)
+        os_exit(1)
+    }
+
+    let lines = fs_read_lines(in_path)
+    var code: [i64] = []
+    var var_names: [str] = []
+    var var_regs: [i64] = []
+    var next_reg: i64 = 19 // x19..x27 callee-saved
+
+    // String pool + ADR fixup positions (index into `code`)
+    var str_pool: [str] = []
+    var str_fix_idx: [i64] = []
+    var str_offsets: [i64] = []
+    var pool_len: i64 = 0
+    var has_exit = false
+
+    for raw_ln in lines {
+        let ln = str_trim(raw_ln)
+        if ln == "" || str_starts_with(ln, "//") || str_starts_with(ln, "fn ") || ln == "}" || ln == "{" {
+            continue
+        }
+        // print("...")
+        if str_starts_with(ln, "print(\"") {
+            let rest = str_sub(ln, 7, str_len(ln))
+            let qend = str_index_of(rest, "\"")
+            if qend >= 0 {
+                var msg = str_sub(rest, 0, qend)
+                msg = str_replace(msg, "\\n", "\n") + "\n"
+                let mlen = str_len(msg)
+                push(code, arm_movz(0, 1))              // movz x0, #1 (stdout)
+                push(str_fix_idx, len(code))            // fixup index for adr x1, #imm
+                push(str_offsets, pool_len)             // offset within string pool
+                push(str_pool, msg)
+                pool_len = pool_len + mlen
+                push(code, 268435457)                   // placeholder adr x1, #0
+                push(code, arm_movz(2, mlen))           // movz x2, #mlen
+                push(code, arm_movz(16, 4))             // movz x16, #4 (SYS_write)
+                push(code, 3556773889)                  // svc #0x80
+            }
+            continue
+        }
+        // let x = expr / var y = expr
+        if str_starts_with(ln, "let ") || str_starts_with(ln, "var ") {
+            let eq = str_index_of(ln, "=")
+            if eq > 4 {
+                let vname = str_trim(str_sub(ln, 4, eq))
+                let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
+                var reg = next_reg
+                if next_reg <= 27 {
+                    next_reg = next_reg + 1
+                } else {
+                    reg = 27
+                }
+                push(var_names, vname)
+                push(var_regs, reg)
+                code = emit_expr(code, rhs, reg, var_names, var_regs)
+            }
+            continue
+        }
+        // return expr
+        if str_starts_with(ln, "return ") {
+            let rhs = str_trim(str_sub(ln, 7, str_len(ln)))
+            code = emit_expr(code, rhs, 0, var_names, var_regs)
+            push(code, arm_movz(16, 1))                 // movz x16, #1 (SYS_exit)
+            push(code, 3556773889)                      // svc #0x80
+            has_exit = true
+            continue
+        }
+        // assignment: y = expr
+        let eq = str_index_of(ln, "=")
+        if eq > 0 {
+            let vname = str_trim(str_sub(ln, 0, eq))
+            let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
+            let reg = find_reg(var_names, var_regs, vname)
+            if reg >= 0 {
+                code = emit_expr(code, rhs, reg, var_names, var_regs)
+            }
+            continue
+        }
+    }
+
+    if !has_exit {
+        push(code, arm_movz(0, 0))
+        push(code, arm_movz(16, 1))
+        push(code, 3556773889)
+    }
+
+    // Patch all PC-relative ADR x1 instructions now that code length is known
+    let code_bytes = len(code) * 4
+    var fi: i64 = 0
+    while fi < len(str_fix_idx) {
+        let idx = str_fix_idx[fi]
+        let pc_off = idx * 4
+        let target_off = code_bytes + str_offsets[fi]
+        let imm = target_off - pc_off
+        // Replace code[idx]
+        var patched: [i64] = []
+        var ci: i64 = 0
+        while ci < len(code) {
+            if ci == idx {
+                push(patched, arm_adr_x1(imm))
+            } else {
+                push(patched, code[ci])
+            }
+            ci = ci + 1
+        }
+        code = patched
+        fi = fi + 1
+    }
+
+    // Emit Mach-O 64-bit executable (16 KB page, __PAGEZERO + __TEXT + __LINKEDIT)
+    var b: [i64] = []
+    b = emit_u32_le(b, 4277009103) // MH_MAGIC_64
+    b = emit_u32_le(b, 16777228)   // CPU_TYPE_ARM64
+    b = emit_u32_le(b, 0)          // CPU_SUBTYPE_ARM64_ALL
+    b = emit_u32_le(b, 2)          // MH_EXECUTE
+    b = emit_u32_le(b, 7)          // ncmds
+    b = emit_u32_le(b, 432)        // sizeofcmds
+    b = emit_u32_le(b, 2097285)    // flags
+    b = emit_u32_le(b, 0)          // reserved
+
+    // __PAGEZERO (72B)
+    b = emit_u32_le(b, 25)
+    b = emit_u32_le(b, 72)
+    b = emit_ascii_pad(b, "__PAGEZERO", 16)
+    b = emit_u64_le(b, 0, 0)
+    b = emit_u64_le(b, 0, 1)
+    b = emit_u64_le(b, 0, 0)
+    b = emit_u64_le(b, 0, 0)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+
+    // __TEXT (72B + 80B section_64 = 152B)
+    b = emit_u32_le(b, 25)
+    b = emit_u32_le(b, 152)
+    b = emit_ascii_pad(b, "__TEXT", 16)
+    b = emit_u64_le(b, 0, 1)
+    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, 0, 0)
+    b = emit_u64_le(b, 16384, 0)
+    b = emit_u32_le(b, 5)
+    b = emit_u32_le(b, 5)
+    b = emit_u32_le(b, 1)
+    b = emit_u32_le(b, 0)
+
+    // section_64 __text (80B)
+    b = emit_ascii_pad(b, "__text", 16)
+    b = emit_ascii_pad(b, "__TEXT", 16)
+    b = emit_u64_le(b, 1024, 1)
+    b = emit_u64_le(b, code_bytes + pool_len, 0)
+    b = emit_u32_le(b, 1024)
+    b = emit_u32_le(b, 2)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 2147484672)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+
+    // LC_LOAD_DYLINKER (32B)
+    b = emit_u32_le(b, 14)
+    b = emit_u32_le(b, 32)
+    b = emit_u32_le(b, 12)
+    b = emit_ascii_pad(b, "/usr/lib/dyld", 20)
+
+    // LC_MAIN (24B)
+    b = emit_u32_le(b, 2147483688)
+    b = emit_u32_le(b, 24)
+    b = emit_u64_le(b, 1024, 0)
+    b = emit_u64_le(b, 0, 0)
+
+    // LC_BUILD_VERSION (24B)
+    b = emit_u32_le(b, 50)
+    b = emit_u32_le(b, 24)
+    b = emit_u32_le(b, 1)
+    b = emit_u32_le(b, 983040)
+    b = emit_u32_le(b, 983040)
+    b = emit_u32_le(b, 0)
+
+    // LC_LOAD_DYLIB (56B)
+    b = emit_u32_le(b, 12)
+    b = emit_u32_le(b, 56)
+    b = emit_u32_le(b, 24)
+    b = emit_u32_le(b, 2)
+    b = emit_u32_le(b, 88473600)
+    b = emit_u32_le(b, 65536)
+    b = emit_ascii_pad(b, "/usr/lib/libSystem.B.dylib", 32)
+
+    // __LINKEDIT (72B)
+    b = emit_u32_le(b, 25)
+    b = emit_u32_le(b, 72)
+    b = emit_ascii_pad(b, "__LINKEDIT", 16)
+    b = emit_u64_le(b, 16384, 1)
+    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, 0, 0)
+    b = emit_u32_le(b, 1)
+    b = emit_u32_le(b, 1)
+    b = emit_u32_le(b, 0)
+    b = emit_u32_le(b, 0)
+
+    // Pad headers to 0x400
+    let hdr_len = len(b)
+    b = emit_zeros(b, 1024 - hdr_len)
+
+    // Emit raw ARM64 instructions
+    for insn in code {
+        b = emit_u32_le(b, insn)
+    }
+
+    // Emit string pool
+    for s in str_pool {
+        let sn = str_len(s)
+        var si: i64 = 0
+        while si < sn {
+            push(b, str_byte(s, si))
+            si = si + 1
+        }
+    }
+
+    // Pad to 16 KB page
+    let cur_sz = len(b)
+    if cur_sz < 16384 {
+        b = emit_zeros(b, 16384 - cur_sz)
+    }
+
+    let ok = fs_write_bytes(out_path, b)
+    if !ok {
+        eprint("wang_arm64: failed to write " + out_path)
+        os_exit(1)
+    }
+    let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
+    print(f"Built raw ARM64 Mach-O v2 (zero cc/clang/ld): {out_path} ({code_bytes}B code, {pool_len}B data)")
+}
