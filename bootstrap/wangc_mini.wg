@@ -148,7 +148,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "fs_read" || name == "read_all_stdin" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
+    return name == "str_sub" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "fs_read" || name == "read_all_stdin" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -156,7 +156,7 @@ fn is_bool_builtin(name: str) -> bool {
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
-    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "map_keys" || name == "sort_str"
+    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "fs_find_files" || name == "map_keys" || name == "sort_str"
 }
 
 fn is_arr_i64_builtin(name: str) -> bool {
@@ -182,6 +182,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "str_to_f64" { return "wg_str_to_f64" }
     if name == "json_quote" { return "wg_json_quote" }
     if name == "json_escape" { return "wg_json_escape" }
+    if name == "json_get" { return "wg_json_get" }
     if name == "fs_exists" { return "wg_fs_exists" }
     if name == "fs_read" { return "wg_fs_read" }
     if name == "read_all_stdin" { return "wg_read_all_stdin" }
@@ -227,6 +228,8 @@ fn c_builtin_name(name: str) -> str {
     if name == "env_get" { return "wg_env_get" }
     if name == "is_tty_stdout" { return "wg_is_tty_stdout" }
     if name == "is_tty_stdin" { return "wg_is_tty_stdin" }
+    if name == "term_width" { return "wg_term_width" }
+    if name == "fs_find_files" { return "wg_fs_find_files" }
     if name == "time_ms" { return "wg_time_ms" }
     if name == "sort_str" { return "wg_sort_str" }
     if name == "sort_i64" { return "wg_sort_i64" }
@@ -1710,7 +1713,16 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     let tk_ = tk_kind[p]
                     let tx_ = tk_text[p]
                     var piece = tx_
-                    if tk_ == 15 { piece = "wg_v_" + tx_ }
+                    if tk_ == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                        if tx_ == "str_split" { u_str_extra = true; u_vec_str = true }
+                        if tx_ == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                        if tx_ == "fs_find_files" || tx_ == "sort_str" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                        if tx_ == "map_keys" { u_map = true; u_vec_str = true }
+                        if tx_ == "args_pos" { u_args = true; u_vec_str = true }
+                        piece = c_fn_name(tx_)
+                    } else if tk_ == 15 {
+                        piece = "wg_v_" + tx_
+                    }
                     if tk_ == 16 { piece = tx_ + "LL" }
                     if is_range {
                         push(tgt_b, piece)
@@ -1740,11 +1752,19 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                     push(sym_names, it_name)
                     push(sym_tys, el_ty)
-                    push(buf, "for (long long wg_fi_" + it_name + " = 0; wg_fi_" + it_name + " < " + arr_s + ".len; wg_fi_" + it_name + "++)")
+                    var loop_arr = arr_s
+                    if str_index_of(arr_s, "(") >= 0 {
+                        let tmp_a = "wg_fa_" + it_name
+                        var c_vt = "WgVecStr"
+                        if arr_ty == "[i64]" { c_vt = "WgVecI64" }
+                        push(body_out, ind_str(depth) + c_vt + " " + tmp_a + " = " + arr_s + ";")
+                        loop_arr = tmp_a
+                    }
+                    push(buf, "for (long long wg_fi_" + it_name + " = 0; wg_fi_" + it_name + " < " + loop_arr + ".len; wg_fi_" + it_name + "++)")
                     if p < nt && tk_text[p] == "{" {
                         depth = depth + 1
                         push(body_out, ind_str(depth - 1) + str_join(buf, "") + " {")
-                        push(body_out, ind_str(depth) + c_el + " wg_v_" + it_name + " = " + arr_s + ".data[wg_fi_" + it_name + "];")
+                        push(body_out, ind_str(depth) + c_el + " wg_v_" + it_name + " = " + loop_arr + ".data[wg_fi_" + it_name + "];")
                         buf = empty_buf
                         buf_ty = empty_ty
                         need_semi = false
@@ -1815,7 +1835,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_sub" { u_str_sub = true }
                             if ct == "str_join" { u_str_join = true; u_vec_str = true }
                             if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "i64_to_str" || ct == "f64_to_str" || ct == "str_to_f64" { u_str_ops = true }
-                            if ct == "json_quote" || ct == "json_escape" { u_json = true }
+                            if ct == "json_quote" || ct == "json_escape" || ct == "json_get" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "proc_run" || ct == "proc_last_code" { u_proc = true }
@@ -1823,7 +1843,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
-                            if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "time_ms" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if is_str_builtin(ct) { ctag = "s" }
                             push(buf, cb)
@@ -1907,7 +1927,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_sub" { u_str_sub = true }
                 if tt == "str_join" { u_str_join = true; u_vec_str = true }
                 if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "i64_to_str" || tt == "f64_to_str" || tt == "str_to_f64" { u_str_ops = true }
-                if tt == "json_quote" || tt == "json_escape" { u_json = true }
+                if tt == "json_quote" || tt == "json_escape" || tt == "json_get" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "read_all_stdin" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "proc_run" || tt == "proc_last_code" { u_proc = true }
@@ -1915,7 +1935,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                 if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
-                if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "time_ms" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "push" {
                     // Emit push(arr, val) using element type of arr
@@ -2210,6 +2230,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if u_json {
         push(out, "static const char *wg_json_escape(const char *s) { if (!s) return \"\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q = '\\0'; return o; }")
         push(out, "static const char *wg_json_quote(const char *s) { if (!s) return \"\\\"\\\"\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 4), *q = o; *q++ = '\"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q++ = '\"'; *q = '\\0'; return o; }")
+        push(out, "static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '\"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '\"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; const char *vs = q; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = ks; } return \"\"; }")
     }
     if u_fs {
         push(out, "static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }")
@@ -2258,6 +2279,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
     if u_sys {
         push(out, "#include <sys/stat.h>")
+        push(out, "#include <sys/ioctl.h>")
+        push(out, "#include <dirent.h>")
         push(out, "#include <sys/time.h>")
         push(out, "#include <unistd.h>")
         push(out, "static const char *wg_path_join(const char *a, const char *b) { if (!a || !*a) return b ? b : \"\"; if (!b || !*b) return a; size_t la = strlen(a), lb = strlen(b); bool sep = a[la - 1] != '/'; char *o = (char *)wg_alloc(la + lb + 2); memcpy(o, a, la); if (sep) o[la++] = '/'; memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o; }")
@@ -2271,6 +2294,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : \"\"; }")
         push(out, "static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }")
         push(out, "static bool wg_is_tty_stdin(void) { return isatty(STDIN_FILENO) != 0; }")
+        push(out, "static long long wg_term_width(void) { struct winsize ws; if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return (long long)ws.ws_col; return 80; }")
+        push(out, "static void wg_ff_rec(const char *dir, WgVecStr *out) { DIR *d = opendir(dir); if (!d) return; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue; const char *p = wg_path_join(dir, nm); if (wg_fs_is_dir(p)) wg_ff_rec(p, out); else wg_vec_str_push(out, p); } closedir(d); }")
+        push(out, "static WgVecStr wg_fs_find_files(const char *dir) { WgVecStr v = {0}; wg_ff_rec(dir && *dir ? dir : \".\", &v); return v; }")
         push(out, "static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }")
         push(out, "static int wg_cmp_str(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : \"\", sb ? sb : \"\"); }")
         push(out, "static int wg_cmp_i64(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }")

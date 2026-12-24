@@ -46,7 +46,7 @@ fn main() {
     for f in files {
         var rel = f
         if str_starts_with(f, root_prefix) {
-            rel = f[len(root_prefix)..]
+            rel = str_sub(f, str_len(root_prefix), str_len(f))
         }
         let parts = str_split(rel, "/")
         let depth = len(parts)

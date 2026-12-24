@@ -30,6 +30,7 @@ static const char *wg_f64_to_str(double v) { char b[64]; snprintf(b, sizeof(b), 
 static double wg_str_to_f64(const char *s) { return s ? strtod(s, NULL) : 0.0; }
 static const char *wg_json_escape(const char *s) { if (!s) return ""; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '"') { *q++ = '\\'; *q++ = '"'; } else if (c == '\\') { *q++ = '\\'; *q++ = '\\'; } else if (c == '\n') { *q++ = '\\'; *q++ = 'n'; } else if (c == '\r') { *q++ = '\\'; *q++ = 'r'; } else if (c == '\t') { *q++ = '\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q = '\0'; return o; }
 static const char *wg_json_quote(const char *s) { if (!s) return "\"\""; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 4), *q = o; *q++ = '"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '"') { *q++ = '\\'; *q++ = '"'; } else if (c == '\\') { *q++ = '\\'; *q++ = '\\'; } else if (c == '\n') { *q++ = '\\'; *q++ = 'n'; } else if (c == '\r') { *q++ = '\\'; *q++ = 'r'; } else if (c == '\t') { *q++ = '\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q++ = '"'; *q = '\0'; return o; }
+static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return ""; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++; if (*q == '"') { q++; const char *vs = q; while (*q && *q != '"') { if (*q == '\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '"') { q++; while (*q && *q != '"') { if (*q == '\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\n' && *q != '\r' && *q != '\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\0'; return o; } } p = ks; } return ""; }
 static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return false; fclose(f); return true; }
 static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return ""; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return ""; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\0'; fclose(f); return b; }
 static const char *wg_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) return ""; while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) return ""; } size_t r = fread(b + len, 1, 4096, stdin); len += r; if (r < 4096) break; } b[len] = '\0'; return b; }
@@ -48,6 +49,8 @@ static const char *wg_str_repeat(const char *s, long long n) { if (!s || n <= 0)
 static long long wg_str_to_i64(const char *s) { return s ? (long long)strtoll(s, NULL, 10) : 0; }
 static bool wg_str_is_i64(const char *s) { if (!s || !*s) return false; char *e = NULL; (void)strtoll(s, &e, 10); return e != s && *e == '\0'; }
 #include <sys/stat.h>
+#include <sys/ioctl.h>
+#include <dirent.h>
 #include <sys/time.h>
 #include <unistd.h>
 static const char *wg_path_join(const char *a, const char *b) { if (!a || !*a) return b ? b : ""; if (!b || !*b) return a; size_t la = strlen(a), lb = strlen(b); bool sep = a[la - 1] != '/'; char *o = (char *)wg_alloc(la + lb + 2); memcpy(o, a, la); if (sep) o[la++] = '/'; memcpy(o + la, b, lb); o[la + lb] = '\0'; return o; }
@@ -61,6 +64,9 @@ static bool wg_fs_mkdir(const char *p) { return p && (mkdir(p, 0755) == 0 || wg_
 static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : ""; }
 static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }
 static bool wg_is_tty_stdin(void) { return isatty(STDIN_FILENO) != 0; }
+static long long wg_term_width(void) { struct winsize ws; if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return (long long)ws.ws_col; return 80; }
+static void wg_ff_rec(const char *dir, WgVecStr *out) { DIR *d = opendir(dir); if (!d) return; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' || strcmp(nm, "node_modules") == 0 || strcmp(nm, "target") == 0) continue; const char *p = wg_path_join(dir, nm); if (wg_fs_is_dir(p)) wg_ff_rec(p, out); else wg_vec_str_push(out, p); } closedir(d); }
+static WgVecStr wg_fs_find_files(const char *dir) { WgVecStr v = {0}; wg_ff_rec(dir && *dir ? dir : ".", &v); return v; }
 static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }
 static int wg_cmp_str(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : "", sb ? sb : ""); }
 static int wg_cmp_i64(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }
@@ -266,7 +272,7 @@ bool wg_fn_has_str(WgVecStr wg_v_arr, const char * wg_v_key) {
 }
 
 bool wg_fn_is_str_builtin(const char * wg_v_name) {
-    return wg_str_eq(wg_v_name, "str_sub")||wg_str_eq(wg_v_name, "str_join")||wg_str_eq(wg_v_name, "str_trim")||wg_str_eq(wg_v_name, "i64_to_str")||wg_str_eq(wg_v_name, "f64_to_str")||wg_str_eq(wg_v_name, "json_quote")||wg_str_eq(wg_v_name, "json_escape")||wg_str_eq(wg_v_name, "fs_read")||wg_str_eq(wg_v_name, "read_all_stdin")||wg_str_eq(wg_v_name, "arg")||wg_str_eq(wg_v_name, "arg_val")||wg_str_eq(wg_v_name, "proc_run")||wg_str_eq(wg_v_name, "str_replace")||wg_str_eq(wg_v_name, "str_upper")||wg_str_eq(wg_v_name, "str_lower")||wg_str_eq(wg_v_name, "str_repeat")||wg_str_eq(wg_v_name, "map_get_str")||wg_str_eq(wg_v_name, "path_join")||wg_str_eq(wg_v_name, "path_dir")||wg_str_eq(wg_v_name, "path_base")||wg_str_eq(wg_v_name, "path_ext")||wg_str_eq(wg_v_name, "fs_cwd")||wg_str_eq(wg_v_name, "env_get");
+    return wg_str_eq(wg_v_name, "str_sub")||wg_str_eq(wg_v_name, "str_join")||wg_str_eq(wg_v_name, "str_trim")||wg_str_eq(wg_v_name, "i64_to_str")||wg_str_eq(wg_v_name, "f64_to_str")||wg_str_eq(wg_v_name, "json_quote")||wg_str_eq(wg_v_name, "json_escape")||wg_str_eq(wg_v_name, "json_get")||wg_str_eq(wg_v_name, "fs_read")||wg_str_eq(wg_v_name, "read_all_stdin")||wg_str_eq(wg_v_name, "arg")||wg_str_eq(wg_v_name, "arg_val")||wg_str_eq(wg_v_name, "proc_run")||wg_str_eq(wg_v_name, "str_replace")||wg_str_eq(wg_v_name, "str_upper")||wg_str_eq(wg_v_name, "str_lower")||wg_str_eq(wg_v_name, "str_repeat")||wg_str_eq(wg_v_name, "map_get_str")||wg_str_eq(wg_v_name, "path_join")||wg_str_eq(wg_v_name, "path_dir")||wg_str_eq(wg_v_name, "path_base")||wg_str_eq(wg_v_name, "path_ext")||wg_str_eq(wg_v_name, "fs_cwd")||wg_str_eq(wg_v_name, "env_get");
 }
 
 bool wg_fn_is_bool_builtin(const char * wg_v_name) {
@@ -274,7 +280,7 @@ bool wg_fn_is_bool_builtin(const char * wg_v_name) {
 }
 
 bool wg_fn_is_arr_str_builtin(const char * wg_v_name) {
-    return wg_str_eq(wg_v_name, "args_pos")||wg_str_eq(wg_v_name, "str_split")||wg_str_eq(wg_v_name, "fs_read_lines")||wg_str_eq(wg_v_name, "map_keys")||wg_str_eq(wg_v_name, "sort_str");
+    return wg_str_eq(wg_v_name, "args_pos")||wg_str_eq(wg_v_name, "str_split")||wg_str_eq(wg_v_name, "fs_read_lines")||wg_str_eq(wg_v_name, "fs_find_files")||wg_str_eq(wg_v_name, "map_keys")||wg_str_eq(wg_v_name, "sort_str");
 }
 
 bool wg_fn_is_arr_i64_builtin(const char * wg_v_name) {
@@ -317,6 +323,8 @@ const char * wg_fn_c_builtin_name(const char * wg_v_name) {
         if (wg_str_eq(wg_v_name, "json_quote")) {return "wg_json_quote";
     }
         if (wg_str_eq(wg_v_name, "json_escape")) {return "wg_json_escape";
+    }
+        if (wg_str_eq(wg_v_name, "json_get")) {return "wg_json_get";
     }
         if (wg_str_eq(wg_v_name, "fs_exists")) {return "wg_fs_exists";
     }
@@ -407,6 +415,10 @@ const char * wg_fn_c_builtin_name(const char * wg_v_name) {
         if (wg_str_eq(wg_v_name, "is_tty_stdout")) {return "wg_is_tty_stdout";
     }
         if (wg_str_eq(wg_v_name, "is_tty_stdin")) {return "wg_is_tty_stdin";
+    }
+        if (wg_str_eq(wg_v_name, "term_width")) {return "wg_term_width";
+    }
+        if (wg_str_eq(wg_v_name, "fs_find_files")) {return "wg_fs_find_files";
     }
         if (wg_str_eq(wg_v_name, "time_ms")) {return "wg_time_ms";
     }
@@ -1975,7 +1987,20 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                     long long wg_v_tk_=wg_v_tk_kind.data[wg_v_p];
                     const char * wg_v_tx_=wg_v_tk_text.data[wg_v_p];
                     const char * wg_v_piece=wg_v_tx_;
-                        if (wg_v_tk_==15LL) {wg_v_piece=wg_str_cat("wg_v_", wg_v_tx_);
+                        if (wg_v_tk_==15LL&&wg_v_p+1LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p+1LL], "(")) {
+                            if (wg_str_eq(wg_v_tx_, "str_split")) {wg_v_u_str_extra=true;wg_v_u_vec_str=true;
+                        }
+                            if (wg_str_eq(wg_v_tx_, "fs_read_lines")) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;
+                        }
+                            if (wg_str_eq(wg_v_tx_, "fs_find_files")||wg_str_eq(wg_v_tx_, "sort_str")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                        }
+                            if (wg_str_eq(wg_v_tx_, "map_keys")) {wg_v_u_map=true;wg_v_u_vec_str=true;
+                        }
+                            if (wg_str_eq(wg_v_tx_, "args_pos")) {wg_v_u_args=true;wg_v_u_vec_str=true;
+                        }
+                        wg_v_piece=wg_fn_c_fn_name(wg_v_tx_);
+                        }else if (wg_v_tk_==15LL) {
+                        wg_v_piece=wg_str_cat("wg_v_", wg_v_tx_);
                     }
                         if (wg_v_tk_==16LL) {wg_v_piece=wg_str_cat(wg_v_tx_, "LL");
                     }
@@ -2007,11 +2032,20 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                     }
                     wg_vec_str_push(&wg_v_sym_names,wg_v_it_name);
                     wg_vec_str_push(&wg_v_sym_tys,wg_v_el_ty);
-                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("for (long long wg_fi_", wg_v_it_name), " = 0; wg_fi_"), wg_v_it_name), " < "), wg_v_arr_s), ".len; wg_fi_"), wg_v_it_name), "++)"));
+                    const char * wg_v_loop_arr=wg_v_arr_s;
+                        if (wg_str_index_of(wg_v_arr_s,"(")>=0LL) {
+                        const char * wg_v_tmp_a=wg_str_cat("wg_fa_", wg_v_it_name);
+                        const char * wg_v_c_vt="WgVecStr";
+                            if (wg_str_eq(wg_v_arr_ty, "[i64]")) {wg_v_c_vt="WgVecI64";
+                        }
+                        wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth), wg_v_c_vt), " "), wg_v_tmp_a), " = "), wg_v_arr_s), ";"));
+                        wg_v_loop_arr=wg_v_tmp_a;
+                    }
+                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("for (long long wg_fi_", wg_v_it_name), " = 0; wg_fi_"), wg_v_it_name), " < "), wg_v_loop_arr), ".len; wg_fi_"), wg_v_it_name), "++)"));
                         if (wg_v_p<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p], "{")) {
                         wg_v_depth=wg_v_depth+1LL;
                         wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth-1LL), wg_str_join(wg_v_buf,"")), " {"));
-                        wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth), wg_v_c_el), " wg_v_"), wg_v_it_name), " = "), wg_v_arr_s), ".data[wg_fi_"), wg_v_it_name), "];"));
+                        wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth), wg_v_c_el), " wg_v_"), wg_v_it_name), " = "), wg_v_loop_arr), ".data[wg_fi_"), wg_v_it_name), "];"));
                         wg_v_buf=wg_v_empty_buf;
                         wg_v_buf_ty=wg_v_empty_ty;
                         wg_v_need_semi=false;
@@ -2086,7 +2120,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                             }
                                 if (wg_str_eq(wg_v_ct, "str_contains")||wg_str_eq(wg_v_ct, "str_starts_with")||wg_str_eq(wg_v_ct, "str_ends_with")||wg_str_eq(wg_v_ct, "str_trim")||wg_str_eq(wg_v_ct, "i64_to_str")||wg_str_eq(wg_v_ct, "f64_to_str")||wg_str_eq(wg_v_ct, "str_to_f64")) {wg_v_u_str_ops=true;
                             }
-                                if (wg_str_eq(wg_v_ct, "json_quote")||wg_str_eq(wg_v_ct, "json_escape")) {wg_v_u_json=true;
+                                if (wg_str_eq(wg_v_ct, "json_quote")||wg_str_eq(wg_v_ct, "json_escape")||wg_str_eq(wg_v_ct, "json_get")) {wg_v_u_json=true;
                             }
                                 if (wg_str_eq(wg_v_ct, "fs_exists")||wg_str_eq(wg_v_ct, "fs_read")||wg_str_eq(wg_v_ct, "fs_write")||wg_str_eq(wg_v_ct, "fs_write_bytes")||wg_str_eq(wg_v_ct, "fs_remove")||wg_str_eq(wg_v_ct, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                             }
@@ -2102,7 +2136,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                             }
                                 if (wg_str_eq(wg_v_ct, "fs_append")||wg_str_eq(wg_v_ct, "fs_read_lines")||wg_str_eq(wg_v_ct, "fs_write_lines")) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;
                             }
-                                if (wg_str_eq(wg_v_ct, "path_join")||wg_str_eq(wg_v_ct, "path_dir")||wg_str_eq(wg_v_ct, "path_base")||wg_str_eq(wg_v_ct, "path_ext")||wg_str_eq(wg_v_ct, "fs_cwd")||wg_str_eq(wg_v_ct, "fs_size")||wg_str_eq(wg_v_ct, "fs_is_dir")||wg_str_eq(wg_v_ct, "fs_mkdir")||wg_str_eq(wg_v_ct, "env_get")||wg_str_eq(wg_v_ct, "is_tty_stdout")||wg_str_eq(wg_v_ct, "is_tty_stdin")||wg_str_eq(wg_v_ct, "time_ms")||wg_str_eq(wg_v_ct, "sort_str")||wg_str_eq(wg_v_ct, "sort_i64")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                                if (wg_str_eq(wg_v_ct, "path_join")||wg_str_eq(wg_v_ct, "path_dir")||wg_str_eq(wg_v_ct, "path_base")||wg_str_eq(wg_v_ct, "path_ext")||wg_str_eq(wg_v_ct, "fs_cwd")||wg_str_eq(wg_v_ct, "fs_size")||wg_str_eq(wg_v_ct, "fs_is_dir")||wg_str_eq(wg_v_ct, "fs_mkdir")||wg_str_eq(wg_v_ct, "env_get")||wg_str_eq(wg_v_ct, "is_tty_stdout")||wg_str_eq(wg_v_ct, "is_tty_stdin")||wg_str_eq(wg_v_ct, "term_width")||wg_str_eq(wg_v_ct, "fs_find_files")||wg_str_eq(wg_v_ct, "time_ms")||wg_str_eq(wg_v_ct, "sort_str")||wg_str_eq(wg_v_ct, "sort_i64")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, "wgrep_file")||wg_str_eq(wg_v_ct, "wgrep_dir")||wg_str_eq(wg_v_ct, "wgrep_auto")) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
@@ -2192,7 +2226,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 }
                     if (wg_str_eq(wg_v_tt, "str_contains")||wg_str_eq(wg_v_tt, "str_starts_with")||wg_str_eq(wg_v_tt, "str_ends_with")||wg_str_eq(wg_v_tt, "str_trim")||wg_str_eq(wg_v_tt, "i64_to_str")||wg_str_eq(wg_v_tt, "f64_to_str")||wg_str_eq(wg_v_tt, "str_to_f64")) {wg_v_u_str_ops=true;
                 }
-                    if (wg_str_eq(wg_v_tt, "json_quote")||wg_str_eq(wg_v_tt, "json_escape")) {wg_v_u_json=true;
+                    if (wg_str_eq(wg_v_tt, "json_quote")||wg_str_eq(wg_v_tt, "json_escape")||wg_str_eq(wg_v_tt, "json_get")) {wg_v_u_json=true;
                 }
                     if (wg_str_eq(wg_v_tt, "fs_exists")||wg_str_eq(wg_v_tt, "fs_read")||wg_str_eq(wg_v_tt, "fs_write")||wg_str_eq(wg_v_tt, "fs_write_bytes")||wg_str_eq(wg_v_tt, "fs_remove")||wg_str_eq(wg_v_tt, "read_all_stdin")) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                 }
@@ -2208,7 +2242,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 }
                     if (wg_str_eq(wg_v_tt, "fs_append")||wg_str_eq(wg_v_tt, "fs_read_lines")||wg_str_eq(wg_v_tt, "fs_write_lines")) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;
                 }
-                    if (wg_str_eq(wg_v_tt, "path_join")||wg_str_eq(wg_v_tt, "path_dir")||wg_str_eq(wg_v_tt, "path_base")||wg_str_eq(wg_v_tt, "path_ext")||wg_str_eq(wg_v_tt, "fs_cwd")||wg_str_eq(wg_v_tt, "fs_size")||wg_str_eq(wg_v_tt, "fs_is_dir")||wg_str_eq(wg_v_tt, "fs_mkdir")||wg_str_eq(wg_v_tt, "env_get")||wg_str_eq(wg_v_tt, "is_tty_stdout")||wg_str_eq(wg_v_tt, "is_tty_stdin")||wg_str_eq(wg_v_tt, "time_ms")||wg_str_eq(wg_v_tt, "sort_str")||wg_str_eq(wg_v_tt, "sort_i64")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_tt, "path_join")||wg_str_eq(wg_v_tt, "path_dir")||wg_str_eq(wg_v_tt, "path_base")||wg_str_eq(wg_v_tt, "path_ext")||wg_str_eq(wg_v_tt, "fs_cwd")||wg_str_eq(wg_v_tt, "fs_size")||wg_str_eq(wg_v_tt, "fs_is_dir")||wg_str_eq(wg_v_tt, "fs_mkdir")||wg_str_eq(wg_v_tt, "env_get")||wg_str_eq(wg_v_tt, "is_tty_stdout")||wg_str_eq(wg_v_tt, "is_tty_stdin")||wg_str_eq(wg_v_tt, "term_width")||wg_str_eq(wg_v_tt, "fs_find_files")||wg_str_eq(wg_v_tt, "time_ms")||wg_str_eq(wg_v_tt, "sort_str")||wg_str_eq(wg_v_tt, "sort_i64")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, "wgrep_file")||wg_str_eq(wg_v_tt, "wgrep_dir")||wg_str_eq(wg_v_tt, "wgrep_auto")) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
@@ -2494,6 +2528,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         if (wg_v_u_json) {
         wg_vec_str_push(&wg_v_out,"static const char *wg_json_escape(const char *s) { if (!s) return \"\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q = '\\0'; return o; }");
         wg_vec_str_push(&wg_v_out,"static const char *wg_json_quote(const char *s) { if (!s) return \"\\\"\\\"\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 2 + 4), *q = o; *q++ = '\"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else { *q++ = (char)c; } } *q++ = '\"'; *q = '\\0'; return o; }");
+        wg_vec_str_push(&wg_v_out,"static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '\"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '\"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; const char *vs = q; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = ks; } return \"\"; }");
     }
         if (wg_v_u_fs) {
         wg_vec_str_push(&wg_v_out,"static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }");
@@ -2542,6 +2577,8 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
     }
         if (wg_v_u_sys) {
         wg_vec_str_push(&wg_v_out,"#include <sys/stat.h>");
+        wg_vec_str_push(&wg_v_out,"#include <sys/ioctl.h>");
+        wg_vec_str_push(&wg_v_out,"#include <dirent.h>");
         wg_vec_str_push(&wg_v_out,"#include <sys/time.h>");
         wg_vec_str_push(&wg_v_out,"#include <unistd.h>");
         wg_vec_str_push(&wg_v_out,"static const char *wg_path_join(const char *a, const char *b) { if (!a || !*a) return b ? b : \"\"; if (!b || !*b) return a; size_t la = strlen(a), lb = strlen(b); bool sep = a[la - 1] != '/'; char *o = (char *)wg_alloc(la + lb + 2); memcpy(o, a, la); if (sep) o[la++] = '/'; memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o; }");
@@ -2555,6 +2592,9 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         wg_vec_str_push(&wg_v_out,"static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : \"\"; }");
         wg_vec_str_push(&wg_v_out,"static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }");
         wg_vec_str_push(&wg_v_out,"static bool wg_is_tty_stdin(void) { return isatty(STDIN_FILENO) != 0; }");
+        wg_vec_str_push(&wg_v_out,"static long long wg_term_width(void) { struct winsize ws; if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return (long long)ws.ws_col; return 80; }");
+        wg_vec_str_push(&wg_v_out,"static void wg_ff_rec(const char *dir, WgVecStr *out) { DIR *d = opendir(dir); if (!d) return; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue; const char *p = wg_path_join(dir, nm); if (wg_fs_is_dir(p)) wg_ff_rec(p, out); else wg_vec_str_push(out, p); } closedir(d); }");
+        wg_vec_str_push(&wg_v_out,"static WgVecStr wg_fs_find_files(const char *dir) { WgVecStr v = {0}; wg_ff_rec(dir && *dir ? dir : \".\", &v); return v; }");
         wg_vec_str_push(&wg_v_out,"static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }");
         wg_vec_str_push(&wg_v_out,"static int wg_cmp_str(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : \"\", sb ? sb : \"\"); }");
         wg_vec_str_push(&wg_v_out,"static int wg_cmp_i64(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }");
