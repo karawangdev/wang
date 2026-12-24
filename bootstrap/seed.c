@@ -91,10 +91,10 @@ static bool wg_http_download(const char *url, const char *dst) {
         long long total = strtoll(cl + 5, NULL, 10);
         if (total > 0) {
             FILE *outf = fopen(dst, "wb"); if (!outf) { wg_last_rc = -1; return false; }
-            long long chunk = 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);
+            long long chunk = (strstr(url, "mime=audio") != NULL) ? 1048576LL : 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);
             while (pos < total) {
                 long long end = pos + chunk - 1; if (end >= total) end = total - 1;
-                snprintf(cmd, cn, "curl -fsSL --retry 2 -H 'Range: bytes=%lld-%lld' %s", pos, end, qu);
+                snprintf(cmd, cn, "curl -fsSL -H 'Range: bytes=%lld-%lld' %s 2>/dev/null", pos, end, qu);
                 FILE *fp = popen(cmd, "r"); if (!fp) { free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; }
                 long long got = 0; size_t r; while ((r = fread(buf, 1, sizeof(buf), fp)) > 0) { if (fwrite(buf, 1, r, outf) != r) { pclose(fp); free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; } got += (long long)r; }
                 int rc = pclose(fp);
@@ -2680,10 +2680,10 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
         wg_vec_str_push(&wg_v_out,"        long long total = strtoll(cl + 5, NULL, 10);");
         wg_vec_str_push(&wg_v_out,"        if (total > 0) {");
         wg_vec_str_push(&wg_v_out,"            FILE *outf = fopen(dst, \"wb\"); if (!outf) { wg_last_rc = -1; return false; }");
-        wg_vec_str_push(&wg_v_out,"            long long chunk = 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);");
+        wg_vec_str_push(&wg_v_out,"            long long chunk = (strstr(url, \"mime=audio\") != NULL) ? 1048576LL : 8388608LL; long long pos = 0; char buf[65536]; size_t cn = strlen(qu) + 128; char *cmd = (char *)malloc(cn);");
         wg_vec_str_push(&wg_v_out,"            while (pos < total) {");
         wg_vec_str_push(&wg_v_out,"                long long end = pos + chunk - 1; if (end >= total) end = total - 1;");
-        wg_vec_str_push(&wg_v_out,"                snprintf(cmd, cn, \"curl -fsSL --retry 2 -H 'Range: bytes=%lld-%lld' %s\", pos, end, qu);");
+        wg_vec_str_push(&wg_v_out,"                snprintf(cmd, cn, \"curl -fsSL -H 'Range: bytes=%lld-%lld' %s 2>/dev/null\", pos, end, qu);");
         wg_vec_str_push(&wg_v_out,"                FILE *fp = popen(cmd, \"r\"); if (!fp) { free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; }");
         wg_vec_str_push(&wg_v_out,"                long long got = 0; size_t r; while ((r = fread(buf, 1, sizeof(buf), fp)) > 0) { if (fwrite(buf, 1, r, outf) != r) { pclose(fp); free(cmd); fclose(outf); unlink(dst); wg_last_rc = -1; return false; } got += (long long)r; }");
         wg_vec_str_push(&wg_v_out,"                int rc = pclose(fp);");
