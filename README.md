@@ -1,5 +1,7 @@
 <p align="center">
   <img src="assets/logo.svg" width="580" alt="Kara &amp; Wang — KarawangDev Languages" />
+  <br />
+  <sub>Sister languages by <a href="https://github.com/karawangdev">KarawangDev</a>: <a href="https://github.com/karawangdev/kara"><b>Kara (<code>.kr</code>)</b></a> · <b>Wang (<code>.wg</code>)</b></sub>
 </p>
 
 # Wang (`.wg`)
