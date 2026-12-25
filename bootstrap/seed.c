@@ -1720,6 +1720,7 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 if (wg_v_ecparams.len>0LL) {wg_v_ecp=wg_str_join(wg_v_ecparams,", ");
             }
             wg_vec_str_push(&wg_v_proto_out,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("extern ", wg_fn_c_ty(wg_v_erty)), " "), wg_v_efname), "("), wg_v_ecp), ");"));
+            wg_vec_str_push(&wg_v_proto_out,wg_str_cat(wg_str_cat(wg_str_cat("#define wg_fn_", wg_v_efname), " "), wg_v_efname));
             continue;
         }
         wg_fn_diag_fail(wg_v_src_p,wg_v_json_mode,"W0204",wg_v_tk_line.data[wg_v_p],wg_v_tk_col.data[wg_v_p],wg_str_cat("unexpected top-level token: ", wg_v_tk_text.data[wg_v_p]));

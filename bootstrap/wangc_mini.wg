@@ -1371,6 +1371,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             var ecp = "void"
             if len(ecparams) > 0 { ecp = str_join(ecparams, ", ") }
             push(proto_out, "extern " + c_ty(erty) + " " + efname + "(" + ecp + ");")
+            push(proto_out, "#define wg_fn_" + efname + " " + efname)
             continue
         }
         diag_fail(src_p, json_mode, "W0204", tk_line[p], tk_col[p], "unexpected top-level token: " + tk_text[p])
