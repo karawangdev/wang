@@ -1341,6 +1341,39 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
             continue
         }
+        if tk_text[p] == "extern" && p + 1 < nt && tk_kind[p + 1] == 1 {
+            p = p + 2
+            let efname = tk_text[p]
+            p = p + 1
+            if tk_text[p] == "(" { p = p + 1 }
+            var ecparams: [str] = []
+            while p < nt && tk_text[p] != ")" {
+                let epn = tk_text[p]
+                p = p + 1
+                var ept = "i64"
+                if tk_text[p] == ":" {
+                    p = p + 1
+                    ept = tk_text[p]
+                    p = p + 1
+                }
+                push(ecparams, c_ty(ept) + " " + epn)
+                if tk_text[p] == "," { p = p + 1 }
+            }
+            if tk_text[p] == ")" { p = p + 1 }
+            var erty = "void"
+            if tk_text[p] == "->" {
+                p = p + 1
+                erty = tk_text[p]
+                p = p + 1
+            }
+            push(fn_names, efname)
+            push(fn_rets, erty)
+            var ecp = "void"
+            if len(ecparams) > 0 { ecp = str_join(ecparams, ", ") }
+            push(proto_out, "extern " + c_ty(erty) + " " + efname + "(" + ecp + ");")
+            push(proto_out, "#define wg_fn_" + efname + " " + efname)
+            continue
+        }
         diag_fail(src_p, json_mode, "W0204", tk_line[p], tk_col[p], "unexpected top-level token: " + tk_text[p])
     }
 
@@ -1390,6 +1423,14 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tk_text[p] == "}" { sd = sd - 1 }
                 p = p + 1
             }
+            continue
+        }
+        // Skip already-emitted extern fn declarations
+        if tk_text[p] == "extern" && p + 1 < nt && tk_kind[p + 1] == 1 {
+            p = p + 2
+            while p < nt && tk_text[p] != ")" { p = p + 1 }
+            if p < nt && tk_text[p] == ")" { p = p + 1 }
+            if p < nt && tk_text[p] == "->" { p = p + 2 }
             continue
         }
         if k != 1 {
