@@ -152,7 +152,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "fs_read" || name == "read_all_stdin" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get"
+    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "fs_read" || name == "read_all_stdin" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -216,6 +216,11 @@ fn c_builtin_name(name: str) -> str {
     if name == "http_post_spin" { return "wg_http_post_spin" }
     if name == "sleep_ms" { return "wg_sleep_ms" }
     if name == "poll_ctrl_c" { return "wg_poll_ctrl_c" }
+    if name == "pty_open" { return "wg_pty_open" }
+    if name == "pty_write" { return "wg_pty_write" }
+    if name == "pty_read" { return "wg_pty_read" }
+    if name == "pty_close" { return "wg_pty_close" }
+    if name == "strip_ansi" { return "wg_strip_ansi" }
     if name == "http_download" { return "wg_http_download" }
     if name == "proc_last_code" { return "wg_proc_last_code" }
     if name == "str_split" { return "wg_str_split" }
@@ -1066,6 +1071,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_fs = false
     var u_args = false
     var u_proc = false
+    var u_pty = false
     var u_str_extra = false
     var u_map = false
     var u_fs_lines = false
@@ -1908,6 +1914,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
@@ -2000,6 +2007,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
+                if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                 if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
@@ -2563,6 +2571,29 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static WgVecStr wg_sort_str(WgVecStr v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(const char *), wg_cmp_str); return v; }")
         push(out, "static WgVecI64 wg_sort_i64(WgVecI64 v) { long long n = v.len; if (n <= 1) return v; long long *a = v.data; if (n <= 32) { for (long long i = 1; i < n; i++) { long long k = a[i], j = i - 1; while (j >= 0 && a[j] > k) { a[j + 1] = a[j]; j--; } a[j + 1] = k; } return v; } unsigned long long *src = (unsigned long long *)a; unsigned long long *tmp = (unsigned long long *)malloc((size_t)n * sizeof(unsigned long long)); if (!tmp) { qsort(a, (size_t)n, sizeof(long long), wg_cmp_i64); return v; } size_t cnt[8][256] = {{0}}; int has_neg = 0; for (long long i = 0; i < n; i++) { if (a[i] < 0) has_neg = 1; unsigned long long u = src[i]; cnt[0][u & 255]++; cnt[1][(u >> 8) & 255]++; cnt[2][(u >> 16) & 255]++; cnt[3][(u >> 24) & 255]++; cnt[4][(u >> 32) & 255]++; cnt[5][(u >> 40) & 255]++; cnt[6][(u >> 48) & 255]++; cnt[7][(u >> 56) & 255]++; } const unsigned long long sgn = 1ULL << 63; if (has_neg) { memset(cnt[7], 0, sizeof(cnt[7])); for (long long i = 0; i < n; i++) { src[i] ^= sgn; cnt[7][(src[i] >> 56) & 255]++; } } int swapped = 0; for (int p = 0; p < 8; p++) { size_t *c = cnt[p]; int skip = 0; for (int b = 0; b < 256; b++) if (c[b] == (size_t)n) { skip = 1; break; } if (skip) continue; size_t pos[256], acc = 0; for (int b = 0; b < 256; b++) { pos[b] = acc; acc += c[b]; } int sh = p * 8; for (long long i = 0; i < n; i++) { unsigned long long u = src[i]; tmp[pos[(u >> sh) & 255]++] = u; } unsigned long long *sw = src; src = tmp; tmp = sw; swapped ^= 1; } if (swapped) { if (has_neg) { for (long long i = 0; i < n; i++) tmp[i] = src[i] ^ sgn; } else { memcpy(tmp, src, (size_t)n * sizeof(unsigned long long)); } free(src); } else { if (has_neg) { for (long long i = 0; i < n; i++) src[i] ^= sgn; } free(tmp); } return v; }")
     }
+    if u_pty {
+        push(out, "#include <fcntl.h>")
+        push(out, "#include <signal.h>")
+        push(out, "#include <sys/ioctl.h>")
+        push(out, "#include <sys/select.h>")
+        push(out, "#include <sys/time.h>")
+        push(out, "#include <sys/wait.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "#ifdef __APPLE__")
+        push(out, "#include <util.h>")
+        push(out, "#else")
+        push(out, "#include <pty.h>")
+        push(out, "#endif")
+        push(out, "static int wg_pty_fds[32];")
+        push(out, "static pid_t wg_pty_pids[32];")
+        push(out, "static int wg_pty_inited = 0;")
+        push(out, "static void wg_pty_init(void) { if (!wg_pty_inited) { for (int i = 0; i < 32; i++) { wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; } wg_pty_inited = 1; } }")
+        push(out, "static long long wg_pty_open(const char *cmd, const char *cwd, long long rows, long long cols) { wg_pty_init(); if (!cmd || !*cmd) return -1; struct winsize ws = {0}; ws.ws_row = (unsigned short)(rows > 0 ? rows : 28); ws.ws_col = (unsigned short)(cols > 0 ? cols : 96); int master = -1; pid_t pid = forkpty(&master, NULL, NULL, &ws); if (pid < 0) return -1; if (pid == 0) { if (cwd && *cwd) { (void)chdir(cwd); } execl(\"/bin/sh\", \"sh\", \"-c\", cmd, (char *)NULL); _exit(127); } for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] < 0) { wg_pty_fds[i] = master; wg_pty_pids[i] = pid; break; } } return (long long)master; }")
+        push(out, "static long long wg_pty_write(long long fd, const char *data) { if (fd < 0 || !data) return -1; size_t n = strlen(data), off = 0; while (off < n) { ssize_t w = write((int)fd, data + off, n - off); if (w <= 0) return -1; off += (size_t)w; } return (long long)off; }")
+        push(out, "static const char *wg_pty_read(long long fd, long long wait_ms) { if (fd < 0) return \"\"; struct timeval now, end; gettimeofday(&now, NULL); long long end_ms = (long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000) + (wait_ms > 0 ? wait_ms : 0); size_t cap = 16384, len = 0; char *buf = (char *)malloc(cap); if (!buf) return \"\"; while (1) { gettimeofday(&now, NULL); long long rem = end_ms - ((long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000)); if (rem <= 0 && wait_ms > 0) break; long long sl = rem > 50 ? 50 : (rem > 0 ? rem : 0); fd_set rf; FD_ZERO(&rf); FD_SET((int)fd, &rf); struct timeval tv; tv.tv_sec = (time_t)(sl / 1000); tv.tv_usec = (int)((sl % 1000) * 1000); int rv = select((int)fd + 1, &rf, NULL, NULL, &tv); if (rv > 0) { if (len + 8192 + 1 > cap) { cap *= 2; char *nb = (char *)realloc(buf, cap); if (!nb) break; buf = nb; } ssize_t r = read((int)fd, buf + len, 8192); if (r <= 0) break; len += (size_t)r; } else if (rv < 0) { break; } if (wait_ms <= 0 && rv == 0) break; } buf[len] = '\\0'; (void)end; return buf; }")
+        push(out, "static long long wg_pty_close(long long fd) { wg_pty_init(); if (fd < 0) return -1; pid_t pid = 0; for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] == (int)fd) { pid = wg_pty_pids[i]; wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; break; } } close((int)fd); if (pid <= 0) return 0; int st = 0; pid_t r = waitpid(pid, &st, WNOHANG); if (r == 0) { usleep(30000); r = waitpid(pid, &st, WNOHANG); } if (r == 0) { kill(pid, SIGKILL); (void)waitpid(pid, &st, 0); } return WIFEXITED(st) ? (long long)WEXITSTATUS(st) : -1; }")
+        push(out, "static const char *wg_strip_ansi(const char *s) { if (!s) return \"\"; size_t n = strlen(s); char *o = (char *)wg_alloc(n + 1); size_t i = 0, j = 0; while (i < n) { unsigned char b = (unsigned char)s[i]; if (b == 27 && i + 1 < n && s[i + 1] == '[') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) break; } } else if (b == 27 && i + 1 < n && s[i + 1] == ']') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if (c == 7) break; if (c == 27 && i < n && s[i] == '\\\\') { i++; break; } } } else { o[j++] = s[i++]; } } o[j] = '\\0'; return o; }")
+    }
     if u_grep {
         push(out, "#include <dirent.h>")
         push(out, "#include <fcntl.h>")
@@ -2756,7 +2787,30 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         var bin = "a.out"
         if out_p != "" { bin = out_p }
         var cc_cmd = "cc -O3 " + tmp_c + " -o " + bin
-        if u_grep {
+        if u_pty {
+        push(out, "#include <fcntl.h>")
+        push(out, "#include <signal.h>")
+        push(out, "#include <sys/ioctl.h>")
+        push(out, "#include <sys/select.h>")
+        push(out, "#include <sys/time.h>")
+        push(out, "#include <sys/wait.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "#ifdef __APPLE__")
+        push(out, "#include <util.h>")
+        push(out, "#else")
+        push(out, "#include <pty.h>")
+        push(out, "#endif")
+        push(out, "static int wg_pty_fds[32];")
+        push(out, "static pid_t wg_pty_pids[32];")
+        push(out, "static int wg_pty_inited = 0;")
+        push(out, "static void wg_pty_init(void) { if (!wg_pty_inited) { for (int i = 0; i < 32; i++) { wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; } wg_pty_inited = 1; } }")
+        push(out, "static long long wg_pty_open(const char *cmd, const char *cwd, long long rows, long long cols) { wg_pty_init(); if (!cmd || !*cmd) return -1; struct winsize ws = {0}; ws.ws_row = (unsigned short)(rows > 0 ? rows : 28); ws.ws_col = (unsigned short)(cols > 0 ? cols : 96); int master = -1; pid_t pid = forkpty(&master, NULL, NULL, &ws); if (pid < 0) return -1; if (pid == 0) { if (cwd && *cwd) { (void)chdir(cwd); } execl(\"/bin/sh\", \"sh\", \"-c\", cmd, (char *)NULL); _exit(127); } for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] < 0) { wg_pty_fds[i] = master; wg_pty_pids[i] = pid; break; } } return (long long)master; }")
+        push(out, "static long long wg_pty_write(long long fd, const char *data) { if (fd < 0 || !data) return -1; size_t n = strlen(data), off = 0; while (off < n) { ssize_t w = write((int)fd, data + off, n - off); if (w <= 0) return -1; off += (size_t)w; } return (long long)off; }")
+        push(out, "static const char *wg_pty_read(long long fd, long long wait_ms) { if (fd < 0) return \"\"; struct timeval now, end; gettimeofday(&now, NULL); long long end_ms = (long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000) + (wait_ms > 0 ? wait_ms : 0); size_t cap = 16384, len = 0; char *buf = (char *)malloc(cap); if (!buf) return \"\"; while (1) { gettimeofday(&now, NULL); long long rem = end_ms - ((long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000)); if (rem <= 0 && wait_ms > 0) break; long long sl = rem > 50 ? 50 : (rem > 0 ? rem : 0); fd_set rf; FD_ZERO(&rf); FD_SET((int)fd, &rf); struct timeval tv; tv.tv_sec = (time_t)(sl / 1000); tv.tv_usec = (int)((sl % 1000) * 1000); int rv = select((int)fd + 1, &rf, NULL, NULL, &tv); if (rv > 0) { if (len + 8192 + 1 > cap) { cap *= 2; char *nb = (char *)realloc(buf, cap); if (!nb) break; buf = nb; } ssize_t r = read((int)fd, buf + len, 8192); if (r <= 0) break; len += (size_t)r; } else if (rv < 0) { break; } if (wait_ms <= 0 && rv == 0) break; } buf[len] = '\\0'; (void)end; return buf; }")
+        push(out, "static long long wg_pty_close(long long fd) { wg_pty_init(); if (fd < 0) return -1; pid_t pid = 0; for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] == (int)fd) { pid = wg_pty_pids[i]; wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; break; } } close((int)fd); if (pid <= 0) return 0; int st = 0; pid_t r = waitpid(pid, &st, WNOHANG); if (r == 0) { usleep(30000); r = waitpid(pid, &st, WNOHANG); } if (r == 0) { kill(pid, SIGKILL); (void)waitpid(pid, &st, 0); } return WIFEXITED(st) ? (long long)WEXITSTATUS(st) : -1; }")
+        push(out, "static const char *wg_strip_ansi(const char *s) { if (!s) return \"\"; size_t n = strlen(s); char *o = (char *)wg_alloc(n + 1); size_t i = 0, j = 0; while (i < n) { unsigned char b = (unsigned char)s[i]; if (b == 27 && i + 1 < n && s[i + 1] == '[') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) break; } } else if (b == 27 && i + 1 < n && s[i + 1] == ']') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if (c == 7) break; if (c == 27 && i < n && s[i] == '\\\\') { i++; break; } } } else { o[j++] = s[i++]; } } o[j] = '\\0'; return o; }")
+    }
+    if u_grep {
             cc_cmd = cc_cmd + " -lpthread"
         }
         if arg_has("--strip") {
@@ -2790,7 +2844,30 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let tmp_c = "/tmp/wang_mini_run.c"
             let _ok = fs_write(tmp_c, c_code)
             var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin
-            if u_grep { rcc = rcc + " -lpthread" }
+            if u_pty {
+        push(out, "#include <fcntl.h>")
+        push(out, "#include <signal.h>")
+        push(out, "#include <sys/ioctl.h>")
+        push(out, "#include <sys/select.h>")
+        push(out, "#include <sys/time.h>")
+        push(out, "#include <sys/wait.h>")
+        push(out, "#include <unistd.h>")
+        push(out, "#ifdef __APPLE__")
+        push(out, "#include <util.h>")
+        push(out, "#else")
+        push(out, "#include <pty.h>")
+        push(out, "#endif")
+        push(out, "static int wg_pty_fds[32];")
+        push(out, "static pid_t wg_pty_pids[32];")
+        push(out, "static int wg_pty_inited = 0;")
+        push(out, "static void wg_pty_init(void) { if (!wg_pty_inited) { for (int i = 0; i < 32; i++) { wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; } wg_pty_inited = 1; } }")
+        push(out, "static long long wg_pty_open(const char *cmd, const char *cwd, long long rows, long long cols) { wg_pty_init(); if (!cmd || !*cmd) return -1; struct winsize ws = {0}; ws.ws_row = (unsigned short)(rows > 0 ? rows : 28); ws.ws_col = (unsigned short)(cols > 0 ? cols : 96); int master = -1; pid_t pid = forkpty(&master, NULL, NULL, &ws); if (pid < 0) return -1; if (pid == 0) { if (cwd && *cwd) { (void)chdir(cwd); } execl(\"/bin/sh\", \"sh\", \"-c\", cmd, (char *)NULL); _exit(127); } for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] < 0) { wg_pty_fds[i] = master; wg_pty_pids[i] = pid; break; } } return (long long)master; }")
+        push(out, "static long long wg_pty_write(long long fd, const char *data) { if (fd < 0 || !data) return -1; size_t n = strlen(data), off = 0; while (off < n) { ssize_t w = write((int)fd, data + off, n - off); if (w <= 0) return -1; off += (size_t)w; } return (long long)off; }")
+        push(out, "static const char *wg_pty_read(long long fd, long long wait_ms) { if (fd < 0) return \"\"; struct timeval now, end; gettimeofday(&now, NULL); long long end_ms = (long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000) + (wait_ms > 0 ? wait_ms : 0); size_t cap = 16384, len = 0; char *buf = (char *)malloc(cap); if (!buf) return \"\"; while (1) { gettimeofday(&now, NULL); long long rem = end_ms - ((long long)now.tv_sec * 1000LL + (long long)(now.tv_usec / 1000)); if (rem <= 0 && wait_ms > 0) break; long long sl = rem > 50 ? 50 : (rem > 0 ? rem : 0); fd_set rf; FD_ZERO(&rf); FD_SET((int)fd, &rf); struct timeval tv; tv.tv_sec = (time_t)(sl / 1000); tv.tv_usec = (int)((sl % 1000) * 1000); int rv = select((int)fd + 1, &rf, NULL, NULL, &tv); if (rv > 0) { if (len + 8192 + 1 > cap) { cap *= 2; char *nb = (char *)realloc(buf, cap); if (!nb) break; buf = nb; } ssize_t r = read((int)fd, buf + len, 8192); if (r <= 0) break; len += (size_t)r; } else if (rv < 0) { break; } if (wait_ms <= 0 && rv == 0) break; } buf[len] = '\\0'; (void)end; return buf; }")
+        push(out, "static long long wg_pty_close(long long fd) { wg_pty_init(); if (fd < 0) return -1; pid_t pid = 0; for (int i = 0; i < 32; i++) { if (wg_pty_fds[i] == (int)fd) { pid = wg_pty_pids[i]; wg_pty_fds[i] = -1; wg_pty_pids[i] = 0; break; } } close((int)fd); if (pid <= 0) return 0; int st = 0; pid_t r = waitpid(pid, &st, WNOHANG); if (r == 0) { usleep(30000); r = waitpid(pid, &st, WNOHANG); } if (r == 0) { kill(pid, SIGKILL); (void)waitpid(pid, &st, 0); } return WIFEXITED(st) ? (long long)WEXITSTATUS(st) : -1; }")
+        push(out, "static const char *wg_strip_ansi(const char *s) { if (!s) return \"\"; size_t n = strlen(s); char *o = (char *)wg_alloc(n + 1); size_t i = 0, j = 0; while (i < n) { unsigned char b = (unsigned char)s[i]; if (b == 27 && i + 1 < n && s[i + 1] == '[') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) break; } } else if (b == 27 && i + 1 < n && s[i + 1] == ']') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if (c == 7) break; if (c == 27 && i < n && s[i] == '\\\\') { i++; break; } } } else { o[j++] = s[i++]; } } o[j] = '\\0'; return o; }")
+    }
+    if u_grep { rcc = rcc + " -lpthread" }
             let _o1 = proc_run(rcc)
             let _rm1 = fs_remove(tmp_c)
             if proc_last_code() != 0 {
