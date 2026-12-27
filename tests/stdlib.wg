@@ -1,0 +1,74 @@
+// Regression tests for Wang stdlib & runtime builtins.
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok {
+        print("[PASS] " + name)
+        return 0
+    }
+    print("[FAIL] " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var fails: i64 = 0
+
+    // json_get_path (nested object + array index + collision safety + missing path)
+    let j: str = "{\"content\":\"outer\",\"choices\":[{\"delta\":{\"content\":\"hi!\",\"tool_calls\":[{\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.wg\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":7}}"
+    fails = fails + chk("json_get_path delta.content", json_get_path(j, "choices.0.delta.content") == "hi!")
+    fails = fails + chk("json_get_path usage.prompt_tokens", json_get_path(j, "usage.prompt_tokens") == "42")
+    fails = fails + chk("json_get_path usage.completion_tokens", json_get_path(j, "usage.completion_tokens") == "7")
+    fails = fails + chk("json_get_path tool_call name", json_get_path(j, "choices.0.delta.tool_calls.0.function.name") == "read_file")
+    fails = fails + chk("json_get_path missing index", json_get_path(j, "choices.9.delta.content") == "")
+    fails = fails + chk("json_get_path missing key", json_get_path(j, "usage.nonexistent") == "")
+
+    // Native time_* builtins
+    let ts: str = time_now_ts()
+    let td: str = time_today()
+    let yst: str = time_yesterday()
+    fails = fails + chk("time_now_ts format", str_len(ts) == 16 && str_byte(ts, 4) == 45 && str_byte(ts, 13) == 58)
+    fails = fails + chk("time_today format", str_len(td) == 10 && str_starts_with(ts, td))
+    fails = fails + chk("time_yesterday format", str_len(yst) == 10 && yst != td)
+
+    // map_* builtins
+    let m: i64 = map_new()
+    map_set_str(m, "alpha", "one")
+    map_set_str(m, "beta", "two")
+    fails = fails + chk("map_len", map_len(m) == 2)
+    fails = fails + chk("map_has hit", map_has(m, "alpha"))
+    fails = fails + chk("map_get_str", map_get_str(m, "beta") == "two")
+    fails = fails + chk("map_get_str miss", map_get_str(m, "gamma") == "")
+
+    // sort_str / sort_i64
+    var ss: [str] = []
+    push(ss, "c")
+    push(ss, "a")
+    push(ss, "b")
+    ss = sort_str(ss)
+    fails = fails + chk("sort_str", ss[0] == "a" && ss[1] == "b" && ss[2] == "c")
+
+    var si: [i64] = []
+    push(si, 42)
+    push(si, -5)
+    push(si, 10)
+    si = sort_i64(si)
+    fails = fails + chk("sort_i64", si[0] == -5 && si[1] == 10 && si[2] == 42)
+
+    // strip_ansi
+    fails = fails + chk("strip_ansi", strip_ansi("\x1b[1;32mhello\x1b[0m world") == "hello world")
+
+    // pty_open / pty_read / pty_close
+    let fd: i64 = pty_open("echo wang_pty_ok", ".", 24, 80)
+    fails = fails + chk("pty_open", fd >= 0)
+    if fd >= 0 {
+        let pout: str = strip_ansi(pty_read(fd, 500))
+        pty_close(fd)
+        fails = fails + chk("pty_read echo", str_contains(pout, "wang_pty_ok"))
+    }
+
+    if fails > 0 {
+        print("STDLIB FAILURES: " + i64_to_str(fails))
+        return 1
+    }
+    print("ALL WANG STDLIB TESTS PASSED!")
+    return 0
+}

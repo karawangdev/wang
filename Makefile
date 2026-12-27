@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost install clean
+.PHONY: all selfhost bootstrap verify-selfhost test-stdlib install clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -25,6 +25,11 @@ bootstrap: wangc
 
 verify-selfhost: wangc
 	sh bootstrap/verify.sh
+
+test-stdlib: wangc
+	./wangc build tests/stdlib.wg -o /tmp/wg_stdlib --strip
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wg_stdlib >/dev/null 2>&1 || true
+	/tmp/wg_stdlib; rc=$$?; rm -f /tmp/wg_stdlib; exit $$rc
 
 install: wangc
 	mkdir -p $(PREFIX)
