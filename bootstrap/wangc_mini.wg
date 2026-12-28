@@ -839,6 +839,29 @@ fn print_help() -> void {
 }
 
 // Single-pass lex + compile / outline / check / test
+fn report_cc_failure(src_p: str, tmp_c: str, err_log: str) -> void {
+    var msg = ""
+    if fs_exists(err_log) {
+        let raw = fs_read(err_log)
+        let _rml = fs_remove(err_log)
+        let lines = str_split(raw, "\n")
+        for ln in lines {
+            if str_contains(ln, "error:") {
+                var clean = str_replace(ln, tmp_c, src_p)
+                clean = str_replace(clean, "wg_v_", "")
+                clean = str_replace(clean, "wg_fn_", "")
+                if msg == "" { msg = str_trim(clean) }
+            }
+        }
+    }
+    if msg == "" {
+        eprint("wangc: build failed for " + src_p)
+    } else {
+        eprint("wangc: build error: " + msg)
+    }
+    os_exit(1)
+}
+
 fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if !fs_exists(src_p) {
         diag_fail(src_p, json_mode, "W0001", 0, 0, "file not found: " + src_p)
@@ -3020,7 +3043,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 cc_flags = "-O3 -march=native -flto"
             }
         }
-        var cc_cmd = "cc " + cc_flags + " " + tmp_c + " -o " + bin
+        let err_log = "/tmp/wang_cc_err.log"
+        var cc_cmd = "cc " + cc_flags + " " + tmp_c + " -o " + bin + " 2>" + err_log
         if u_pty {
             push(out, "#include <fcntl.h>")
             push(out, "#include <signal.h>")
@@ -3055,9 +3079,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let rc = proc_last_code()
         let _rm = fs_remove(tmp_c)
         if rc != 0 {
-            eprint("wangc_mini: C compiler failed")
-            os_exit(1)
+            report_cc_failure(src_p, tmp_c, err_log)
         }
+        let _rme = fs_remove(err_log)
         return
     }
     if cmd == "run" {
@@ -3078,7 +3102,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let _mkc = proc_run("mkdir -p " + cache_dir)
             let tmp_c = "/tmp/wang_mini_run.c"
             let _ok = fs_write(tmp_c, c_code)
-            var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin
+            let err_log = "/tmp/wang_cc_err.log"
+            var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin + " 2>" + err_log
             if u_pty {
                 push(out, "#include <fcntl.h>")
                 push(out, "#include <signal.h>")
@@ -3107,9 +3132,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let _o1 = proc_run(rcc)
             let _rm1 = fs_remove(tmp_c)
             if proc_last_code() != 0 {
-                eprint("wangc: C compiler failed")
-                os_exit(1)
+                report_cc_failure(src_p, tmp_c, err_log)
             }
+            let _rme = fs_remove(err_log)
         }
         var run_cmd = use_bin
         let rpos = args_pos()

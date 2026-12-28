@@ -216,6 +216,88 @@ fn arm_smulh(rd: i64, rn: i64, rm: i64) -> i64 {
     return 2604694528 + rm * 65536 + rn * 32 + rd
 }
 
+fn hc_reg(st: i64, val: i64) -> i64 {
+    if map_get_i64(st, "hc_active") != 1 { return -1 }
+    let key = "hc_" + i64_to_str(val)
+    if map_has(st, key) {
+        return map_get_i64(st, key)
+    }
+    return -1
+}
+
+fn hc_clear(st: i64) -> void {
+    let n = map_get_i64(st, "hc_cnt")
+    var i: i64 = 0
+    while i < n {
+        let v = map_get_i64(st, "hcv_" + i64_to_str(i))
+        map_set_i64(st, "hc_" + i64_to_str(v), -1)
+        i = i + 1
+    }
+    map_set_i64(st, "hc_cnt", 0)
+    map_set_i64(st, "hc_active", 0)
+}
+
+fn hc_add(st: i64, val: i64, reg_lo: i64) -> void {
+    let key = "hc_" + i64_to_str(val)
+    if map_has(st, key) && map_get_i64(st, key) >= 0 { return }
+    let n = map_get_i64(st, "hc_cnt")
+    let reg = 27 - n
+    if reg < reg_lo { return }
+    map_set_i64(st, key, reg)
+    map_set_i64(st, "hcv_" + i64_to_str(n), val)
+    map_set_i64(st, "hc_cnt", n + 1)
+    c_emit_imm64(st, reg, val)
+}
+
+fn hoist_loop_consts(lx: i64, st: i64, brace_pos: i64, reg_lo: i64) -> void {
+    let total = map_get_i64(lx, "tlen")
+    if brace_pos >= total || !(tk_at(lx, brace_pos) == 4 && tv_at(lx, brace_pos) == "{") { return }
+    var d: i64 = 1
+    var p = brace_pos + 1
+    // First pass: check no calls / no strings / no nested loops inside body
+    while p < total && d > 0 {
+        let k = tk_at(lx, p)
+        let s = tv_at(lx, p)
+        if k == 0 { return }
+        if k == 2 { return }
+        if k == 4 && s == "{" { d = d + 1 }
+        else if k == 4 && s == "}" { d = d - 1 }
+        else if k == 3 && (s == "for" || s == "while" || s == "print" || s == "print_num" || s == "eprint") { return }
+        else if k == 3 && tk_at(lx, p + 1) == 4 && tv_at(lx, p + 1) == "(" { return }
+        p = p + 1
+    }
+    if d != 0 { return }
+    // Second pass: emit hoisted constants BEFORE loop header (largest/magic first!)
+    map_set_i64(st, "hc_active", 0)
+    map_set_i64(st, "hc_cnt", 0)
+    d = 1
+    p = brace_pos + 1
+    while p < total && d > 0 {
+        let k = tk_at(lx, p)
+        let s = tv_at(lx, p)
+        if k == 4 && s == "{" { d = d + 1 }
+        else if k == 4 && s == "}" { d = d - 1 }
+        else if k == 1 {
+            let v = str_to_i64(s)
+            if p > brace_pos && tk_at(lx, p - 1) == 4 && (tv_at(lx, p - 1) == "/" || tv_at(lx, p - 1) == "%") {
+                if v == 10 { hc_add(st, 7378697629483820647, reg_lo) }
+                else if v == 100 { hc_add(st, -6640827866535438581, reg_lo) }
+                else if v == 1000 { hc_add(st, 2361183241434822607, reg_lo) }
+                else if v == 998244353 { hc_add(st, 155014655926305585, reg_lo) }
+                else if v == 1000000007 { hc_add(st, -8543223828751151131, reg_lo) }
+                else if v == 2147483647 { hc_add(st, -9223372032559808509, reg_lo) }
+            }
+            if v > 65535 || v < 0 {
+                hc_add(st, v, reg_lo)
+            }
+        }
+        p = p + 1
+    }
+    if map_get_i64(st, "hc_cnt") > 0 {
+        map_set_i64(st, "hc_active", 1)
+    }
+}
+
 // Emit signed-exact constant division/modulo using Hacker's Delight SMULH+ASR
 // Verified across 300k+ random & boundary signed 64-bit values (including negatives & INT64_MIN).
 fn try_emit_magic_divmod(st: i64, op: str, d: i64) -> bool {
@@ -230,8 +312,12 @@ fn try_emit_magic_divmod(st: i64, op: str, d: i64) -> bool {
     else if d == 2147483647 { mag = -9223372032559808509; sh = 30; need_add = 1 }
     else { return false }
 
-    c_emit_imm64(st, 10, mag)
-    let _sm = c_emit(st, arm_smulh(9, 0, 10))
+    var mreg = hc_reg(st, mag)
+    if mreg < 0 {
+        c_emit_imm64(st, 10, mag)
+        mreg = 10
+    }
+    let _sm = c_emit(st, arm_smulh(9, 0, mreg))
     if need_add == 1 {
         let _na = c_emit(st, arm_add_reg(9, 9, 0))
     }
@@ -243,8 +329,12 @@ fn try_emit_magic_divmod(st: i64, op: str, d: i64) -> bool {
     if op == "/" {
         let _mv = c_emit(st, arm_mov_reg(0, 9))
     } else {
-        c_emit_imm64(st, 10, d)
-        let _ms = c_emit(st, arm_msub(0, 9, 10, 0))
+        var dreg = hc_reg(st, d)
+        if dreg < 0 {
+            c_emit_imm64(st, 10, d)
+            dreg = 10
+        }
+        let _ms = c_emit(st, arm_msub(0, 9, dreg, 0))
     }
     return true
 }
@@ -453,7 +543,7 @@ fn c_emit_str_slot(st: i64, rt: i64, slot: i64) -> void {
         if rt != reg { let _m = c_emit(st, arm_mov_reg(reg, rt)) }
         return
     }
-    if map_get_i64(st, "cur_pin") == 1 && slot < 8 {
+    if map_get_i64(st, "cur_pin") == 1 && slot < map_get_i64(st, "cur_pin_cap") {
         let reg = 19 + slot
         if rt != reg { let _m = c_emit(st, arm_mov_reg(reg, rt)) }
         return
@@ -476,7 +566,7 @@ fn c_emit_ldr_slot(st: i64, rt: i64, slot: i64) -> void {
         if rt != reg { let _m = c_emit(st, arm_mov_reg(rt, reg)) }
         return
     }
-    if map_get_i64(st, "cur_pin") == 1 && slot < 8 {
+    if map_get_i64(st, "cur_pin") == 1 && slot < map_get_i64(st, "cur_pin_cap") {
         let reg = 19 + slot
         if rt != reg { let _m = c_emit(st, arm_mov_reg(rt, reg)) }
         return
@@ -1487,7 +1577,7 @@ fn leaf_reg(st: i64, name: str) -> i64 {
     }
     if map_get_i64(st, "cur_pin") == 1 {
         let s = find_local(st, name)
-        if s >= 0 && s < 8 { return 19 + s }
+        if s >= 0 && s < map_get_i64(st, "cur_pin_cap") { return 19 + s }
         return -1
     }
     return -1
@@ -1963,7 +2053,7 @@ fn compile_add(lx: i64, st: i64) -> void {
         let op = tv(lx)
         t_adv(lx)
         let l_str = map_get_i64(st, "last_str")
-        // Fast-path: integer +/- small imm12 (eliminates spill+reload in fib(n-1), i+1, etc.)
+        // Fast-path: integer +/- small imm12 or imm16 (eliminates spill+reload!)
         if l_str == 0 {
             let imm = peek_small_imm(lx)
             if imm >= 0 {
@@ -1974,6 +2064,31 @@ fn compile_add(lx: i64, st: i64) -> void {
                 }
                 map_set_i64(st, "last_str", 0)
                 continue
+            }
+            let ap = map_get_i64(lx, "pos")
+            let anx = tv_at(lx, ap + 1)
+            if tk_at(lx, ap) == 1 && anx != "*" && anx != "/" && anx != "%" {
+                let rv = str_to_i64(tv_at(lx, ap))
+                if rv >= 0 && rv <= 65535 {
+                    t_adv(lx)
+                    let _m = c_emit(st, arm_movz(1, rv))
+                    if op == "+" { let _a = c_emit(st, arm_add_reg(0, 0, 1)) }
+                    else { let _s = c_emit(st, arm_sub_reg(0, 0, 1)) }
+                    map_set_i64(st, "last_str", 0)
+                    continue
+                }
+            }
+            // Fast-path: integer +/- pinned/leaf register variable (1 instruction, zero spill!)
+            if tk_at(lx, ap) == 3 && anx != "*" && anx != "/" && anx != "%" && anx != "(" {
+                let rname = tv_at(lx, ap)
+                let rr = leaf_reg(st, rname)
+                if rr >= 0 && is_local_str(st, rname) == 0 {
+                    t_adv(lx)
+                    if op == "+" { let _a = c_emit(st, arm_add_reg(0, 0, rr)) }
+                    else { let _s = c_emit(st, arm_sub_reg(0, 0, rr)) }
+                    map_set_i64(st, "last_str", 0)
+                    continue
+                }
             }
         }
         let ts = push_tmp(st)
@@ -2044,6 +2159,15 @@ fn compile_mul(lx: i64, st: i64) -> void {
                 let _p2 = c_emit(st, arm_sub_reg(0, 0, 9))
                 map_set_i64(st, "last_str", 0)
                 continue
+            }
+            if op == "*" {
+                let hmr = hc_reg(st, rv)
+                if hmr >= 0 {
+                    t_adv(lx)
+                    let _p = c_emit(st, arm_mul_reg(0, 0, hmr))
+                    map_set_i64(st, "last_str", 0)
+                    continue
+                }
             }
             if (op == "/" || op == "%") && try_emit_magic_divmod(st, op, rv) {
                 t_adv(lx)
@@ -2130,7 +2254,12 @@ fn compile_primary(lx: i64, st: i64) -> void {
     if k == 1 {
         let v = str_to_i64(tv(lx))
         t_adv(lx)
-        c_emit_imm64(st, 0, v)
+        let hr = hc_reg(st, v)
+        if hr >= 0 {
+            let _m = c_emit(st, arm_mov_reg(0, hr))
+        } else {
+            c_emit_imm64(st, 0, v)
+        }
         map_set_i64(st, "last_str", 0)
         return
     }
@@ -2632,9 +2761,19 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             compile_expr(lx, st)
             c_emit_str_slot(st, 0, e_slot)
             let ld = loop_push(st)
+            let prev_pin_cap = map_get_i64(st, "cur_pin_cap")
+            var did_hoist = false
+            if map_get_i64(st, "cur_pin") == 1 && v_slot < prev_pin_cap && e_slot < prev_pin_cap && map_get_i64(st, "hc_active") != 1 && e_slot < 4 {
+                map_set_i64(st, "cur_pin_cap", e_slot + 1)
+                hoist_loop_consts(lx, st, map_get_i64(lx, "pos"), 19 + e_slot + 1)
+                did_hoist = map_get_i64(st, "hc_active") == 1
+                if !did_hoist {
+                    map_set_i64(st, "cur_pin_cap", prev_pin_cap)
+                }
+            }
             let start_pc = c_pc(st)
             c_mark_label(st)
-            if map_get_i64(st, "cur_pin") == 1 && v_slot < 8 && e_slot < 8 {
+            if map_get_i64(st, "cur_pin") == 1 && v_slot < map_get_i64(st, "cur_pin_cap") && e_slot < map_get_i64(st, "cur_pin_cap") {
                 let vr = 19 + v_slot
                 let er = 19 + e_slot
                 let _cm = c_emit(st, arm_cmp_reg(vr, er))
@@ -2651,6 +2790,10 @@ fn compile_stmt(lx: i64, st: i64) -> void {
                 c_mark_label(st)
                 c_patch(st, br_exit, arm_b_cond(exit_cond, end_pc - br_exit))
                 loop_patch_breaks_and_pop(st, ld, end_pc)
+                if did_hoist {
+                    hc_clear(st)
+                    map_set_i64(st, "cur_pin_cap", prev_pin_cap)
+                }
                 return
             }
             c_emit_ldr_slot(st, 9, v_slot)
@@ -2939,8 +3082,10 @@ fn compile_function(lx: i64, st: i64) -> void {
     // Callee-saved regs survive all bl calls and syscalls; main() exits via SYS_exit.
     if fname == "main" {
         map_set_i64(st, "cur_pin", 1)
+        map_set_i64(st, "cur_pin_cap", 8)
     } else {
         map_set_i64(st, "cur_pin", 0)
+        map_set_i64(st, "cur_pin_cap", 0)
     }
     let _pr0 = c_emit(st, arm_stp_fp_lr_pre())
     let fsz_pc = c_emit(st, arm_sub_sp(0))

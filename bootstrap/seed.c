@@ -352,6 +352,7 @@ static const char * wg_fn_dir_of(const char * wg_v_path);
 static const char * wg_fn_load_with_imports(const char * wg_v_entry);
 static const char * wg_fn_lower_fstr(const char * wg_v_raw, WgVecStr wg_v_sym_names, WgVecStr wg_v_sym_tys, WgVecStr wg_v_fn_names, WgVecStr wg_v_fn_rets);
 static void wg_fn_print_help(void);
+static void wg_fn_report_cc_failure(const char * wg_v_src_p, const char * wg_v_tmp_c, const char * wg_v_err_log);
 static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_v_json_mode, const char * wg_v_out_p);
 static const char * wg_fn_fmt_source(const char * wg_v_src);
 
@@ -1366,6 +1367,31 @@ static void wg_fn_print_help(void) {
     wg_print_str("  wangc_mini emit-c <file.wg> [-o out.c]  Emit standalone ISO C99");
     wg_print_str("  wangc_mini build <file.wg> [-o out] [--strip] [--release] [--backend=arm64]");
     wg_print_str("  wangc_mini run <file.wg>                Compile & execute");
+}
+
+static void wg_fn_report_cc_failure(const char * wg_v_src_p, const char * wg_v_tmp_c, const char * wg_v_err_log) {
+    const char * wg_v_msg="";
+        if (wg_fs_exists(wg_v_err_log)) {
+        const char * wg_v_raw=wg_fs_read(wg_v_err_log);
+        bool wg_v__rml=wg_fs_remove(wg_v_err_log);
+        WgVecStr wg_v_lines=wg_str_split(wg_v_raw,"\n");
+        for (long long wg_fi_ln = 0; wg_fi_ln < wg_v_lines.len; wg_fi_ln++) {
+            const char * wg_v_ln = wg_v_lines.data[wg_fi_ln];
+                if (wg_str_contains(wg_v_ln,"error:")) {
+                const char * wg_v_clean=wg_str_replace(wg_v_ln,wg_v_tmp_c,wg_v_src_p);
+                wg_v_clean=wg_str_replace(wg_v_clean,"wg_v_","");
+                wg_v_clean=wg_str_replace(wg_v_clean,"wg_fn_","");
+                    if (wg_str_eq(wg_v_msg, "")) {wg_v_msg=wg_str_trim(wg_v_clean);
+                }
+            }
+        }
+    }
+        if (wg_str_eq(wg_v_msg, "")) {
+        wg_eprint(wg_str_cat("wangc: build failed for ", wg_v_src_p));
+        }else  {
+        wg_eprint(wg_str_cat("wangc: build error: ", wg_v_msg));
+    }
+    wg_exit(1LL);
 }
 
 static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_v_json_mode, const char * wg_v_out_p) {
@@ -3607,7 +3633,8 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
                 wg_v_cc_flags="-O3 -march=native -flto";
             }
         }
-        const char * wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("cc ", wg_v_cc_flags), " "), wg_v_tmp_c), " -o "), wg_v_bin);
+        const char * wg_v_err_log="/tmp/wang_cc_err.log";
+        const char * wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("cc ", wg_v_cc_flags), " "), wg_v_tmp_c), " -o "), wg_v_bin), " 2>"), wg_v_err_log);
             if (wg_v_u_pty) {
             wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
             wg_vec_str_push(&wg_v_out,"#include <signal.h>");
@@ -3642,9 +3669,9 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         long long wg_v_rc=wg_proc_last_code();
         bool wg_v__rm=wg_fs_remove(wg_v_tmp_c);
             if (wg_v_rc!=0LL) {
-            wg_eprint("wangc_mini: C compiler failed");
-            wg_exit(1LL);
+            wg_fn_report_cc_failure(wg_v_src_p,wg_v_tmp_c,wg_v_err_log);
         }
+        bool wg_v__rme=wg_fs_remove(wg_v_err_log);
         return;
     }
         if (wg_str_eq(wg_v_cmd, "run")) {
@@ -3665,7 +3692,8 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
             const char * wg_v__mkc=wg_proc_run(wg_str_cat("mkdir -p ", wg_v_cache_dir));
             const char * wg_v_tmp_c="/tmp/wang_mini_run.c";
             bool wg_v__ok=wg_fs_write(wg_v_tmp_c,wg_v_c_code);
-            const char * wg_v_rcc=wg_str_cat(wg_str_cat(wg_str_cat("cc -O3 ", wg_v_tmp_c), " -o "), wg_v_cache_bin);
+            const char * wg_v_err_log="/tmp/wang_cc_err.log";
+            const char * wg_v_rcc=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("cc -O3 ", wg_v_tmp_c), " -o "), wg_v_cache_bin), " 2>"), wg_v_err_log);
                 if (wg_v_u_pty) {
                 wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
                 wg_vec_str_push(&wg_v_out,"#include <signal.h>");
@@ -3695,9 +3723,9 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
             const char * wg_v__o1=wg_proc_run(wg_v_rcc);
             bool wg_v__rm1=wg_fs_remove(wg_v_tmp_c);
                 if (wg_proc_last_code()!=0LL) {
-                wg_eprint("wangc: C compiler failed");
-                wg_exit(1LL);
+                wg_fn_report_cc_failure(wg_v_src_p,wg_v_tmp_c,wg_v_err_log);
             }
+            bool wg_v__rme=wg_fs_remove(wg_v_err_log);
         }
         const char * wg_v_run_cmd=wg_v_use_bin;
         WgVecStr wg_v_rpos=wg_args_pos();
