@@ -1,0 +1,204 @@
+#!/bin/sh
+# Comprehensive zero-cc ARM64 Mach-O backend test suite (macOS arm64 only)
+set -eu
+
+if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+    echo "Skipping ARM64 Mach-O tests (not macOS arm64)"
+    exit 0
+fi
+
+WANG_ARM64="${1:-/tmp/wang_arm64_test}"
+TMPD=$(mktemp -d /tmp/wang_arm64_suite_XXXXXX)
+trap 'rm -rf "$TMPD"' EXIT
+
+if [ ! -x "$WANG_ARM64" ]; then
+    ./wangc build --strip tools/wang_arm64.wg -o "$WANG_ARM64"
+    codesign --force --sign - "$WANG_ARM64" >/dev/null 2>&1 || true
+fi
+
+PASS=0
+fail() { echo "FAIL: $1" >&2; exit 1; }
+ok() { PASS=$((PASS + 1)); }
+
+# 1. Unmodified examples/hello.wg
+"$WANG_ARM64" examples/hello.wg -o "$TMPD/hello" >/dev/null
+"$TMPD/hello" > "$TMPD/hello.out"
+test "$(wc -l < "$TMPD/hello.out" | tr -d ' ')" = "4" || fail "hello line count"
+grep -q "Answer verified." "$TMPD/hello.out" || fail "hello content"
+ok
+
+# 2. Unmodified examples/fib.wg (recursive fn + nested add + print_num)
+"$WANG_ARM64" examples/fib.wg -o "$TMPD/fib" >/dev/null
+test "$("$TMPD/fib")" = "102334155" || fail "fib(40)"
+ok
+
+# 3. Control flow: if / else if / else, while, for .., for ..=, break, continue, compound ops
+cat << 'EOF' > "$TMPD/ctrl.wg"
+fn classify(x: i64) -> i64 {
+    if x < 0 {
+        return -1
+    } else if x == 0 {
+        return 0
+    } else {
+        return 1
+    }
+}
+
+fn main() -> i64 {
+    print_num(classify(-5))
+    print_num(classify(0))
+    print_num(classify(9))
+
+    var s: i64 = 0
+    for i in 0..10 {
+        if i == 3 { continue }
+        if i == 8 { break }
+        s += i
+    }
+    print_num(s) // 0+1+2+4+5+6+7 = 25
+
+    var p: i64 = 1
+    for j in 1..=5 {
+        p *= j
+    }
+    print_num(p) // 120
+
+    var w: i64 = 0
+    var acc: i64 = 100
+    while w < 10 {
+        w += 1
+        if w % 2 == 0 { continue }
+        if w > 5 { break }
+        acc -= w
+    }
+    print_num(acc) // 100 - 1 - 3 - 5 = 91
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/ctrl.wg" -o "$TMPD/ctrl" >/dev/null
+OUT=$("$TMPD/ctrl" | tr '\n' ',')
+test "$OUT" = "-1,0,1,25,120,91," || fail "ctrl got: $OUT"
+ok
+
+# 4. Precedence, unary, short-circuit, hex, underscores, compound /= %=
+cat << 'EOF' > "$TMPD/expr.wg"
+fn main() -> i64 {
+    print_num(2 + 3 * 4)            // 14
+    print_num((2 + 3) * 4)          // 20
+    print_num(10 - 3 - 2)           // 5
+    print_num(20 / 4 / 2)           // 2
+    print_num(17 % 5)               // 2
+    print_num(-(-7))                // 7
+    print_num(!0)                   // 1
+    print_num(!42)                  // 0
+    var d: i64 = 0
+    if d != 0 && 10 / d > 1 {
+        print_num(999)
+    } else {
+        print_num(111)              // 111 (short-circuit prevented trap)
+    }
+    if true || 10 / d > 1 {
+        print_num(222)              // 222
+    }
+    var n: i64 = 0x100
+    n += 1_000
+    n /= 10
+    n %= 100
+    print_num(n)                    // (256+1000)/10 % 100 = 125 % 100 = 25
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/expr.wg" -o "$TMPD/expr" >/dev/null
+OUT=$("$TMPD/expr" | tr '\n' ',')
+test "$OUT" = "14,20,5,2,2,7,1,0,111,222,25," || fail "expr got: $OUT"
+ok
+
+# 5. 8-arg function call, forward call (main before helpers), mutual recursion, >12 locals
+cat << 'EOF' > "$TMPD/fns.wg"
+fn main() -> i64 {
+    let r = sum8(1, 2, 3, 4, 5, 6, 7, 8)
+    print_num(r) // 36
+    print_num(is_even(10))
+    print_num(is_even(11))
+    print_num(many_locals())
+    return r
+}
+
+fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a + b + c + d + e + f + g + h
+}
+
+fn is_even(n: i64) -> i64 {
+    if n == 0 { return 1 }
+    return is_odd(n - 1)
+}
+
+fn is_odd(n: i64) -> i64 {
+    if n == 0 { return 0 }
+    return is_even(n - 1)
+}
+
+fn many_locals() -> i64 {
+    let v1 = 1
+    let v2 = 2
+    let v3 = 3
+    let v4 = 4
+    let v5 = 5
+    let v6 = 6
+    let v7 = 7
+    let v8 = 8
+    let v9 = 9
+    let v10 = 10
+    let v11 = 11
+    let v12 = 12
+    let v13 = 13
+    let v14 = 14
+    return v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14
+}
+EOF
+"$WANG_ARM64" "$TMPD/fns.wg" -o "$TMPD/fns" >/dev/null
+RC=0
+"$TMPD/fns" > "$TMPD/fns.out" || RC=$?
+OUT=$(tr '\n' ',' < "$TMPD/fns.out")
+test "$OUT" = "36,1,0,105," || fail "fns got: $OUT"
+test "$RC" -eq 36 || fail "fns exit code: $RC"
+ok
+
+# 6. 64-bit integer limits, negatives, escapes, eprint
+cat << 'EOF' > "$TMPD/limits.wg"
+fn main() -> i64 {
+    print_num(0)
+    print_num(-42)
+    print_num(9223372036854775807)
+    print_num(-9223372036854775807 - 1)
+    print("tab\there \"ok\" \\done")
+    eprint("stderr_ok")
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/limits.wg" -o "$TMPD/limits" >/dev/null
+"$TMPD/limits" > "$TMPD/limits.out" 2> "$TMPD/limits.err"
+OUT=$(tr '\n' '|' < "$TMPD/limits.out")
+EXPECTED='0|-42|9223372036854775807|-9223372036854775808|tab	here "ok" \done|'
+test "$OUT" = "$EXPECTED" || fail "limits got: $OUT"
+test "$(cat "$TMPD/limits.err")" = "stderr_ok" || fail "eprint got: $(cat "$TMPD/limits.err")"
+ok
+
+# 7. Dynamic Mach-O > 16 KB image (exceeds old fixed 16384B page!)
+{
+    echo "fn main() {"
+    i=0
+    while [ "$i" -lt 1000 ]; do
+        echo "    print(\"line_padding_payload_0123456789\")"
+        i=$((i + 1))
+    done
+    echo "    print(\"dynamic_page_ok\")"
+    echo "}"
+} > "$TMPD/big.wg"
+"$WANG_ARM64" "$TMPD/big.wg" -o "$TMPD/big" >/dev/null
+BIG_SZ=$(stat -f%z "$TMPD/big")
+test "$BIG_SZ" -gt 16384 || fail "expected > 16KB image, got $BIG_SZ"
+"$TMPD/big" | tail -n 1 | grep -q "dynamic_page_ok" || fail "big output"
+ok
+
+echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

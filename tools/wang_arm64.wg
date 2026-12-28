@@ -1,17 +1,25 @@
-// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code v3 (macOS Apple Silicon)
-// Compiles core Wang directly to raw 32-bit ARM64 opcodes inside a minimal 16 KB Mach-O
-// executable — NO cc, NO clang, NO ld, NO assembler, NO libc!
+// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code Compiler (Phase 1)
+// Compiles Wang directly to raw 32-bit ARM64 opcodes inside a standalone Mach-O (macOS),
+// ELF64 (Linux ARM64 / x86_64), or PE32+ (Windows ARM64) executable —
+// NO cc, NO clang, NO ld, NO assembler, NO libc!
 //
-// Supported subset:
-//   - Multiple print("...") statements (raw SYS_write + PC-relative ADR x1 fixups)
-//   - print_num(expr) (native ARM64 UDIV/MSUB decimal converter + stack buffer + SYS_write)
-//   - Integer variables: let x = expr / var y = expr (ARM64 registers x19..x27)
-//   - Assignment: y = expr
-//   - Arithmetic: +, -, * (literals & variables -> real ARM64 MOVZ/ADD/SUB/MUL)
-//   - Control flow: if a <op> b { ... } and while a <op> b { ... } (==, !=, <, <=, >, >=)
-//   - return expr (raw SYS_exit with computed register value in x0)
+// Supported Phase 1 subset (macOS ARM64 & Linux ARM64):
+//   - Real tokenizer (comments, escapes, hex/dec i64 literals, multi-char ops)
+//   - User-defined functions: fn name(a: i64, b: i64) -> i64 { ... } (up to 8 args, full recursion)
+//   - Stack-frame locals (unlimited let/var per function via x29 frame pointer)
+//   - Optional type annotations (: i64, : bool, : str, -> i64, -> void) ignored safely
+//   - Full precedence-aware expressions:
+//       ||  &&  == != < <= > >=  + -  * / %  unary - !  (...)  calls  true/false
+//   - Control flow: if / else if / else, while, for i in a..b (and a..=b), break, continue
+//   - Compound assignments: +=, -=, *=, /=, %=
+//   - Builtins: print("..."), eprint("..."), print_num(expr), os_exit(expr)
+//   - Signed 64-bit print_num (handles 0, negatives, INT64_MIN, INT64_MAX)
+//   - Entry stub calls main() from anywhere in file and exits via SYS_exit
+//   - Dynamic Mach-O __TEXT segment sizing (16 KB page aligned)
 //
-// Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64|windows-arm64]
+// Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64|windows-arm64|linux-x86_64]
+
+// ── Binary byte emitters ─────────────────────────────────────────────────────
 
 fn emit_u16_le(buf: [i64], v: i64) -> [i64] {
     var out = buf
@@ -42,8 +50,10 @@ fn emit_u64_le(buf: [i64], lo: i64, hi: i64) -> [i64] {
 
 fn emit_zeros(buf: [i64], count: i64) -> [i64] {
     var out = buf
-    for i in 0..count {
+    var i: i64 = 0
+    while i < count {
         push(out, 0)
+        i = i + 1
     }
     return out
 }
@@ -63,36 +73,28 @@ fn emit_ascii_pad(buf: [i64], s: str, width: i64) -> [i64] {
     return out
 }
 
-fn find_reg(names: [str], regs: [i64], key: str) -> i64 {
-    var i = len(names) - 1
-    while i >= 0 {
-        if names[i] == key { return regs[i] }
-        i = i - 1
-    }
-    return -1
+fn align_up(v: i64, a: i64) -> i64 {
+    let r = v % a
+    if r == 0 { return v }
+    return v + (a - r)
 }
 
-fn patch_at(code: [i64], idx: i64, val: i64) -> [i64] {
-    var out: [i64] = []
-    var i: i64 = 0
-    let n = len(code)
-    while i < n {
-        if i == idx {
-            push(out, val)
-        } else {
-            push(out, code[i])
-        }
-        i = i + 1
-    }
-    return out
+// ── Verified AArch64 32-bit instruction encoders ─────────────────────────────
+
+fn arm_movz_hw(rd: i64, imm16: i64, hw: i64) -> i64 {
+    return 3531603968 + hw * 2097152 + (imm16 % 65536) * 32 + rd
 }
 
-// Verified ARM64 32-bit instruction encoders
+fn arm_movk_hw(rd: i64, imm16: i64, hw: i64) -> i64 {
+    return 4068474880 + hw * 2097152 + (imm16 % 65536) * 32 + rd
+}
+
+fn arm_movn_hw(rd: i64, imm16: i64, hw: i64) -> i64 {
+    return 2457862144 + hw * 2097152 + (imm16 % 65536) * 32 + rd
+}
+
 fn arm_movz(rd: i64, imm16: i64) -> i64 {
-    var im = imm16
-    if im < 0 { im = 0 }
-    if im > 65535 { im = im % 65536 }
-    return 3531603968 + im * 32 + rd
+    return arm_movz_hw(rd, imm16, 0)
 }
 
 fn arm_mov_reg(rd: i64, rm: i64) -> i64 {
@@ -111,32 +113,8 @@ fn arm_mul_reg(rd: i64, rn: i64, rm: i64) -> i64 {
     return 2600500224 + rm * 65536 + rn * 32 + rd
 }
 
-fn arm_cmp_reg(rn: i64, rm: i64) -> i64 {
-    return 3942645791 + rm * 65536 + rn * 32
-}
-
-// Branch conditional forward/backward by instruction offset (signed delta)
-fn arm_b_cond(cond: i64, delta_insns: i64) -> i64 {
-    var imm19 = delta_insns
-    if imm19 < 0 {
-        imm19 = imm19 + 524288 // 2^19 two's complement
-    }
-    return 1409286144 + imm19 * 32 + cond
-}
-
-// Unconditional branch by instruction offset (signed delta)
-fn arm_b(delta_insns: i64) -> i64 {
-    var imm26 = delta_insns
-    if imm26 < 0 {
-        imm26 = imm26 + 67108864 // 2^26 two's complement
-    }
-    return 335544320 + imm26
-}
-
-fn arm_adr_x1(imm: i64) -> i64 {
-    let immlo = imm % 4
-    let immhi = imm / 4
-    return 268435457 + immlo * 536870912 + immhi * 32
+fn arm_sdiv(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2596277248 + rm * 65536 + rn * 32 + rd
 }
 
 fn arm_udiv(rd: i64, rn: i64, rm: i64) -> i64 {
@@ -147,8 +125,23 @@ fn arm_msub(rd: i64, rn: i64, rm: i64, ra: i64) -> i64 {
     return 2600501248 + rm * 65536 + ra * 1024 + rn * 32 + rd
 }
 
+fn arm_cmp_reg(rn: i64, rm: i64) -> i64 {
+    return 3942645791 + rm * 65536 + rn * 32
+}
+
+// CSET Xd, cond  ->  CSINC Xd, XZR, XZR, invert(cond)
+fn arm_cset(rd: i64, cond: i64) -> i64 {
+    var inv = cond + 1
+    if cond % 2 == 1 { inv = cond - 1 }
+    return 2594113504 + inv * 4096 + rd
+}
+
 fn arm_add_imm(rd: i64, rn: i64, imm12: i64) -> i64 {
     return 2432696320 + imm12 * 1024 + rn * 32 + rd
+}
+
+fn arm_sub_imm(rd: i64, rn: i64, imm12: i64) -> i64 {
+    return 3506438144 + imm12 * 1024 + rn * 32 + rd
 }
 
 fn arm_sub_sp(imm12: i64) -> i64 {
@@ -159,112 +152,1159 @@ fn arm_add_sp(imm12: i64) -> i64 {
     return 2432697343 + imm12 * 1024
 }
 
+// SUB SP, SP, X15 (extended register UXTX)
+fn arm_sub_sp_x15() -> i64 {
+    return 3408880639
+}
+
+// ADD SP, SP, X15 (extended register UXTX)
+fn arm_add_sp_x15() -> i64 {
+    return 2335138815
+}
+
+// MOV X29, SP  (ADD X29, SP, #0)
+fn arm_mov_fp_sp() -> i64 {
+    return 2432697341
+}
+
+// MOV SP, X29  (ADD SP, X29, #0)
+fn arm_mov_sp_fp() -> i64 {
+    return 2432697279
+}
+
+// STP X29, X30, [SP, #-16]!
+fn arm_stp_fp_lr_pre() -> i64 {
+    return 2847898621
+}
+
+// LDP X29, X30, [SP], #16
+fn arm_ldp_fp_lr_post() -> i64 {
+    return 2831252477
+}
+
+// RET
+fn arm_ret() -> i64 {
+    return 3596551104
+}
+
+// STR Xt, [Xn, #slot*8] (unsigned scaled 12-bit offset)
+fn arm_str_slot(rt: i64, rn: i64, slot: i64) -> i64 {
+    return 4177526784 + slot * 1024 + rn * 32 + rt
+}
+
+// LDR Xt, [Xn, #slot*8] (unsigned scaled 12-bit offset)
+fn arm_ldr_slot(rt: i64, rn: i64, slot: i64) -> i64 {
+    return 4181721088 + slot * 1024 + rn * 32 + rt
+}
+
 // STRB Wt, [Xn, Xm]
 fn arm_strb_idx(rt: i64, rn: i64, rm: i64) -> i64 {
     return 941647872 + rm * 65536 + rn * 32 + rt
 }
 
-fn emit_load_atom(code: [i64], atom: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
-    var c = code
-    let a = str_trim(atom)
-    if str_is_i64(a) {
-        push(c, arm_movz(dst, str_to_i64(a)))
-        return c
-    }
-    let r = find_reg(names, regs, a)
-    if r >= 0 {
-        push(c, arm_mov_reg(dst, r))
-        return c
-    }
-    push(c, arm_movz(dst, 0))
-    return c
+fn arm_b_cond(cond: i64, delta_insns: i64) -> i64 {
+    var imm19 = delta_insns
+    if imm19 < 0 { imm19 = imm19 + 524288 }
+    return 1409286144 + imm19 * 32 + cond
 }
 
-fn emit_expr(code: [i64], expr: str, dst: i64, names: [str], regs: [i64]) -> [i64] {
-    var c = code
-    let e = str_trim(expr)
-    let plus_i = str_index_of(e, "+")
-    if plus_i > 0 {
-        c = emit_load_atom(c, str_sub(e, 0, plus_i), 9, names, regs)
-        c = emit_load_atom(c, str_sub(e, plus_i + 1, str_len(e)), 10, names, regs)
-        push(c, arm_add_reg(dst, 9, 10))
-        return c
-    }
-    let mul_i = str_index_of(e, "*")
-    if mul_i > 0 {
-        c = emit_load_atom(c, str_sub(e, 0, mul_i), 9, names, regs)
-        c = emit_load_atom(c, str_sub(e, mul_i + 1, str_len(e)), 10, names, regs)
-        push(c, arm_mul_reg(dst, 9, 10))
-        return c
-    }
-    let sub_i = str_index_of(e, "-")
-    if sub_i > 0 {
-        c = emit_load_atom(c, str_sub(e, 0, sub_i), 9, names, regs)
-        c = emit_load_atom(c, str_sub(e, sub_i + 1, str_len(e)), 10, names, regs)
-        push(c, arm_sub_reg(dst, 9, 10))
-        return c
-    }
-    return emit_load_atom(c, e, dst, names, regs)
+fn arm_cbz(rt: i64, delta_insns: i64) -> i64 {
+    var imm19 = delta_insns
+    if imm19 < 0 { imm19 = imm19 + 524288 }
+    return 3019898880 + imm19 * 32 + rt
 }
 
-// Emit CMP lhs, rhs and return INVERTED ARM64 cond code (to skip body when false)
-fn emit_cond_inv(code: [i64], cond_str: str, names: [str], regs: [i64]) -> [i64] {
-    var c = code
-    var op = ""
-    var oi: i64 = -1
-    var inv_cond: i64 = 1 // default NE
-    if str_index_of(cond_str, "<=") > 0 { op = "<="; oi = str_index_of(cond_str, "<="); inv_cond = 12 } // GT
-    else if str_index_of(cond_str, ">=") > 0 { op = ">="; oi = str_index_of(cond_str, ">="); inv_cond = 11 } // LT
-    else if str_index_of(cond_str, "==") > 0 { op = "=="; oi = str_index_of(cond_str, "=="); inv_cond = 1 }  // NE
-    else if str_index_of(cond_str, "!=") > 0 { op = "!="; oi = str_index_of(cond_str, "!="); inv_cond = 0 }  // EQ
-    else if str_index_of(cond_str, "<") > 0 { op = "<"; oi = str_index_of(cond_str, "<"); inv_cond = 10 }    // GE
-    else if str_index_of(cond_str, ">") > 0 { op = ">"; oi = str_index_of(cond_str, ">"); inv_cond = 13 }    // LE
-    if oi > 0 {
-        let lhs = str_sub(cond_str, 0, oi)
-        let rhs = str_sub(cond_str, oi + str_len(op), str_len(cond_str))
-        c = emit_load_atom(c, lhs, 9, names, regs)
-        c = emit_load_atom(c, rhs, 10, names, regs)
-        push(c, arm_cmp_reg(9, 10))
-    }
-    push(c, inv_cond) // caller pops last element as inv_cond!
-    return c
+fn arm_cbnz(rt: i64, delta_insns: i64) -> i64 {
+    var imm19 = delta_insns
+    if imm19 < 0 { imm19 = imm19 + 524288 }
+    return 3036676096 + imm19 * 32 + rt
 }
 
-// Native ARM64 print_num(expr): converts unsigned 64-bit integer to decimal on stack & SYS_write
-fn emit_print_num(code: [i64], expr: str, names: [str], regs: [i64], sys_reg: i64, sys_write: i64, svc_insn: i64) -> [i64] {
-    var c = emit_expr(code, expr, 11, names, regs) // x11 = value
-    push(c, arm_sub_sp(32))                        // reserve 32B stack buf
-    push(c, arm_movz(12, 31))                      // x12 = index = 31
-    push(c, arm_movz(13, 10))                      // x13 = '\n' (10)
-    push(c, arm_add_imm(14, 31, 0))                // x14 = sp (Wait: add x14, sp, #0)
-    push(c, arm_strb_idx(13, 14, 12))              // buf[31] = '\n'
-    push(c, arm_movz(15, 10))                      // x15 = divisor 10
-    // loop at +0:
-    push(c, arm_udiv(9, 11, 15))                   // x9 = val / 10
-    push(c, arm_msub(10, 9, 15, 11))               // x10 = val - (x9 * 10)
-    push(c, arm_add_imm(10, 10, 48))               // x10 += '0'
-    push(c, arm_movz(13, 1))                       // x13 = 1
-    push(c, arm_sub_reg(12, 12, 13))               // x12 -= 1
-    push(c, arm_strb_idx(10, 14, 12))              // buf[x12] = digit
-    push(c, arm_mov_reg(11, 9))                    // val = x9
-    push(c, arm_movz(13, 0))                       // x13 = 0
-    push(c, arm_cmp_reg(11, 13))                   // cmp val, 0
-    push(c, arm_b_cond(1, -9))                     // b.ne loop (back 9 insns to udiv!)
+fn arm_b(delta_insns: i64) -> i64 {
+    var imm26 = delta_insns
+    if imm26 < 0 { imm26 = imm26 + 67108864 }
+    return 335544320 + imm26
+}
+
+fn arm_bl(delta_insns: i64) -> i64 {
+    var imm26 = delta_insns
+    if imm26 < 0 { imm26 = imm26 + 67108864 }
+    return 2483027968 + imm26
+}
+
+fn arm_adr_x1(imm: i64) -> i64 {
+    let immlo = imm % 4
+    let immhi = imm / 4
+    return 268435457 + immlo * 536870912 + immhi * 32
+}
+
+// ── Code buffer helpers (O(1) map-backed state) ──────────────────────────────
+
+fn c_emit(st: i64, insn: i64) -> i64 {
+    let pc = map_get_i64(st, "clen")
+    map_set_i64(st, "c" + i64_to_str(pc), insn)
+    map_set_i64(st, "clen", pc + 1)
+    return pc
+}
+
+fn c_pc(st: i64) -> i64 {
+    return map_get_i64(st, "clen")
+}
+
+fn c_patch(st: i64, pc: i64, insn: i64) -> void {
+    map_set_i64(st, "c" + i64_to_str(pc), insn)
+}
+
+fn c_emit_imm64(st: i64, rd: i64, val: i64) -> void {
+    if val >= 0 && val <= 65535 {
+        let _p = c_emit(st, arm_movz_hw(rd, val, 0))
+        return
+    }
+    // Special guard for INT64_MIN (-9223372036854775808 = 0x8000_0000_0000_0000)
+    if val == -9223372036854775807 - 1 {
+        let _p = c_emit(st, arm_movz_hw(rd, 32768, 3))
+        return
+    }
+    if val < 0 {
+        let nv = (-val) - 1
+        let h0 = nv % 65536
+        let r1 = nv / 65536
+        let h1 = r1 % 65536
+        let r2 = r1 / 65536
+        let h2 = r2 % 65536
+        let h3 = (r2 / 65536) % 65536
+        let _p0 = c_emit(st, arm_movn_hw(rd, h0, 0))
+        if h1 != 0 { let _p = c_emit(st, arm_movk_hw(rd, 65535 - h1, 1)) }
+        if h2 != 0 { let _p = c_emit(st, arm_movk_hw(rd, 65535 - h2, 2)) }
+        if h3 != 0 { let _p = c_emit(st, arm_movk_hw(rd, 65535 - h3, 3)) }
+        return
+    }
+    let h0 = val % 65536
+    let r1 = val / 65536
+    let h1 = r1 % 65536
+    let r2 = r1 / 65536
+    let h2 = r2 % 65536
+    let h3 = (r2 / 65536) % 65536
+    let _p0 = c_emit(st, arm_movz_hw(rd, h0, 0))
+    if h1 != 0 { let _p = c_emit(st, arm_movk_hw(rd, h1, 1)) }
+    if h2 != 0 { let _p = c_emit(st, arm_movk_hw(rd, h2, 2)) }
+    if h3 != 0 { let _p = c_emit(st, arm_movk_hw(rd, h3, 3)) }
+}
+
+fn c_emit_str_slot(st: i64, rt: i64, slot: i64) -> void {
+    if slot < 4096 {
+        let _p = c_emit(st, arm_str_slot(rt, 29, slot))
+        return
+    }
+    c_emit_imm64(st, 15, slot * 8)
+    let _p1 = c_emit(st, arm_add_reg(15, 29, 15))
+    let _p2 = c_emit(st, arm_str_slot(rt, 15, 0))
+}
+
+fn c_emit_ldr_slot(st: i64, rt: i64, slot: i64) -> void {
+    if slot < 4096 {
+        let _p = c_emit(st, arm_ldr_slot(rt, 29, slot))
+        return
+    }
+    c_emit_imm64(st, 15, slot * 8)
+    let _p1 = c_emit(st, arm_add_reg(15, 29, 15))
+    let _p2 = c_emit(st, arm_ldr_slot(rt, 15, 0))
+}
+
+fn add_str_pool(st: i64, s: str) -> i64 {
+    let idx = map_get_i64(st, "scnt")
+    let off = map_get_i64(st, "spool_len")
+    let sl = str_len(s)
+    map_set_str(st, "s" + i64_to_str(idx), s)
+    map_set_i64(st, "so" + i64_to_str(idx), off)
+    map_set_i64(st, "sl" + i64_to_str(idx), sl)
+    map_set_i64(st, "scnt", idx + 1)
+    map_set_i64(st, "spool_len", off + sl)
+    return idx
+}
+
+fn add_str_fixup(st: i64, pc: i64, str_idx: i64) -> void {
+    let fx = map_get_i64(st, "fx_cnt")
+    map_set_i64(st, "fxi" + i64_to_str(fx), pc)
+    map_set_i64(st, "fxs" + i64_to_str(fx), str_idx)
+    map_set_i64(st, "fx_cnt", fx + 1)
+}
+
+fn add_bl_fixup(st: i64, pc: i64, fname: str, line: i64) -> void {
+    let cnt = map_get_i64(st, "bl_cnt")
+    map_set_i64(st, "bli" + i64_to_str(cnt), pc)
+    map_set_str(st, "bln" + i64_to_str(cnt), fname)
+    map_set_i64(st, "bll" + i64_to_str(cnt), line)
+    map_set_i64(st, "bl_cnt", cnt + 1)
+}
+
+fn emit_write_lit(st: i64, fd: i64, msg: str) -> void {
+    let is_win = map_get_i64(st, "is_win")
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let sys_write = map_get_i64(st, "sys_write")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    let sidx = add_str_pool(st, msg)
+    let mlen = str_len(msg)
+    if is_win == 1 {
+        // GetStdHandle(STD_OUTPUT_HANDLE = -11 / STD_ERROR_HANDLE = -12) -> x0
+        let _w0 = c_emit(st, 3506471935) // sub sp, sp, #32
+        var h_imm = 310378816            // movn w0, #10 (-11)
+        if fd == 2 { h_imm = 310378848 } // movn w0, #11 (-12)
+        let _w1 = c_emit(st, h_imm)
+        let _w2 = c_emit(st, 2952790032) // adrp x16, #0x1000
+        let _w3 = c_emit(st, 4181731856) // ldr x16, [x16, #0x50] (GetStdHandle)
+        let _w4 = c_emit(st, 3594453504) // blr x16
+        let fix_pc = c_emit(st, 268435457)
+        add_str_fixup(st, fix_pc, sidx)
+        c_emit_imm64(st, 2, mlen)
+        let _w5 = c_emit(st, 2432697315) // add x3, sp, #0
+        let _w6 = c_emit(st, 3531603972) // movz x4, #0
+        let _w7 = c_emit(st, 2952790032) // adrp x16, #0x1000
+        let _w8 = c_emit(st, 4181732880) // ldr x16, [x16, #0x58] (WriteFile)
+        let _w9 = c_emit(st, 3594453504) // blr x16
+        let _wa = c_emit(st, 2432730111) // add sp, sp, #32
+        return
+    }
+    let _p0 = c_emit(st, arm_movz(0, fd))
+    let fix_pc = c_emit(st, 268435457) // patched with ADR x1, #imm
+    add_str_fixup(st, fix_pc, sidx)
+    c_emit_imm64(st, 2, mlen)
+    let _p1 = c_emit(st, arm_movz(sys_reg, sys_write))
+    let _p2 = c_emit(st, svc_insn)
+}
+
+// Signed 64-bit decimal print_num using value already in x0 (handles 0, negatives, INT64_MIN)
+fn emit_print_x0_i64(st: i64) -> void {
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let sys_write = map_get_i64(st, "sys_write")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    let _p0 = c_emit(st, arm_mov_reg(11, 0))       // x11 = val
+    let _p1 = c_emit(st, arm_sub_sp(32))           // reserve 32B stack buf
+    let _p2 = c_emit(st, arm_add_imm(14, 31, 0))   // x14 = sp
+    let _p3 = c_emit(st, arm_movz(12, 31))         // x12 = idx = 31
+    let _p4 = c_emit(st, arm_movz(13, 10))         // x13 = '\n'
+    let _p5 = c_emit(st, arm_strb_idx(13, 14, 12)) // buf[31] = '\n'
+    // Save sign flag in x17 (0 = positive, 1 = negative)
+    let _s0 = c_emit(st, arm_movz(17, 0))          // x17 = 0
+    let _s1 = c_emit(st, arm_cmp_reg(11, 31))      // cmp x11, xzr
+    let skip_neg_pc = c_emit(st, arm_b_cond(10, 0)) // b.ge skip_neg
+    let _s2 = c_emit(st, arm_movz(17, 1))          // x17 = 1
+    let _s3 = c_emit(st, arm_sub_reg(11, 31, 11))  // x11 = -x11 (INT64_MIN stays 0x8000... -> unsigned!)
+    c_patch(st, skip_neg_pc, arm_b_cond(10, c_pc(st) - skip_neg_pc))
+    let _l0 = c_emit(st, arm_movz(15, 10))         // x15 = 10
+    let loop_pc = c_pc(st)
+    let _l1 = c_emit(st, arm_udiv(9, 11, 15))      // x9 = val / 10 (unsigned)
+    let _l2 = c_emit(st, arm_msub(10, 9, 15, 11))  // x10 = val - x9 * 10
+    let _l3 = c_emit(st, arm_add_imm(10, 10, 48))  // x10 += '0'
+    let _l4 = c_emit(st, arm_movz(13, 1))
+    let _l5 = c_emit(st, arm_sub_reg(12, 12, 13))  // x12 -= 1
+    let _l6 = c_emit(st, arm_strb_idx(10, 14, 12)) // buf[x12] = digit
+    let _l7 = c_emit(st, arm_mov_reg(11, 9))       // val = x9
+    let _l8 = c_emit(st, arm_cmp_reg(11, 31))      // cmp val, 0
+    let _l9 = c_emit(st, arm_b_cond(1, loop_pc - c_pc(st))) // b.ne loop
+    // Prepend '-' if negative
+    let skip_minus_pc = c_emit(st, arm_cbz(17, 0))
+    let _m0 = c_emit(st, arm_movz(13, 1))
+    let _m1 = c_emit(st, arm_sub_reg(12, 12, 13))  // x12 -= 1
+    let _m2 = c_emit(st, arm_movz(10, 45))         // '-'
+    let _m3 = c_emit(st, arm_strb_idx(10, 14, 12))
+    c_patch(st, skip_minus_pc, arm_cbz(17, c_pc(st) - skip_minus_pc))
     // write(1, sp + x12, 32 - x12)
-    push(c, arm_movz(0, 1))                        // stdout
-    push(c, arm_add_reg(1, 14, 12))                // ptr = sp + x12
-    push(c, arm_movz(13, 32))
-    push(c, arm_sub_reg(2, 13, 12))                // len = 32 - x12
-    push(c, arm_movz(sys_reg, sys_write))           // SYS_write
-    push(c, svc_insn)                              // svc
-    push(c, arm_add_sp(32))                        // restore sp
-    return c
+    let _w0 = c_emit(st, arm_movz(0, 1))
+    let _w1 = c_emit(st, arm_add_reg(1, 14, 12))
+    let _w2 = c_emit(st, arm_movz(13, 32))
+    let _w3 = c_emit(st, arm_sub_reg(2, 13, 12))
+    let _w4 = c_emit(st, arm_movz(sys_reg, sys_write))
+    let _w5 = c_emit(st, svc_insn)
+    let _w6 = c_emit(st, arm_add_sp(32))
+}
+
+fn emit_exit_stub(st: i64) -> void {
+    let is_win = map_get_i64(st, "is_win")
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let sys_exit = map_get_i64(st, "sys_exit")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    if is_win == 1 {
+        let _w0 = c_emit(st, 2952790032) // adrp x16, #0x1000
+        let _w1 = c_emit(st, 4181730832) // ldr x16, [x16, #0x48] (ExitProcess)
+        let _w2 = c_emit(st, 3592356352) // br x16
+        return
+    }
+    let _e0 = c_emit(st, arm_movz(sys_reg, sys_exit))
+    let _e1 = c_emit(st, svc_insn)
+}
+
+// ── Tokenizer ────────────────────────────────────────────────────────────────
+// Token kinds:
+//   0 = EOF, 1 = INT, 2 = STR, 3 = IDENT, 4 = SYM/OP
+
+fn is_alpha(b: i64) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+fn is_digit(b: i64) -> bool {
+    return b >= 48 && b <= 57
+}
+
+fn is_alnum(b: i64) -> bool {
+    return is_alpha(b) || is_digit(b)
+}
+
+fn hex_val(b: i64) -> i64 {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    return -1
+}
+
+fn tok_add(lx: i64, kind: i64, val: str, line: i64) -> void {
+    let n = map_get_i64(lx, "tlen")
+    map_set_i64(lx, "tk" + i64_to_str(n), kind)
+    map_set_str(lx, "tv" + i64_to_str(n), val)
+    map_set_i64(lx, "tl" + i64_to_str(n), line)
+    map_set_i64(lx, "tlen", n + 1)
+}
+
+fn tokenize(src: str) -> i64 {
+    let lx = map_new()
+    map_set_i64(lx, "tlen", 0)
+    map_set_i64(lx, "pos", 0)
+    let n = str_len(src)
+    var i: i64 = 0
+    var line: i64 = 1
+    while i < n {
+        let b = str_byte(src, i)
+        if b == 10 {
+            line = line + 1
+            i = i + 1
+            continue
+        }
+        if b == 32 || b == 9 || b == 13 || b == 59 {
+            i = i + 1
+            continue
+        }
+        // Line comment //
+        if b == 47 && i + 1 < n && str_byte(src, i + 1) == 47 {
+            while i < n && str_byte(src, i) != 10 { i = i + 1 }
+            continue
+        }
+        // Block comment /* ... */
+        if b == 47 && i + 1 < n && str_byte(src, i + 1) == 42 {
+            i = i + 2
+            while i + 1 < n && !(str_byte(src, i) == 42 && str_byte(src, i + 1) == 47) {
+                if str_byte(src, i) == 10 { line = line + 1 }
+                i = i + 1
+            }
+            if i + 1 < n { i = i + 2 }
+            continue
+        }
+        // String literal "..."
+        if b == 34 {
+            i = i + 1
+            var s = ""
+            while i < n && str_byte(src, i) != 34 {
+                let c = str_byte(src, i)
+                if c == 92 && i + 1 < n {
+                    let nx = str_byte(src, i + 1)
+                    if nx == 110 { s = s + "\n" }
+                    else if nx == 116 { s = s + "\t" }
+                    else if nx == 114 { s = s + "\r" }
+                    else if nx == 34 { s = s + "\"" }
+                    else if nx == 92 { s = s + "\\" }
+                    else { s = s + str_sub(src, i + 1, i + 2) }
+                    i = i + 2
+                } else {
+                    if c == 10 { line = line + 1 }
+                    s = s + str_sub(src, i, i + 1)
+                    i = i + 1
+                }
+            }
+            if i < n { i = i + 1 }
+            tok_add(lx, 2, s, line)
+            continue
+        }
+        // Integer literal (decimal or 0x hex)
+        if is_digit(b) {
+            if b == 48 && i + 1 < n && (str_byte(src, i + 1) == 120 || str_byte(src, i + 1) == 88) {
+                i = i + 2
+                var hv: i64 = 0
+                while i < n {
+                    let d = hex_val(str_byte(src, i))
+                    if d < 0 { break }
+                    hv = hv * 16 + d
+                    i = i + 1
+                }
+                tok_add(lx, 1, i64_to_str(hv), line)
+                continue
+            }
+            let st_i = i
+            while i < n && (is_digit(str_byte(src, i)) || str_byte(src, i) == 95) {
+                i = i + 1
+            }
+            let raw = str_replace(str_sub(src, st_i, i), "_", "")
+            tok_add(lx, 1, raw, line)
+            continue
+        }
+        // Identifier / keyword
+        if is_alpha(b) {
+            let st_i = i
+            while i < n && is_alnum(str_byte(src, i)) { i = i + 1 }
+            tok_add(lx, 3, str_sub(src, st_i, i), line)
+            continue
+        }
+        // 3-char operator ..=
+        if i + 2 < n && str_sub(src, i, i + 3) == "..=" {
+            tok_add(lx, 4, "..=", line)
+            i = i + 3
+            continue
+        }
+        // 2-char operators
+        if i + 1 < n {
+            let two = str_sub(src, i, i + 2)
+            if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "::" {
+                tok_add(lx, 4, two, line)
+                i = i + 2
+                continue
+            }
+        }
+        // Single-char symbol
+        tok_add(lx, 4, str_sub(src, i, i + 1), line)
+        i = i + 1
+    }
+    tok_add(lx, 0, "", line)
+    return lx
+}
+
+fn tk(lx: i64) -> i64 {
+    let p = map_get_i64(lx, "pos")
+    return map_get_i64(lx, "tk" + i64_to_str(p))
+}
+
+fn tv(lx: i64) -> str {
+    let p = map_get_i64(lx, "pos")
+    return map_get_str(lx, "tv" + i64_to_str(p))
+}
+
+fn tl(lx: i64) -> i64 {
+    let p = map_get_i64(lx, "pos")
+    return map_get_i64(lx, "tl" + i64_to_str(p))
+}
+
+fn t_adv(lx: i64) -> void {
+    let p = map_get_i64(lx, "pos")
+    map_set_i64(lx, "pos", p + 1)
+}
+
+fn t_is(lx: i64, s: str) -> bool {
+    return tk(lx) != 0 && tv(lx) == s
+}
+
+fn t_eat(lx: i64, s: str) -> bool {
+    if t_is(lx, s) {
+        t_adv(lx)
+        return true
+    }
+    return false
+}
+
+fn fail_at(line: i64, msg: str) -> void {
+    eprint("wang_arm64: line " + i64_to_str(line) + ": " + msg)
+    os_exit(1)
+}
+
+// ── Frame slot helpers ───────────────────────────────────────────────────────
+
+fn fn_reset_frame(st: i64, fname: str, local_base: i64) -> void {
+    map_set_str(st, "cur_fn", fname)
+    map_set_i64(st, "slot_cnt", 0)
+    map_set_i64(st, "tmp_base", local_base)
+    map_set_i64(st, "tmp_depth", 0)
+    map_set_i64(st, "max_tmp", 0)
+    map_set_i64(st, "ret_cnt", 0)
+    map_set_i64(st, "loop_depth", 0)
+    map_set_i64(st, "fn_gen", map_get_i64(st, "fn_gen") + 1)
+}
+
+fn alloc_local(st: i64, name: str) -> i64 {
+    let gen = map_get_i64(st, "fn_gen")
+    let key = "v" + i64_to_str(gen) + "_" + name
+    if map_has(st, key) {
+        return map_get_i64(st, key)
+    }
+    let s = map_get_i64(st, "slot_cnt")
+    map_set_i64(st, key, s)
+    map_set_i64(st, "slot_cnt", s + 1)
+    return s
+}
+
+fn find_local(st: i64, name: str) -> i64 {
+    let gen = map_get_i64(st, "fn_gen")
+    let key = "v" + i64_to_str(gen) + "_" + name
+    if map_has(st, key) {
+        return map_get_i64(st, key)
+    }
+    return -1
+}
+
+fn push_tmp(st: i64) -> i64 {
+    let d = map_get_i64(st, "tmp_depth")
+    let base = map_get_i64(st, "tmp_base")
+    let slot = base + d
+    map_set_i64(st, "tmp_depth", d + 1)
+    if d + 1 > map_get_i64(st, "max_tmp") {
+        map_set_i64(st, "max_tmp", d + 1)
+    }
+    return slot
+}
+
+fn pop_tmp(st: i64) -> void {
+    let d = map_get_i64(st, "tmp_depth")
+    if d > 0 { map_set_i64(st, "tmp_depth", d - 1) }
+}
+
+// ── Type annotation skipper (optional : Type) ────────────────────────────────
+
+fn skip_type(lx: i64) -> void {
+    if t_eat(lx, "[") {
+        skip_type(lx)
+        let _r = t_eat(lx, "]")
+        return
+    }
+    if tk(lx) == 3 {
+        t_adv(lx)
+        if t_eat(lx, "?") { return }
+    }
+}
+
+// ── Pre-scan local count inside a function body ──────────────────────────────
+// Guarantees zero slot collision between locals and expression temporaries.
+
+fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
+    var count = nparams
+    var depth: i64 = 0
+    var p = start_pos
+    let total = map_get_i64(lx, "tlen")
+    while p < total {
+        let s = map_get_str(lx, "tv" + i64_to_str(p))
+        let k = map_get_i64(lx, "tk" + i64_to_str(p))
+        if k == 0 { break }
+        if s == "{" { depth = depth + 1 }
+        else if s == "}" {
+            depth = depth - 1
+            if depth == 0 { break }
+        } else if k == 3 && (s == "let" || s == "var") {
+            count = count + 1
+        } else if k == 3 && s == "for" {
+            // loop var + hidden __end slot
+            count = count + 2
+        }
+        p = p + 1
+    }
+    return count
+}
+
+// ── Recursive-descent expression compiler (result always in x0) ──────────────
+
+fn compile_expr(lx: i64, st: i64) -> void {
+    compile_or(lx, st)
+}
+
+fn compile_or(lx: i64, st: i64) -> void {
+    compile_and(lx, st)
+    while t_eat(lx, "||") {
+        let cbnz_pc = c_emit(st, arm_cbnz(0, 0))
+        compile_and(lx, st)
+        let _c0 = c_emit(st, arm_cmp_reg(0, 31))
+        let _c1 = c_emit(st, arm_cset(0, 1)) // NE
+        let end_b = c_emit(st, arm_b(0))
+        c_patch(st, cbnz_pc, arm_cbnz(0, c_pc(st) - cbnz_pc))
+        let _t0 = c_emit(st, arm_movz(0, 1))
+        c_patch(st, end_b, arm_b(c_pc(st) - end_b))
+    }
+}
+
+fn compile_and(lx: i64, st: i64) -> void {
+    compile_eq(lx, st)
+    while t_eat(lx, "&&") {
+        let cbz_pc = c_emit(st, arm_cbz(0, 0))
+        compile_eq(lx, st)
+        let _c0 = c_emit(st, arm_cmp_reg(0, 31))
+        let _c1 = c_emit(st, arm_cset(0, 1)) // NE
+        c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+    }
+}
+
+fn emit_cmp_op(st: i64, cond: i64) -> void {
+    let _c0 = c_emit(st, arm_cmp_reg(0, 1))
+    let _c1 = c_emit(st, arm_cset(0, cond))
+}
+
+fn compile_eq(lx: i64, st: i64) -> void {
+    compile_rel(lx, st)
+    while t_is(lx, "==") || t_is(lx, "!=") {
+        let op = tv(lx)
+        t_adv(lx)
+        let ts = push_tmp(st)
+        c_emit_str_slot(st, 0, ts)
+        compile_rel(lx, st)
+        let _m = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_ldr_slot(st, 0, ts)
+        pop_tmp(st)
+        if op == "==" { emit_cmp_op(st, 0) }
+        else { emit_cmp_op(st, 1) }
+    }
+}
+
+fn compile_rel(lx: i64, st: i64) -> void {
+    compile_add(lx, st)
+    while t_is(lx, "<") || t_is(lx, "<=") || t_is(lx, ">") || t_is(lx, ">=") {
+        let op = tv(lx)
+        t_adv(lx)
+        let ts = push_tmp(st)
+        c_emit_str_slot(st, 0, ts)
+        compile_add(lx, st)
+        let _m = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_ldr_slot(st, 0, ts)
+        pop_tmp(st)
+        if op == "<" { emit_cmp_op(st, 11) }       // LT
+        else if op == "<=" { emit_cmp_op(st, 13) } // LE
+        else if op == ">" { emit_cmp_op(st, 12) }  // GT
+        else { emit_cmp_op(st, 10) }               // GE
+    }
+}
+
+fn compile_add(lx: i64, st: i64) -> void {
+    compile_mul(lx, st)
+    while t_is(lx, "+") || t_is(lx, "-") {
+        let op = tv(lx)
+        t_adv(lx)
+        let ts = push_tmp(st)
+        c_emit_str_slot(st, 0, ts)
+        compile_mul(lx, st)
+        let _m = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_ldr_slot(st, 0, ts)
+        pop_tmp(st)
+        if op == "+" {
+            let _a = c_emit(st, arm_add_reg(0, 0, 1))
+        } else {
+            let _s = c_emit(st, arm_sub_reg(0, 0, 1))
+        }
+    }
+}
+
+fn compile_mul(lx: i64, st: i64) -> void {
+    compile_unary(lx, st)
+    while t_is(lx, "*") || t_is(lx, "/") || t_is(lx, "%") {
+        let op = tv(lx)
+        t_adv(lx)
+        let ts = push_tmp(st)
+        c_emit_str_slot(st, 0, ts)
+        compile_unary(lx, st)
+        let _m = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_ldr_slot(st, 0, ts)
+        pop_tmp(st)
+        if op == "*" {
+            let _p = c_emit(st, arm_mul_reg(0, 0, 1))
+        } else if op == "/" {
+            let _p = c_emit(st, arm_sdiv(0, 0, 1))
+        } else {
+            let _p0 = c_emit(st, arm_sdiv(9, 0, 1))
+            let _p1 = c_emit(st, arm_msub(0, 9, 1, 0))
+        }
+    }
+}
+
+fn compile_unary(lx: i64, st: i64) -> void {
+    if t_eat(lx, "-") {
+        // Constant fold negative integer literal directly
+        if tk(lx) == 1 {
+            let num_s = tv(lx)
+            t_adv(lx)
+            c_emit_imm64(st, 0, 0 - str_to_i64(num_s))
+            return
+        }
+        compile_unary(lx, st)
+        let _n = c_emit(st, arm_sub_reg(0, 31, 0))
+        return
+    }
+    if t_eat(lx, "!") {
+        compile_unary(lx, st)
+        let _c0 = c_emit(st, arm_cmp_reg(0, 31))
+        let _c1 = c_emit(st, arm_cset(0, 0)) // EQ
+        return
+    }
+    if t_eat(lx, "+") {
+        compile_unary(lx, st)
+        return
+    }
+    compile_primary(lx, st)
+}
+
+fn compile_primary(lx: i64, st: i64) -> void {
+    let k = tk(lx)
+    let line = tl(lx)
+    if k == 1 {
+        let v = str_to_i64(tv(lx))
+        t_adv(lx)
+        c_emit_imm64(st, 0, v)
+        return
+    }
+    if t_eat(lx, "(") {
+        compile_expr(lx, st)
+        if !t_eat(lx, ")") {
+            fail_at(line, "expected ')'")
+        }
+        return
+    }
+    if k == 3 {
+        let name = tv(lx)
+        t_adv(lx)
+        if name == "true" {
+            let _p = c_emit(st, arm_movz(0, 1))
+            return
+        }
+        if name == "false" {
+            let _p = c_emit(st, arm_movz(0, 0))
+            return
+        }
+        // Function call
+        if t_eat(lx, "(") {
+            var argc: i64 = 0
+            var arg_slots: [i64] = []
+            while !t_is(lx, ")") && tk(lx) != 0 {
+                if argc >= 8 {
+                    fail_at(line, "max 8 arguments supported in Phase 1 ARM64 backend: " + name)
+                }
+                compile_expr(lx, st)
+                let ts = push_tmp(st)
+                c_emit_str_slot(st, 0, ts)
+                push(arg_slots, ts)
+                argc = argc + 1
+                let _cm = t_eat(lx, ",")
+            }
+            if !t_eat(lx, ")") {
+                fail_at(line, "expected ')' after call arguments")
+            }
+            var ai: i64 = 0
+            while ai < argc {
+                c_emit_ldr_slot(st, ai, arg_slots[ai])
+                ai = ai + 1
+            }
+            var pi: i64 = 0
+            while pi < argc {
+                pop_tmp(st)
+                pi = pi + 1
+            }
+            let bl_pc = c_emit(st, arm_bl(0))
+            add_bl_fixup(st, bl_pc, name, line)
+            return
+        }
+        // Variable load
+        let slot = find_local(st, name)
+        if slot < 0 {
+            fail_at(line, "unknown variable: " + name)
+        }
+        c_emit_ldr_slot(st, 0, slot)
+        return
+    }
+    fail_at(line, "unexpected token in expression: " + tv(lx))
+}
+
+// ── Statement compiler ───────────────────────────────────────────────────────
+
+fn loop_push(st: i64) -> i64 {
+    let d = map_get_i64(st, "loop_depth") + 1
+    map_set_i64(st, "loop_depth", d)
+    map_set_i64(st, "lb_cnt_" + i64_to_str(d), 0)
+    map_set_i64(st, "lc_cnt_" + i64_to_str(d), 0)
+    return d
+}
+
+fn loop_add_break(st: i64, d: i64, pc: i64) -> void {
+    let k = "lb_cnt_" + i64_to_str(d)
+    let n = map_get_i64(st, k)
+    map_set_i64(st, "lb_" + i64_to_str(d) + "_" + i64_to_str(n), pc)
+    map_set_i64(st, k, n + 1)
+}
+
+fn loop_add_cont(st: i64, d: i64, pc: i64) -> void {
+    let k = "lc_cnt_" + i64_to_str(d)
+    let n = map_get_i64(st, k)
+    map_set_i64(st, "lc_" + i64_to_str(d) + "_" + i64_to_str(n), pc)
+    map_set_i64(st, k, n + 1)
+}
+
+fn loop_patch_conts(st: i64, d: i64, target_pc: i64) -> void {
+    let n = map_get_i64(st, "lc_cnt_" + i64_to_str(d))
+    var i: i64 = 0
+    while i < n {
+        let jpc = map_get_i64(st, "lc_" + i64_to_str(d) + "_" + i64_to_str(i))
+        c_patch(st, jpc, arm_b(target_pc - jpc))
+        i = i + 1
+    }
+}
+
+fn loop_patch_breaks_and_pop(st: i64, d: i64, end_pc: i64) -> void {
+    let n = map_get_i64(st, "lb_cnt_" + i64_to_str(d))
+    var i: i64 = 0
+    while i < n {
+        let jpc = map_get_i64(st, "lb_" + i64_to_str(d) + "_" + i64_to_str(i))
+        c_patch(st, jpc, arm_b(end_pc - jpc))
+        i = i + 1
+    }
+    map_set_i64(st, "loop_depth", d - 1)
+}
+
+fn compile_block(lx: i64, st: i64) -> void {
+    let line = tl(lx)
+    if !t_eat(lx, "{") {
+        fail_at(line, "expected '{'")
+    }
+    while !t_is(lx, "}") && tk(lx) != 0 {
+        compile_stmt(lx, st)
+    }
+    if !t_eat(lx, "}") {
+        fail_at(line, "expected '}'")
+    }
+}
+
+fn compile_if(lx: i64, st: i64) -> void {
+    compile_expr(lx, st)
+    let cbz_pc = c_emit(st, arm_cbz(0, 0))
+    compile_block(lx, st)
+    if t_eat(lx, "else") {
+        let end_b = c_emit(st, arm_b(0))
+        c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+        if t_eat(lx, "if") {
+            compile_if(lx, st)
+        } else {
+            compile_block(lx, st)
+        }
+        c_patch(st, end_b, arm_b(c_pc(st) - end_b))
+        return
+    }
+    c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+}
+
+fn compile_stmt(lx: i64, st: i64) -> void {
+    let line = tl(lx)
+    if tk(lx) == 3 {
+        let kw = tv(lx)
+        if kw == "let" || kw == "var" {
+            t_adv(lx)
+            if tk(lx) != 3 { fail_at(line, "expected variable name") }
+            let vname = tv(lx)
+            t_adv(lx)
+            if t_eat(lx, ":") { skip_type(lx) }
+            if !t_eat(lx, "=") { fail_at(line, "expected '=' in " + kw) }
+            compile_expr(lx, st)
+            let slot = alloc_local(st, vname)
+            c_emit_str_slot(st, 0, slot)
+            return
+        }
+        if kw == "if" {
+            t_adv(lx)
+            compile_if(lx, st)
+            return
+        }
+        if kw == "while" {
+            t_adv(lx)
+            let ld = loop_push(st)
+            let start_pc = c_pc(st)
+            compile_expr(lx, st)
+            let cbz_pc = c_emit(st, arm_cbz(0, 0))
+            compile_block(lx, st)
+            loop_patch_conts(st, ld, start_pc)
+            let _b = c_emit(st, arm_b(start_pc - c_pc(st)))
+            let end_pc = c_pc(st)
+            c_patch(st, cbz_pc, arm_cbz(0, end_pc - cbz_pc))
+            loop_patch_breaks_and_pop(st, ld, end_pc)
+            return
+        }
+        if kw == "for" {
+            t_adv(lx)
+            if tk(lx) != 3 { fail_at(line, "expected loop variable name") }
+            let vname = tv(lx)
+            t_adv(lx)
+            if !t_eat(lx, "in") { fail_at(line, "expected 'in' in for loop") }
+            let v_slot = alloc_local(st, vname)
+            let e_slot = alloc_local(st, "__fend_" + i64_to_str(map_get_i64(st, "slot_cnt")))
+            compile_expr(lx, st)
+            c_emit_str_slot(st, 0, v_slot)
+            var inclusive = false
+            if t_eat(lx, "..=") {
+                inclusive = true
+            } else if !t_eat(lx, "..") {
+                fail_at(line, "expected '..' or '..=' in for loop")
+            }
+            compile_expr(lx, st)
+            c_emit_str_slot(st, 0, e_slot)
+            let ld = loop_push(st)
+            let start_pc = c_pc(st)
+            c_emit_ldr_slot(st, 9, v_slot)
+            c_emit_ldr_slot(st, 10, e_slot)
+            let _cm = c_emit(st, arm_cmp_reg(9, 10))
+            var exit_cond: i64 = 10 // GE (skip when v >= end)
+            if inclusive { exit_cond = 12 } // GT (skip when v > end)
+            let br_exit = c_emit(st, arm_b_cond(exit_cond, 0))
+            compile_block(lx, st)
+            let step_pc = c_pc(st)
+            loop_patch_conts(st, ld, step_pc)
+            c_emit_ldr_slot(st, 9, v_slot)
+            let _inc = c_emit(st, arm_add_imm(9, 9, 1))
+            c_emit_str_slot(st, 9, v_slot)
+            let _back = c_emit(st, arm_b(start_pc - c_pc(st)))
+            let end_pc = c_pc(st)
+            c_patch(st, br_exit, arm_b_cond(exit_cond, end_pc - br_exit))
+            loop_patch_breaks_and_pop(st, ld, end_pc)
+            return
+        }
+        if kw == "break" {
+            t_adv(lx)
+            let ld = map_get_i64(st, "loop_depth")
+            if ld <= 0 { fail_at(line, "'break' outside loop") }
+            let jpc = c_emit(st, arm_b(0))
+            loop_add_break(st, ld, jpc)
+            return
+        }
+        if kw == "continue" {
+            t_adv(lx)
+            let ld = map_get_i64(st, "loop_depth")
+            if ld <= 0 { fail_at(line, "'continue' outside loop") }
+            let jpc = c_emit(st, arm_b(0))
+            loop_add_cont(st, ld, jpc)
+            return
+        }
+        if kw == "return" {
+            t_adv(lx)
+            if t_is(lx, "}") || tk(lx) == 0 {
+                let _z = c_emit(st, arm_movz(0, 0))
+            } else {
+                compile_expr(lx, st)
+            }
+            let rcnt = map_get_i64(st, "ret_cnt")
+            let jpc = c_emit(st, arm_b(0))
+            map_set_i64(st, "ret_" + i64_to_str(rcnt), jpc)
+            map_set_i64(st, "ret_cnt", rcnt + 1)
+            return
+        }
+        if kw == "print" || kw == "eprint" {
+            let next_p = map_get_i64(lx, "pos") + 1
+            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+                t_adv(lx)
+                t_adv(lx)
+                var fd: i64 = 1
+                if kw == "eprint" { fd = 2 }
+                if tk(lx) == 2 {
+                    let msg = tv(lx) + "\n"
+                    t_adv(lx)
+                    if !t_eat(lx, ")") { fail_at(line, "expected ')' after " + kw) }
+                    emit_write_lit(st, fd, msg)
+                    return
+                }
+                // Fallback: integer expression inside print(expr)
+                compile_expr(lx, st)
+                if !t_eat(lx, ")") { fail_at(line, "expected ')' after " + kw) }
+                emit_print_x0_i64(st)
+                return
+            }
+        }
+        if kw == "print_num" {
+            let next_p = map_get_i64(lx, "pos") + 1
+            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+                t_adv(lx)
+                t_adv(lx)
+                compile_expr(lx, st)
+                if !t_eat(lx, ")") { fail_at(line, "expected ')' after print_num") }
+                emit_print_x0_i64(st)
+                return
+            }
+        }
+        if kw == "os_exit" {
+            let next_p = map_get_i64(lx, "pos") + 1
+            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+                t_adv(lx)
+                t_adv(lx)
+                compile_expr(lx, st)
+                if !t_eat(lx, ")") { fail_at(line, "expected ')' after os_exit") }
+                emit_exit_stub(st)
+                return
+            }
+        }
+        // Assignment or standalone function call
+        let next_p = map_get_i64(lx, "pos") + 1
+        let nxt = map_get_str(lx, "tv" + i64_to_str(next_p))
+        if nxt == "=" || nxt == "+=" || nxt == "-=" || nxt == "*=" || nxt == "/=" || nxt == "%=" {
+            let vname = kw
+            t_adv(lx)
+            let op = tv(lx)
+            t_adv(lx)
+            let slot = find_local(st, vname)
+            if slot < 0 { fail_at(line, "unknown variable: " + vname) }
+            compile_expr(lx, st)
+            if op != "=" {
+                let _m = c_emit(st, arm_mov_reg(1, 0))
+                c_emit_ldr_slot(st, 0, slot)
+                if op == "+=" { let _a = c_emit(st, arm_add_reg(0, 0, 1)) }
+                else if op == "-=" { let _s = c_emit(st, arm_sub_reg(0, 0, 1)) }
+                else if op == "*=" { let _u = c_emit(st, arm_mul_reg(0, 0, 1)) }
+                else if op == "/=" { let _d = c_emit(st, arm_sdiv(0, 0, 1)) }
+                else if op == "%=" {
+                    let _d0 = c_emit(st, arm_sdiv(9, 0, 1))
+                    let _d1 = c_emit(st, arm_msub(0, 9, 1, 0))
+                }
+            }
+            c_emit_str_slot(st, 0, slot)
+            return
+        }
+    }
+    // Standalone expression statement (e.g. function call)
+    compile_expr(lx, st)
+}
+
+fn compile_function(lx: i64, st: i64) -> void {
+    let line = tl(lx)
+    if tk(lx) != 3 { fail_at(line, "expected function name after 'fn'") }
+    let fname = tv(lx)
+    t_adv(lx)
+    if !t_eat(lx, "(") { fail_at(line, "expected '(' after fn " + fname) }
+    var params: [str] = []
+    while !t_is(lx, ")") && tk(lx) != 0 {
+        if len(params) >= 8 { fail_at(line, "max 8 parameters supported: " + fname) }
+        if tk(lx) != 3 { fail_at(line, "expected parameter name in fn " + fname) }
+        push(params, tv(lx))
+        t_adv(lx)
+        if t_eat(lx, ":") { skip_type(lx) }
+        let _cm = t_eat(lx, ",")
+    }
+    if !t_eat(lx, ")") { fail_at(line, "expected ')' after params in fn " + fname) }
+    if t_eat(lx, "->") { skip_type(lx) }
+    let body_pos = map_get_i64(lx, "pos")
+    let local_cap = count_fn_locals(lx, body_pos, len(params)) + 2
+    // Register function entry
+    let entry_pc = c_pc(st)
+    map_set_i64(st, "fn_has_" + fname, 1)
+    map_set_i64(st, "fn_pc_" + fname, entry_pc)
+    map_set_i64(st, "fn_np_" + fname, len(params))
+    fn_reset_frame(st, fname, local_cap)
+    // Prologue: stp x29, x30, [sp, #-16]!; movz x15, #frame_sz; sub sp, sp, x15; mov x29, sp
+    let _pr0 = c_emit(st, arm_stp_fp_lr_pre())
+    let fsz_pc = c_emit(st, arm_movz(15, 0))
+    let _pr1 = c_emit(st, arm_sub_sp_x15())
+    let _pr2 = c_emit(st, arm_mov_fp_sp())
+    // Store incoming register args x0..x(n-1) into parameter slots
+    var pi: i64 = 0
+    while pi < len(params) {
+        let pslot = alloc_local(st, params[pi])
+        c_emit_str_slot(st, pi, pslot)
+        pi = pi + 1
+    }
+    compile_block(lx, st)
+    // Default fallthrough return 0
+    let _z = c_emit(st, arm_movz(0, 0))
+    // Shared epilogue
+    let epi_pc = c_pc(st)
+    let rcnt = map_get_i64(st, "ret_cnt")
+    var ri: i64 = 0
+    while ri < rcnt {
+        let jpc = map_get_i64(st, "ret_" + i64_to_str(ri))
+        c_patch(st, jpc, arm_b(epi_pc - jpc))
+        ri = ri + 1
+    }
+    let _ep0 = c_emit(st, arm_mov_sp_fp())
+    let efsz_pc = c_emit(st, arm_movz(15, 0))
+    let _ep0b = c_emit(st, arm_add_sp_x15())
+    let _ep1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _ep2 = c_emit(st, arm_ret())
+    // Patch frame size (aligned to 16 bytes)
+    let total_slots = local_cap + map_get_i64(st, "max_tmp")
+    let frame_sz = align_up(total_slots * 8, 16)
+    if frame_sz > 65535 {
+        fail_at(line, "stack frame too large in fn " + fname)
+    }
+    c_patch(st, fsz_pc, arm_movz(15, frame_sz))
+    c_patch(st, efsz_pc, arm_movz(15, frame_sz))
+}
+
+fn compile_program_arm64(src: str, st: i64) -> void {
+    let lx = tokenize(src)
+    // Entry stub at pc=0: bl main; SYS_exit(x0)
+    let entry_bl = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, entry_bl, "main", 1)
+    emit_exit_stub(st)
+    while tk(lx) != 0 {
+        if t_eat(lx, "fn") {
+            compile_function(lx, st)
+        } else {
+            fail_at(tl(lx), "expected top-level 'fn', got: " + tv(lx))
+        }
+    }
+    if !map_has(st, "fn_has_main") {
+        eprint("wang_arm64: missing fn main()")
+        os_exit(1)
+    }
+    // Resolve all BL fixups
+    let bl_cnt = map_get_i64(st, "bl_cnt")
+    var bi: i64 = 0
+    while bi < bl_cnt {
+        let pc = map_get_i64(st, "bli" + i64_to_str(bi))
+        let name = map_get_str(st, "bln" + i64_to_str(bi))
+        let line = map_get_i64(st, "bll" + i64_to_str(bi))
+        if !map_has(st, "fn_has_" + name) {
+            fail_at(line, "undefined function: " + name)
+        }
+        let target_pc = map_get_i64(st, "fn_pc_" + name)
+        c_patch(st, pc, arm_bl(target_pc - pc))
+        bi = bi + 1
+    }
+    // Resolve all ADR x1 string fixups
+    let code_bytes = c_pc(st) * 4
+    let fx_cnt = map_get_i64(st, "fx_cnt")
+    var fi: i64 = 0
+    while fi < fx_cnt {
+        let pc = map_get_i64(st, "fxi" + i64_to_str(fi))
+        let sidx = map_get_i64(st, "fxs" + i64_to_str(fi))
+        let soff = map_get_i64(st, "so" + i64_to_str(sidx))
+        let imm = (code_bytes + soff) - (pc * 4)
+        c_patch(st, pc, arm_adr_x1(imm))
+        fi = fi + 1
+    }
+}
+
+// ── Binary container writers ─────────────────────────────────────────────────
+
+fn build_code_vec(st: i64) -> [i64] {
+    var code: [i64] = []
+    let n = c_pc(st)
+    var i: i64 = 0
+    while i < n {
+        push(code, map_get_i64(st, "c" + i64_to_str(i)))
+        i = i + 1
+    }
+    return code
+}
+
+fn append_str_pool(buf: [i64], st: i64) -> [i64] {
+    var b = buf
+    let scnt = map_get_i64(st, "scnt")
+    var k: i64 = 0
+    while k < scnt {
+        let s = map_get_str(st, "s" + i64_to_str(k))
+        let sn = str_len(s)
+        var si: i64 = 0
+        while si < sn {
+            push(b, str_byte(s, si))
+            si = si + 1
+        }
+        k = k + 1
+    }
+    return b
 }
 
 fn main() {
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_arm64 <file.wg> -o <out>")
+        eprint("usage: wang_arm64 <file.wg> -o <out> [--target=macos-arm64|linux-arm64|windows-arm64|linux-x86_64]")
         os_exit(1)
     }
     let in_path = pos[0]
@@ -273,22 +1313,12 @@ fn main() {
     let is_linux: bool = target == "linux-arm64"
     let is_win: bool = target == "windows-arm64"
     let is_x64: bool = target == "linux-x86_64"
-    var sys_reg = 16
-    var sys_write = 4
-    var sys_exit = 1
-    var svc_insn = 3556773889 // svc #0x80 (macOS)
-    if is_linux {
-        sys_reg = 8
-        sys_write = 64
-        sys_exit = 93
-        svc_insn = 3556769793 // svc #0 (Linux AArch64)
-    }
     if !fs_exists(in_path) {
         eprint("wang_arm64: file not found: " + in_path)
         os_exit(1)
     }
 
-    // Target 3: Linux x86_64 ELF64 (tiny static executable, zero cc/clang/ld/libc)
+    // Target: Linux x86_64 ELF64 (minimal print + return)
     if is_x64 {
         let xlines = fs_read_lines(in_path)
         var xdata: [i64] = []
@@ -317,70 +1347,58 @@ fn main() {
                 }
             }
         }
-        // Code: per print -> mov eax,1; mov edi,1; lea rsi,[rip+disp]; mov edx,len; syscall (24 bytes)
-        //       exit      -> mov edi,xexit; mov eax,60; syscall (12 bytes)
         let xcode_sz = len(xstrs) * 24 + 12
         var xci: i64 = 0
         while xci < len(xstrs) {
             let xl_n = xlens[xci]
             let xdisp = (xcode_sz + xoffs[xci]) - (xci * 24 + 17)
-            // mov eax, 1 (B8 01 00 00 00)
             push(xdata, 184)
             xdata = emit_u32_le(xdata, 1)
-            // mov edi, 1 (BF 01 00 00 00)
             push(xdata, 191)
             xdata = emit_u32_le(xdata, 1)
-            // lea rsi, [rip + xdisp] (48 8D 35 disp32)
             push(xdata, 72)
             push(xdata, 141)
             push(xdata, 53)
             xdata = emit_u32_le(xdata, xdisp)
-            // mov edx, len (BA len32)
             push(xdata, 186)
             xdata = emit_u32_le(xdata, xl_n)
-            // syscall (0F 05)
             push(xdata, 15)
             push(xdata, 5)
             xci = xci + 1
         }
-        // mov edi, xexit (BF exit32)
         push(xdata, 191)
         xdata = emit_u32_le(xdata, xexit)
-        // mov eax, 60 (B8 3C 00 00 00)
         push(xdata, 184)
         xdata = emit_u32_le(xdata, 60)
-        // syscall (0F 05)
         push(xdata, 15)
         push(xdata, 5)
         let xtot = 120 + len(xdata) + xpool
         var xb: [i64] = []
-        // Elf64_Ehdr (64 bytes, EM_X86_64 = 62)
         push(xb, 127)
         push(xb, 69)
         push(xb, 76)
         push(xb, 70)
-        push(xb, 2) // ELFCLASS64
-        push(xb, 1) // ELFDATA2LSB
-        push(xb, 1) // EV_CURRENT
+        push(xb, 2)
+        push(xb, 1)
+        push(xb, 1)
         xb = emit_zeros(xb, 9)
-        xb = emit_u16_le(xb, 2)             // ET_EXEC
-        xb = emit_u16_le(xb, 62)            // EM_X86_64
-        xb = emit_u32_le(xb, 1)             // EV_CURRENT
-        xb = emit_u64_le(xb, 4194424, 0)    // e_entry = 0x400078
-        xb = emit_u64_le(xb, 64, 0)         // e_phoff = 64
-        xb = emit_u64_le(xb, 0, 0)          // e_shoff = 0
-        xb = emit_u32_le(xb, 0)             // e_flags
-        xb = emit_u16_le(xb, 64)            // e_ehsize
-        xb = emit_u16_le(xb, 56)            // e_phentsize
-        xb = emit_u16_le(xb, 1)             // e_phnum
-        xb = emit_u16_le(xb, 0)
-        xb = emit_u16_le(xb, 0)
-        xb = emit_u16_le(xb, 0)
-        // Elf64_Phdr (56 bytes)
-        xb = emit_u32_le(xb, 1)             // PT_LOAD
-        xb = emit_u32_le(xb, 5)             // PF_R | PF_X
+        xb = emit_u16_le(xb, 2)
+        xb = emit_u16_le(xb, 62)
+        xb = emit_u32_le(xb, 1)
+        xb = emit_u64_le(xb, 4194424, 0)
+        xb = emit_u64_le(xb, 64, 0)
         xb = emit_u64_le(xb, 0, 0)
-        xb = emit_u64_le(xb, 4194304, 0)    // p_vaddr = 0x400000
+        xb = emit_u32_le(xb, 0)
+        xb = emit_u16_le(xb, 64)
+        xb = emit_u16_le(xb, 56)
+        xb = emit_u16_le(xb, 1)
+        xb = emit_u16_le(xb, 0)
+        xb = emit_u16_le(xb, 0)
+        xb = emit_u16_le(xb, 0)
+        xb = emit_u32_le(xb, 1)
+        xb = emit_u32_le(xb, 5)
+        xb = emit_u64_le(xb, 0, 0)
+        xb = emit_u64_le(xb, 4194304, 0)
         xb = emit_u64_le(xb, 4194304, 0)
         xb = emit_u64_le(xb, xtot, 0)
         xb = emit_u64_le(xb, xtot, 0)
@@ -404,294 +1422,107 @@ fn main() {
         return
     }
 
-    let lines = fs_read_lines(in_path)
-    var code: [i64] = []
-    var var_names: [str] = []
-    var var_regs: [i64] = []
-    var next_reg: i64 = 19
-
-    var str_pool: [str] = []
-    var str_fix_idx: [i64] = []
-    var str_offsets: [i64] = []
-    var pool_len: i64 = 0
-    var has_exit = false
-
-    // Simple block stack for `if` (kind=1) and `while` (kind=2)
-    var blk_kind: [i64] = []
-    var blk_start: [i64] = []
-    var blk_jidx: [i64] = []
-    var blk_cond: [i64] = []
-
-    for raw_ln in lines {
-        let ln = str_trim(raw_ln)
-        if ln == "" || str_starts_with(ln, "//") || str_starts_with(ln, "fn ") || ln == "{" {
-            continue
-        }
-        if ln == "}" {
-            if len(blk_kind) > 0 {
-                let top = len(blk_kind) - 1
-                let bk = blk_kind[top]
-                let bs = blk_start[top]
-                let bj = blk_jidx[top]
-                let bc = blk_cond[top]
-                // Pop stack
-                var nk: [i64] = []
-                var ns: [i64] = []
-                var nj: [i64] = []
-                var nc: [i64] = []
-                var bi: i64 = 0
-                while bi < top {
-                    push(nk, blk_kind[bi])
-                    push(ns, blk_start[bi])
-                    push(nj, blk_jidx[bi])
-                    push(nc, blk_cond[bi])
-                    bi = bi + 1
-                }
-                blk_kind = nk
-                blk_start = ns
-                blk_jidx = nj
-                blk_cond = nc
-
-                if bk == 2 {
-                    // while: jump back to loop condition start
-                    let back = bs - len(code)
-                    push(code, arm_b(back))
-                }
-                let exit_pc = len(code)
-                code = patch_at(code, bj, arm_b_cond(bc, exit_pc - bj))
-            }
-            continue
-        }
-        if str_starts_with(ln, "while ") {
-            let lb = str_index_of(ln, "{")
-            var cond_s = str_sub(ln, 6, str_len(ln))
-            if lb > 6 { cond_s = str_sub(ln, 6, lb) }
-            let start_pc = len(code)
-            code = emit_cond_inv(code, str_trim(cond_s), var_names, var_regs)
-            let inv_c = code[len(code) - 1]
-            // Pop inv_c from code
-            var trimmed: [i64] = []
-            var ti: i64 = 0
-            while ti < len(code) - 1 {
-                push(trimmed, code[ti])
-                ti = ti + 1
-            }
-            code = trimmed
-            push(blk_kind, 2)
-            push(blk_start, start_pc)
-            push(blk_jidx, len(code))
-            push(blk_cond, inv_c)
-            push(code, arm_b_cond(inv_c, 0))
-            continue
-        }
-        if str_starts_with(ln, "if ") {
-            let lb = str_index_of(ln, "{")
-            var cond_s = str_sub(ln, 3, str_len(ln))
-            if lb > 3 { cond_s = str_sub(ln, 3, lb) }
-            code = emit_cond_inv(code, str_trim(cond_s), var_names, var_regs)
-            let inv_c = code[len(code) - 1]
-            var trimmed: [i64] = []
-            var ti: i64 = 0
-            while ti < len(code) - 1 {
-                push(trimmed, code[ti])
-                ti = ti + 1
-            }
-            code = trimmed
-            push(blk_kind, 1)
-            push(blk_start, 0)
-            push(blk_jidx, len(code))
-            push(blk_cond, inv_c)
-            push(code, arm_b_cond(inv_c, 0))
-            continue
-        }
-        if str_starts_with(ln, "print_num(") {
-            let rp = str_index_of(ln, ")")
-            if rp > 10 {
-                let expr = str_sub(ln, 10, rp)
-                code = emit_print_num(code, expr, var_names, var_regs, sys_reg, sys_write, svc_insn)
-            }
-            continue
-        }
-        if str_starts_with(ln, "print(\"") {
-            let rest = str_sub(ln, 7, str_len(ln))
-            let qend = str_index_of(rest, "\"")
-            if qend >= 0 {
-                var msg = str_sub(rest, 0, qend)
-                msg = str_replace(msg, "\\n", "\n") + "\n"
-                let mlen = str_len(msg)
-                if is_win {
-                    // GetStdHandle(STD_OUTPUT_HANDLE = -11) -> x0
-                    push(code, 3506471935) // sub sp, sp, #32
-                    push(code, 310378816)  // movn w0, #10 (-11)
-                    push(code, 2952790032) // adrp x16, #0x1000
-                    push(code, 4181731856) // ldr x16, [x16, #0x50] (GetStdHandle)
-                    push(code, 3594453504) // blr x16
-                    // WriteFile(x0, msg, mlen, sp, NULL)
-                    push(str_fix_idx, len(code))
-                    push(str_offsets, pool_len)
-                    push(str_pool, msg)
-                    pool_len = pool_len + mlen
-                    push(code, 268435457)  // patched with ADR x1, #imm
-                    push(code, arm_movz(2, mlen))
-                    push(code, 2432697315) // add x3, sp, #0 (lpNumberOfBytesWritten)
-                    push(code, 3531603972) // movz x4, #0 (lpOverlapped)
-                    push(code, 2952790032) // adrp x16, #0x1000
-                    push(code, 4181732880) // ldr x16, [x16, #0x58] (WriteFile)
-                    push(code, 3594453504) // blr x16
-                    push(code, 2432730111) // add sp, sp, #32
-                } else {
-                    push(code, arm_movz(0, 1))
-                    push(str_fix_idx, len(code))
-                    push(str_offsets, pool_len)
-                    push(str_pool, msg)
-                    pool_len = pool_len + mlen
-                    push(code, 268435457)
-                    push(code, arm_movz(2, mlen))
-                    push(code, arm_movz(sys_reg, sys_write))
-                    push(code, svc_insn)
-                }
-            }
-            continue
-        }
-        if str_starts_with(ln, "let ") || str_starts_with(ln, "var ") {
-            let eq = str_index_of(ln, "=")
-            if eq > 4 {
-                let vname = str_trim(str_sub(ln, 4, eq))
-                let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
-                var reg = next_reg
-                if next_reg <= 27 { next_reg = next_reg + 1 } else { reg = 27 }
-                push(var_names, vname)
-                push(var_regs, reg)
-                code = emit_expr(code, rhs, reg, var_names, var_regs)
-            }
-            continue
-        }
-        if str_starts_with(ln, "return ") {
-            let rhs = str_trim(str_sub(ln, 7, str_len(ln)))
-            code = emit_expr(code, rhs, 0, var_names, var_regs)
-            if is_win {
-                // ADRP x16, #0x1000; LDR x16, [x16, #0x48]; BR x16 -> kernel32.dll!ExitProcess
-                push(code, 2952790032)
-                push(code, 4181730832)
-                push(code, 3592356352)
-            } else {
-                push(code, arm_movz(sys_reg, sys_exit))
-                push(code, svc_insn)
-            }
-            has_exit = true
-            continue
-        }
-        let eq = str_index_of(ln, "=")
-        if eq > 0 {
-            let vname = str_trim(str_sub(ln, 0, eq))
-            let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
-            let reg = find_reg(var_names, var_regs, vname)
-            if reg >= 0 {
-                code = emit_expr(code, rhs, reg, var_names, var_regs)
-            }
-            continue
-        }
+    // ARM64 targets (macOS, Linux, Windows)
+    let st = map_new()
+    map_set_i64(st, "clen", 0)
+    map_set_i64(st, "scnt", 0)
+    map_set_i64(st, "spool_len", 0)
+    map_set_i64(st, "fx_cnt", 0)
+    map_set_i64(st, "bl_cnt", 0)
+    map_set_i64(st, "fn_gen", 0)
+    if is_win {
+        map_set_i64(st, "is_win", 1)
+        map_set_i64(st, "sys_reg", 16)
+        map_set_i64(st, "sys_write", 4)
+        map_set_i64(st, "sys_exit", 1)
+        map_set_i64(st, "svc_insn", 3556773889)
+    } else if is_linux {
+        map_set_i64(st, "is_win", 0)
+        map_set_i64(st, "sys_reg", 8)
+        map_set_i64(st, "sys_write", 64)
+        map_set_i64(st, "sys_exit", 93)
+        map_set_i64(st, "svc_insn", 3556769793)
+    } else {
+        map_set_i64(st, "is_win", 0)
+        map_set_i64(st, "sys_reg", 16)
+        map_set_i64(st, "sys_write", 4)
+        map_set_i64(st, "sys_exit", 1)
+        map_set_i64(st, "svc_insn", 3556773889)
     }
 
-    if !has_exit {
-        push(code, arm_movz(0, 0))
-        if is_win {
-            // ADRP x16, #0x1000; LDR x16, [x16, #0x48]; BR x16 -> kernel32.dll!ExitProcess
-            push(code, 2952790032)
-            push(code, 4181730832)
-            push(code, 3592356352)
-        } else {
-            push(code, arm_movz(sys_reg, sys_exit))
-            push(code, svc_insn)
-        }
-    }
-
-    // Patch all PC-relative ADR x1 instructions
+    let src = fs_read(in_path)
+    compile_program_arm64(src, st)
+    let code = build_code_vec(st)
     let code_bytes = len(code) * 4
-    var fi: i64 = 0
-    while fi < len(str_fix_idx) {
-        let idx = str_fix_idx[fi]
-        let imm = (code_bytes + str_offsets[fi]) - (idx * 4)
-        code = patch_at(code, idx, arm_adr_x1(imm))
-        fi = fi + 1
-    }
+    let pool_len = map_get_i64(st, "spool_len")
 
-    // Target 2: Windows ARM64 PE32+ (.exe, IMAGE_FILE_MACHINE_ARM64 = 0xAA64, ExitProcess import)
+    // Target: Windows ARM64 PE32+ (.exe)
     if is_win {
         var wb: [i64] = []
-        // 0x0000: DOS header (64 bytes), e_lfanew = 0x40 (64)
-        push(wb, 77) // 'M'
-        push(wb, 90) // 'Z'
+        push(wb, 77)
+        push(wb, 90)
         wb = emit_zeros(wb, 58)
-        wb = emit_u32_le(wb, 64) // e_lfanew = 0x40
-        // 0x0040: PE signature (4 bytes)
-        push(wb, 80) // 'P'
-        push(wb, 69) // 'E'
+        wb = emit_u32_le(wb, 64)
+        push(wb, 80)
+        push(wb, 69)
         push(wb, 0)
         push(wb, 0)
-        // 0x0044: COFF header (20 bytes)
-        wb = emit_u16_le(wb, 43620)       // Machine = IMAGE_FILE_MACHINE_ARM64 (0xAA64)
-        wb = emit_u16_le(wb, 2)           // NumberOfSections = 2 (.text, .idata)
-        wb = emit_u32_le(wb, 0)           // TimeDateStamp
-        wb = emit_u32_le(wb, 0)           // PointerToSymbolTable
-        wb = emit_u32_le(wb, 0)           // NumberOfSymbols
-        wb = emit_u16_le(wb, 240)         // SizeOfOptionalHeader (PE32+)
-        wb = emit_u16_le(wb, 34)          // Characteristics (EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE)
-        // 0x0058: Optional Header PE32+ (240 bytes)
-        wb = emit_u16_le(wb, 523)         // Magic = PE32+ (0x020B)
-        push(wb, 14)                      // MajorLinkerVersion
-        push(wb, 0)                       // MinorLinkerVersion
-        wb = emit_u32_le(wb, 512)         // SizeOfCode
-        wb = emit_u32_le(wb, 512)         // SizeOfInitializedData
-        wb = emit_u32_le(wb, 0)           // SizeOfUninitializedData
-        wb = emit_u32_le(wb, 4096)        // AddressOfEntryPoint = 0x1000 (.text)
-        wb = emit_u32_le(wb, 4096)        // BaseOfCode = 0x1000
-        wb = emit_u64_le(wb, 0, 1)        // ImageBase = 0x100000000
-        wb = emit_u32_le(wb, 4096)        // SectionAlignment = 0x1000
-        wb = emit_u32_le(wb, 512)         // FileAlignment = 0x200
-        wb = emit_u16_le(wb, 10)          // MajorOperatingSystemVersion
-        wb = emit_u16_le(wb, 0)           // MinorOperatingSystemVersion
-        wb = emit_u16_le(wb, 0)           // MajorImageVersion
-        wb = emit_u16_le(wb, 0)           // MinorImageVersion
-        wb = emit_u16_le(wb, 10)          // MajorSubsystemVersion
-        wb = emit_u16_le(wb, 0)           // MinorSubsystemVersion
-        wb = emit_u32_le(wb, 0)           // Win32VersionValue
-        wb = emit_u32_le(wb, 12288)       // SizeOfImage = 0x3000
-        wb = emit_u32_le(wb, 512)         // SizeOfHeaders = 0x200
-        wb = emit_u32_le(wb, 0)           // CheckSum
-        wb = emit_u16_le(wb, 3)           // Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI (console)
-        wb = emit_u16_le(wb, 33120)       // DllCharacteristics (NX_COMPAT | HIGH_ENTROPY_VA | DYNAMIC_BASE)
-        wb = emit_u64_le(wb, 1048576, 0)  // SizeOfStackReserve = 1 MB
-        wb = emit_u64_le(wb, 4096, 0)     // SizeOfStackCommit
-        wb = emit_u64_le(wb, 1048576, 0)  // SizeOfHeapReserve
-        wb = emit_u64_le(wb, 4096, 0)     // SizeOfHeapCommit
-        wb = emit_u32_le(wb, 0)           // LoaderFlags
-        wb = emit_u32_le(wb, 16)          // NumberOfRvaAndSizes = 16
-        // Data Directories (16 * 8 = 128 bytes)
-        wb = emit_zeros(wb, 8)            // [0] Export
-        wb = emit_u32_le(wb, 8192)        // [1] Import Table RVA = 0x2000 (.idata)
-        wb = emit_u32_le(wb, 40)          // [1] Import Table Size
-        wb = emit_zeros(wb, 8 * 14)       // [2..15] zero
-        // Section header 1: .text (40 bytes)
+        wb = emit_u16_le(wb, 43620)
+        wb = emit_u16_le(wb, 2)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u16_le(wb, 240)
+        wb = emit_u16_le(wb, 34)
+        wb = emit_u16_le(wb, 523)
+        push(wb, 14)
+        push(wb, 0)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 4096)
+        wb = emit_u32_le(wb, 4096)
+        wb = emit_u64_le(wb, 0, 1)
+        wb = emit_u32_le(wb, 4096)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u16_le(wb, 10)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_u16_le(wb, 10)
+        wb = emit_u16_le(wb, 0)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 12288)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u16_le(wb, 3)
+        wb = emit_u16_le(wb, 33120)
+        wb = emit_u64_le(wb, 1048576, 0)
+        wb = emit_u64_le(wb, 4096, 0)
+        wb = emit_u64_le(wb, 1048576, 0)
+        wb = emit_u64_le(wb, 4096, 0)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 16)
+        wb = emit_zeros(wb, 8)
+        wb = emit_u32_le(wb, 8192)
+        wb = emit_u32_le(wb, 40)
+        wb = emit_zeros(wb, 8 * 14)
         wb = emit_ascii_pad(wb, ".text", 8)
-        wb = emit_u32_le(wb, 512)         // VirtualSize
-        wb = emit_u32_le(wb, 4096)        // VirtualAddress = 0x1000
-        wb = emit_u32_le(wb, 512)         // SizeOfRawData
-        wb = emit_u32_le(wb, 512)         // PointerToRawData = 0x200
-        wb = emit_zeros(wb, 12)           // Relocs/Linenums
-        wb = emit_u32_le(wb, 1610612768)  // IMAGE_SCN_MEM_EXECUTE | MEM_READ | CNT_CODE (0x60000020)
-        // Section header 2: .idata (40 bytes)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 4096)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_zeros(wb, 12)
+        wb = emit_u32_le(wb, 1610612768)
         wb = emit_ascii_pad(wb, ".idata", 8)
-        wb = emit_u32_le(wb, 512)         // VirtualSize
-        wb = emit_u32_le(wb, 8192)        // VirtualAddress = 0x2000
-        wb = emit_u32_le(wb, 512)         // SizeOfRawData
-        wb = emit_u32_le(wb, 1024)        // PointerToRawData = 0x400
-        wb = emit_zeros(wb, 12)           // Relocs/Linenums
-        wb = emit_u32_le(wb, 3221225536)  // IMAGE_SCN_MEM_WRITE | MEM_READ | CNT_INITIALIZED_DATA (0xC0000040)
-        // Pad headers to 0x200 (512 bytes)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 8192)
+        wb = emit_u32_le(wb, 512)
+        wb = emit_u32_le(wb, 1024)
+        wb = emit_zeros(wb, 12)
+        wb = emit_u32_le(wb, 3221225536)
         let whl = len(wb)
         wb = emit_zeros(wb, 512 - whl)
-        // .text @ 0x200 (512 bytes): ARM64 machine code + string pool (IAT stubs for kernel32)
         var w_written: i64 = 0
         for insn in code {
             if w_written < 508 {
@@ -699,7 +1530,10 @@ fn main() {
                 w_written = w_written + 4
             }
         }
-        for s in str_pool {
+        let scnt = map_get_i64(st, "scnt")
+        var sk: i64 = 0
+        while sk < scnt {
+            let s = map_get_str(st, "s" + i64_to_str(sk))
             let sn = str_len(s)
             var si: i64 = 0
             while si < sn && w_written < 512 {
@@ -707,35 +1541,30 @@ fn main() {
                 w_written = w_written + 1
                 si = si + 1
             }
+            sk = sk + 1
         }
         wb = emit_zeros(wb, 512 - w_written)
-        // .idata @ 0x400 (512 bytes): kernel32.dll!{ExitProcess, GetStdHandle, WriteFile}
-        wb = emit_u32_le(wb, 8232)        // OriginalFirstThunk (ILT @ 0x2028)
-        wb = emit_u32_le(wb, 0)           // TimeDateStamp
-        wb = emit_u32_le(wb, 0)           // ForwarderChain
-        wb = emit_u32_le(wb, 8296)        // Name RVA ("kernel32.dll" @ 0x2068)
-        wb = emit_u32_le(wb, 8264)        // FirstThunk (IAT @ 0x2048)
-        wb = emit_zeros(wb, 20)           // Null terminator IDT
-        // ILT @ 0x2028 (32 bytes)
-        wb = emit_u64_le(wb, 8312, 0)     // ExitProcess Hint/Name (0x2078)
-        wb = emit_u64_le(wb, 8328, 0)     // GetStdHandle Hint/Name (0x2088)
-        wb = emit_u64_le(wb, 8344, 0)     // WriteFile Hint/Name (0x2098)
-        wb = emit_u64_le(wb, 0, 0)
-        // IAT @ 0x2048 (32 bytes)
+        wb = emit_u32_le(wb, 8232)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 0)
+        wb = emit_u32_le(wb, 8296)
+        wb = emit_u32_le(wb, 8264)
+        wb = emit_zeros(wb, 20)
         wb = emit_u64_le(wb, 8312, 0)
         wb = emit_u64_le(wb, 8328, 0)
         wb = emit_u64_le(wb, 8344, 0)
         wb = emit_u64_le(wb, 0, 0)
-        // DLL name @ 0x2068 (16 bytes)
+        wb = emit_u64_le(wb, 8312, 0)
+        wb = emit_u64_le(wb, 8328, 0)
+        wb = emit_u64_le(wb, 8344, 0)
+        wb = emit_u64_le(wb, 0, 0)
         wb = emit_ascii_pad(wb, "kernel32.dll", 16)
-        // Hint/Name entries @ 0x2078, 0x2088, 0x2098 (16 bytes each)
         wb = emit_u16_le(wb, 0)
         wb = emit_ascii_pad(wb, "ExitProcess", 14)
         wb = emit_u16_le(wb, 0)
         wb = emit_ascii_pad(wb, "GetStdHandle", 14)
         wb = emit_u16_le(wb, 0)
         wb = emit_ascii_pad(wb, "WriteFile", 14)
-        // Pad .idata to 512 bytes
         let wid = len(wb)
         wb = emit_zeros(wb, 1536 - wid)
         let ok_w = fs_write_bytes(out_path, wb)
@@ -743,67 +1572,59 @@ fn main() {
             eprint("wang_arm64: failed to write " + out_path)
             os_exit(1)
         }
-        print(f"Built raw Windows ARM64 PE32+ (.exe, IAT GetStdHandle/WriteFile/ExitProcess): {out_path} ({len(wb)}B total)")
+        print(f"Built raw Windows ARM64 PE32+ (.exe): {out_path} ({len(wb)}B total)")
         return
     }
 
-    // Target 1: Linux ARM64 ELF64 (tiny ~250-byte static executable, no codesign!)
+    // Target: Linux ARM64 ELF64
     if is_linux {
         let total_sz = 120 + code_bytes + pool_len
         var eb: [i64] = []
-        // Elf64_Ehdr (64 bytes)
         push(eb, 127)
         push(eb, 69)
         push(eb, 76)
         push(eb, 70)
-        push(eb, 2) // ELFCLASS64
-        push(eb, 1) // ELFDATA2LSB
-        push(eb, 1) // EV_CURRENT
+        push(eb, 2)
+        push(eb, 1)
+        push(eb, 1)
         eb = emit_zeros(eb, 9)
-        eb = emit_u16_le(eb, 2)             // ET_EXEC
-        eb = emit_u16_le(eb, 183)           // EM_AARCH64
-        eb = emit_u32_le(eb, 1)             // EV_CURRENT
-        eb = emit_u64_le(eb, 4194424, 0)    // e_entry = 0x400078
-        eb = emit_u64_le(eb, 64, 0)         // e_phoff = 64
-        eb = emit_u64_le(eb, 0, 0)          // e_shoff = 0
-        eb = emit_u32_le(eb, 0)             // e_flags
-        eb = emit_u16_le(eb, 64)            // e_ehsize
-        eb = emit_u16_le(eb, 56)            // e_phentsize
-        eb = emit_u16_le(eb, 1)             // e_phnum
-        eb = emit_u16_le(eb, 0)             // e_shentsize
-        eb = emit_u16_le(eb, 0)             // e_shnum
-        eb = emit_u16_le(eb, 0)             // e_shstrndx
-        // Elf64_Phdr (56 bytes)
-        eb = emit_u32_le(eb, 1)             // PT_LOAD
-        eb = emit_u32_le(eb, 5)             // PF_R | PF_X
-        eb = emit_u64_le(eb, 0, 0)          // p_offset = 0
-        eb = emit_u64_le(eb, 4194304, 0)    // p_vaddr = 0x400000
-        eb = emit_u64_le(eb, 4194304, 0)    // p_paddr = 0x400000
-        eb = emit_u64_le(eb, total_sz, 0)   // p_filesz
-        eb = emit_u64_le(eb, total_sz, 0)   // p_memsz
-        eb = emit_u64_le(eb, 65536, 0)      // p_align = 0x10000
+        eb = emit_u16_le(eb, 2)
+        eb = emit_u16_le(eb, 183)
+        eb = emit_u32_le(eb, 1)
+        eb = emit_u64_le(eb, 4194424, 0)
+        eb = emit_u64_le(eb, 64, 0)
+        eb = emit_u64_le(eb, 0, 0)
+        eb = emit_u32_le(eb, 0)
+        eb = emit_u16_le(eb, 64)
+        eb = emit_u16_le(eb, 56)
+        eb = emit_u16_le(eb, 1)
+        eb = emit_u16_le(eb, 0)
+        eb = emit_u16_le(eb, 0)
+        eb = emit_u16_le(eb, 0)
+        eb = emit_u32_le(eb, 1)
+        eb = emit_u32_le(eb, 5)
+        eb = emit_u64_le(eb, 0, 0)
+        eb = emit_u64_le(eb, 4194304, 0)
+        eb = emit_u64_le(eb, 4194304, 0)
+        eb = emit_u64_le(eb, total_sz, 0)
+        eb = emit_u64_le(eb, total_sz, 0)
+        eb = emit_u64_le(eb, 65536, 0)
         for insn in code {
             eb = emit_u32_le(eb, insn)
         }
-        for s in str_pool {
-            let sn = str_len(s)
-            var si: i64 = 0
-            while si < sn {
-                push(eb, str_byte(s, si))
-                si = si + 1
-            }
-        }
+        eb = append_str_pool(eb, st)
         let ok_e = fs_write_bytes(out_path, eb)
         if !ok_e {
             eprint("wang_arm64: failed to write " + out_path)
             os_exit(1)
         }
         let _ch = proc_run("chmod +x " + out_path)
-        print(f"Built raw Linux ARM64 ELF64 (zero cc/clang/ld/libc): {out_path} ({total_sz}B total)")
+        print(f"Built raw Linux ARM64 ELF64 (zero cc/clang/ld/libc): {out_path} ({code_bytes}B code, {pool_len}B data)")
         return
     }
 
-    // Emit Mach-O 64-bit executable (16 KB page)
+    // Target: macOS ARM64 Mach-O 64-bit executable (dynamic 16 KB aligned __TEXT)
+    let text_sz = align_up(1024 + code_bytes + pool_len, 16384)
     var b: [i64] = []
     b = emit_u32_le(b, 4277009103)
     b = emit_u32_le(b, 16777228)
@@ -827,14 +1648,14 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // __TEXT
+    // __TEXT (dynamic 16 KB page-aligned size)
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 152)
     b = emit_ascii_pad(b, "__TEXT", 16)
     b = emit_u64_le(b, 0, 1)
-    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, text_sz, 0)
     b = emit_u64_le(b, 0, 0)
-    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, text_sz, 0)
     b = emit_u32_le(b, 5)
     b = emit_u32_le(b, 5)
     b = emit_u32_le(b, 1)
@@ -883,13 +1704,13 @@ fn main() {
     b = emit_u32_le(b, 65536)
     b = emit_ascii_pad(b, "/usr/lib/libSystem.B.dylib", 32)
 
-    // __LINKEDIT
+    // __LINKEDIT (starts right after __TEXT)
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 72)
     b = emit_ascii_pad(b, "__LINKEDIT", 16)
-    b = emit_u64_le(b, 16384, 1)
+    b = emit_u64_le(b, text_sz, 1)
     b = emit_u64_le(b, 16384, 0)
-    b = emit_u64_le(b, 16384, 0)
+    b = emit_u64_le(b, text_sz, 0)
     b = emit_u64_le(b, 0, 0)
     b = emit_u32_le(b, 1)
     b = emit_u32_le(b, 1)
@@ -901,17 +1722,10 @@ fn main() {
     for insn in code {
         b = emit_u32_le(b, insn)
     }
-    for s in str_pool {
-        let sn = str_len(s)
-        var si: i64 = 0
-        while si < sn {
-            push(b, str_byte(s, si))
-            si = si + 1
-        }
-    }
+    b = append_str_pool(b, st)
     let cur_sz = len(b)
-    if cur_sz < 16384 {
-        b = emit_zeros(b, 16384 - cur_sz)
+    if cur_sz < text_sz {
+        b = emit_zeros(b, text_sz - cur_sz)
     }
     let ok = fs_write_bytes(out_path, b)
     if !ok {
@@ -919,5 +1733,5 @@ fn main() {
         os_exit(1)
     }
     let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
-    print(f"Built raw ARM64 Mach-O v3 (zero cc/clang/ld/libc): {out_path} ({code_bytes}B code, {pool_len}B data)")
+    print(f"Built raw ARM64 Mach-O (zero cc/clang/ld/libc): {out_path} ({code_bytes}B code, {pool_len}B data, {text_sz}B image)")
 }
