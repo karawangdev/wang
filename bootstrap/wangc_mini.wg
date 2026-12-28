@@ -438,44 +438,62 @@ fn rewrite_str_expr(raw_toks: [str], raw_tys: [str]) -> str {
     var toks: [str] = raw_toks
     var tys: [str] = raw_tys
 
-    // Pass 1: rewrite string '+' left-to-right into wg_str_cat(L, R)
+    // Pass 1: rewrite string '+' innermost-first, left-to-right into wg_str_cat(L, R)
     var changed = true
     var guard: i64 = 0
-    while changed && guard < 128 {
+    while changed && guard < 256 {
         changed = false
         guard = guard + 1
-        var i: i64 = 0
+        var best_i: i64 = -1
+        var best_d: i64 = -1
+        var pd_scan: i64 = 0
+        var bd_scan: i64 = 0
+        var si_: i64 = 0
         let n = len(toks)
-        while i < n {
-            if toks[i] == "+" {
-                let ls = find_lhs_start(toks, i)
-                let re = find_rhs_end(toks, i)
-                if ls < i && i + 1 < re && (range_has_str(toks, tys, ls, i) || range_has_str(toks, tys, i + 1, re)) {
-                    let lhs = slice_join(toks, ls, i)
-                    let rhs = slice_join(toks, i + 1, re)
-                    var nt_: [str] = []
-                    var ny_: [str] = []
-                    var j: i64 = 0
-                    while j < ls {
-                        push(nt_, toks[j])
-                        push(ny_, tys[j])
-                        j = j + 1
+        while si_ < n {
+            let st_ = toks[si_]
+            if st_ == "(" { pd_scan = pd_scan + 1 }
+            else if st_ == ")" { if pd_scan > 0 { pd_scan = pd_scan - 1 } }
+            else if st_ == "[" { bd_scan = bd_scan + 1 }
+            else if st_ == "]" { if bd_scan > 0 { bd_scan = bd_scan - 1 } }
+            else if st_ == "+" {
+                let d_cur = pd_scan + bd_scan
+                if d_cur > best_d {
+                    let ls_c = find_lhs_start(toks, si_)
+                    let re_c = find_rhs_end(toks, si_)
+                    if ls_c < si_ && si_ + 1 < re_c && (range_has_str(toks, tys, ls_c, si_) || range_has_str(toks, tys, si_ + 1, re_c)) {
+                        best_d = d_cur
+                        best_i = si_
                     }
-                    push(nt_, "wg_str_cat(" + lhs + ", " + rhs + ")")
-                    push(ny_, "s")
-                    j = re
-                    while j < n {
-                        push(nt_, toks[j])
-                        push(ny_, tys[j])
-                        j = j + 1
-                    }
-                    toks = nt_
-                    tys = ny_
-                    changed = true
-                    break
                 }
             }
-            i = i + 1
+            si_ = si_ + 1
+        }
+        if best_i >= 0 {
+            let i = best_i
+            let ls = find_lhs_start(toks, i)
+            let re = find_rhs_end(toks, i)
+            let lhs = slice_join(toks, ls, i)
+            let rhs = slice_join(toks, i + 1, re)
+            var nt_: [str] = []
+            var ny_: [str] = []
+            var j: i64 = 0
+            while j < ls {
+                push(nt_, toks[j])
+                push(ny_, tys[j])
+                j = j + 1
+            }
+            push(nt_, "wg_str_cat(" + lhs + ", " + rhs + ")")
+            push(ny_, "s")
+            j = re
+            while j < n {
+                push(nt_, toks[j])
+                push(ny_, tys[j])
+                j = j + 1
+            }
+            toks = nt_
+            tys = ny_
+            changed = true
         }
     }
 
@@ -526,6 +544,11 @@ fn rewrite_str_expr(raw_toks: [str], raw_tys: [str]) -> str {
     }
 
     return str_join(toks, "")
+}
+
+fn c_num_lit(s: str) -> str {
+    if str_contains(s, ".") { return s }
+    return s + "LL"
 }
 
 fn c_fn_name(name: str) -> str {
@@ -888,6 +911,14 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             while si < n_src && is_digit(str_byte(src, si)) {
                 si = si + 1
                 col = col + 1
+            }
+            if si + 1 < n_src && str_byte(src, si) == 46 && is_digit(str_byte(src, si + 1)) {
+                si = si + 1
+                col = col + 1
+                while si < n_src && is_digit(str_byte(src, si)) {
+                    si = si + 1
+                    col = col + 1
+                }
             }
             push(tk_kind, 16)
             push(tk_text, str_sub(src, st, si))
@@ -1672,7 +1703,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     } else if dk == 15 {
                         push(dbuf, "wg_v_" + dt)
                     } else if dk == 16 {
-                        push(dbuf, dt + "LL")
+                        push(dbuf, c_num_lit(dt))
                     } else {
                         push(dbuf, dt)
                     }
@@ -1725,7 +1756,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 push(abuf, "wg_v_" + at)
                                 push(abuf_ty, "n")
                             } else if ak == 16 {
-                                push(abuf, at + "LL")
+                                push(abuf, c_num_lit(at))
                                 push(abuf_ty, "n")
                             } else if ak == 17 {
                                 push(abuf, at)
@@ -1750,7 +1781,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 push(abuf, "wg_v_" + at)
                                 push(abuf_ty, "n")
                             } else if ak == 16 {
-                                push(abuf, at + "LL")
+                                push(abuf, c_num_lit(at))
                                 push(abuf_ty, "n")
                             } else if ak == 17 {
                                 push(abuf, at)
@@ -1797,7 +1828,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     } else if tk_ == 15 {
                         piece = "wg_v_" + tx_
                     }
-                    if tk_ == 16 { piece = tx_ + "LL" }
+                    if tk_ == 16 { piece = c_num_lit(tx_) }
                     if is_range {
                         push(tgt_b, piece)
                     } else {
@@ -1954,7 +1985,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if lookup_str_map(sym_names, sym_tys, ct, "") == "str" { ctag = "s" }
                         push(buf, "wg_v_" + ct)
                     } else if ck == 16 {
-                        push(buf, ct + "LL")
+                        push(buf, c_num_lit(ct))
                     } else {
                         push(buf, ct)
                     }
@@ -2081,7 +2112,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if tk_kind[p] == 15 {
                                 push(fvbuf, "wg_v_" + tk_text[p])
                             } else if tk_kind[p] == 16 {
-                                push(fvbuf, tk_text[p] + "LL")
+                                push(fvbuf, c_num_lit(tk_text[p]))
                             } else {
                                 push(fvbuf, tk_text[p])
                             }
@@ -2122,7 +2153,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if ak == 15 {
                             push(abuf, "wg_v_" + at)
                         } else if ak == 16 {
-                            push(abuf, at + "LL")
+                            push(abuf, c_num_lit(at))
                         } else {
                             push(abuf, at)
                         }
@@ -2216,7 +2247,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
 
             if tk == 16 {
-                push(buf, tt + "LL")
+                push(buf, c_num_lit(tt))
                 push(buf_ty, "n")
                 p = p + 1
                 continue

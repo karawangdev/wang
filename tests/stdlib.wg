@@ -1,5 +1,9 @@
 // Regression tests for Wang stdlib & runtime builtins.
 
+fn echo_wrap(s: str) -> str {
+    return "[" + s + "]"
+}
+
 fn chk(name: str, ok: bool) -> i64 {
     if ok {
         print("[PASS] " + name)
@@ -65,6 +69,16 @@ fn main() -> i64 {
         pty_close(fd)
         fails = fails + chk("pty_read echo", str_contains(pout, "wang_pty_ok"))
     }
+
+    // Float literals (no 0LL.5LL bug) + nested str_cat inside call args
+    let half: f64 = 0.5
+    let two: f64 = 2.0
+    let sum_f: f64 = half + 0.5
+    fails = fails + chk("float literal 0.5 + 0.5 == 1.0", sum_f == 1.0)
+    fails = fails + chk("float literal 0.5 * 2.0 == 1.0", half * two == 1.0)
+    let rx: str = "r:0:"
+    let nested_s: str = "out:" + echo_wrap(rx + "lop") + ":" + echo_wrap(rx + "op2")
+    fails = fails + chk("nested str_cat in call args", nested_s == "out:[r:0:lop]:[r:0:op2]")
 
     if fails > 0 {
         print("STDLIB FAILURES: " + i64_to_str(fails))
