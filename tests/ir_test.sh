@@ -583,4 +583,23 @@ rm -f /tmp/wang_ir_test_append.txt
 test "$OUT_OE" = "alpha,beta,1,1,env=karawang_ok,miss=[]," || fail "os_ext got: [$OUT_OE]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (struct/enum/match/defer + inline/CSE + fs_append/time_ms/env_get + ARM64/Linux/WinPE/JIT/WASM/x86_64/C99)."
+# 21. Semi-GVN CSE with repeated constant-bearing expressions
+cat << 'EOF' > "$TMPD/gvn_cse.wg"
+fn main() -> i64 {
+    var s: i64 = 0
+    for i in 0..100 {
+        let a = i * 3 + 7
+        let b = i * 3 + 7
+        let c = i * 3 + 7
+        s = s + a + b + c
+    }
+    print_num(s)
+    return 0
+}
+EOF
+check_parity gvn_cse "$TMPD/gvn_cse.wg" "46650,"
+MUL_CNT=$("$WANG_IR" "$TMPD/gvn_cse.wg" --dump-ir | grep -c "mul %t" || true)
+test "$MUL_CNT" -eq 1 || fail "semi-GVN CSE expected 1 mul, got $MUL_CNT"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (struct/enum/match/defer + inline/GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinPE/JIT/WASM/x86_64/C99)."

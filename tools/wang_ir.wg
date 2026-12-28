@@ -3378,53 +3378,119 @@ fn opt_is_comm(op: str) -> bool {
     return op == "ADD" || op == "MUL" || op == "CMP_EQ" || op == "CMP_NE"
 }
 
+fn opt_cse_vn(st: i64, key: str) -> i64 {
+    let mk = "v_" + key
+    if map_has(st, mk) { return map_get_i64(st, mk) }
+    let nid = map_get_or(st, "next_vn", 1)
+    map_set_i64(st, "next_vn", nid + 1)
+    map_set_i64(st, mk, nid)
+    return nid
+}
+
 fn opt_cse_fn(f: i64) -> void {
     let icnt = map_get_i64(f, "icnt")
     var avail = map_new()
-    var gen: i64 = 0
+    var def_cnt = map_new()
+    var gconst = map_new()
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
+        if opt_writes_d(op) {
+            let dk = i64_to_str(map_get_i64(f, p + "_d"))
+            map_set_i64(def_cnt, dk, map_get_or(def_cnt, dk, 0) + 1)
+            if op == "CONST_I64" {
+                map_set_i64(gconst, "c_" + dk, map_get_i64(f, p + "_a"))
+                map_set_i64(gconst, "h_" + dk, 1)
+            }
+        }
+        k = k + 1
+    }
+    var vn_st = map_new()
+    var gen: i64 = 0
+    var cur_vn = map_new()
+    var cur_vn_g = map_new()
+    k = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
         if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "CALL" || op == "RET" || op == "EXIT" {
-            // Reset available expressions at basic block / call boundaries
             gen = gen + 1
             k = k + 1
             continue
         }
         let d = map_get_i64(f, p + "_d")
-        if opt_is_binop(op) {
-            var a = map_get_i64(f, p + "_a")
-            var b = map_get_i64(f, p + "_b")
-            var ka = a
-            var kb = b
+        let dk = i64_to_str(d)
+        var new_dvn: i64 = -1
+        if op == "CONST_I64" {
+            new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(f, p + "_a")))
+        } else if op == "COPY" {
+            let a = map_get_i64(f, p + "_a")
+            let ak = i64_to_str(a)
+            if map_get_or(cur_vn_g, ak, -1) == gen {
+                new_dvn = map_get_i64(cur_vn, ak)
+            } else if map_get_or(def_cnt, ak, 0) == 1 && map_get_or(gconst, "h_" + ak, 0) == 1 {
+                new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + ak)))
+            } else {
+                new_dvn = opt_cse_vn(vn_st, "r:" + ak + "@" + i64_to_str(map_get_or(avail, "ver_" + ak, 0)))
+            }
+        } else if opt_is_binop(op) {
+            let a = map_get_i64(f, p + "_a")
+            let b = map_get_i64(f, p + "_b")
+            let ak = i64_to_str(a)
+            let bk = i64_to_str(b)
+            var va: i64 = 0
+            if map_get_or(cur_vn_g, ak, -1) == gen {
+                va = map_get_i64(cur_vn, ak)
+            } else if map_get_or(def_cnt, ak, 0) == 1 && map_get_or(gconst, "h_" + ak, 0) == 1 {
+                va = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + ak)))
+            } else {
+                va = opt_cse_vn(vn_st, "r:" + ak + "@" + i64_to_str(map_get_or(avail, "ver_" + ak, 0)))
+            }
+            var vb: i64 = 0
+            if map_get_or(cur_vn_g, bk, -1) == gen {
+                vb = map_get_i64(cur_vn, bk)
+            } else if map_get_or(def_cnt, bk, 0) == 1 && map_get_or(gconst, "h_" + bk, 0) == 1 {
+                vb = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + bk)))
+            } else {
+                vb = opt_cse_vn(vn_st, "r:" + bk + "@" + i64_to_str(map_get_or(avail, "ver_" + bk, 0)))
+            }
+            var ka = va
+            var kb = vb
             if opt_is_comm(op) && kb < ka {
-                ka = b
-                kb = a
+                ka = vb
+                kb = va
             }
             let ekey = "g" + i64_to_str(gen) + "_" + op + "_" + i64_to_str(ka) + "_" + i64_to_str(kb)
             if map_has(avail, ekey) {
                 let prev_d = map_get_i64(avail, ekey)
                 let prev_v = map_get_or(avail, "ver_" + i64_to_str(prev_d), 0)
-                let cur_va = map_get_or(avail, "ver_" + i64_to_str(a), 0)
-                let cur_vb = map_get_or(avail, "ver_" + i64_to_str(b), 0)
-                let old_va = map_get_or(avail, "va_" + ekey, -1)
-                let old_vb = map_get_or(avail, "vb_" + ekey, -1)
                 let old_vd = map_get_or(avail, "vd_" + ekey, -1)
-                if prev_v == old_vd && cur_va == old_va && cur_vb == old_vb && prev_d != d {
+                if prev_v == old_vd && prev_d != d {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_a", prev_d)
                     map_set_i64(f, p + "_b", 0)
+                    new_dvn = map_get_i64(avail, "vn_" + ekey)
+                } else {
+                    new_dvn = opt_cse_vn(vn_st, "e:" + i64_to_str(gen) + ":" + i64_to_str(k))
+                    map_set_i64(avail, ekey, d)
+                    map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + dk, 0) + 1)
+                    map_set_i64(avail, "vn_" + ekey, new_dvn)
                 }
             } else {
+                new_dvn = opt_cse_vn(vn_st, "e:" + i64_to_str(gen) + ":" + i64_to_str(k))
                 map_set_i64(avail, ekey, d)
-                map_set_i64(avail, "va_" + ekey, map_get_or(avail, "ver_" + i64_to_str(a), 0))
-                map_set_i64(avail, "vb_" + ekey, map_get_or(avail, "ver_" + i64_to_str(b), 0))
-                map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + i64_to_str(d), 0) + 1)
+                map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + dk, 0) + 1)
+                map_set_i64(avail, "vn_" + ekey, new_dvn)
             }
         }
         if opt_writes_d(op) {
-            map_set_i64(avail, "ver_" + i64_to_str(d), map_get_or(avail, "ver_" + i64_to_str(d), 0) + 1)
+            map_set_i64(avail, "ver_" + dk, map_get_or(avail, "ver_" + dk, 0) + 1)
+            if new_dvn < 0 {
+                new_dvn = opt_cse_vn(vn_st, "u:" + dk + "@" + i64_to_str(map_get_i64(avail, "ver_" + dk)))
+            }
+            map_set_i64(cur_vn, dk, new_dvn)
+            map_set_i64(cur_vn_g, dk, gen)
         }
         k = k + 1
     }
