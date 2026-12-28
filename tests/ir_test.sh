@@ -220,4 +220,11 @@ test "$RCA" = "7" || fail "exit7 ARM64 got $RCA"
 test "$RCW" = "7" || fail "exit7 WASM got $RCW"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + WebAssembly + optimizer)."
+# 8. Linux x86_64 ELF64 target header check (same Linear IR -> 3rd real binary format)
+"$WANG_IR" examples/fib.wg --target=linux-x86_64 -o "$TMPD/fib.elf" >/dev/null
+"$WANG_IR" examples/hello.wg --target=linux-x86_64 -o "$TMPD/hello.elf" >/dev/null
+file "$TMPD/fib.elf" | grep -q "ELF 64-bit LSB executable, x86-64" || fail "fib.elf not valid x86_64 ELF64"
+file "$TMPD/hello.elf" | grep -q "ELF 64-bit LSB executable, x86-64" || fail "hello.elf not valid x86_64 ELF64"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + WebAssembly + x86_64 ELF64 + optimizer)."

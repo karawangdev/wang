@@ -1,0 +1,1572 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wang IR Playground (WebAssembly)</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/wang-icon.svg">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090E0C;
+      --surface: #0D1411;
+      --surface-2: #101714;
+      --line: #1F2E27;
+      --control: #7B9487;
+      --muted: #7B9487;
+      --text: #E6ECE9;
+      --amber: #E5B567;
+      --teal: #2DD4BF;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--amber);
+      color: var(--bg);
+      padding: 12px 16px;
+      font-weight: 600;
+      z-index: 100;
+    }
+
+    .skip-link:focus {
+      left: 16px;
+      top: 16px;
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--line);
+      background: var(--bg);
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 clamp(16px, 4vw, 32px);
+    }
+
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0;
+      color: var(--text);
+    }
+
+    .brand-sub {
+      font-size: 0.875rem;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .rule-dual {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      vertical-align: middle;
+      margin-right: 10px;
+    }
+
+    .rule-dual .r-a {
+      width: 20px;
+      height: 3px;
+      background: var(--amber);
+      display: inline-block;
+    }
+
+    .rule-dual .r-b {
+      width: 6px;
+      height: 3px;
+      background: var(--teal);
+      display: inline-block;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button, select {
+      font-family: var(--sans);
+      font-size: 0.9rem;
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 2px;
+      cursor: pointer;
+      border: 1px solid var(--control);
+      background: var(--surface);
+      color: var(--text);
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    button:hover:not(:disabled), select:hover:not(:disabled) {
+      background: var(--surface-2);
+      border-color: var(--text);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--amber);
+      color: var(--bg);
+      border-color: var(--amber);
+      font-weight: 700;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #eec580;
+      border-color: #eec580;
+      color: var(--bg);
+    }
+
+    .btn-toggle[aria-pressed="true"] {
+      border-color: var(--teal);
+      color: var(--teal);
+      background: var(--surface-2);
+    }
+
+    main {
+      padding: 24px 0 48px;
+    }
+
+    .intro {
+      margin: 0 0 20px;
+      max-width: 72ch;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .preset-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .preset-label {
+      font-size: 0.875rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .workbench {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    @media (min-width: 900px) {
+      .workbench {
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-2);
+      border-top-left-radius: 4px;
+      border-top-right-radius: 4px;
+    }
+
+    .panel-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+      margin: 0;
+    }
+
+    .panel-meta {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .editor {
+      width: 100%;
+      min-height: 360px;
+      flex: 1;
+      resize: vertical;
+      border: 0;
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      line-height: 1.55;
+      padding: 14px 16px;
+      tab-size: 4;
+      border-bottom-left-radius: 4px;
+      border-bottom-right-radius: 4px;
+    }
+
+    .editor:focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: -2px;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .tab {
+      min-height: 38px;
+      padding: 0 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.875rem;
+    }
+
+    .tab:hover {
+      color: var(--text);
+      background: var(--surface);
+      border-color: var(--line);
+    }
+
+    .tab[aria-selected="true"] {
+      color: var(--teal);
+      border-color: var(--teal);
+      background: var(--surface);
+    }
+
+    .output-body {
+      flex: 1;
+      min-height: 300px;
+      max-height: 480px;
+      overflow: auto;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 0.875rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+      color: var(--text);
+    }
+
+    .output-empty {
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 0.925rem;
+    }
+
+    .output-error {
+      border-top: 2px dashed var(--amber);
+      color: var(--amber);
+      background: var(--surface-2);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--line);
+      border-top: 1px solid var(--line);
+      border-bottom-left-radius: 4px;
+      border-bottom-right-radius: 4px;
+      overflow: hidden;
+    }
+
+    @media (min-width: 520px) {
+      .metrics {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .metric {
+      background: var(--surface-2);
+      padding: 10px 12px;
+    }
+
+    .metric-label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .notes {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .notes code {
+      font-family: var(--mono);
+      color: var(--text);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      button, select {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#editor">Skip to code editor</a>
+
+  <header>
+    <div class="wrap">
+      <div class="bar">
+        <div class="brand">
+          <img src="../assets/wang-icon.svg" alt="Wang emblem" width="28" height="28">
+          <div>
+            <h1 class="brand-title"><span class="rule-dual" aria-hidden="true"><span class="r-a"></span><span class="r-b"></span></span>Wang IR Playground</h1>
+            <p class="brand-sub">Linear IR to WebAssembly 1.0, compiled and run locally in your browser</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" id="opt-btn" class="btn-toggle" aria-pressed="true">Optimize IR: On</button>
+          <button type="button" id="download-btn" disabled>Download .wasm</button>
+          <button type="button" id="run-btn" class="btn-primary">Run (Ctrl+Enter)</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="intro">
+      This page mirrors the <code>tools/wang_ir.wg</code> pipeline (lexer, parser, Linear IR, copy propagation, constant folding, dead code elimination, and raw WebAssembly binary emission). No server or external toolchain is used.
+    </p>
+
+    <div class="toolbar">
+      <div class="preset-group">
+        <label class="preset-label" for="preset-select">Example</label>
+        <select id="preset-select">
+          <option value="fib">Recursive fib(35)</option>
+          <option value="hello">Hello and while loop</option>
+          <option value="fold">Constant folding and DCE</option>
+          <option value="ctrl">Control flow (for, break, continue)</option>
+          <option value="mutual">Mutual recursion and strings</option>
+        </select>
+      </div>
+      <div class="panel-meta" id="status-line" role="status" aria-live="polite">Ready.</div>
+    </div>
+
+    <div class="workbench">
+      <section class="panel" aria-label="Wang source editor">
+        <div class="panel-head">
+          <h2 class="panel-title">main.wg</h2>
+          <span class="panel-meta">i64, bool, str, fn, if, while, for</span>
+        </div>
+        <label class="sr-only" for="editor">Wang source code</label>
+        <textarea id="editor" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="status-line"></textarea>
+      </section>
+
+      <section class="panel" aria-label="Compiler output">
+        <div class="panel-head">
+          <div class="tabs" role="tablist" aria-label="Inspector view">
+            <button type="button" class="tab" role="tab" id="tab-out" aria-selected="true" aria-controls="panel-view">Output</button>
+            <button type="button" class="tab" role="tab" id="tab-ir" aria-selected="false" aria-controls="panel-view" tabindex="-1">Linear IR</button>
+            <button type="button" class="tab" role="tab" id="tab-hex" aria-selected="false" aria-controls="panel-view" tabindex="-1">WASM Bytes</button>
+          </div>
+          <span class="panel-meta" id="view-meta">stdout</span>
+        </div>
+        <pre id="panel-view" class="output-body" role="tabpanel" aria-labelledby="tab-out"></pre>
+        <div class="metrics" aria-label="Compilation measurements">
+          <div class="metric">
+            <span class="metric-label">WASM size</span>
+            <span class="metric-val" id="m-bytes">-</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">IR ops</span>
+            <span class="metric-val" id="m-ops">-</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Compile</span>
+            <span class="metric-val" id="m-compile">-</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Run</span>
+            <span class="metric-val" id="m-run">-</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="notes">
+      <span>Native CLI parity: <code>tools/wang_ir.wg</code> emits macOS ARM64 Mach-O, WebAssembly <code>.wasm</code>, and Linux <code>x86_64</code> ELF64 from the same IR.</span>
+      <span>Branch: <code>nekat</code> (experimental)</span>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const INT64_MIN = -(1n << 63n);
+      const INT64_MASK = (1n << 64n) - 1n;
+
+      function asI64(v) {
+        let x = v & INT64_MASK;
+        if (x >= (1n << 63n)) x -= (1n << 64n);
+        return x;
+      }
+
+      const PRESETS = {
+        fib: [
+          "// Recursive Fibonacci compiled to WebAssembly in browser",
+          "fn fib(n: i64) -> i64 {",
+          "    if n <= 1 {",
+          "        return n",
+          "    }",
+          "    return fib(n - 1) + fib(n - 2)",
+          "}",
+          "",
+          "fn main() -> i64 {",
+          "    print_num(fib(35))",
+          "    return 0",
+          "}"
+        ].join("\n"),
+        hello: [
+          "// Strings, variables, while loop, and conditional",
+          "fn main() -> i64 {",
+          "    let x = 42",
+          "    var count = 0",
+          "    while count < 3 {",
+          "        print(\"Hello from Wang (.wg)!\")",
+          "        count = count + 1",
+          "    }",
+          "    if x == 42 {",
+          "        print(\"Answer verified.\")",
+          "    }",
+          "    return 0",
+          "}"
+        ].join("\n"),
+        fold: [
+          "// Toggle Optimize IR above and check the Linear IR tab",
+          "fn main() -> i64 {",
+          "    let x = (2 + 3) * 10 - 8",
+          "    print_num(x)",
+          "    return 0",
+          "}"
+        ].join("\n"),
+        ctrl: [
+          "// for .., for ..=, break, continue, compound assignment",
+          "fn main() -> i64 {",
+          "    var s: i64 = 0",
+          "    for i in 0..10 {",
+          "        if i == 3 { continue }",
+          "        if i == 8 { break }",
+          "        s += i",
+          "    }",
+          "    print_num(s)",
+          "",
+          "    var p: i64 = 1",
+          "    for j in 1..=5 {",
+          "        p *= j",
+          "    }",
+          "    print_num(p)",
+          "    return 0",
+          "}"
+        ].join("\n"),
+        mutual: [
+          "// Forward calls, mutual recursion, and string returns",
+          "fn main() -> i64 {",
+          "    print_num(is_even(10))",
+          "    print_num(is_odd(9))",
+          "    print(pick(1))",
+          "    print(pick(0))",
+          "    return 0",
+          "}",
+          "",
+          "fn is_even(n: i64) -> i64 {",
+          "    if n == 0 { return 1 }",
+          "    return is_odd(n - 1)",
+          "}",
+          "",
+          "fn is_odd(n: i64) -> i64 {",
+          "    if n == 0 { return 0 }",
+          "    return is_even(n - 1)",
+          "}",
+          "",
+          "fn pick(flag: i64) -> str {",
+          "    if flag != 0 { return \"branch-yes\" }",
+          "    return \"branch-no\"",
+          "}"
+        ].join("\n")
+      };
+
+      function emitU32LE(out, v) {
+        let x = v >>> 0;
+        out.push(x & 255, (x >>> 8) & 255, (x >>> 16) & 255, (x >>> 24) & 255);
+      }
+
+      function emitUleb(out, v) {
+        let x = v >>> 0;
+        do {
+          let b = x & 0x7f;
+          x >>>= 7;
+          if (x !== 0) b |= 0x80;
+          out.push(b);
+        } while (x !== 0);
+      }
+
+      function emitSleb64(out, val) {
+        let x = asI64(BigInt(val));
+        while (true) {
+          let b = Number(x & 0x7fn);
+          x >>= 7n;
+          const done = (x === 0n && (b & 0x40) === 0) || (x === -1n && (b & 0x40) !== 0);
+          out.push(done ? b : (b | 0x80));
+          if (done) break;
+        }
+      }
+
+      function emitName(out, s) {
+        const bytes = new TextEncoder().encode(s);
+        emitUleb(out, bytes.length);
+        for (const b of bytes) out.push(b);
+      }
+
+      function lex(src) {
+        const toks = [];
+        let i = 0;
+        let line = 1;
+        const n = src.length;
+        const isSpace = c => c === " " || c === "\t" || c === "\r" || c === "\n";
+        const isAlpha = c => /[A-Za-z_]/.test(c);
+        const isDigit = c => /[0-9]/.test(c);
+        while (i < n) {
+          const c = src[i];
+          if (c === "\n") { line++; i++; continue; }
+          if (isSpace(c)) { i++; continue; }
+          if (c === "/" && src[i + 1] === "/") {
+            i += 2;
+            while (i < n && src[i] !== "\n") i++;
+            continue;
+          }
+          if (c === "/" && src[i + 1] === "*") {
+            i += 2;
+            while (i + 1 < n && !(src[i] === "*" && src[i + 1] === "/")) {
+              if (src[i] === "\n") line++;
+              i++;
+            }
+            i += 2;
+            continue;
+          }
+          if (c === "\"") {
+            i++;
+            let s = "";
+            while (i < n && src[i] !== "\"") {
+              if (src[i] === "\\" && i + 1 < n) {
+                const e = src[i + 1];
+                if (e === "n") s += "\n";
+                else if (e === "t") s += "\t";
+                else if (e === "r") s += "\r";
+                else if (e === "\"") s += "\"";
+                else if (e === "\\") s += "\\";
+                else s += e;
+                i += 2;
+              } else {
+                if (src[i] === "\n") line++;
+                s += src[i++];
+              }
+            }
+            if (i >= n) throw new Error("line " + line + ": unterminated string literal");
+            i++;
+            toks.push({ k: "STR", v: s, line });
+            continue;
+          }
+          if (isDigit(c)) {
+            let num = "";
+            if (c === "0" && (src[i + 1] === "x" || src[i + 1] === "X")) {
+              i += 2;
+              while (i < n && /[0-9a-fA-F_]/.test(src[i])) {
+                if (src[i] !== "_") num += src[i];
+                i++;
+              }
+              toks.push({ k: "INT", v: asI64(BigInt("0x" + (num || "0"))), line });
+            } else {
+              while (i < n && /[0-9_]/.test(src[i])) {
+                if (src[i] !== "_") num += src[i];
+                i++;
+              }
+              toks.push({ k: "INT", v: asI64(BigInt(num)), line });
+            }
+            continue;
+          }
+          if (isAlpha(c)) {
+            const start = i;
+            while (i < n && /[A-Za-z0-9_]/.test(src[i])) i++;
+            toks.push({ k: "IDENT", v: src.slice(start, i), line });
+            continue;
+          }
+          const three = src.slice(i, i + 3);
+          if (three === "..=") { toks.push({ k: "OP", v: three, line }); i += 3; continue; }
+          const two = src.slice(i, i + 2);
+          if (["==", "!=", "<=", ">=", "&&", "||", "->", "..", "+=", "-=", "*=", "/=", "%="].includes(two)) {
+            toks.push({ k: "OP", v: two, line });
+            i += 2;
+            continue;
+          }
+          toks.push({ k: "OP", v: c, line });
+          i++;
+        }
+        return toks;
+      }
+
+      const BINOPS = new Set(["ADD", "SUB", "MUL", "DIV", "MOD", "CMP_EQ", "CMP_NE", "CMP_LT", "CMP_LE", "CMP_GT", "CMP_GE"]);
+      const PURE_DEFS = new Set(["CONST_I64", "CONST_STR", "COPY", "NEG", "NOT", ...BINOPS]);
+
+      function parseProgram(src) {
+        const toks = lex(src);
+        let pos = 0;
+        const cur = () => toks[pos] || { k: "EOF", v: "", line: toks.length ? toks[toks.length - 1].line : 1 };
+        const peek = (o) => toks[pos + o] || { k: "EOF", v: "", line: cur().line };
+        const adv = () => toks[pos++];
+        const isKw = kw => cur().k === "IDENT" && cur().v === kw;
+        const isOp = op => cur().k === "OP" && cur().v === op;
+        const expectOp = op => {
+          if (!isOp(op)) throw new Error("line " + cur().line + ": expected '" + op + "', got '" + cur().v + "'");
+          adv();
+        };
+        const expectIdent = () => {
+          if (cur().k !== "IDENT") throw new Error("line " + cur().line + ": expected identifier, got '" + cur().v + "'");
+          return adv().v;
+        };
+        const skipType = () => {
+          if (isOp("[")) { adv(); skipType(); expectOp("]"); return; }
+          if (cur().k === "IDENT") adv();
+        };
+
+        const strings = [];
+        const internStr = s => {
+          const idx = strings.indexOf(s);
+          if (idx >= 0) return idx;
+          strings.push(s);
+          return strings.length - 1;
+        };
+        const fns = [];
+
+        while (cur().k !== "EOF") {
+          if (!isKw("fn")) throw new Error("line " + cur().line + ": expected 'fn', got '" + cur().v + "'");
+          adv();
+          const name = expectIdent();
+          const f = { name, nparams: 0, nregs: 0, nlbls: 0, insts: [] };
+          const newReg = () => f.nregs++;
+          const newLbl = () => f.nlbls++;
+          const emit = (op, d = 0, a = 0, b = 0, extra = {}) => { f.insts.push({ op, d, a, b, ...extra }); };
+          const scopes = [new Map()];
+          const loops = [];
+          const bind = (v, r) => scopes[scopes.length - 1].set(v, r);
+          const lookup = (v) => {
+            for (let si = scopes.length - 1; si >= 0; si--) {
+              if (scopes[si].has(v)) return scopes[si].get(v);
+            }
+            return -1;
+          };
+
+          expectOp("(");
+          while (!isOp(")") && cur().k !== "EOF") {
+            const pn = expectIdent();
+            if (isOp(":")) { adv(); skipType(); }
+            bind(pn, newReg());
+            f.nparams++;
+            if (isOp(",")) adv();
+          }
+          expectOp(")");
+          if (f.nparams > 8) throw new Error("function '" + name + "' exceeds 8 parameters in this playground");
+          if (isOp("->")) { adv(); skipType(); }
+
+          function parseExpr() { return parseOr(); }
+          function parseOr() {
+            let lhs = parseAnd();
+            while (isOp("||")) {
+              adv();
+              const res = newReg(), lRhs = newLbl(), lEnd = newLbl(), lZero = newLbl();
+              emit("JMP_Z", 0, lhs, lRhs);
+              emit("CONST_I64", res, 1n, 0);
+              emit("JMP", lEnd, 0, 0);
+              emit("LABEL", lRhs, 0, 0);
+              const rhs = parseAnd();
+              emit("JMP_Z", 0, rhs, lZero);
+              emit("CONST_I64", res, 1n, 0);
+              emit("JMP", lEnd, 0, 0);
+              emit("LABEL", lZero, 0, 0);
+              emit("CONST_I64", res, 0n, 0);
+              emit("LABEL", lEnd, 0, 0);
+              lhs = res;
+            }
+            return lhs;
+          }
+          function parseAnd() {
+            let lhs = parseEq();
+            while (isOp("&&")) {
+              adv();
+              const res = newReg(), lFalse = newLbl(), lEnd = newLbl();
+              emit("JMP_Z", 0, lhs, lFalse);
+              const rhs = parseEq();
+              emit("JMP_Z", 0, rhs, lFalse);
+              emit("CONST_I64", res, 1n, 0);
+              emit("JMP", lEnd, 0, 0);
+              emit("LABEL", lFalse, 0, 0);
+              emit("CONST_I64", res, 0n, 0);
+              emit("LABEL", lEnd, 0, 0);
+              lhs = res;
+            }
+            return lhs;
+          }
+          function parseEq() {
+            let lhs = parseRel();
+            while (isOp("==") || isOp("!=")) {
+              const op = adv().v;
+              const rhs = parseRel();
+              const d = newReg();
+              emit(op === "==" ? "CMP_EQ" : "CMP_NE", d, lhs, rhs);
+              lhs = d;
+            }
+            return lhs;
+          }
+          function parseRel() {
+            let lhs = parseAdd();
+            while (isOp("<") || isOp("<=") || isOp(">") || isOp(">=")) {
+              const op = adv().v;
+              const rhs = parseAdd();
+              const d = newReg();
+              const map = { "<": "CMP_LT", "<=": "CMP_LE", ">": "CMP_GT", ">=": "CMP_GE" };
+              emit(map[op], d, lhs, rhs);
+              lhs = d;
+            }
+            return lhs;
+          }
+          function parseAdd() {
+            let lhs = parseMul();
+            while (isOp("+") || isOp("-")) {
+              const op = adv().v;
+              const rhs = parseMul();
+              const d = newReg();
+              emit(op === "+" ? "ADD" : "SUB", d, lhs, rhs);
+              lhs = d;
+            }
+            return lhs;
+          }
+          function parseMul() {
+            let lhs = parseUnary();
+            while (isOp("*") || isOp("/") || isOp("%")) {
+              const op = adv().v;
+              const rhs = parseUnary();
+              const d = newReg();
+              emit(op === "*" ? "MUL" : op === "/" ? "DIV" : "MOD", d, lhs, rhs);
+              lhs = d;
+            }
+            return lhs;
+          }
+          function parseUnary() {
+            if (isOp("-")) { adv(); const r = parseUnary(); const d = newReg(); emit("NEG", d, r, 0); return d; }
+            if (isOp("!")) { adv(); const r = parseUnary(); const d = newReg(); emit("NOT", d, r, 0); return d; }
+            return parsePrimary();
+          }
+          function parsePrimary() {
+            const t = cur();
+            if (t.k === "INT") { adv(); const d = newReg(); emit("CONST_I64", d, t.v, 0); return d; }
+            if (t.k === "STR") { adv(); const d = newReg(); emit("CONST_STR", d, internStr(t.v), 0); return d; }
+            if (isOp("(")) { adv(); const r = parseExpr(); expectOp(")"); return r; }
+            if (t.k === "IDENT") {
+              const id = adv().v;
+              if (id === "true") { const d = newReg(); emit("CONST_I64", d, 1n, 0); return d; }
+              if (id === "false") { const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
+              if (isOp("(")) {
+                adv();
+                const args = [];
+                while (!isOp(")") && cur().k !== "EOF") {
+                  args.push(parseExpr());
+                  if (isOp(",")) adv();
+                }
+                expectOp(")");
+                if (id === "print_num") { emit("PRINT_I64", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
+                if (id === "print" || id === "eprint") { emit("PRINT_STR", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
+                if (id === "os_exit") { emit("EXIT", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
+                if (args.length > 8) throw new Error("call to '" + id + "' exceeds 8 arguments");
+                const d = newReg();
+                emit("CALL", d, 0, 0, { callee: id, args });
+                return d;
+              }
+              const r = lookup(id);
+              if (r < 0) throw new Error("line " + t.line + ": undefined variable '" + id + "'");
+              return r;
+            }
+            throw new Error("line " + t.line + ": unexpected token '" + t.v + "' in expression");
+          }
+
+          function parseBlock() {
+            expectOp("{");
+            scopes.push(new Map());
+            while (!isOp("}") && cur().k !== "EOF") parseStmt();
+            scopes.pop();
+            expectOp("}");
+          }
+
+          function parseIf() {
+            adv();
+            const cond = parseExpr();
+            const lElse = newLbl(), lEnd = newLbl();
+            emit("JMP_Z", 0, cond, lElse);
+            parseBlock();
+            if (isKw("else")) {
+              emit("JMP", lEnd, 0, 0);
+              emit("LABEL", lElse, 0, 0);
+              adv();
+              if (isKw("if")) parseIf();
+              else parseBlock();
+              emit("LABEL", lEnd, 0, 0);
+            } else {
+              emit("LABEL", lElse, 0, 0);
+            }
+          }
+
+          function parseStmt() {
+            if (isOp(";")) { adv(); return; }
+            if (isKw("let") || isKw("var")) {
+              adv();
+              const vn = expectIdent();
+              if (isOp(":")) { adv(); skipType(); }
+              expectOp("=");
+              const v = parseExpr();
+              const s = newReg();
+              emit("COPY", s, v, 0);
+              bind(vn, s);
+              return;
+            }
+            if (isKw("return")) {
+              adv();
+              if (isOp("}") || isOp(";")) {
+                const z = newReg(); emit("CONST_I64", z, 0n, 0); emit("RET", z, 0, 0); return;
+              }
+              emit("RET", parseExpr(), 0, 0);
+              return;
+            }
+            if (isKw("if")) { parseIf(); return; }
+            if (isKw("while")) {
+              adv();
+              const lCond = newLbl(), lEnd = newLbl();
+              loops.push({ brk: lEnd, cont: lCond });
+              emit("LABEL", lCond, 0, 0);
+              emit("JMP_Z", 0, parseExpr(), lEnd);
+              parseBlock();
+              emit("JMP", lCond, 0, 0);
+              emit("LABEL", lEnd, 0, 0);
+              loops.pop();
+              return;
+            }
+            if (isKw("for")) {
+              adv();
+              const vn = expectIdent();
+              if (!isKw("in")) throw new Error("line " + cur().line + ": expected 'in' after for variable");
+              adv();
+              const lo = parseExpr();
+              const incl = isOp("..=");
+              if (incl) adv(); else expectOp("..");
+              const hi = parseExpr();
+              const iv = newReg(), hiv = newReg();
+              emit("COPY", iv, lo, 0);
+              emit("COPY", hiv, hi, 0);
+              const lCond = newLbl(), lStep = newLbl(), lEnd = newLbl();
+              loops.push({ brk: lEnd, cont: lStep });
+              emit("LABEL", lCond, 0, 0);
+              const c = newReg();
+              emit(incl ? "CMP_LE" : "CMP_LT", c, iv, hiv);
+              emit("JMP_Z", 0, c, lEnd);
+              scopes.push(new Map());
+              bind(vn, iv);
+              expectOp("{");
+              while (!isOp("}") && cur().k !== "EOF") parseStmt();
+              expectOp("}");
+              scopes.pop();
+              emit("LABEL", lStep, 0, 0);
+              const one = newReg();
+              emit("CONST_I64", one, 1n, 0);
+              emit("ADD", iv, iv, one);
+              emit("JMP", lCond, 0, 0);
+              emit("LABEL", lEnd, 0, 0);
+              loops.pop();
+              return;
+            }
+            if (isKw("break")) {
+              adv();
+              if (!loops.length) throw new Error("line " + cur().line + ": break outside loop");
+              emit("JMP", loops[loops.length - 1].brk, 0, 0);
+              return;
+            }
+            if (isKw("continue")) {
+              adv();
+              if (!loops.length) throw new Error("line " + cur().line + ": continue outside loop");
+              emit("JMP", loops[loops.length - 1].cont, 0, 0);
+              return;
+            }
+            if (cur().k === "IDENT" && peek(1).k === "OP" && ["=", "+=", "-=", "*=", "/=", "%="].includes(peek(1).v)) {
+              const vn = adv().v;
+              const op = adv().v;
+              const s = lookup(vn);
+              if (s < 0) throw new Error("line " + cur().line + ": undefined variable '" + vn + "'");
+              const rhs = parseExpr();
+              if (op === "=") emit("COPY", s, rhs, 0);
+              else if (op === "+=") emit("ADD", s, s, rhs);
+              else if (op === "-=") emit("SUB", s, s, rhs);
+              else if (op === "*=") emit("MUL", s, s, rhs);
+              else if (op === "/=") emit("DIV", s, s, rhs);
+              else if (op === "%=") emit("MOD", s, s, rhs);
+              return;
+            }
+            parseExpr();
+          }
+
+          parseBlock();
+          if (!f.insts.length || f.insts[f.insts.length - 1].op !== "RET") {
+            const z = newReg();
+            emit("CONST_I64", z, 0n, 0);
+            emit("RET", z, 0, 0);
+          }
+          fns.push(f);
+        }
+
+        if (!fns.some(f => f.name === "main")) {
+          throw new Error("missing 'fn main()' entry point");
+        }
+        return { strings, fns };
+      }
+
+      function evalBinop(op, a, b) {
+        switch (op) {
+          case "ADD": return asI64(a + b);
+          case "SUB": return asI64(a - b);
+          case "MUL": return asI64(a * b);
+          case "DIV": return (a === INT64_MIN && b === -1n) ? INT64_MIN : asI64(a / b);
+          case "MOD": return (a === INT64_MIN && b === -1n) ? 0n : asI64(a % b);
+          case "CMP_EQ": return a === b ? 1n : 0n;
+          case "CMP_NE": return a !== b ? 1n : 0n;
+          case "CMP_LT": return a < b ? 1n : 0n;
+          case "CMP_LE": return a <= b ? 1n : 0n;
+          case "CMP_GT": return a > b ? 1n : 0n;
+          case "CMP_GE": return a >= b ? 1n : 0n;
+        }
+        return 0n;
+      }
+
+      function optProgram(ir) {
+        for (const f of ir.fns) {
+          for (let pass = 0; pass < 4; pass++) {
+            let changed = false;
+            const defs = new Map();
+            for (let p = 0; p < f.nparams; p++) defs.set(p, 1);
+            for (const ins of f.insts) {
+              if (PURE_DEFS.has(ins.op) || ins.op === "CALL") defs.set(ins.d, (defs.get(ins.d) || 0) + 1);
+            }
+            const copyOf = new Map();
+            const root = r => {
+              let c = r;
+              for (let g = 0; g < 32 && copyOf.has(c); g++) c = copyOf.get(c);
+              return c;
+            };
+            for (const ins of f.insts) {
+              if (ins.op === "COPY" && ins.d !== ins.a && defs.get(ins.d) === 1 && defs.get(ins.a) === 1) {
+                copyOf.set(ins.d, root(ins.a));
+              }
+            }
+            for (const ins of f.insts) {
+              if (["COPY", "NEG", "NOT", "JMP_Z", "PRINT_I64", "PRINT_STR", "EXIT"].includes(ins.op) || BINOPS.has(ins.op)) {
+                const ra = root(ins.a);
+                if (ra !== ins.a) { ins.a = ra; changed = true; }
+              }
+              if (BINOPS.has(ins.op)) {
+                const rb = root(ins.b);
+                if (rb !== ins.b) { ins.b = rb; changed = true; }
+              }
+              if (ins.op === "RET") {
+                const rd = root(ins.d);
+                if (rd !== ins.d) { ins.d = rd; changed = true; }
+              }
+              if (ins.op === "CALL") {
+                ins.args = ins.args.map(a => { const ra = root(a); if (ra !== a) changed = true; return ra; });
+              }
+            }
+            const consts = new Map();
+            for (const ins of f.insts) {
+              if (ins.op === "CONST_I64" && defs.get(ins.d) === 1) consts.set(ins.d, ins.a);
+              else if (ins.op === "NEG" && consts.has(ins.a) && defs.get(ins.d) === 1) {
+                ins.op = "CONST_I64"; ins.a = asI64(-consts.get(ins.a)); ins.b = 0; consts.set(ins.d, ins.a); changed = true;
+              } else if (ins.op === "NOT" && consts.has(ins.a) && defs.get(ins.d) === 1) {
+                ins.op = "CONST_I64"; ins.a = consts.get(ins.a) === 0n ? 1n : 0n; ins.b = 0; consts.set(ins.d, ins.a); changed = true;
+              } else if (BINOPS.has(ins.op) && defs.get(ins.d) === 1 && consts.has(ins.a) && consts.has(ins.b)) {
+                const bv = consts.get(ins.b);
+                if (!((ins.op === "DIV" || ins.op === "MOD") && bv === 0n)) {
+                  const folded = evalBinop(ins.op, consts.get(ins.a), bv);
+                  ins.op = "CONST_I64"; ins.a = folded; ins.b = 0; consts.set(ins.d, ins.a); changed = true;
+                }
+              }
+            }
+            const live = new Set();
+            const keep = new Uint8Array(f.insts.length);
+            let dceChanged = true;
+            while (dceChanged) {
+              dceChanged = false;
+              for (let i = f.insts.length - 1; i >= 0; i--) {
+                const ins = f.insts[i];
+                const isRoot = ["LABEL", "JMP", "JMP_Z", "RET", "CALL", "PRINT_I64", "PRINT_STR", "EXIT"].includes(ins.op);
+                if (isRoot || live.has(ins.d)) {
+                  if (!keep[i]) { keep[i] = 1; dceChanged = true; }
+                  if (["COPY", "NEG", "NOT", "JMP_Z", "PRINT_I64", "PRINT_STR", "EXIT"].includes(ins.op) || BINOPS.has(ins.op)) {
+                    if (!live.has(ins.a)) { live.add(ins.a); dceChanged = true; }
+                  }
+                  if (BINOPS.has(ins.op) && !live.has(ins.b)) { live.add(ins.b); dceChanged = true; }
+                  if (ins.op === "RET" && !live.has(ins.d)) { live.add(ins.d); dceChanged = true; }
+                  if (ins.op === "CALL") {
+                    for (const a of ins.args) if (!live.has(a)) { live.add(a); dceChanged = true; }
+                  }
+                }
+              }
+            }
+            const usedLbls = new Set();
+            f.insts.forEach((ins, i) => {
+              if (!keep[i]) return;
+              if (ins.op === "JMP") usedLbls.add(ins.d);
+              if (ins.op === "JMP_Z") usedLbls.add(ins.b);
+            });
+            const next = [];
+            for (let i = 0; i < f.insts.length; i++) {
+              if (!keep[i]) { changed = true; continue; }
+              const ins = f.insts[i];
+              if (ins.op === "COPY" && ins.d === ins.a) { changed = true; continue; }
+              if (ins.op === "LABEL" && !usedLbls.has(ins.d)) { changed = true; continue; }
+              if (ins.op === "JMP" && i + 1 < f.insts.length && f.insts[i + 1].op === "LABEL" && f.insts[i + 1].d === ins.d) { changed = true; continue; }
+              next.push(ins);
+            }
+            f.insts = next;
+            if (!changed) break;
+          }
+          const rmap = new Map();
+          for (let p = 0; p < f.nparams; p++) rmap.set(p, p);
+          let nxt = f.nparams;
+          const mapR = r => { if (!rmap.has(r)) rmap.set(r, nxt++); return rmap.get(r); };
+          for (const ins of f.insts) {
+            if (PURE_DEFS.has(ins.op) || ins.op === "CALL") ins.d = mapR(ins.d);
+            if (["COPY", "NEG", "NOT", "JMP_Z", "PRINT_I64", "PRINT_STR", "EXIT"].includes(ins.op) || BINOPS.has(ins.op)) ins.a = mapR(ins.a);
+            if (BINOPS.has(ins.op)) ins.b = mapR(ins.b);
+            if (ins.op === "RET") ins.d = mapR(ins.d);
+            if (ins.op === "CALL") ins.args = ins.args.map(mapR);
+          }
+          f.nregs = nxt;
+        }
+      }
+
+      function dumpIR(ir) {
+        const lines = [];
+        if (ir.strings.length) {
+          lines.push("; string pool (" + ir.strings.length + ")");
+          ir.strings.forEach((s, i) => lines.push(";   s" + i + " = " + JSON.stringify(s)));
+          lines.push("");
+        }
+        for (const f of ir.fns) {
+          const ps = Array.from({ length: f.nparams }, (_, i) => "%t" + i).join(", ");
+          lines.push("fn @" + f.name + "(" + ps + ") -> i64 {");
+          for (const ins of f.insts) {
+            if (ins.op === "LABEL") lines.push("L" + ins.d + ":");
+            else if (ins.op === "CONST_I64") lines.push("    %t" + ins.d + " = const.i64 " + ins.a.toString());
+            else if (ins.op === "CONST_STR") lines.push("    %t" + ins.d + " = const.str s" + ins.a);
+            else if (ins.op === "COPY") lines.push("    %t" + ins.d + " = copy %t" + ins.a);
+            else if (ins.op === "NEG" || ins.op === "NOT") lines.push("    %t" + ins.d + " = " + ins.op.toLowerCase() + " %t" + ins.a);
+            else if (ins.op === "JMP") lines.push("    jmp L" + ins.d);
+            else if (ins.op === "JMP_Z") lines.push("    jmp_z %t" + ins.a + ", L" + ins.b);
+            else if (ins.op === "RET") lines.push("    ret %t" + ins.d);
+            else if (ins.op === "PRINT_I64") lines.push("    print_i64 %t" + ins.a);
+            else if (ins.op === "PRINT_STR") lines.push("    print_str %t" + ins.a);
+            else if (ins.op === "EXIT") lines.push("    exit %t" + ins.a);
+            else if (ins.op === "CALL") lines.push("    %t" + ins.d + " = call @" + ins.callee + "(" + ins.args.map(a => "%t" + a).join(", ") + ")");
+            else lines.push("    %t" + ins.d + " = " + ins.op.toLowerCase() + " %t" + ins.a + ", %t" + ins.b);
+          }
+          lines.push("}");
+          lines.push("");
+        }
+        return lines.join("\n").trimEnd();
+      }
+
+      function emitWasm(ir) {
+        const fnIdx = new Map();
+        ir.fns.forEach((f, i) => fnIdx.set(f.name, 3 + i));
+        const section = (out, id, payload) => {
+          out.push(id);
+          emitUleb(out, payload.length);
+          for (const b of payload) out.push(b);
+        };
+
+        const types = [];
+        emitUleb(types, 11);
+        types.push(0x60, 1, 0x7e, 0);
+        types.push(0x60, 2, 0x7f, 0x7f, 0);
+        for (let ar = 0; ar <= 8; ar++) {
+          types.push(0x60);
+          emitUleb(types, ar);
+          for (let p = 0; p < ar; p++) types.push(0x7e);
+          types.push(1, 0x7e);
+        }
+
+        const imports = [];
+        emitUleb(imports, 3);
+        emitName(imports, "env"); emitName(imports, "print_i64"); imports.push(0, 0);
+        emitName(imports, "env"); emitName(imports, "print_str"); imports.push(0, 1);
+        emitName(imports, "env"); emitName(imports, "exit"); imports.push(0, 0);
+
+        const fnSec = [];
+        emitUleb(fnSec, ir.fns.length);
+        for (const f of ir.fns) emitUleb(fnSec, 2 + f.nparams);
+
+        const enc = new TextEncoder();
+        const dataBytes = [];
+        if (ir.strings.length) {
+          const encoded = ir.strings.map(s => enc.encode(s));
+          let off = ir.strings.length * 8;
+          for (const eb of encoded) { emitU32LE(dataBytes, off); emitU32LE(dataBytes, eb.length); off += eb.length; }
+          for (const eb of encoded) for (const b of eb) dataBytes.push(b);
+        }
+        const pages = Math.max(1, Math.ceil(dataBytes.length / 65536));
+        const memSec = [1, 0];
+        emitUleb(memSec, pages);
+
+        const expSec = [];
+        emitUleb(expSec, 1 + ir.fns.length);
+        emitName(expSec, "memory"); expSec.push(2, 0);
+        ir.fns.forEach((f, i) => { emitName(expSec, f.name); expSec.push(0); emitUleb(expSec, 3 + i); });
+
+        const codeSec = [];
+        emitUleb(codeSec, ir.fns.length);
+        for (const f of ir.fns) {
+          const bs = [0];
+          const lblToBlk = new Map();
+          let hasBr = false;
+          f.insts.forEach((ins, k) => {
+            if (ins.op === "JMP" || ins.op === "JMP_Z") hasBr = true;
+            if (ins.op === "LABEL") {
+              if (k > bs[bs.length - 1]) bs.push(k);
+              lblToBlk.set(ins.d, bs.length - 1);
+            }
+          });
+          const nblks = bs.length;
+          const needPc = nblks >= 2 || hasBr;
+          const extraI64 = f.nregs - f.nparams;
+          const pcLocal = f.nregs;
+          const body = [];
+          emitUleb(body, (extraI64 > 0 ? 1 : 0) + (needPc ? 1 : 0));
+          if (extraI64 > 0) { emitUleb(body, extraI64); body.push(0x7e); }
+          if (needPc) { body.push(1, 0x7f); }
+
+          const emitInst = (ins, bi) => {
+            switch (ins.op) {
+              case "LABEL": break;
+              case "CONST_I64":
+              case "CONST_STR":
+                body.push(0x42); emitSleb64(body, ins.a); body.push(0x21); emitUleb(body, ins.d); break;
+              case "COPY":
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x21); emitUleb(body, ins.d); break;
+              case "NEG":
+                body.push(0x42, 0, 0x20); emitUleb(body, ins.a); body.push(0x7d, 0x21); emitUleb(body, ins.d); break;
+              case "NOT":
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x50, 0xad, 0x21); emitUleb(body, ins.d); break;
+              case "ADD": case "SUB": case "MUL": case "DIV": case "MOD": {
+                const map = { ADD: 0x7c, SUB: 0x7d, MUL: 0x7e, DIV: 0x7f, MOD: 0x81 };
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x20); emitUleb(body, ins.b);
+                body.push(map[ins.op], 0x21); emitUleb(body, ins.d); break;
+              }
+              case "CMP_EQ": case "CMP_NE": case "CMP_LT": case "CMP_GT": case "CMP_LE": case "CMP_GE": {
+                const map = { CMP_EQ: 0x51, CMP_NE: 0x52, CMP_LT: 0x53, CMP_GT: 0x55, CMP_LE: 0x57, CMP_GE: 0x59 };
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x20); emitUleb(body, ins.b);
+                body.push(map[ins.op], 0xad, 0x21); emitUleb(body, ins.d); break;
+              }
+              case "JMP":
+                body.push(0x41); emitSleb64(body, lblToBlk.get(ins.d));
+                body.push(0x21); emitUleb(body, pcLocal);
+                body.push(0x0c); emitUleb(body, nblks - 1 - bi); break;
+              case "JMP_Z":
+                body.push(0x20); emitUleb(body, ins.a);
+                body.push(0x50, 0x04, 0x40, 0x41); emitSleb64(body, lblToBlk.get(ins.b));
+                body.push(0x21); emitUleb(body, pcLocal);
+                body.push(0x0c); emitUleb(body, nblks - bi);
+                body.push(0x0b); break;
+              case "CALL": {
+                if (!fnIdx.has(ins.callee)) throw new Error("undefined function '" + ins.callee + "'");
+                for (const a of ins.args) { body.push(0x20); emitUleb(body, a); }
+                body.push(0x10); emitUleb(body, fnIdx.get(ins.callee));
+                body.push(0x21); emitUleb(body, ins.d); break;
+              }
+              case "PRINT_I64":
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x10, 0); break;
+              case "PRINT_STR":
+                body.push(0x20); emitUleb(body, ins.a); body.push(0xa7, 0x41, 8, 0x6c, 0x28, 2, 0);
+                body.push(0x20); emitUleb(body, ins.a); body.push(0xa7, 0x41, 8, 0x6c, 0x28, 2, 4);
+                body.push(0x10, 1); break;
+              case "EXIT":
+                body.push(0x20); emitUleb(body, ins.a); body.push(0x10, 2); break;
+              case "RET":
+                body.push(0x20); emitUleb(body, ins.d); body.push(0x0f); break;
+            }
+          };
+
+          if (!needPc) {
+            for (const ins of f.insts) emitInst(ins, 0);
+          } else {
+            body.push(0x02, 0x40, 0x03, 0x40);
+            for (let bi = 0; bi < nblks; bi++) body.push(0x02, 0x40);
+            body.push(0x20); emitUleb(body, pcLocal);
+            body.push(0x0e); emitUleb(body, nblks);
+            for (let bi = 0; bi < nblks; bi++) emitUleb(body, bi);
+            emitUleb(body, nblks + 1);
+            for (let bi = 0; bi < nblks; bi++) {
+              body.push(0x0b);
+              const s = bs[bi];
+              const e = bi + 1 < nblks ? bs[bi + 1] : f.insts.length;
+              for (let k = s; k < e; k++) emitInst(f.insts[k], bi);
+            }
+            body.push(0x0b, 0x0b);
+          }
+          body.push(0x42, 0, 0x0b);
+          emitUleb(codeSec, body.length);
+          for (const b of body) codeSec.push(b);
+        }
+
+        const out = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        section(out, 1, types);
+        section(out, 2, imports);
+        section(out, 3, fnSec);
+        section(out, 5, memSec);
+        section(out, 7, expSec);
+        section(out, 10, codeSec);
+        if (dataBytes.length) {
+          const dataSec = [1, 0, 0x41, 0, 0x0b];
+          emitUleb(dataSec, dataBytes.length);
+          for (const b of dataBytes) dataSec.push(b);
+          section(out, 11, dataSec);
+        }
+        return new Uint8Array(out);
+      }
+
+      function hexDump(bytes) {
+        const lines = [];
+        for (let i = 0; i < bytes.length; i += 16) {
+          const off = i.toString(16).padStart(4, "0");
+          const slice = bytes.slice(i, i + 16);
+          const hex = Array.from(slice, b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
+          const asc = Array.from(slice, b => (b >= 32 && b < 127) ? String.fromCharCode(b) : ".").join("");
+          lines.push(off + "  " + hex + "  " + asc);
+        }
+        return lines.join("\n");
+      }
+
+      const editor = document.getElementById("editor");
+      const presetSelect = document.getElementById("preset-select");
+      const runBtn = document.getElementById("run-btn");
+      const optBtn = document.getElementById("opt-btn");
+      const downloadBtn = document.getElementById("download-btn");
+      const statusLine = document.getElementById("status-line");
+      const panelView = document.getElementById("panel-view");
+      const viewMeta = document.getElementById("view-meta");
+      const mBytes = document.getElementById("m-bytes");
+      const mOps = document.getElementById("m-ops");
+      const mCompile = document.getElementById("m-compile");
+      const mRun = document.getElementById("m-run");
+      const tabs = [
+        { el: document.getElementById("tab-out"), id: "out", label: "stdout" },
+        { el: document.getElementById("tab-ir"), id: "ir", label: "Linear IR (--dump-ir)" },
+        { el: document.getElementById("tab-hex"), id: "hex", label: "WebAssembly binary hex" }
+      ];
+
+      let optimize = true;
+      let activeTab = "out";
+      let lastWasm = null;
+      let state = { kind: "empty", out: "", ir: "", hex: "" };
+
+      function renderView() {
+        const meta = tabs.find(t => t.id === activeTab);
+        viewMeta.textContent = meta ? meta.label : "";
+        panelView.className = "output-body";
+        if (state.kind === "empty") {
+          panelView.classList.add("output-empty");
+          panelView.textContent = "No output yet. Select an example or write fn main(), then press Run (Ctrl+Enter).";
+          return;
+        }
+        if (state.kind === "loading") {
+          panelView.classList.add("output-empty");
+          panelView.textContent = "Compiling to WebAssembly and running locally...";
+          return;
+        }
+        if (state.kind === "error") {
+          panelView.classList.add("output-error");
+          if (activeTab === "ir" && state.ir) panelView.textContent = state.ir;
+          else if (activeTab === "hex" && state.hex) panelView.textContent = state.hex;
+          else panelView.textContent = "Error: " + state.out + "\n\nFix the reported line and press Run again.";
+          return;
+        }
+        if (activeTab === "out") {
+          if (state.out === "") {
+            panelView.classList.add("output-empty");
+            panelView.textContent = "Program exited with no output. Call print() or print_num() to write to stdout.";
+          } else {
+            panelView.textContent = state.out;
+          }
+        } else if (activeTab === "ir") {
+          panelView.textContent = state.ir;
+        } else {
+          panelView.textContent = state.hex;
+        }
+      }
+
+      function selectTab(id, focusEl) {
+        activeTab = id;
+        for (const t of tabs) {
+          const sel = t.id === id;
+          t.el.setAttribute("aria-selected", sel ? "true" : "false");
+          t.el.tabIndex = sel ? 0 : -1;
+          if (sel && focusEl) t.el.focus();
+        }
+        panelView.setAttribute("aria-labelledby", "tab-" + id);
+        renderView();
+      }
+
+      async function compileAndRun() {
+        const src = editor.value;
+        if (!src.trim()) {
+          lastWasm = null;
+          downloadBtn.disabled = true;
+          mBytes.textContent = "-";
+          mOps.textContent = "-";
+          mCompile.textContent = "-";
+          mRun.textContent = "-";
+          state = { kind: "empty", out: "", ir: "", hex: "" };
+          statusLine.textContent = "Editor is empty.";
+          renderView();
+          return;
+        }
+        state = { kind: "loading", out: "", ir: "", hex: "" };
+        statusLine.textContent = "Compiling...";
+        renderView();
+
+        let ir = null;
+        let wasm = null;
+        try {
+          const t0 = performance.now();
+          ir = parseProgram(src);
+          if (optimize) optProgram(ir);
+          wasm = emitWasm(ir);
+          const compileMs = performance.now() - t0;
+
+          const irText = dumpIR(ir);
+          const opCount = ir.fns.reduce((acc, f) => acc + f.insts.length, 0);
+          lastWasm = wasm;
+          downloadBtn.disabled = false;
+          mBytes.textContent = wasm.length + " B";
+          mOps.textContent = String(opCount);
+          mCompile.textContent = compileMs.toFixed(2) + " ms";
+
+          const lines = [];
+          let mem = null;
+          let exitCode = 0;
+          const EXIT_SENTINEL = { __wangExit: true };
+          const r0 = performance.now();
+          try {
+            const mod = await WebAssembly.instantiate(wasm, {
+              env: {
+                print_i64: v => lines.push(v.toString()),
+                print_str: (p, l) => {
+                  const text = new TextDecoder().decode(new Uint8Array(mem.buffer, p, l));
+                  lines.push(text);
+                },
+                exit: c => {
+                  exitCode = Number(c);
+                  throw EXIT_SENTINEL;
+                }
+              }
+            });
+            mem = mod.instance.exports.memory;
+            const rc = mod.instance.exports.main();
+            exitCode = Number(rc);
+          } catch (err) {
+            if (err !== EXIT_SENTINEL) throw err;
+          }
+          const runMs = performance.now() - r0;
+          mRun.textContent = runMs.toFixed(2) + " ms";
+          if (exitCode !== 0) lines.push("[exit code " + exitCode + "]");
+
+          state = {
+            kind: "ok",
+            out: lines.join("\n"),
+            ir: irText,
+            hex: hexDump(wasm)
+          };
+          statusLine.textContent = "Ran in " + runMs.toFixed(2) + " ms (" + wasm.length + " B .wasm, optimize " + (optimize ? "on" : "off") + ").";
+          renderView();
+        } catch (err) {
+          lastWasm = null;
+          downloadBtn.disabled = true;
+          mBytes.textContent = "-";
+          mOps.textContent = "-";
+          mCompile.textContent = "-";
+          mRun.textContent = "-";
+          state = {
+            kind: "error",
+            out: err && err.message ? err.message : String(err),
+            ir: ir ? dumpIR(ir) : "",
+            hex: wasm ? hexDump(wasm) : ""
+          };
+          statusLine.textContent = "Build or runtime error.";
+          renderView();
+        }
+      }
+
+      presetSelect.addEventListener("change", () => {
+        editor.value = PRESETS[presetSelect.value] || PRESETS.fib;
+        compileAndRun();
+      });
+
+      optBtn.addEventListener("click", () => {
+        optimize = !optimize;
+        optBtn.setAttribute("aria-pressed", optimize ? "true" : "false");
+        optBtn.textContent = "Optimize IR: " + (optimize ? "On" : "Off");
+        compileAndRun();
+      });
+
+      runBtn.addEventListener("click", compileAndRun);
+
+      downloadBtn.addEventListener("click", () => {
+        if (!lastWasm) return;
+        const blob = new Blob([lastWasm], { type: "application/wasm" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = (presetSelect.value || "main") + ".wasm";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        statusLine.textContent = "Downloaded " + a.download + " (" + lastWasm.length + " B).";
+      });
+
+      editor.addEventListener("keydown", e => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          compileAndRun();
+        }
+      });
+
+      tabs.forEach((t, idx) => {
+        t.el.addEventListener("click", () => selectTab(t.id, false));
+        t.el.addEventListener("keydown", e => {
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            selectTab(tabs[(idx + 1) % tabs.length].id, true);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            selectTab(tabs[(idx - 1 + tabs.length) % tabs.length].id, true);
+          }
+        });
+      });
+
+      editor.value = PRESETS.fib;
+      compileAndRun();
+    })();
+  </script>
+</body>
+</html>
