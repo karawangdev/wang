@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost test-stdlib test-arm64 install install-arm64 clean
+.PHONY: all selfhost bootstrap verify-selfhost test-stdlib test-arm64 test-ir install install-arm64 clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -32,9 +32,14 @@ test-stdlib: wangc
 	/tmp/wg_stdlib; rc=$$?; rm -f /tmp/wg_stdlib; exit $$rc
 
 test-arm64: wangc
-	./wangc build --strip tools/wang_arm64.wg -o /tmp/wang_arm64_test
-	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wang_arm64_test >/dev/null 2>&1 || true
-	sh tests/arm64_test.sh /tmp/wang_arm64_test; rc=$$?; rm -f /tmp/wang_arm64_test; exit $$rc
+	./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wang_ir_test >/dev/null 2>&1 || true
+	sh tests/arm64_test.sh /tmp/wang_ir_test; rc=$$?; rm -f /tmp/wang_ir_test; exit $$rc
+
+test-ir: wangc
+	./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wang_ir_test >/dev/null 2>&1 || true
+	sh tests/ir_test.sh /tmp/wang_ir_test; rc=$$?; rm -f /tmp/wang_ir_test; exit $$rc
 
 install: wangc
 	mkdir -p $(PREFIX)
@@ -44,9 +49,11 @@ install: wangc
 
 install-arm64: wangc
 	mkdir -p $(PREFIX)
-	./wangc build --strip tools/wang_arm64.wg -o $(PREFIX)/wang_arm64
+	./wangc build --strip tools/wang_ir.wg -o $(PREFIX)/wang_arm64
 	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_arm64 >/dev/null 2>&1 || true
-	@echo "Installed zero-cc ARM64 backend wang_arm64 to $(PREFIX)"
+	cp $(PREFIX)/wang_arm64 $(PREFIX)/wang_ir
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_ir >/dev/null 2>&1 || true
+	@echo "Installed Wang Linear IR multi-target zero-cc compiler to $(PREFIX)/wang_arm64 and $(PREFIX)/wang_ir"
 
 clean:
 	rm -f wangc wangc.new bootstrap/seed_new.c bootstrap/seed_check.c a.out

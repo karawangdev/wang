@@ -357,4 +357,34 @@ test "$("$TMPD/fia" | tr '\n' ',')" = "60,kara,wang," || fail "for_in_arr"
 file "$TMPD/hello.arm64.elf" | grep -q "ELF 64-bit LSB executable, ARM aarch64" || fail "linux-arm64 ELF64 header"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM + x86_64 ELF64 + C99 + SCEV + full runtime)."
+# 15. WASM linear-memory string + dynamic array runtime parity vs ARM64
+cat << 'EOF' > "$TMPD/wasm_rt.wg"
+fn greet(who: str) -> str {
+    return "Hello, " + who + "!"
+}
+fn main() -> i64 {
+    let g = greet("Karawang")
+    print(g)
+    print_num(str_len(g))
+    print_num(g == "Hello, Karawang!")
+    print_num(g != "Other")
+    print_num(str_contains(g, "raw"))
+    print_num(str_contains(g, "xyz"))
+    var a: [i64] = []
+    for i in 1..=30 { push(a, i) }
+    var s: i64 = 0
+    for x in a { s += x }
+    print_num(len(a))
+    print_num(s)
+    a[0] = 100
+    print_num(a[0])
+    print_num(a[999])
+    var w: [str] = ["kara", "wang"]
+    push(w, "wasm")
+    print(w[0] + "-" + w[1] + "-" + w[2])
+    return 0
+}
+EOF
+check_parity wasm_rt "$TMPD/wasm_rt.wg" "Hello, Karawang!,16,1,1,1,0,30,465,100,0,kara-wang-wasm,"
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec + x86_64 ELF64 + C99 + SCEV + fused slice_trim)."

@@ -12,7 +12,7 @@ TMPD=$(mktemp -d /tmp/wang_arm64_suite_XXXXXX)
 trap 'rm -rf "$TMPD"' EXIT
 
 if [ ! -x "$WANG_ARM64" ]; then
-    ./wangc build --strip tools/wang_arm64.wg -o "$WANG_ARM64"
+    ./wangc build --strip tools/wang_ir.wg -o "$WANG_ARM64"
     codesign --force --sign - "$WANG_ARM64" >/dev/null 2>&1 || true
 fi
 

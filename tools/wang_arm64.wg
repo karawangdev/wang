@@ -1,3 +1,6 @@
+// [LEGACY / FROZEN] Replaced by tools/wang_ir.wg (Wang Linear IR multi-target compiler).
+// Kept for historical reference; all active zero-cc / multi-target work lives in tools/wang_ir.wg.
+//
 // tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code Compiler (Phase 2)
 // Compiles Wang directly to raw 32-bit ARM64 opcodes inside a standalone Mach-O (macOS),
 // ELF64 (Linux ARM64 / x86_64), or PE32+ (Windows ARM64) executable —
