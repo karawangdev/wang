@@ -327,4 +327,44 @@ OUT=$("$TMPD/sred" | tr '\n' ',')
 test "$OUT" = "-2,-1,-10,-15,-20,-40,-2,0,11,22,33,5,2," || fail "sred got: $OUT"
 ok
 
+# 13. Branchless CSEL/CSINC + loop rotation + pos_var invalidation safety
+cat << 'EOF' > "$TMPD/csel.wg"
+fn steps(n: i64) -> i64 {
+    var x: i64 = n
+    var c: i64 = 0
+    while x > 1 {
+        if x % 2 == 0 {
+            x = x / 2
+        } else {
+            x = x * 3 + 1
+        }
+        c += 1
+    }
+    return c
+}
+fn neg_guard(n: i64) -> i64 {
+    var x: i64 = n
+    var r: i64 = 0
+    while x > 1 {
+        x = -5
+        if x % 2 == 0 {
+            r = x / 2
+        } else {
+            r = x / 2
+        }
+    }
+    return r
+}
+fn main() -> i64 {
+    print_num(steps(1))       // 0
+    print_num(steps(27))      // 111
+    print_num(neg_guard(10))  // -2 (pos_var invalidated before CSEL!)
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/csel.wg" -o "$TMPD/csel" >/dev/null
+OUT=$("$TMPD/csel" | tr '\n' ',')
+test "$OUT" = "0,111,-2," || fail "csel got: $OUT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

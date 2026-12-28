@@ -176,6 +176,11 @@ fn arm_lsr3(rd: i64, rn: i64) -> i64 {
     return 3544448000 + rn * 32 + rd
 }
 
+// LSR Xd, Xn, #1 (UBFM Xd, Xn, #1, #63 — exact for non-negative x / 2)
+fn arm_lsr1(rd: i64, rn: i64) -> i64 {
+    return 3544316928 + rn * 32 + rd
+}
+
 // LSL Xd, Xn, #3 (UBFM Xd, Xn, #61, #60)
 fn arm_lsl3(rd: i64, rn: i64) -> i64 {
     return 3548246016 + rn * 32 + rd
@@ -209,6 +214,16 @@ fn arm_and_not1(rd: i64, rn: i64) -> i64 {
 // TST Xn, #1 (ANDS XZR, Xn, #1 -> Z=1 iff even)
 fn arm_tst_1(rn: i64) -> i64 {
     return 4064280607 + rn * 32
+}
+
+// CSEL Xd, Xn, Xm, cond (branchless select: rd = cond ? rn : rm)
+fn arm_csel(rd: i64, rn: i64, rm: i64, cond: i64) -> i64 {
+    return 2592079872 + rm * 65536 + cond * 4096 + rn * 32 + rd
+}
+
+// CSINC Xd, Xn, Xm, cond (branchless select: rd = cond ? rn : rm + 1)
+fn arm_csinc(rd: i64, rn: i64, rm: i64, cond: i64) -> i64 {
+    return 2592080896 + rm * 65536 + cond * 4096 + rn * 32 + rd
 }
 
 // MOV X29, SP  (ADD X29, SP, #0)
@@ -1404,6 +1419,14 @@ fn is_local_str(st: i64, name: str) -> i64 {
     return map_get_i64(st, "vt" + i64_to_str(gen) + "_" + name)
 }
 
+// Return hardware register (11..17) for a frameless leaf local, else -1
+fn leaf_reg(st: i64, name: str) -> i64 {
+    if map_get_i64(st, "cur_leaf") != 1 { return -1 }
+    let s = find_local(st, name)
+    if s >= 0 && s < 7 { return 11 + s }
+    return -1
+}
+
 fn push_tmp(st: i64) -> i64 {
     let d = map_get_i64(st, "tmp_depth")
     let base = map_get_i64(st, "tmp_base")
@@ -2130,7 +2153,7 @@ fn compile_block(lx: i64, st: i64) -> void {
 // Fast-path: `var <rel> imm12 {` emits ldr + cmp #imm + b.<inv> directly (saves cset+cbz!)
 fn emit_cond_branch_false(lx: i64, st: i64) -> i64 {
     let p = map_get_i64(lx, "pos")
-    // Fast-path: `var % 2 == 0 {` or `var % 2 != 0 {` -> ldr + tst #1 + b.ne/b.eq (signed-exact!)
+    // Fast-path: `var % 2 == 0 {` or `var % 2 != 0 {` -> tst #1 + b.ne/b.eq (signed-exact!)
     if tk_at(lx, p) == 3 && tv_at(lx, p + 1) == "%" && tk_at(lx, p + 2) == 1 && tv_at(lx, p + 2) == "2" {
         let eqop = tv_at(lx, p + 3)
         if (eqop == "==" || eqop == "!=") && tk_at(lx, p + 4) == 1 && tv_at(lx, p + 4) == "0" && tv_at(lx, p + 5) == "{" {
@@ -2139,8 +2162,10 @@ fn emit_cond_branch_false(lx: i64, st: i64) -> i64 {
             if slot >= 0 && is_local_str(st, vname) == 0 {
                 var ti: i64 = 0
                 while ti < 5 { t_adv(lx); ti = ti + 1 }
-                c_emit_ldr_slot(st, 0, slot)
-                let _ts = c_emit(st, arm_tst_1(0))
+                let lr = leaf_reg(st, vname)
+                var reg: i64 = 0
+                if lr >= 0 { reg = lr } else { c_emit_ldr_slot(st, 0, slot) }
+                let _ts = c_emit(st, arm_tst_1(reg))
                 var bc: i64 = 1 // NE (skip body when odd for == 0)
                 if eqop == "!=" { bc = 0 }
                 map_set_i64(st, "last_br_cond", bc)
@@ -2159,8 +2184,10 @@ fn emit_cond_branch_false(lx: i64, st: i64) -> i64 {
                 t_adv(lx)
                 t_adv(lx)
                 t_adv(lx)
-                c_emit_ldr_slot(st, 0, slot)
-                let _cm = c_emit(st, arm_cmp_imm(0, imm))
+                let lr = leaf_reg(st, vname)
+                var reg: i64 = 0
+                if lr >= 0 { reg = lr } else { c_emit_ldr_slot(st, 0, slot) }
+                let _cm = c_emit(st, arm_cmp_imm(reg, imm))
                 var bc: i64 = 1 // NE (skip when != for ==)
                 if op == "==" { bc = 1 }
                 else if op == "!=" { bc = 0 }
@@ -2186,7 +2213,140 @@ fn patch_cond_branch_false(st: i64, pc: i64, bc: i64, target_pc: i64) -> void {
     c_patch(st, pc, arm_cbz(0, target_pc - pc))
 }
 
+// Verify token span [s, e) is a pure flat leaf integer expr (no calls, no parens, no div by non-2)
+fn is_pure_csel_expr(lx: i64, st: i64, s: i64, e: i64) -> bool {
+    if e <= s { return false }
+    var i = s
+    var ops: i64 = 0
+    while i < e {
+        let k = tk_at(lx, i)
+        let tx = tv_at(lx, i)
+        if k == 2 || k == 0 { return false }
+        if k == 3 {
+            if find_local(st, tx) < 0 || is_local_str(st, tx) != 0 { return false }
+            if tk_at(lx, i + 1) == 4 && tv_at(lx, i + 1) == "(" { return false }
+        } else if k == 4 {
+            ops = ops + 1
+            if tx == "/" {
+                if !(tk_at(lx, i + 1) == 1 && tv_at(lx, i + 1) == "2") { return false }
+            } else if tx == "%" {
+                if !(tk_at(lx, i + 1) == 1 && tv_at(lx, i + 1) == "2") { return false }
+            } else if tx != "+" && tx != "-" && tx != "*" {
+                return false
+            }
+        }
+        i = i + 1
+    }
+    return ops <= 2
+}
+
+// Branchless CSEL fast-path inside frameless leaf integer functions:
+//   if v % 2 == 0 { dst = e1 } else { dst = e2 }
+//   if v % 2 != 0 { dst = e1 } else { dst = e2 }
+//   if v <rel> imm12 { dst = e1 } else { dst = e2 }
+// Zero branches, zero mispredictions, 100% signed-exact!
+fn try_compile_if_csel(lx: i64, st: i64) -> bool {
+    if map_get_i64(st, "cur_leaf") != 1 { return false }
+    if map_get_i64(st, "tmp_base") > 5 { return false }
+    let p = map_get_i64(lx, "pos")
+    var mode: i64 = 0 // 1 = %2 ==/!= 0, 2 = <rel> imm12
+    var c_var = ""
+    var c_imm: i64 = 0
+    var true_cond: i64 = 0
+    var body_p = p
+    if tk_at(lx, p) == 3 && tv_at(lx, p + 1) == "%" && tk_at(lx, p + 2) == 1 && tv_at(lx, p + 2) == "2" {
+        let eqop = tv_at(lx, p + 3)
+        if (eqop == "==" || eqop == "!=") && tk_at(lx, p + 4) == 1 && tv_at(lx, p + 4) == "0" && tv_at(lx, p + 5) == "{" {
+            c_var = tv_at(lx, p)
+            mode = 1
+            if eqop == "==" { true_cond = 0 } else { true_cond = 1 }
+            body_p = p + 6
+        }
+    } else if tk_at(lx, p) == 3 && tk_at(lx, p + 2) == 1 && tv_at(lx, p + 3) == "{" {
+        let op = tv_at(lx, p + 1)
+        let imm = str_to_i64(tv_at(lx, p + 2))
+        if imm >= 0 && imm <= 4095 && (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {
+            c_var = tv_at(lx, p)
+            c_imm = imm
+            mode = 2
+            if op == "==" { true_cond = 0 }
+            else if op == "!=" { true_cond = 1 }
+            else if op == "<" { true_cond = 11 }
+            else if op == "<=" { true_cond = 13 }
+            else if op == ">" { true_cond = 12 }
+            else { true_cond = 10 }
+            body_p = p + 4
+        }
+    }
+    if mode == 0 { return false }
+    let c_reg = leaf_reg(st, c_var)
+    if c_reg < 0 || is_local_str(st, c_var) != 0 { return false }
+    if !(tk_at(lx, body_p) == 3 && tv_at(lx, body_p + 1) == "=") { return false }
+    let dst_name = tv_at(lx, body_p)
+    let dst_reg = leaf_reg(st, dst_name)
+    if dst_reg < 0 || is_local_str(st, dst_name) != 0 { return false }
+    let e1_s = body_p + 2
+    var q = e1_s
+    while tk_at(lx, q) != 0 && !(tk_at(lx, q) == 4 && tv_at(lx, q) == "}") { q = q + 1 }
+    let e1_e = q
+    if !is_pure_csel_expr(lx, st, e1_s, e1_e) { return false }
+    if !(tk_at(lx, q + 1) == 3 && tv_at(lx, q + 1) == "else" && tk_at(lx, q + 2) == 4 && tv_at(lx, q + 2) == "{") { return false }
+    let b2_p = q + 3
+    if !(tk_at(lx, b2_p) == 3 && tv_at(lx, b2_p) == dst_name && tv_at(lx, b2_p + 1) == "=") { return false }
+    let e2_s = b2_p + 2
+    var q2 = e2_s
+    while tk_at(lx, q2) != 0 && !(tk_at(lx, q2) == 4 && tv_at(lx, q2) == "}") { q2 = q2 + 1 }
+    let e2_e = q2
+    if !is_pure_csel_expr(lx, st, e2_s, e2_e) { return false }
+    if !(tk_at(lx, q2) == 4 && tv_at(lx, q2) == "}") { return false }
+
+    // Fast-path for simple `e1 = v / 2` (1 insn LSR when v > 0 guaranteed!)
+    let is_e1_div2: bool = (e1_e - e1_s == 3) && tk_at(lx, e1_s) == 3 && tv_at(lx, e1_s + 1) == "/" && tk_at(lx, e1_s + 2) == 1 && tv_at(lx, e1_s + 2) == "2"
+    var e1_done = false
+    if is_e1_div2 {
+        let v1_name = tv_at(lx, e1_s)
+        let v1_reg = leaf_reg(st, v1_name)
+        if v1_reg >= 0 && map_get_i64(st, "pos_var_" + v1_name) == 1 {
+            let _l = c_emit(st, arm_lsr1(10, v1_reg))
+            e1_done = true
+        }
+    }
+    if !e1_done {
+        map_set_i64(lx, "pos", e1_s)
+        compile_expr(lx, st)
+        let _sv = c_emit(st, arm_mov_reg(10, 0))
+    }
+    // Fast-path for `e2 = v * 3 + 1` -> fuse `+ 1` into CSINC (saves 1 full cycle!)
+    let is_e2_3p1: bool = (e2_e - e2_s == 5) && tk_at(lx, e2_s) == 3 && tv_at(lx, e2_s + 1) == "*" && tk_at(lx, e2_s + 2) == 1 && tv_at(lx, e2_s + 2) == "3" && tv_at(lx, e2_s + 3) == "+" && tk_at(lx, e2_s + 4) == 1 && tv_at(lx, e2_s + 4) == "1"
+    if is_e2_3p1 {
+        let v2_reg = leaf_reg(st, tv_at(lx, e2_s))
+        if v2_reg >= 0 {
+            let _m = c_emit(st, arm_add_lsl1(0, v2_reg, v2_reg))
+            if mode == 1 { let _ts = c_emit(st, arm_tst_1(c_reg)) }
+            else { let _cm = c_emit(st, arm_cmp_imm(c_reg, c_imm)) }
+            let _cs = c_emit(st, arm_csinc(dst_reg, 10, 0, true_cond))
+            map_set_i64(lx, "pos", q2 + 1)
+            c_mark_label(st)
+            return true
+        }
+    }
+    map_set_i64(lx, "pos", e2_s)
+    compile_expr(lx, st)
+    if mode == 1 {
+        let _ts = c_emit(st, arm_tst_1(c_reg))
+    } else {
+        let _cm = c_emit(st, arm_cmp_imm(c_reg, c_imm))
+    }
+    let _cs = c_emit(st, arm_csel(dst_reg, 10, 0, true_cond))
+    map_set_i64(lx, "pos", q2 + 1)
+    c_mark_label(st)
+    return true
+}
+
 fn compile_if(lx: i64, st: i64) -> void {
+    if try_compile_if_csel(lx, st) {
+        return
+    }
     let br_pc = emit_cond_branch_false(lx, st)
     let br_bc = map_get_i64(st, "last_br_cond")
     compile_block(lx, st)
@@ -2257,6 +2417,35 @@ fn compile_stmt(lx: i64, st: i64) -> void {
         }
         if kw == "while" {
             t_adv(lx)
+            let wp = map_get_i64(lx, "pos")
+            // Loop rotation + positive-value tracking for `while v > imm12 {` in frameless leaf!
+            if map_get_i64(st, "cur_leaf") == 1 && tk_at(lx, wp) == 3 && tv_at(lx, wp + 1) == ">" && tk_at(lx, wp + 2) == 1 && tv_at(lx, wp + 3) == "{" {
+                let wvar = tv_at(lx, wp)
+                let wreg = leaf_reg(st, wvar)
+                let wimm = str_to_i64(tv_at(lx, wp + 2))
+                if wreg >= 0 && is_local_str(st, wvar) == 0 && wimm >= 0 && wimm <= 4095 {
+                    t_adv(lx); t_adv(lx); t_adv(lx)
+                    let ld = loop_push(st)
+                    let _ec = c_emit(st, arm_cmp_imm(wreg, wimm))
+                    let skip_pc = c_emit(st, arm_b_cond(13, 0)) // b.le end
+                    let body_pc = c_pc(st)
+                    c_mark_label(st)
+                    let prev_pos = map_get_i64(st, "pos_var_" + wvar)
+                    map_set_i64(st, "pos_var_" + wvar, 1)
+                    compile_block(lx, st)
+                    map_set_i64(st, "pos_var_" + wvar, prev_pos)
+                    let cont_pc = c_pc(st)
+                    c_mark_label(st)
+                    loop_patch_conts(st, ld, cont_pc)
+                    let _lc = c_emit(st, arm_cmp_imm(wreg, wimm))
+                    let _lb = c_emit(st, arm_b_cond(12, body_pc - c_pc(st))) // b.gt body_pc
+                    let end_pc = c_pc(st)
+                    c_mark_label(st)
+                    c_patch(st, skip_pc, arm_b_cond(13, end_pc - skip_pc))
+                    loop_patch_breaks_and_pop(st, ld, end_pc)
+                    return
+                }
+            }
             let ld = loop_push(st)
             let start_pc = c_pc(st)
             c_mark_label(st)
@@ -2439,10 +2628,16 @@ fn compile_stmt(lx: i64, st: i64) -> void {
                 if imm >= 0 && (nk_rhs == 0 || nx_rhs == "}" || nk_rhs == 3) {
                     t_adv(lx)
                     if imm != 0 {
-                        c_emit_ldr_slot(st, 0, slot)
-                        if op == "+=" { let _a = c_emit(st, arm_add_imm(0, 0, imm)) }
-                        else { let _s = c_emit(st, arm_sub_imm(0, 0, imm)) }
-                        c_emit_str_slot(st, 0, slot)
+                        let lr = leaf_reg(st, vname)
+                        if lr >= 0 {
+                            if op == "+=" { let _a = c_emit(st, arm_add_imm(lr, lr, imm)) }
+                            else { let _s = c_emit(st, arm_sub_imm(lr, lr, imm)) }
+                        } else {
+                            c_emit_ldr_slot(st, 0, slot)
+                            if op == "+=" { let _a = c_emit(st, arm_add_imm(0, 0, imm)) }
+                            else { let _s = c_emit(st, arm_sub_imm(0, 0, imm)) }
+                            c_emit_str_slot(st, 0, slot)
+                        }
                     }
                     return
                 }
@@ -2451,7 +2646,11 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             let rhs_str = map_get_i64(st, "last_str")
             if op == "=" {
                 set_local_str(st, vname, rhs_str)
+                map_set_i64(st, "pos_var_" + vname, 0)
             } else {
+                if op == "-=" || op == "*=" || op == "/=" || op == "%=" {
+                    map_set_i64(st, "pos_var_" + vname, 0)
+                }
                 let _m = c_emit(st, arm_mov_reg(1, 0))
                 c_emit_ldr_slot(st, 0, slot)
                 if op == "+=" && (lhs_str == 1 || rhs_str == 1) {
