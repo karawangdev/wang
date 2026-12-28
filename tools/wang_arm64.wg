@@ -409,6 +409,11 @@ fn arm_ldr_idx8(rt: i64, rn: i64, rm: i64) -> i64 {
     return 4167071744 + rm * 65536 + rn * 32 + rt
 }
 
+// STR Xt, [Xn, Xm, LSL #3]
+fn arm_str_idx8(rt: i64, rn: i64, rm: i64) -> i64 {
+    return 4162877440 + rm * 65536 + rn * 32 + rt
+}
+
 // STRB Wt, [Xn, Xm]
 fn arm_strb_idx(rt: i64, rn: i64, rm: i64) -> i64 {
     return 941647872 + rm * 65536 + rn * 32 + rt
@@ -1348,6 +1353,118 @@ fn emit_runtime_routines(st: i64) -> void {
     let _fcx0 = c_emit(st, arm_add_sp(16))
     let _fcx1 = c_emit(st, arm_ldp_fp_lr_post())
     let _fcx2 = c_emit(st, arm_ret())
+
+    // ── Dynamic arrays ([i64] / [str]) backed by mmap bump arena x28 ─────────
+    // Header (24B): [hdr+0]=data_ptr, [hdr+8]=len, [hdr+16]=cap
+
+    // __rt_vec_new() -> hdr: x0
+    rt_reg_fn(st, "__rt_vec_new")
+    let _vn0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _vn1 = c_emit(st, arm_sub_sp(16))
+    let _vn2 = c_emit(st, arm_movz(0, 24))
+    let bl_vn1 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_vn1, "__rt_alloc", 0)
+    let _vn3 = c_emit(st, arm_str_slot(0, 31, 0)) // hdr
+    let _vn4 = c_emit(st, arm_movz(0, 128))       // cap=16 * 8
+    let bl_vn2 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_vn2, "__rt_alloc", 0)
+    let _vn5 = c_emit(st, arm_ldr_slot(9, 31, 0)) // hdr
+    let _vn6 = c_emit(st, arm_str_slot(0, 9, 0))  // hdr->data = buf
+    let _vn7 = c_emit(st, arm_str_slot(31, 9, 1)) // hdr->len = 0
+    let _vn8 = c_emit(st, arm_movz(10, 16))
+    let _vn9 = c_emit(st, arm_str_slot(10, 9, 2)) // hdr->cap = 16
+    let _vna = c_emit(st, arm_mov_reg(0, 9))
+    let _vnx0 = c_emit(st, arm_add_sp(16))
+    let _vnx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _vnx2 = c_emit(st, arm_ret())
+
+    // __rt_vec_len(hdr: x0) -> i64: x0
+    rt_reg_fn(st, "__rt_vec_len")
+    let vl_nil = c_emit(st, arm_cbz(0, 0))
+    let _vl0 = c_emit(st, arm_ldr_slot(0, 0, 1))
+    let _vl1 = c_emit(st, arm_ret())
+    c_patch(st, vl_nil, arm_cbz(0, c_pc(st) - vl_nil))
+    let _vl2 = c_emit(st, arm_movz(0, 0))
+    let _vl3 = c_emit(st, arm_ret())
+
+    // __rt_vec_get(hdr: x0, idx: x1) -> val: x0 (returns 0 on OOB)
+    rt_reg_fn(st, "__rt_vec_get")
+    let vg_nil = c_emit(st, arm_cbz(0, 0))
+    let _vg0 = c_emit(st, arm_ldr_slot(9, 0, 1))  // len
+    let _vg1 = c_emit(st, arm_cmp_reg(1, 31))
+    let vg_oob1 = c_emit(st, arm_b_cond(11, 0))
+    let _vg2 = c_emit(st, arm_cmp_reg(1, 9))
+    let vg_oob2 = c_emit(st, arm_b_cond(10, 0))
+    let _vg3 = c_emit(st, arm_ldr_slot(10, 0, 0)) // data
+    let _vg4 = c_emit(st, arm_ldr_idx8(0, 10, 1))
+    let _vg5 = c_emit(st, arm_ret())
+    let vg_epc = c_pc(st)
+    c_patch(st, vg_nil, arm_cbz(0, vg_epc - vg_nil))
+    c_patch(st, vg_oob1, arm_b_cond(11, vg_epc - vg_oob1))
+    c_patch(st, vg_oob2, arm_b_cond(10, vg_epc - vg_oob2))
+    let _vg6 = c_emit(st, arm_movz(0, 0))
+    let _vg7 = c_emit(st, arm_ret())
+
+    // __rt_vec_set(hdr: x0, idx: x1, val: x2) -> void
+    rt_reg_fn(st, "__rt_vec_set")
+    let vs_nil = c_emit(st, arm_cbz(0, 0))
+    let _vs0 = c_emit(st, arm_ldr_slot(9, 0, 1))  // len
+    let _vs1 = c_emit(st, arm_cmp_reg(1, 31))
+    let vs_oob1 = c_emit(st, arm_b_cond(11, 0))
+    let _vs2 = c_emit(st, arm_cmp_reg(1, 9))
+    let vs_oob2 = c_emit(st, arm_b_cond(10, 0))
+    let _vs3 = c_emit(st, arm_ldr_slot(10, 0, 0)) // data
+    let _vs4 = c_emit(st, arm_str_idx8(2, 10, 1))
+    let vs_epc = c_pc(st)
+    c_patch(st, vs_nil, arm_cbz(0, vs_epc - vs_nil))
+    c_patch(st, vs_oob1, arm_b_cond(11, vs_epc - vs_oob1))
+    c_patch(st, vs_oob2, arm_b_cond(10, vs_epc - vs_oob2))
+    let _vs5 = c_emit(st, arm_ret())
+
+    // __rt_vec_push(hdr: x0, val: x1) -> void (doubles cap in bump arena when full)
+    rt_reg_fn(st, "__rt_vec_push")
+    let _vp0 = c_emit(st, arm_ldr_slot(9, 0, 1))  // len
+    let _vp1 = c_emit(st, arm_ldr_slot(10, 0, 2)) // cap
+    let _vp2 = c_emit(st, arm_cmp_reg(9, 10))
+    let vp_grow = c_emit(st, arm_b_cond(10, 0))   // b.ge grow
+    let _vp3 = c_emit(st, arm_ldr_slot(11, 0, 0)) // data
+    let _vp4 = c_emit(st, arm_str_idx8(1, 11, 9)) // data[len] = val
+    let _vp5 = c_emit(st, arm_add_imm(9, 9, 1))
+    let _vp6 = c_emit(st, arm_str_slot(9, 0, 1))  // len++
+    let _vp7 = c_emit(st, arm_ret())
+    c_patch(st, vp_grow, arm_b_cond(10, c_pc(st) - vp_grow))
+    let _vpg0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _vpg1 = c_emit(st, arm_sub_sp(32))
+    let _vpg2 = c_emit(st, arm_str_slot(0, 31, 0))  // hdr
+    let _vpg3 = c_emit(st, arm_str_slot(1, 31, 1))  // val
+    let _vpg4 = c_emit(st, arm_add_reg(12, 10, 10)) // new_cap = cap * 2
+    let _vpg5 = c_emit(st, arm_str_slot(12, 31, 2)) // new_cap
+    let _vpg6 = c_emit(st, arm_lsl3(0, 12))         // new_cap * 8
+    let bl_vpa = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_vpa, "__rt_alloc", 0)
+    // Copy old[0..len) -> new_buf (x0)
+    let _vpc0 = c_emit(st, arm_ldr_slot(9, 31, 0))  // hdr
+    let _vpc1 = c_emit(st, arm_ldr_slot(10, 9, 0))  // old_data
+    let _vpc2 = c_emit(st, arm_ldr_slot(11, 9, 1))  // len
+    let _vpc3 = c_emit(st, arm_movz(12, 0))         // i = 0
+    let vpc_loop = c_pc(st)
+    let _vpc4 = c_emit(st, arm_cmp_reg(12, 11))
+    let vpc_done = c_emit(st, arm_b_cond(10, 0))
+    let _vpc5 = c_emit(st, arm_ldr_idx8(13, 10, 12))
+    let _vpc6 = c_emit(st, arm_str_idx8(13, 0, 12))
+    let _vpc7 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _vpc8 = c_emit(st, arm_b(vpc_loop - c_pc(st)))
+    c_patch(st, vpc_done, arm_b_cond(10, c_pc(st) - vpc_done))
+    let _vpc9 = c_emit(st, arm_ldr_slot(13, 31, 1)) // val
+    let _vpca = c_emit(st, arm_str_idx8(13, 0, 11)) // new_buf[len] = val
+    let _vpcb = c_emit(st, arm_str_slot(0, 9, 0))   // hdr->data = new_buf
+    let _vpcc = c_emit(st, arm_add_imm(11, 11, 1))
+    let _vpcd = c_emit(st, arm_str_slot(11, 9, 1))  // hdr->len = len + 1
+    let _vpce = c_emit(st, arm_ldr_slot(12, 31, 2))
+    let _vpcf = c_emit(st, arm_str_slot(12, 9, 2))  // hdr->cap = new_cap
+    let _vpx0 = c_emit(st, arm_add_sp(32))
+    let _vpx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _vpx2 = c_emit(st, arm_ret())
 }
 
 // ── Tokenizer ────────────────────────────────────────────────────────────────
@@ -1568,6 +1685,16 @@ fn is_local_str(st: i64, name: str) -> i64 {
     return map_get_i64(st, "vt" + i64_to_str(gen) + "_" + name)
 }
 
+fn set_local_arr(st: i64, name: str, kind: i64) -> void {
+    let gen = map_get_i64(st, "fn_gen")
+    map_set_i64(st, "va" + i64_to_str(gen) + "_" + name, kind)
+}
+
+fn local_arr_kind(st: i64, name: str) -> i64 {
+    let gen = map_get_i64(st, "fn_gen")
+    return map_get_i64(st, "va" + i64_to_str(gen) + "_" + name)
+}
+
 // Return hardware register for a local in frameless leaf (x11..x17) or pinned main (x19..x26), else -1
 fn leaf_reg(st: i64, name: str) -> i64 {
     if map_get_i64(st, "cur_leaf") == 1 {
@@ -1599,11 +1726,12 @@ fn pop_tmp(st: i64) -> void {
     if d > 0 { map_set_i64(st, "tmp_depth", d - 1) }
 }
 
-fn skip_type_is_str(lx: i64) -> i64 {
+fn skip_type_kind(lx: i64) -> i64 {
     if t_eat(lx, "[") {
-        let _r1 = skip_type_is_str(lx)
+        let inner = skip_type_kind(lx)
         let _r2 = t_eat(lx, "]")
-        return 0
+        if inner == 1 { return 3 } // [str]
+        return 2                   // [i64]
     }
     if tk(lx) == 3 {
         let tn = tv(lx)
@@ -1611,6 +1739,11 @@ fn skip_type_is_str(lx: i64) -> i64 {
         let _q = t_eat(lx, "?")
         if tn == "str" { return 1 }
     }
+    return 0
+}
+
+fn skip_type_is_str(lx: i64) -> i64 {
+    if skip_type_kind(lx) == 1 { return 1 }
     return 0
 }
 
@@ -1631,7 +1764,7 @@ fn prescan_program(lx: i64, st: i64) -> void {
             }
         }
         if k == 3 {
-            if s == "args_count" || s == "arg" || s == "str_len" || s == "str_eq" || s == "str_cat" || s == "str_slice" || s == "str_sub" || s == "str_byte" || s == "str_contains" || s == "str_starts_with" || s == "str_ends_with" || s == "i64_to_str" || s == "fs_exists" || s == "fs_size" || s == "fs_read" || s == "fs_write" || s == "fs_cat" {
+            if s == "args_count" || s == "arg" || s == "str_len" || s == "str_eq" || s == "str_cat" || s == "str_slice" || s == "str_sub" || s == "str_byte" || s == "str_contains" || s == "str_starts_with" || s == "str_ends_with" || s == "i64_to_str" || s == "fs_exists" || s == "fs_size" || s == "fs_read" || s == "fs_write" || s == "fs_cat" || s == "push" || s == "len" {
                 needs_rt = 1
             }
             if s == "fn" && p + 1 < n && tk_at(lx, p + 1) == 3 {
@@ -1704,6 +1837,7 @@ fn is_frameless_leaf(lx: i64, start_pos: i64, nparams: i64, fname: str) -> bool 
         let s = tv_at(lx, p)
         if k == 0 { break }
         if k == 2 { return false }
+        if k == 4 && s == "[" { return false }
         if k == 4 && s == "{" { depth = depth + 1 }
         else if k == 4 && s == "}" {
             depth = depth - 1
@@ -2238,6 +2372,8 @@ fn map_builtin_rt(name: str) -> str {
     if name == "fs_read" { return "__rt_fs_read" }
     if name == "fs_write" { return "__rt_fs_write" }
     if name == "fs_cat" { return "__rt_fs_cat" }
+    if name == "len" { return "__rt_vec_len" }
+    if name == "push" { return "__rt_vec_push" }
     return name
 }
 
@@ -2268,6 +2404,15 @@ fn compile_primary(lx: i64, st: i64) -> void {
         t_adv(lx)
         emit_adr_str(st, 0, s)
         map_set_i64(st, "last_str", 1)
+        return
+    }
+    if t_eat(lx, "[") {
+        if !t_eat(lx, "]") {
+            fail_at(line, "only empty array literal '[]' supported in ARM64 backend")
+        }
+        let bl_vn = c_emit(st, arm_bl(0))
+        add_bl_fixup(st, bl_vn, "__rt_vec_new", line)
+        map_set_i64(st, "last_str", 0)
         return
     }
     if t_eat(lx, "(") {
@@ -2364,6 +2509,19 @@ fn compile_primary(lx: i64, st: i64) -> void {
         let slot = find_local(st, name)
         if slot < 0 {
             fail_at(line, "unknown variable: " + name)
+        }
+        if t_eat(lx, "[") {
+            let ak = local_arr_kind(st, name)
+            compile_expr(lx, st)
+            if !t_eat(lx, "]") {
+                fail_at(line, "expected ']' after index")
+            }
+            let _m = c_emit(st, arm_mov_reg(1, 0))
+            c_emit_ldr_slot(st, 0, slot)
+            let bl_vg = c_emit(st, arm_bl(0))
+            add_bl_fixup(st, bl_vg, "__rt_vec_get", line)
+            if ak == 2 { map_set_i64(st, "last_str", 1) } else { map_set_i64(st, "last_str", 0) }
+            return
         }
         c_emit_ldr_slot(st, 0, slot)
         map_set_i64(st, "last_str", is_local_str(st, name))
@@ -2680,14 +2838,16 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             if tk(lx) != 3 { fail_at(line, "expected variable name") }
             let vname = tv(lx)
             t_adv(lx)
-            var ann_str: i64 = 0
-            if t_eat(lx, ":") { ann_str = skip_type_is_str(lx) }
+            var ann_kind: i64 = 0
+            if t_eat(lx, ":") { ann_kind = skip_type_kind(lx) }
             if !t_eat(lx, "=") { fail_at(line, "expected '=' in " + kw) }
             compile_expr(lx, st)
             let slot = alloc_local(st, vname)
             var is_s = map_get_i64(st, "last_str")
-            if ann_str == 1 { is_s = 1 }
+            if ann_kind == 1 { is_s = 1 }
             set_local_str(st, vname, is_s)
+            if ann_kind == 2 { set_local_arr(st, vname, 1) }
+            else if ann_kind == 3 { set_local_arr(st, vname, 2) }
             c_emit_str_slot(st, 0, slot)
             return
         }
@@ -2929,6 +3089,27 @@ fn compile_stmt(lx: i64, st: i64) -> void {
         }
         let next_p = map_get_i64(lx, "pos") + 1
         let nxt = tv_at(lx, next_p)
+        // Array element assignment: arr[idx] = expr
+        if nxt == "[" {
+            let vname = kw
+            let slot = find_local(st, vname)
+            if slot < 0 { fail_at(line, "unknown array variable: " + vname) }
+            t_adv(lx)
+            t_adv(lx)
+            compile_expr(lx, st)
+            let idx_tmp = push_tmp(st)
+            c_emit_str_slot(st, 0, idx_tmp)
+            if !t_eat(lx, "]") { fail_at(line, "expected ']' in array assignment") }
+            if !t_eat(lx, "=") { fail_at(line, "expected '=' in array assignment") }
+            compile_expr(lx, st)
+            let _mv = c_emit(st, arm_mov_reg(2, 0))
+            c_emit_ldr_slot(st, 1, idx_tmp)
+            pop_tmp(st)
+            c_emit_ldr_slot(st, 0, slot)
+            let bl_vs = c_emit(st, arm_bl(0))
+            add_bl_fixup(st, bl_vs, "__rt_vec_set", line)
+            return
+        }
         if nxt == "=" || nxt == "+=" || nxt == "-=" || nxt == "*=" || nxt == "/=" || nxt == "%=" {
             let vname = kw
             t_adv(lx)
@@ -2998,33 +3179,37 @@ fn compile_function(lx: i64, st: i64) -> void {
     t_adv(lx)
     if !t_eat(lx, "(") { fail_at(line, "expected '(' after fn " + fname) }
     var params: [str] = []
-    var param_is_str: [i64] = []
+    var param_kinds: [i64] = []
     while !t_is(lx, ")") && tk(lx) != 0 {
         if len(params) >= 8 { fail_at(line, "max 8 parameters supported: " + fname) }
         if tk(lx) != 3 { fail_at(line, "expected parameter name in fn " + fname) }
         push(params, tv(lx))
         t_adv(lx)
-        var pis: i64 = 0
-        if t_eat(lx, ":") { pis = skip_type_is_str(lx) }
-        push(param_is_str, pis)
+        var pk: i64 = 0
+        if t_eat(lx, ":") { pk = skip_type_kind(lx) }
+        push(param_kinds, pk)
         let _cm = t_eat(lx, ",")
     }
     if !t_eat(lx, ")") { fail_at(line, "expected ')' after params in fn " + fname) }
     if t_eat(lx, "->") { let _rt = skip_type_is_str(lx) }
     let body_pos = map_get_i64(lx, "pos")
     // Try shrink-wrapped binary-accumulator self-recursion optimizer (100% general!)
-    if len(params) == 1 && param_is_str[0] == 0 {
+    if len(params) == 1 && param_kinds[0] == 0 {
         if try_emit_bin_accum_rec(lx, st, fname, params[0], body_pos) {
             return
         }
     }
     // Try exact 2-arg modulo tail-recursion loop optimizer (e.g. gcd)
-    if len(params) == 2 && param_is_str[0] == 0 && param_is_str[1] == 0 {
+    if len(params) == 2 && param_kinds[0] == 0 && param_kinds[1] == 0 {
         if try_emit_euclid_tail(lx, st, fname, params[0], params[1], body_pos) {
             return
         }
     }
-    let is_leaf = is_frameless_leaf(lx, body_pos, len(params), fname) && fname != "main" && param_is_str_any(param_is_str) == 0
+    var p_has_str: i64 = 0
+    for pk_ in param_kinds {
+        if pk_ != 0 { p_has_str = 1 }
+    }
+    let is_leaf = is_frameless_leaf(lx, body_pos, len(params), fname) && fname != "main" && p_has_str == 0
     var local_cap = count_fn_locals(lx, body_pos, len(params)) + 2
     if is_leaf {
         // In frameless leaf mode, slots 0..2 are locals (x11..x13) and slots 3..6 are temps (x14..x17).
@@ -3045,7 +3230,9 @@ fn compile_function(lx: i64, st: i64) -> void {
         var lpi: i64 = 0
         while lpi < len(params) {
             let pslot = alloc_local(st, params[lpi])
-            set_local_str(st, params[lpi], param_is_str[lpi])
+            if param_kinds[lpi] == 1 { set_local_str(st, params[lpi], 1) } else { set_local_str(st, params[lpi], 0) }
+            if param_kinds[lpi] == 2 { set_local_arr(st, params[lpi], 1) }
+            else if param_kinds[lpi] == 3 { set_local_arr(st, params[lpi], 2) }
             c_emit_str_slot(st, lpi, pslot)
             lpi = lpi + 1
         }
@@ -3097,7 +3284,9 @@ fn compile_function(lx: i64, st: i64) -> void {
     var pi: i64 = 0
     while pi < len(params) {
         let pslot = alloc_local(st, params[pi])
-        set_local_str(st, params[pi], param_is_str[pi])
+        if param_kinds[pi] == 1 { set_local_str(st, params[pi], 1) } else { set_local_str(st, params[pi], 0) }
+        if param_kinds[pi] == 2 { set_local_arr(st, params[pi], 1) }
+        else if param_kinds[pi] == 3 { set_local_arr(st, params[pi], 2) }
         c_emit_str_slot(st, pi, pslot)
         pi = pi + 1
     }
@@ -3144,13 +3333,31 @@ fn compile_program_arm64(src: str, st: i64) -> void {
     let lx = tokenize(src)
     prescan_program(lx, st)
     let needs_rt = map_get_i64(st, "needs_rt")
-    // Entry stub at pc=0: (optional mmap arena init) -> bl main -> SYS_exit(x0)
+    // Entry stub at pc=0: (optional JIT callee-save + mmap arena init) -> bl main -> ret (JIT) or SYS_exit(x0)
+    if map_get_i64(st, "is_jit") == 1 {
+        let _j0 = c_emit(st, 2847570941) // stp x29, x30, [sp, #-96]!
+        let _j1 = c_emit(st, 2835436531) // stp x19, x20, [sp, #16]
+        let _j2 = c_emit(st, 2835504117) // stp x21, x22, [sp, #32]
+        let _j3 = c_emit(st, 2835571703) // stp x23, x24, [sp, #48]
+        let _j4 = c_emit(st, 2835639289) // stp x25, x26, [sp, #64]
+        let _j5 = c_emit(st, 2835706875) // stp x27, x28, [sp, #80]
+    }
     if needs_rt == 1 {
         emit_runtime_init_stub(st)
     }
     let entry_bl = c_emit(st, arm_bl(0))
     add_bl_fixup(st, entry_bl, "main", 1)
-    emit_exit_stub(st)
+    if map_get_i64(st, "is_jit") == 1 {
+        let _r0 = c_emit(st, 2839901179) // ldp x27, x28, [sp, #80]
+        let _r1 = c_emit(st, 2839833593) // ldp x25, x26, [sp, #64]
+        let _r2 = c_emit(st, 2839766007) // ldp x23, x24, [sp, #48]
+        let _r3 = c_emit(st, 2839698421) // ldp x21, x22, [sp, #32]
+        let _r4 = c_emit(st, 2839630835) // ldp x19, x20, [sp, #16]
+        let _r5 = c_emit(st, 2831580157) // ldp x29, x30, [sp], #96
+        let _jr = c_emit(st, arm_ret())
+    } else {
+        emit_exit_stub(st)
+    }
     // Emit runtime helper routines only when program needs them
     if needs_rt == 1 {
         emit_runtime_routines(st)
@@ -3235,6 +3442,7 @@ fn main() {
     let in_path = pos[0]
     let out_path = arg_val("-o", "a.out")
     let target = arg_val("--target", "macos-arm64")
+    let is_jit: bool = arg_has("--jit")
     let is_linux: bool = target == "linux-arm64"
     let is_win: bool = target == "windows-arm64"
     let is_x64: bool = target == "linux-x86_64"
@@ -3354,6 +3562,7 @@ fn main() {
     map_set_i64(st, "fx_cnt", 0)
     map_set_i64(st, "bl_cnt", 0)
     map_set_i64(st, "fn_gen", 0)
+    if is_jit { map_set_i64(st, "is_jit", 1) } else { map_set_i64(st, "is_jit", 0) }
     if is_win {
         map_set_i64(st, "is_win", 1)
         map_set_i64(st, "is_linux", 0)
@@ -3400,6 +3609,18 @@ fn main() {
     let code = build_code_vec(st)
     let code_bytes = len(code) * 4
     let pool_len = map_get_i64(st, "spool_len")
+
+    // In-memory ARM64 JIT: execute directly from MAP_JIT RAM (zero disk I/O, zero cc, zero codesign!)
+    if is_jit {
+        var jb: [i64] = []
+        for insn in code {
+            jb = emit_u32_le(jb, insn)
+        }
+        jb = append_str_pool(jb, st)
+        let jrc = jit_exec_arm64(jb)
+        os_exit(jrc)
+        return
+    }
 
     // Target: Windows ARM64 PE32+ (.exe)
     if is_win {

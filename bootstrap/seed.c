@@ -604,6 +604,8 @@ static const char * wg_fn_c_builtin_name(const char * wg_v_name) {
     }
         if (wg_str_eq(wg_v_name, "fs_write_bytes")) {return "wg_fs_write_bytes";
     }
+        if (wg_str_eq(wg_v_name, "jit_exec_arm64")) {return "wg_jit_exec_arm64";
+    }
         if (wg_str_eq(wg_v_name, "fs_remove")) {return "wg_fs_remove";
     }
         if (wg_str_eq(wg_v_name, "fs_mkdir")) {return "wg_fs_mkdir";
@@ -1744,6 +1746,7 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
     bool wg_v_u_args=false;
     bool wg_v_u_proc=false;
     bool wg_v_u_pty=false;
+    bool wg_v_u_jit=false;
     bool wg_v_u_arena_mark=false;
     bool wg_v_u_str_extra=false;
     bool wg_v_u_map=false;
@@ -2686,6 +2689,8 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
                             }
                                 if (wg_str_eq(wg_v_ct, "wgrep_file")||wg_str_eq(wg_v_ct, "wgrep_dir")||wg_str_eq(wg_v_ct, "wgrep_auto")) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
+                                if (wg_str_eq(wg_v_ct, "jit_exec_arm64")) {wg_v_u_jit=true;wg_v_u_vec_i64=true;
+                            }
                                 if (wg_fn_is_str_builtin(wg_v_ct)) {wg_v_ctag="s";
                             }
                             wg_vec_str_push(&wg_v_buf,wg_v_cb);
@@ -2793,6 +2798,8 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
                     if (wg_str_eq(wg_v_tt, "path_join")||wg_str_eq(wg_v_tt, "path_dir")||wg_str_eq(wg_v_tt, "path_base")||wg_str_eq(wg_v_tt, "path_ext")||wg_str_eq(wg_v_tt, "fs_cwd")||wg_str_eq(wg_v_tt, "fs_size")||wg_str_eq(wg_v_tt, "fs_is_dir")||wg_str_eq(wg_v_tt, "fs_mkdir")||wg_str_eq(wg_v_tt, "env_get")||wg_str_eq(wg_v_tt, "is_tty_stdout")||wg_str_eq(wg_v_tt, "is_tty_stdin")||wg_str_eq(wg_v_tt, "term_width")||wg_str_eq(wg_v_tt, "fs_find_files")||wg_str_eq(wg_v_tt, "time_ms")||wg_str_eq(wg_v_tt, "time_now_ts")||wg_str_eq(wg_v_tt, "time_today")||wg_str_eq(wg_v_tt, "time_yesterday")||wg_str_eq(wg_v_tt, "sort_str")||wg_str_eq(wg_v_tt, "sort_i64")) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, "wgrep_file")||wg_str_eq(wg_v_tt, "wgrep_dir")||wg_str_eq(wg_v_tt, "wgrep_auto")) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                }
+                    if (wg_str_eq(wg_v_tt, "jit_exec_arm64")) {wg_v_u_jit=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, "push")) {
                     wg_v_p=wg_v_p+2LL;
@@ -3407,6 +3414,19 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         wg_vec_str_push(&wg_v_out,"static WgVecStr wg_sort_str(WgVecStr v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(const char *), wg_cmp_str); return v; }");
         wg_vec_str_push(&wg_v_out,"static WgVecI64 wg_sort_i64(WgVecI64 v) { long long n = v.len; if (n <= 1) return v; long long *a = v.data; if (n <= 32) { for (long long i = 1; i < n; i++) { long long k = a[i], j = i - 1; while (j >= 0 && a[j] > k) { a[j + 1] = a[j]; j--; } a[j + 1] = k; } return v; } unsigned long long *src = (unsigned long long *)a; unsigned long long *tmp = (unsigned long long *)malloc((size_t)n * sizeof(unsigned long long)); if (!tmp) { qsort(a, (size_t)n, sizeof(long long), wg_cmp_i64); return v; } size_t cnt[8][256] = {{0}}; int has_neg = 0; for (long long i = 0; i < n; i++) { if (a[i] < 0) has_neg = 1; unsigned long long u = src[i]; cnt[0][u & 255]++; cnt[1][(u >> 8) & 255]++; cnt[2][(u >> 16) & 255]++; cnt[3][(u >> 24) & 255]++; cnt[4][(u >> 32) & 255]++; cnt[5][(u >> 40) & 255]++; cnt[6][(u >> 48) & 255]++; cnt[7][(u >> 56) & 255]++; } const unsigned long long sgn = 1ULL << 63; if (has_neg) { memset(cnt[7], 0, sizeof(cnt[7])); for (long long i = 0; i < n; i++) { src[i] ^= sgn; cnt[7][(src[i] >> 56) & 255]++; } } int swapped = 0; for (int p = 0; p < 8; p++) { size_t *c = cnt[p]; int skip = 0; for (int b = 0; b < 256; b++) if (c[b] == (size_t)n) { skip = 1; break; } if (skip) continue; size_t pos[256], acc = 0; for (int b = 0; b < 256; b++) { pos[b] = acc; acc += c[b]; } int sh = p * 8; for (long long i = 0; i < n; i++) { unsigned long long u = src[i]; tmp[pos[(u >> sh) & 255]++] = u; } unsigned long long *sw = src; src = tmp; tmp = sw; swapped ^= 1; } if (swapped) { if (has_neg) { for (long long i = 0; i < n; i++) tmp[i] = src[i] ^ sgn; } else { memcpy(tmp, src, (size_t)n * sizeof(unsigned long long)); } free(src); } else { if (has_neg) { for (long long i = 0; i < n; i++) src[i] ^= sgn; } free(tmp); } return v; }");
     }
+        if (wg_v_u_jit) {
+        wg_vec_str_push(&wg_v_out,"#if defined(__APPLE__) && defined(__aarch64__)");
+        wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+        wg_vec_str_push(&wg_v_out,"#include <libkern/OSCacheControl.h>");
+        wg_vec_str_push(&wg_v_out,"#include <pthread.h>");
+        wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+        wg_vec_str_push(&wg_v_out,"#elif defined(__linux__) && defined(__aarch64__)");
+        wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+        wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+        wg_vec_str_push(&wg_v_out,"#else");
+        wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }");
+        wg_vec_str_push(&wg_v_out,"#endif");
+    }
         if (wg_v_u_pty) {
         wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
         wg_vec_str_push(&wg_v_out,"#include <signal.h>");
@@ -3635,6 +3655,19 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         }
         const char * wg_v_err_log="/tmp/wang_cc_err.log";
         const char * wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("cc ", wg_v_cc_flags), " "), wg_v_tmp_c), " -o "), wg_v_bin), " 2>"), wg_v_err_log);
+            if (wg_v_u_jit) {
+            wg_vec_str_push(&wg_v_out,"#if defined(__APPLE__) && defined(__aarch64__)");
+            wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+            wg_vec_str_push(&wg_v_out,"#include <libkern/OSCacheControl.h>");
+            wg_vec_str_push(&wg_v_out,"#include <pthread.h>");
+            wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+            wg_vec_str_push(&wg_v_out,"#elif defined(__linux__) && defined(__aarch64__)");
+            wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+            wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+            wg_vec_str_push(&wg_v_out,"#else");
+            wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }");
+            wg_vec_str_push(&wg_v_out,"#endif");
+        }
             if (wg_v_u_pty) {
             wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
             wg_vec_str_push(&wg_v_out,"#include <signal.h>");
@@ -3694,6 +3727,19 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
             bool wg_v__ok=wg_fs_write(wg_v_tmp_c,wg_v_c_code);
             const char * wg_v_err_log="/tmp/wang_cc_err.log";
             const char * wg_v_rcc=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("cc -O3 ", wg_v_tmp_c), " -o "), wg_v_cache_bin), " 2>"), wg_v_err_log);
+                if (wg_v_u_jit) {
+                wg_vec_str_push(&wg_v_out,"#if defined(__APPLE__) && defined(__aarch64__)");
+                wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+                wg_vec_str_push(&wg_v_out,"#include <libkern/OSCacheControl.h>");
+                wg_vec_str_push(&wg_v_out,"#include <pthread.h>");
+                wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+                wg_vec_str_push(&wg_v_out,"#elif defined(__linux__) && defined(__aarch64__)");
+                wg_vec_str_push(&wg_v_out,"#include <sys/mman.h>");
+                wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }");
+                wg_vec_str_push(&wg_v_out,"#else");
+                wg_vec_str_push(&wg_v_out,"static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }");
+                wg_vec_str_push(&wg_v_out,"#endif");
+            }
                 if (wg_v_u_pty) {
                 wg_vec_str_push(&wg_v_out,"#include <fcntl.h>");
                 wg_vec_str_push(&wg_v_out,"#include <signal.h>");

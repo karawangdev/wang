@@ -201,6 +201,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "read_key" { return "wg_read_key" }
     if name == "fs_write" { return "wg_fs_write" }
     if name == "fs_write_bytes" { return "wg_fs_write_bytes" }
+    if name == "jit_exec_arm64" { return "wg_jit_exec_arm64" }
     if name == "fs_remove" { return "wg_fs_remove" }
     if name == "fs_mkdir" { return "wg_fs_mkdir" }
     if name == "args_count" { return "wg_args_count" }
@@ -1221,6 +1222,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_args = false
     var u_proc = false
     var u_pty = false
+    var u_jit = false
     var u_arena_mark = false
     var u_str_extra = false
     var u_map = false
@@ -2101,6 +2103,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if ct == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
                             if is_str_builtin(ct) { ctag = "s" }
                             push(buf, cb)
                         } else if ct == "len" && p + 3 < nt {
@@ -2194,6 +2197,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                if tt == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
                 if tt == "push" {
                     // Emit push(arr, val) using element type of arr
                     p = p + 2
@@ -2818,6 +2822,19 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static WgVecStr wg_sort_str(WgVecStr v) { if (v.len > 1) qsort(v.data, (size_t)v.len, sizeof(const char *), wg_cmp_str); return v; }")
         push(out, "static WgVecI64 wg_sort_i64(WgVecI64 v) { long long n = v.len; if (n <= 1) return v; long long *a = v.data; if (n <= 32) { for (long long i = 1; i < n; i++) { long long k = a[i], j = i - 1; while (j >= 0 && a[j] > k) { a[j + 1] = a[j]; j--; } a[j + 1] = k; } return v; } unsigned long long *src = (unsigned long long *)a; unsigned long long *tmp = (unsigned long long *)malloc((size_t)n * sizeof(unsigned long long)); if (!tmp) { qsort(a, (size_t)n, sizeof(long long), wg_cmp_i64); return v; } size_t cnt[8][256] = {{0}}; int has_neg = 0; for (long long i = 0; i < n; i++) { if (a[i] < 0) has_neg = 1; unsigned long long u = src[i]; cnt[0][u & 255]++; cnt[1][(u >> 8) & 255]++; cnt[2][(u >> 16) & 255]++; cnt[3][(u >> 24) & 255]++; cnt[4][(u >> 32) & 255]++; cnt[5][(u >> 40) & 255]++; cnt[6][(u >> 48) & 255]++; cnt[7][(u >> 56) & 255]++; } const unsigned long long sgn = 1ULL << 63; if (has_neg) { memset(cnt[7], 0, sizeof(cnt[7])); for (long long i = 0; i < n; i++) { src[i] ^= sgn; cnt[7][(src[i] >> 56) & 255]++; } } int swapped = 0; for (int p = 0; p < 8; p++) { size_t *c = cnt[p]; int skip = 0; for (int b = 0; b < 256; b++) if (c[b] == (size_t)n) { skip = 1; break; } if (skip) continue; size_t pos[256], acc = 0; for (int b = 0; b < 256; b++) { pos[b] = acc; acc += c[b]; } int sh = p * 8; for (long long i = 0; i < n; i++) { unsigned long long u = src[i]; tmp[pos[(u >> sh) & 255]++] = u; } unsigned long long *sw = src; src = tmp; tmp = sw; swapped ^= 1; } if (swapped) { if (has_neg) { for (long long i = 0; i < n; i++) tmp[i] = src[i] ^ sgn; } else { memcpy(tmp, src, (size_t)n * sizeof(unsigned long long)); } free(src); } else { if (has_neg) { for (long long i = 0; i < n; i++) src[i] ^= sgn; } free(tmp); } return v; }")
     }
+    if u_jit {
+        push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "#include <libkern/OSCacheControl.h>")
+        push(out, "#include <pthread.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#elif defined(__linux__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#else")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
+        push(out, "#endif")
+    }
     if u_pty {
         push(out, "#include <fcntl.h>")
         push(out, "#include <signal.h>")
@@ -3045,7 +3062,20 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         let err_log = "/tmp/wang_cc_err.log"
         var cc_cmd = "cc " + cc_flags + " " + tmp_c + " -o " + bin + " 2>" + err_log
-        if u_pty {
+        if u_jit {
+        push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "#include <libkern/OSCacheControl.h>")
+        push(out, "#include <pthread.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#elif defined(__linux__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#else")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
+        push(out, "#endif")
+    }
+    if u_pty {
             push(out, "#include <fcntl.h>")
             push(out, "#include <signal.h>")
             push(out, "#include <sys/ioctl.h>")
@@ -3104,7 +3134,20 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let _ok = fs_write(tmp_c, c_code)
             let err_log = "/tmp/wang_cc_err.log"
             var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin + " 2>" + err_log
-            if u_pty {
+            if u_jit {
+        push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "#include <libkern/OSCacheControl.h>")
+        push(out, "#include <pthread.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#elif defined(__linux__) && defined(__aarch64__)")
+        push(out, "#include <sys/mman.h>")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+        push(out, "#else")
+        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
+        push(out, "#endif")
+    }
+    if u_pty {
                 push(out, "#include <fcntl.h>")
                 push(out, "#include <signal.h>")
                 push(out, "#include <sys/ioctl.h>")

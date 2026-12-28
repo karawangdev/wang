@@ -421,4 +421,39 @@ EXPECTED="5,6,21,-12345678,-9,-1234567,-89,123456,789,$EXP_M1,$EXP_M2,$EXP_M3,55
 test "$OUT" = "$EXPECTED" || fail "magic_gcd got: $OUT want: $EXPECTED"
 ok
 
+# 15. Dynamic arrays [i64] / [str] (mmap arena, cap doubling, OOB guard) + in-memory --jit
+cat << 'EOF' > "$TMPD/vecs.wg"
+fn sum_vec(v: [i64]) -> i64 {
+    var s: i64 = 0
+    for i in 0..len(v) { s += v[i] }
+    return s
+}
+fn main() -> i64 {
+    var a: [i64] = []
+    for i in 1..=30 { push(a, i) }
+    print_num(len(a))
+    print_num(sum_vec(a))
+    a[0] = 100
+    print_num(a[0])
+    print_num(a[999])
+    var w: [str] = []
+    push(w, "NEKAT")
+    push(w, "JIT")
+    print(w[0] + "_" + w[1])
+    w[1] = "ARRAY"
+    print(w[1])
+    return 42
+}
+EOF
+"$WANG_ARM64" "$TMPD/vecs.wg" -o "$TMPD/vecs" >/dev/null
+RC=0; "$TMPD/vecs" > "$TMPD/vecs.out" || RC=$?
+test "$RC" -eq 42 || fail "vecs exit: $RC"
+OUT=$(tr '\n' '|' < "$TMPD/vecs.out")
+test "$OUT" = "30|465|100|0|NEKAT_JIT|ARRAY|" || fail "vecs got: $OUT"
+JRC=0; "$WANG_ARM64" "$TMPD/vecs.wg" --jit > "$TMPD/vecs_j.out" || JRC=$?
+test "$JRC" -eq 42 || fail "vecs --jit exit: $JRC"
+JOUT=$(tr '\n' '|' < "$TMPD/vecs_j.out")
+test "$JOUT" = "30|465|100|0|NEKAT_JIT|ARRAY|" || fail "vecs --jit got: $JOUT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
