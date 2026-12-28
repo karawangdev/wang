@@ -339,4 +339,22 @@ test "$OUT_SR_J" = "$WANT_SR" || fail "str_rt JIT got: [$OUT_SR_J]"
 test "$OUT_SR_C" = "$WANT_SR" || fail "str_rt C99 got: [$OUT_SR_C]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + MAP_JIT + WASM + x86_64 ELF64 + C99 + SCEV + str_rt)."
+# 14. Linux ARM64 ELF64 target + for-in array iteration
+cat << 'EOF' > "$TMPD/for_in_arr.wg"
+fn main() -> i64 {
+    let nums: [i64] = [10, 20, 30]
+    var s: i64 = 0
+    for x in nums { s += x }
+    print_num(s)
+    let words: [str] = ["kara", "wang"]
+    for w in words { print(w) }
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/for_in_arr.wg" --target=macos-arm64 -o "$TMPD/fia" >/dev/null
+test "$("$TMPD/fia" | tr '\n' ',')" = "60,kara,wang," || fail "for_in_arr"
+"$WANG_IR" examples/hello.wg --target=linux-arm64 -o "$TMPD/hello.arm64.elf" >/dev/null
+file "$TMPD/hello.arm64.elf" | grep -q "ELF 64-bit LSB executable, ARM aarch64" || fail "linux-arm64 ELF64 header"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM + x86_64 ELF64 + C99 + SCEV + full runtime)."
