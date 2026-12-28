@@ -231,6 +231,16 @@ fn arm_smulh(rd: i64, rn: i64, rm: i64) -> i64 {
     return 2604694528 + rm * 65536 + rn * 32 + rd
 }
 
+// LSRV Xd, Xn, Xm (logical shift right by register)
+fn arm_lsrv(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2596283392 + rm * 65536 + rn * 32 + rd
+}
+
+// AND Xd, Xn, #255
+fn arm_and_255(rd: i64, rn: i64) -> i64 {
+    return 2453675008 + rn * 32 + rd
+}
+
 // UMULH Xd, Xn, Xm (high 64 bits of unsigned 64x64 multiply)
 fn arm_umulh(rd: i64, rn: i64, rm: i64) -> i64 {
     return 2613083136 + rm * 65536 + rn * 32 + rd
@@ -1061,6 +1071,15 @@ fn emit_runtime_routines(st: i64) -> void {
     let _cla = c_emit(st, arm_str_slot(9, 31, 1))
     let _clb = c_emit(st, arm_sub_reg(11, 10, 9)) // slen
     let _clc = c_emit(st, arm_str_slot(11, 31, 3))
+    // Zero-copy tail fast-path: if end == len, s + start is already null-terminated!
+    let _clz0 = c_emit(st, arm_cmp_reg(10, 0))
+    let cl_copy = c_emit(st, arm_b_cond(1, 0)) // b.ne copy
+    let _clz1 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _clz2 = c_emit(st, arm_add_reg(0, 0, 9))
+    let _clz3 = c_emit(st, arm_str_slot(0, 28, 4))
+    let _clz4 = c_emit(st, arm_str_slot(11, 28, 5))
+    let cl_zc_done = c_emit(st, arm_b(0))
+    c_patch(st, cl_copy, arm_b_cond(1, c_pc(st) - cl_copy))
     let _cld = c_emit(st, arm_add_imm(0, 11, 1))
     let bl_ssa = c_emit(st, arm_bl(0))
     add_bl_fixup(st, bl_ssa, "__rt_alloc", 0)
@@ -1069,6 +1088,16 @@ fn emit_runtime_routines(st: i64) -> void {
     let _cs2 = c_emit(st, arm_add_reg(9, 9, 10)) // s + start
     let _cs3 = c_emit(st, arm_ldr_slot(11, 31, 3)) // slen
     let _cs4 = c_emit(st, arm_movz(12, 0))
+    // 8-byte word copy fast loop
+    let cs_wloop = c_pc(st)
+    let _csw0 = c_emit(st, arm_add_imm(15, 12, 8))
+    let _csw1 = c_emit(st, arm_cmp_reg(15, 11))
+    let cs_wdone = c_emit(st, arm_b_cond(12, 0))
+    let _csw2 = c_emit(st, arm_ldr_idx1(13, 9, 12))
+    let _csw3 = c_emit(st, arm_str_idx1(13, 0, 12))
+    let _csw4 = c_emit(st, arm_mov_reg(12, 15))
+    let _csw5 = c_emit(st, arm_b(cs_wloop - c_pc(st)))
+    c_patch(st, cs_wdone, arm_b_cond(12, c_pc(st) - cs_wdone))
     let cs_loop = c_pc(st)
     let _cs5 = c_emit(st, arm_cmp_reg(12, 11))
     let cs_done = c_emit(st, arm_b_cond(10, 0))
@@ -1078,6 +1107,9 @@ fn emit_runtime_routines(st: i64) -> void {
     let _cs9 = c_emit(st, arm_b(cs_loop - c_pc(st)))
     c_patch(st, cs_done, arm_b_cond(10, c_pc(st) - cs_done))
     let _csz = c_emit(st, arm_strb_idx(31, 0, 11))
+    let _csc0 = c_emit(st, arm_str_slot(0, 28, 4))
+    let _csc1 = c_emit(st, arm_str_slot(11, 28, 5))
+    c_patch(st, cl_zc_done, arm_b(c_pc(st) - cl_zc_done))
     let _csx0 = c_emit(st, arm_add_sp(48))
     let _csx1 = c_emit(st, arm_ldp_fp_lr_post())
     let _csx2 = c_emit(st, arm_ret())
@@ -2046,12 +2078,30 @@ fn emit_runtime_routines(st: i64) -> void {
     c_patch(st, tr_tdone1, arm_cbz(11, tr_tdone - tr_tdone1))
     c_patch(st, tr_t4, arm_b_cond(1, tr_tdone - tr_t4))
     let _trm = c_emit(st, arm_str_slot(11, 31, 1)) // final len
+    // Zero-copy fast-path: if no trailing whitespace was stripped, return start ptr directly!
+    let _trz0 = c_emit(st, arm_cmp_reg(11, 0))
+    let tr_copy = c_emit(st, arm_b_cond(1, 0))
+    let _trz1 = c_emit(st, arm_mov_reg(0, 9))
+    let _trz2 = c_emit(st, arm_str_slot(0, 28, 4))
+    let _trz3 = c_emit(st, arm_str_slot(11, 28, 5))
+    let tr_zc_done = c_emit(st, arm_b(0))
+    c_patch(st, tr_copy, arm_b_cond(1, c_pc(st) - tr_copy))
     let _trn = c_emit(st, arm_add_imm(0, 11, 1))
     let bl_tra = c_emit(st, arm_bl(0))
     add_bl_fixup(st, bl_tra, "__rt_alloc", 0)
     let _tro = c_emit(st, arm_ldr_slot(9, 31, 0))
     let _trp = c_emit(st, arm_ldr_slot(11, 31, 1))
     let _trq = c_emit(st, arm_movz(12, 0))
+    // 8-byte word copy fast loop
+    let tr_wloop = c_pc(st)
+    let _trw0 = c_emit(st, arm_add_imm(15, 12, 8))
+    let _trw1 = c_emit(st, arm_cmp_reg(15, 11))
+    let tr_wdone = c_emit(st, arm_b_cond(12, 0))
+    let _trw2 = c_emit(st, arm_ldr_idx1(13, 9, 12))
+    let _trw3 = c_emit(st, arm_str_idx1(13, 0, 12))
+    let _trw4 = c_emit(st, arm_mov_reg(12, 15))
+    let _trw5 = c_emit(st, arm_b(tr_wloop - c_pc(st)))
+    c_patch(st, tr_wdone, arm_b_cond(12, c_pc(st) - tr_wdone))
     let tr_cp = c_pc(st)
     let _trr = c_emit(st, arm_cmp_reg(12, 11))
     let tr_cpdone = c_emit(st, arm_b_cond(10, 0))
@@ -2063,6 +2113,7 @@ fn emit_runtime_routines(st: i64) -> void {
     let _trw = c_emit(st, arm_strb_idx(31, 0, 11))
     let _trx = c_emit(st, arm_str_slot(0, 28, 4))
     let _try = c_emit(st, arm_str_slot(11, 28, 5))
+    c_patch(st, tr_zc_done, arm_b(c_pc(st) - tr_zc_done))
     let tr_ok = c_emit(st, arm_b(0))
     c_patch(st, tr_nil, arm_cbz(0, c_pc(st) - tr_nil))
     emit_adr_str(st, 0, "")
@@ -2195,55 +2246,186 @@ fn emit_runtime_routines(st: i64) -> void {
     c_emit_imm64(st, 0, -1)
     let _ior = c_emit(st, arm_ret())
 
-    // __rt_sort_i64(v: x0) -> v: x0 (in-place Knuth Shell sort, signed 64-bit)
+    // __rt_sort_i64(v: x0) -> v: x0 (insertion <=64, else 8-pass LSD Radix Sort in temp arena!)
     rt_reg_fn(st, "__rt_sort_i64")
     let si_nil = c_emit(st, arm_cbz(0, 0))
-    let _si_0 = c_emit(st, arm_ldr_slot(9, 0, 0))   // data
+    let _si_0 = c_emit(st, arm_ldr_slot(9, 0, 0))   // orig_data
     let _si_1 = c_emit(st, arm_ldr_slot(10, 0, 1))  // n
     let _si_2 = c_emit(st, arm_cmp_imm(10, 1))
     let si_done0 = c_emit(st, arm_b_cond(13, 0))    // b.le done
-    let _si_3 = c_emit(st, arm_movz(11, 1))         // gap = 1
-    let _si_4 = c_emit(st, arm_movz(15, 3))         // 3
-    let _si_5 = c_emit(st, arm_udiv(16, 10, 15))    // n / 3
-    let si_gl = c_pc(st)
-    let _si_6 = c_emit(st, arm_cmp_reg(11, 16))
-    let si_gd = c_emit(st, arm_b_cond(10, 0))       // b.ge
-    let _si_7 = c_emit(st, arm_add_lsl1(11, 11, 11))
-    let _si_8 = c_emit(st, arm_add_imm(11, 11, 1))  // gap = gap*3 + 1
-    let _si_9 = c_emit(st, arm_b(si_gl - c_pc(st)))
-    c_patch(st, si_gd, arm_b_cond(10, c_pc(st) - si_gd))
-    let si_outer = c_pc(st)
-    let si_end = c_emit(st, arm_cbz(11, 0))
-    let _si_a = c_emit(st, arm_mov_reg(12, 11))     // i = gap
+    let _si_sz = c_emit(st, arm_cmp_imm(10, 64))
+    let si_radix = c_emit(st, arm_b_cond(12, 0))    // b.gt radix
+    // Tiny insertion sort (0 alloc)
+    let _si_a = c_emit(st, arm_movz(12, 1))
     let si_il = c_pc(st)
     let _si_b = c_emit(st, arm_cmp_reg(12, 10))
-    let si_id = c_emit(st, arm_b_cond(10, 0))       // i >= n
-    let _si_c = c_emit(st, arm_ldr_idx8(13, 9, 12)) // tmp = data[i]
-    let _si_d = c_emit(st, arm_mov_reg(14, 12))     // j = i
+    let si_id = c_emit(st, arm_b_cond(10, 0))
+    let _si_c = c_emit(st, arm_ldr_idx8(13, 9, 12))
+    let _si_d = c_emit(st, arm_mov_reg(14, 12))
     let si_jl = c_pc(st)
-    let _si_e = c_emit(st, arm_cmp_reg(14, 11))
-    let si_jd1 = c_emit(st, arm_b_cond(11, 0))      // j < gap
-    let _si_f = c_emit(st, arm_sub_reg(16, 14, 11)) // j - gap
-    let _si_g = c_emit(st, arm_ldr_idx8(17, 9, 16)) // data[j - gap]
+    let si_jd1 = c_emit(st, arm_cbz(14, 0))
+    let _si_f = c_emit(st, arm_sub_imm(16, 14, 1))
+    let _si_g = c_emit(st, arm_ldr_idx8(17, 9, 16))
     let _si_h = c_emit(st, arm_cmp_reg(17, 13))
-    let si_jd2 = c_emit(st, arm_b_cond(13, 0))      // data[j-gap] <= tmp
-    let _si_i = c_emit(st, arm_str_idx8(17, 9, 14)) // data[j] = data[j-gap]
-    let _si_j = c_emit(st, arm_mov_reg(14, 16))     // j = j - gap
+    let si_jd2 = c_emit(st, arm_b_cond(13, 0))
+    let _si_i = c_emit(st, arm_str_idx8(17, 9, 14))
+    let _si_j = c_emit(st, arm_mov_reg(14, 16))
     let _si_k = c_emit(st, arm_b(si_jl - c_pc(st)))
     let si_jend = c_pc(st)
-    c_patch(st, si_jd1, arm_b_cond(11, si_jend - si_jd1))
+    c_patch(st, si_jd1, arm_cbz(14, si_jend - si_jd1))
     c_patch(st, si_jd2, arm_b_cond(13, si_jend - si_jd2))
-    let _si_l = c_emit(st, arm_str_idx8(13, 9, 14)) // data[j] = tmp
+    let _si_l = c_emit(st, arm_str_idx8(13, 9, 14))
     let _si_m = c_emit(st, arm_add_imm(12, 12, 1))
     let _si_n = c_emit(st, arm_b(si_il - c_pc(st)))
-    c_patch(st, si_id, arm_b_cond(10, c_pc(st) - si_id))
-    let _si_o = c_emit(st, arm_udiv(11, 11, 15))    // gap /= 3
-    let _si_p = c_emit(st, arm_b(si_outer - c_pc(st)))
     let si_ret = c_pc(st)
     c_patch(st, si_nil, arm_cbz(0, si_ret - si_nil))
     c_patch(st, si_done0, arm_b_cond(13, si_ret - si_done0))
-    c_patch(st, si_end, arm_cbz(11, si_ret - si_end))
+    c_patch(st, si_id, arm_b_cond(10, si_ret - si_id))
     let _si_r = c_emit(st, arm_ret())
+    // 8-pass LSB Radix Sort with sign-bit flip (handles full signed i64!)
+    c_patch(st, si_radix, arm_b_cond(12, c_pc(st) - si_radix))
+    let _rx0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _rx1 = c_emit(st, arm_sub_sp(64))
+    let _rx2 = c_emit(st, arm_str_slot(0, 31, 0))   // v
+    let _rx3 = c_emit(st, arm_str_slot(9, 31, 1))   // orig_data
+    let _rx4 = c_emit(st, arm_str_slot(10, 31, 2))  // n
+    // Save arena watermark (x28+0, x28+8)
+    let _rx5 = c_emit(st, arm_ldr_slot(11, 28, 0))
+    let _rx6 = c_emit(st, arm_str_slot(11, 31, 3))  // mark_cur
+    let _rx7 = c_emit(st, arm_ldr_slot(11, 28, 1))
+    let _rx8 = c_emit(st, arm_str_slot(11, 31, 4))  // mark_end
+    // Allocate tmp (n * 8) and cnt (2048B)
+    let _rx9 = c_emit(st, arm_lsl3(0, 10))
+    let bl_rxa1 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_rxa1, "__rt_alloc", 0)
+    let _rxa = c_emit(st, arm_str_slot(0, 31, 5))   // tmp
+    let _rxb = c_emit(st, arm_movz(0, 2048))
+    let bl_rxa2 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_rxa2, "__rt_alloc", 0)
+    let _rxc = c_emit(st, arm_str_slot(0, 31, 6))   // cnt
+    // Flip sign bit on all elements (x15 = 0x8000000000000000)
+    let _rxd = c_emit(st, arm_ldr_slot(9, 31, 1))   // src = orig_data
+    let _rxe = c_emit(st, arm_ldr_slot(10, 31, 2))  // n
+    c_emit_imm64(st, 15, -9223372036854775808)
+    let _rxf = c_emit(st, arm_movz(12, 0))
+    let rx_flip = c_pc(st)
+    let _rxg = c_emit(st, arm_cmp_reg(12, 10))
+    let rx_fdone = c_emit(st, arm_b_cond(10, 0))
+    let _rxh = c_emit(st, arm_ldr_idx8(13, 9, 12))
+    let _rxi = c_emit(st, arm_eor_reg(13, 13, 15))
+    let _rxj = c_emit(st, arm_str_idx8(13, 9, 12))
+    let _rxk = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rxl = c_emit(st, arm_b(rx_flip - c_pc(st)))
+    c_patch(st, rx_fdone, arm_b_cond(10, c_pc(st) - rx_fdone))
+    // Setup pass state: x9=src, x14=tmp, x16=cnt, x10=n, x17=sh (0..56), x1=swapped (0)
+    let _rxm = c_emit(st, arm_ldr_slot(14, 31, 5))  // tmp
+    let _rxn = c_emit(st, arm_ldr_slot(16, 31, 6))  // cnt
+    let _rxo = c_emit(st, arm_movz(17, 0))          // sh = 0
+    let _rxp = c_emit(st, arm_movz(1, 0))           // swapped = 0
+    let rx_pass = c_pc(st)
+    let _rxq = c_emit(st, arm_cmp_imm(17, 64))
+    let rx_pdone = c_emit(st, arm_b_cond(10, 0))
+    // 1. Zero cnt[0..255]
+    let _rz0 = c_emit(st, arm_movz(12, 0))
+    let rx_zero = c_pc(st)
+    let _rz1 = c_emit(st, arm_cmp_imm(12, 256))
+    let rx_zdone = c_emit(st, arm_b_cond(10, 0))
+    let _rz2 = c_emit(st, arm_str_idx8(31, 16, 12))
+    let _rz3 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rz4 = c_emit(st, arm_b(rx_zero - c_pc(st)))
+    c_patch(st, rx_zdone, arm_b_cond(10, c_pc(st) - rx_zdone))
+    // 2. Histogram: cnt[(src[i] >> sh) & 255]++
+    let _rh_0 = c_emit(st, arm_movz(12, 0))
+    let rx_hist = c_pc(st)
+    let _rh_1 = c_emit(st, arm_cmp_reg(12, 10))
+    let rx_hdone = c_emit(st, arm_b_cond(10, 0))
+    let _rh_2 = c_emit(st, arm_ldr_idx8(11, 9, 12))
+    let _rh_3 = c_emit(st, arm_lsrv(11, 11, 17))
+    let _rh_4 = c_emit(st, arm_and_255(11, 11))
+    let _rh_5 = c_emit(st, arm_ldr_idx8(13, 16, 11))
+    let _rh_6 = c_emit(st, arm_add_imm(13, 13, 1))
+    let _rh_7 = c_emit(st, arm_str_idx8(13, 16, 11))
+    let _rh_8 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rh_9 = c_emit(st, arm_b(rx_hist - c_pc(st)))
+    c_patch(st, rx_hdone, arm_b_cond(10, c_pc(st) - rx_hdone))
+    // 3. Skip check: if any bucket == n, all bytes equal!
+    let _rs_0 = c_emit(st, arm_movz(12, 0))
+    let rx_skchk = c_pc(st)
+    let _rs_1 = c_emit(st, arm_cmp_imm(12, 256))
+    let rx_noskip = c_emit(st, arm_b_cond(10, 0))
+    let _rs_2 = c_emit(st, arm_ldr_idx8(13, 16, 12))
+    let _rs_3 = c_emit(st, arm_cmp_reg(13, 10))
+    let rx_skip = c_emit(st, arm_b_cond(0, 0))
+    let _rs_4 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rs_5 = c_emit(st, arm_b(rx_skchk - c_pc(st)))
+    c_patch(st, rx_noskip, arm_b_cond(10, c_pc(st) - rx_noskip))
+    // 4. Prefix sum in-place on cnt[0..255]
+    let _rp_0 = c_emit(st, arm_movz(12, 0))
+    let _rp_1 = c_emit(st, arm_movz(2, 0))           // acc = 0
+    let rx_psum = c_pc(st)
+    let _rp_2 = c_emit(st, arm_cmp_imm(12, 256))
+    let rx_psdone = c_emit(st, arm_b_cond(10, 0))
+    let _rp_3 = c_emit(st, arm_ldr_idx8(13, 16, 12))
+    let _rp_4 = c_emit(st, arm_str_idx8(2, 16, 12))
+    let _rp_5 = c_emit(st, arm_add_reg(2, 2, 13))
+    let _rp_6 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rp_7 = c_emit(st, arm_b(rx_psum - c_pc(st)))
+    c_patch(st, rx_psdone, arm_b_cond(10, c_pc(st) - rx_psdone))
+    // 5. Scatter: tmp[cnt[b]++] = u
+    let _rc_0 = c_emit(st, arm_movz(12, 0))
+    let rx_scat = c_pc(st)
+    let _rc_1 = c_emit(st, arm_cmp_reg(12, 10))
+    let rx_scdone = c_emit(st, arm_b_cond(10, 0))
+    let _rc_2 = c_emit(st, arm_ldr_idx8(11, 9, 12))  // u = src[i]
+    let _rc_3 = c_emit(st, arm_lsrv(2, 11, 17))
+    let _rc_4 = c_emit(st, arm_and_255(2, 2))        // b
+    let _rc_5 = c_emit(st, arm_ldr_idx8(13, 16, 2))  // pos = cnt[b]
+    let _rc_6 = c_emit(st, arm_str_idx8(11, 14, 13)) // tmp[pos] = u
+    let _rc_7 = c_emit(st, arm_add_imm(13, 13, 1))
+    let _rc_8 = c_emit(st, arm_str_idx8(13, 16, 2))
+    let _rc_9 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _rc_a = c_emit(st, arm_b(rx_scat - c_pc(st)))
+    c_patch(st, rx_scdone, arm_b_cond(10, c_pc(st) - rx_scdone))
+    // 6. Swap src (x9) <-> tmp (x14), swapped ^= 1
+    let _rw_0 = c_emit(st, arm_mov_reg(2, 9))
+    let _rw_1 = c_emit(st, arm_mov_reg(9, 14))
+    let _rw_2 = c_emit(st, arm_mov_reg(14, 2))
+    let _rw_3 = c_emit(st, arm_movz(2, 1))
+    let _rw_4 = c_emit(st, arm_eor_reg(1, 1, 2))
+    c_patch(st, rx_skip, arm_b_cond(0, c_pc(st) - rx_skip))
+    let _rw_5 = c_emit(st, arm_add_imm(17, 17, 8))
+    let _rw_6 = c_emit(st, arm_b(rx_pass - c_pc(st)))
+    c_patch(st, rx_pdone, arm_b_cond(10, c_pc(st) - rx_pdone))
+    // Unflip sign bit (and copy back to orig_data if swapped == 1)
+    let _ru_0 = c_emit(st, arm_ldr_slot(14, 31, 1))  // orig_data
+    let _ru_1 = c_emit(st, arm_movz(12, 0))
+    let rx_unflip = c_pc(st)
+    let _ru_2 = c_emit(st, arm_cmp_reg(12, 10))
+    let rx_ufdone = c_emit(st, arm_b_cond(10, 0))
+    let _ru_3 = c_emit(st, arm_ldr_idx8(13, 9, 12))
+    let _ru_4 = c_emit(st, arm_eor_reg(13, 13, 15))
+    let _ru_5 = c_emit(st, arm_str_idx8(13, 14, 12))
+    let _ru_6 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _ru_7 = c_emit(st, arm_b(rx_unflip - c_pc(st)))
+    c_patch(st, rx_ufdone, arm_b_cond(10, c_pc(st) - rx_ufdone))
+    // Restore arena watermark if arena didn't grow
+    let _rr0 = c_emit(st, arm_ldr_slot(9, 28, 1))
+    let _rr1 = c_emit(st, arm_ldr_slot(10, 31, 4))
+    let _rr2 = c_emit(st, arm_cmp_reg(9, 10))
+    let rx_norst = c_emit(st, arm_b_cond(1, 0))
+    let _rr3 = c_emit(st, arm_ldr_slot(9, 31, 3))
+    let _rr4 = c_emit(st, arm_str_slot(9, 28, 0))
+    let _rr5 = c_emit(st, arm_str_slot(31, 28, 4))
+    let _rr6 = c_emit(st, arm_ldr_slot(10, 28, 6))
+    let _rr7 = c_emit(st, arm_cmp_reg(10, 9))
+    let rx_k2 = c_emit(st, arm_b_cond(3, 0))
+    let _rr8 = c_emit(st, arm_str_slot(31, 28, 6))
+    c_patch(st, rx_k2, arm_b_cond(3, c_pc(st) - rx_k2))
+    c_patch(st, rx_norst, arm_b_cond(1, c_pc(st) - rx_norst))
+    let _rxr0 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _rxr1 = c_emit(st, arm_add_sp(64))
+    let _rxr2 = c_emit(st, arm_ldp_fp_lr_post())
+    let _rxr3 = c_emit(st, arm_ret())
 
     // __rt_sort_str(v: x0) -> v: x0 (in-place Knuth Shell sort, lexicographic)
     rt_reg_fn(st, "__rt_sort_str")
@@ -3124,7 +3306,7 @@ fn compile_add(lx: i64, st: i64) -> void {
                 }
             }
             // Fast-path: integer +/- pinned/leaf register variable (1 instruction, zero spill!)
-            if tk_at(lx, ap) == 3 && anx != "*" && anx != "/" && anx != "%" && anx != "(" {
+            if tk_at(lx, ap) == 3 && anx != "*" && anx != "/" && anx != "%" && anx != "(" && anx != "[" {
                 let rname = tv_at(lx, ap)
                 let rr = leaf_reg(st, rname)
                 if rr >= 0 && is_local_str(st, rname) == 0 {

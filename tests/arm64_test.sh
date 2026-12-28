@@ -603,4 +603,39 @@ SSJOUT=$("$WANG_ARM64" "$TMPD/sort_str_ops.wg" --jit | tr '\n' '|')
 test "$SSJOUT" = "$EXP_SS" || fail "sort_str_ops --jit got: $SSJOUT want: $EXP_SS"
 ok
 
+# 21. Zero-cc LSD Radix Sort (pos/neg/INT64_MIN/INT64_MAX, >64 elems) + v[0] + v[n-1] parser fix
+cat << 'EOF' > "$TMPD/radix_test.wg"
+fn main() -> i64 {
+    var v: [i64] = []
+    var x: i64 = 123456789
+    for i in 0..500 {
+        x = (x * 1103515245 + 12345) % 2147483647
+        if i % 2 == 0 {
+            push(v, x)
+        } else {
+            push(v, 0 - x)
+        }
+    }
+    push(v, -9223372036854775807)
+    push(v, 9223372036854775807)
+    let _s = sort_i64(v)
+    var sorted_ok: i64 = 1
+    for i in 1..len(v) {
+        if v[i] < v[i - 1] { sorted_ok = 0 }
+    }
+    print_num(sorted_ok)
+    print_num(v[0] + v[len(v) - 1])
+    print_num(v[0])
+    print_num(v[501])
+    print("[" + str_trim("  zero_copy_tail") + "]")
+    print("[" + str_slice("0123456789", 4, 99) + "]")
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/radix_test.wg" -o "$TMPD/radix_test" >/dev/null
+RTOUT=$("$TMPD/radix_test" | tr '\n' '|')
+EXP_RT="1|0|-9223372036854775807|9223372036854775807|[zero_copy_tail]|[456789]|"
+test "$RTOUT" = "$EXP_RT" || fail "radix_test got: $RTOUT want: $EXP_RT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
