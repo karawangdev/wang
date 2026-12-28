@@ -271,7 +271,8 @@ test "$OUT_TM_JIT" = "$WANT_TM" || fail "tco_magic JIT got: [$OUT_TM_JIT]"
 cc -O3 "$TMPD/tm.c" -o "$TMPD/tm_c"
 OUT_TM_C=$("$TMPD/tm_c" | tr '\n' ',')
 test "$OUT_TM_C" = "$WANT_TM" || fail "tco_magic C99 got: [$OUT_TM_C]"
-"$WANG_IR" "$TMPD/tco_magic.wg" --dump-ir | grep -q "jmp L" || fail "TCO did not rewrite gcd to jmp"
+"$WANG_IR" "$TMPD/tco_magic.wg" --no-ctfe --dump-ir | grep -q "jmp L" || fail "TCO did not rewrite gcd to jmp"
+"$WANG_IR" "$TMPD/tco_magic.wg" --stats | grep -q "stats: 1 fn," || fail "CTFE+DFE did not fold gcd completely"
 ok
 
 # 12. SCEV closed-form loop collapse + --stats
@@ -656,8 +657,9 @@ fn main() -> i64 {
 }
 EOF
 check_parity nekat_opt "$TMPD/nekat_opt.wg" "292750,27086250,3502,"
-objdump -d "$TMPD/nekat_opt.arm64" | grep -q "madd" || fail "ARM64 MADD fusion did not trigger"
-objdump -d "$TMPD/nekat_opt.arm64" | grep -q "csel" || fail "ARM64 CSEL fusion did not trigger"
+"$WANG_IR" "$TMPD/nekat_opt.wg" --no-ctfe --target=macos-arm64 -o "$TMPD/nekat_opt_nc.arm64" >/dev/null
+objdump -d "$TMPD/nekat_opt_nc.arm64" | grep -q "madd" || fail "ARM64 MADD fusion did not trigger"
+objdump -d "$TMPD/nekat_opt_nc.arm64" | grep -q "csel" || fail "ARM64 CSEL fusion did not trigger"
 ok
 
 # 24. Windows x86_64 PE32+ (.exe) with MS x64 ABI & kernel32.dll IAT
@@ -792,8 +794,9 @@ fn main() -> i64 {
 }
 EOF
 check_parity tst_csel "$TMPD/tst_csel.wg" "10625,"
-objdump -d "$TMPD/tst_csel.arm64" | grep -q "	tst	x" || fail "ARM64 TST pow2-mod-zero fusion did not trigger"
-objdump -d "$TMPD/tst_csel.arm64" | grep -q "	csel	x" || fail "ARM64 CSEL fusion did not trigger"
+"$WANG_IR" "$TMPD/tst_csel.wg" --no-ctfe --target=macos-arm64 -o "$TMPD/tst_csel_nc.arm64" >/dev/null
+objdump -d "$TMPD/tst_csel_nc.arm64" | grep -q "	tst	x" || fail "ARM64 TST pow2-mod-zero fusion did not trigger"
+objdump -d "$TMPD/tst_csel_nc.arm64" | grep -q "	csel	x" || fail "ARM64 CSEL fusion did not trigger"
 ok
 
 # 28. Associative SCEV affine sum (acc = acc + i * 7 + 3) + 4x MADD unroll (all 4 madds)
@@ -823,9 +826,167 @@ fn main() -> i64 {
 }
 EOF
 check_parity scev_madd4 "$TMPD/scev_madd4.wg" "8749999975000000,108422500,"
-"$WANG_IR" "$TMPD/scev_madd4.wg" --dump-ir | grep -q "8749999975000000" || fail "Associative SCEV did not collapse madd_affine(50M)"
-MADD_CNT=$(objdump -d "$TMPD/scev_madd4.arm64" | grep -c "	madd	" || true)
+"$WANG_IR" "$TMPD/scev_madd4.wg" --no-ctfe --dump-ir | grep -q "8749999975000000" || fail "Associative SCEV did not collapse madd_affine(50M)"
+"$WANG_IR" "$TMPD/scev_madd4.wg" --no-ctfe --target=macos-arm64 -o "$TMPD/scev_madd4_nc.arm64" >/dev/null
+MADD_CNT=$(objdump -d "$TMPD/scev_madd4_nc.arm64" | grep -c "	madd	" || true)
 test "$MADD_CNT" -ge 4 || fail "Expected >=4 madd instructions from 4x unroll, got $MADD_CNT"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 29. CTFE Mini-VM (compile-time evaluation of pure recursive/loop functions + DFE)
+cat << 'EOF' > "$TMPD/ctfe.wg"
+fn fact(n: i64) -> i64 {
+    if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+fn powi(b: i64, e: i64) -> i64 {
+    var r: i64 = 1
+    var i: i64 = 0
+    while i < e {
+        r = r * b
+        i = i + 1
+    }
+    return r
+}
+fn main() -> i64 {
+    print_num(fact(12))
+    print_num(powi(3, 15))
+    return 0
+}
+EOF
+check_parity ctfe "$TMPD/ctfe.wg" "479001600,14348907,"
+"$WANG_IR" "$TMPD/ctfe.wg" --stats | grep -q "stats: 1 fn," || fail "CTFE+DFE did not collapse ctfe.wg to 1 fn"
+"$WANG_IR" "$TMPD/ctfe.wg" --dump-ir | grep -q "479001600" || fail "CTFE did not fold fact(12)"
+ok
+
+# 30. SROA (Scalar Replacement of Aggregates: zero heap alloc for non-escaping struct)
+cat << 'EOF' > "$TMPD/sroa.wg"
+struct Point {
+    x: i64,
+    y: i64
+}
+fn dist2(a: i64, b: i64) -> i64 {
+    var p = Point { x: a, y: b }
+    p.x = p.x + 3
+    p.y = p.y * 2
+    return p.x * p.x + p.y * p.y
+}
+fn main() -> i64 {
+    print_num(dist2(4, 5))
+    return 0
+}
+EOF
+check_parity sroa "$TMPD/sroa.wg" "149,"
+"$WANG_IR" "$TMPD/sroa.wg" --dump-ir | grep -q "__rt_vec_new" && fail "SROA did not eliminate __rt_vec_new" || true
+"$WANG_IR" "$TMPD/sroa.wg" --no-ctfe --dump-ir | grep -q "__rt_vec_new" && fail "SROA (no-ctfe) did not eliminate __rt_vec_new" || true
+ok
+
+# 31. Auto-Memoization / Sliding-Window O(N) DP transform (dynamic/runtime n!)
+cat << 'EOF' > "$TMPD/dp_fib.wg"
+fn fib(n: i64) -> i64 {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn main() -> i64 {
+    var n: i64 = 10
+    if env_get("DP_N") == "50" { n = 50 }
+    print_num(fib(n))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/dp_fib.wg" --target=macos-arm64 -o "$TMPD/dp_fib.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/dp_fib.arm64" >/dev/null 2>&1 || true
+OUT_DP=$(DP_N=50 "$TMPD/dp_fib.arm64")
+test "$OUT_DP" = "12586269025" || fail "Auto-Memo/DP fib(50) got [$OUT_DP] want [12586269025]"
+ok
+
+# 32. ARM64 NEON 128-bit auto-vectorizer (edge lengths + CMP_EQ/CMP_NE + SIMD opcode check)
+cat << 'EOF' > "$TMPD/neon_vec.wg"
+fn vpar(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        var v: i64 = 0
+        if i % 2 == 0 { v = 11 } else { v = 5 }
+        acc = acc + v
+        i = i + 1
+    }
+    return acc
+}
+fn vmod8(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        var v: i64 = 0
+        if i % 8 != 0 { v = 3 } else { v = 0 }
+        acc = acc + v
+        i = i + 1
+    }
+    return acc
+}
+fn main() -> i64 {
+    print_num(vpar(0))
+    print_num(vpar(1))
+    print_num(vpar(3))
+    print_num(vpar(4))
+    print_num(vpar(1001))
+    print_num(vmod8(1001))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/neon_vec.wg" --no-ctfe --target=macos-arm64 -o "$TMPD/neon_vec.arm64" >/dev/null
+"$WANG_IR" "$TMPD/neon_vec.wg" --no-ctfe --target=wasm -o "$TMPD/neon_vec.wasm" >/dev/null
+OUT_NA=$("$TMPD/neon_vec.arm64" | tr '\n' ',')
+OUT_NW=$(run_wasm "$TMPD/neon_vec.wasm" | tr '\n' ',')
+test "$OUT_NA" = "0,11,27,32,8011,2625," || fail "NEON ARM64 got [$OUT_NA]"
+test "$OUT_NW" = "0,11,27,32,8011,2625," || fail "NEON WASM got [$OUT_NW]"
+objdump -d "$TMPD/neon_vec.arm64" | grep -q "and.16b" || fail "NEON and.16b missing"
+objdump -d "$TMPD/neon_vec.arm64" | grep -q "cmeq.2d" || fail "NEON cmeq.2d missing"
+objdump -d "$TMPD/neon_vec.arm64" | grep -q "bsl.16b" || fail "NEON bsl.16b missing"
+objdump -d "$TMPD/neon_vec.arm64" | grep -q "add.2d" || fail "NEON add.2d missing"
+objdump -d "$TMPD/neon_vec.arm64" | grep -q "addp.2d" || fail "NEON addp.2d missing"
+ok
+
+# 33. x86_64 Linear-Scan RegAlloc verification (ELF64 & PE32+ disasm audit)
+cat << 'EOF' > "$TMPD/x64_ra.wg"
+fn sum_loop(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+fn main() -> i64 {
+    print_num(sum_loop(100))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/x64_ra.wg" --no-ctfe --target=linux-x86_64 -o "$TMPD/x64_ra.elf" >/dev/null
+"$WANG_IR" "$TMPD/x64_ra.wg" --no-ctfe --target=windows-x86_64 -o "$TMPD/x64_ra.exe" >/dev/null
+python3 - "$TMPD/x64_ra.elf" "$TMPD/x64_ra.exe" "$TMPD" << 'PY' || fail "x86_64 regalloc disasm audit"
+import os, struct, subprocess, sys
+elf, exe, tmpd = sys.argv[1], sys.argv[2], sys.argv[3]
+def disasm_raw(blob, name):
+    rp = os.path.join(tmpd, name + ".bin")
+    sp = os.path.join(tmpd, name + ".s")
+    op = os.path.join(tmpd, name + ".o")
+    open(rp, "wb").write(blob.rstrip(b"\x00"))
+    open(sp, "w").write(f'.text\n.incbin "{rp}"\n')
+    subprocess.run(["clang", "-target", "x86_64-unknown-linux-elf", "-c", sp, "-o", op], check=True)
+    out = subprocess.check_output(["objdump", "-d", "-M", "intel", op], text=True)
+    assert "bad" not in out and "<unknown>" not in out, f"bad insn in {name}:\n{out}"
+    assert "r12" in out, f"expected callee-saved r12 regalloc in {name}:\n{out}"
+eb = open(elf, "rb").read()
+e_phoff = struct.unpack_from("<Q", eb, 32)[0]
+_, _, p_off, _, _, p_filesz, _, _ = struct.unpack_from("<IIQQQQQQ", eb, e_phoff)
+disasm_raw(eb[0xb0:p_filesz], "lx64_ra")
+wb = open(exe, "rb").read()
+pe = struct.unpack_from("<I", wb, 60)[0]
+s_off = pe + 24 + struct.unpack_from("<H", wb, pe + 20)[0]
+vsize, _, raw_sz, raw_ptr = struct.unpack_from("<IIII", wb, s_off + 8)
+disasm_raw(wb[raw_ptr:raw_ptr + min(vsize, raw_sz)], "wx64_ra")
+PY
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
