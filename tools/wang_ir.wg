@@ -1377,11 +1377,131 @@ fn opt_fn(f: i64) -> void {
     opt_compact_vregs(f)
 }
 
+// Self-Tail-Call Optimization (TCO) at IR level:
+// Rewrites `CALL d, @self(args...); RET d` into safe temp copies + `COPY param_j, tmp_j` + `JMP L_tco`.
+// Works automatically across ALL backends (ARM64, WASM, x86_64, C99).
+fn opt_tco_fn(f: i64) -> void {
+    let fname = map_get_str(f, "name")
+    let np = map_get_i64(f, "nparams")
+    let icnt = map_get_i64(f, "icnt")
+    var has_tco: i64 = 0
+    var i: i64 = 0
+    while i + 1 < icnt {
+        let p = "i" + i64_to_str(i)
+        let np_p = "i" + i64_to_str(i + 1)
+        if map_get_str(f, p + "_op") == "CALL" && map_get_str(f, p + "_s") == fname && map_get_str(f, np_p + "_op") == "RET" && map_get_i64(f, np_p + "_d") == map_get_i64(f, p + "_d") && map_get_i64(f, p + "_argc") == np {
+            has_tco = 1
+            break
+        }
+        i = i + 1
+    }
+    if has_tco == 0 { return }
+
+    let l_tco = fn_new_lbl(f)
+    let tmp = map_new()
+    var w: i64 = 0
+    // Prepend LABEL L_tco at instruction 0
+    map_set_str(tmp, "i0_op", "LABEL")
+    map_set_i64(tmp, "i0_d", l_tco)
+    map_set_i64(tmp, "i0_a", 0)
+    map_set_i64(tmp, "i0_b", 0)
+    map_set_i64(tmp, "i0_argc", 0)
+    w = 1
+
+    i = 0
+    while i < icnt {
+        let p = "i" + i64_to_str(i)
+        let op = map_get_str(f, p + "_op")
+        if op == "CALL" && i + 1 < icnt {
+            let np_p = "i" + i64_to_str(i + 1)
+            if map_get_str(f, p + "_s") == fname && map_get_str(f, np_p + "_op") == "RET" && map_get_i64(f, np_p + "_d") == map_get_i64(f, p + "_d") && map_get_i64(f, p + "_argc") == np {
+                let temps: [i64] = []
+                var ts: [i64] = temps
+                var j: i64 = 0
+                while j < np {
+                    let tr = fn_new_reg(f)
+                    push(ts, tr)
+                    let wp = "i" + i64_to_str(w)
+                    map_set_str(tmp, wp + "_op", "COPY")
+                    map_set_i64(tmp, wp + "_d", tr)
+                    map_set_i64(tmp, wp + "_a", map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                    map_set_i64(tmp, wp + "_b", 0)
+                    map_set_i64(tmp, wp + "_argc", 0)
+                    w = w + 1
+                    j = j + 1
+                }
+                j = 0
+                while j < np {
+                    let wp = "i" + i64_to_str(w)
+                    map_set_str(tmp, wp + "_op", "COPY")
+                    map_set_i64(tmp, wp + "_d", j)
+                    map_set_i64(tmp, wp + "_a", ts[j])
+                    map_set_i64(tmp, wp + "_b", 0)
+                    map_set_i64(tmp, wp + "_argc", 0)
+                    w = w + 1
+                    j = j + 1
+                }
+                let wp = "i" + i64_to_str(w)
+                map_set_str(tmp, wp + "_op", "JMP")
+                map_set_i64(tmp, wp + "_d", l_tco)
+                map_set_i64(tmp, wp + "_a", 0)
+                map_set_i64(tmp, wp + "_b", 0)
+                map_set_i64(tmp, wp + "_argc", 0)
+                w = w + 1
+                i = i + 2
+                continue
+            }
+        }
+        let wp = "i" + i64_to_str(w)
+        map_set_str(tmp, wp + "_op", op)
+        map_set_i64(tmp, wp + "_d", map_get_i64(f, p + "_d"))
+        map_set_i64(tmp, wp + "_a", map_get_i64(f, p + "_a"))
+        map_set_i64(tmp, wp + "_b", map_get_i64(f, p + "_b"))
+        let argc = map_get_i64(f, p + "_argc")
+        map_set_i64(tmp, wp + "_argc", argc)
+        if op == "CALL" {
+            map_set_str(tmp, wp + "_s", map_get_str(f, p + "_s"))
+            var j: i64 = 0
+            while j < argc {
+                map_set_i64(tmp, wp + "_arg" + i64_to_str(j), map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                j = j + 1
+            }
+        }
+        w = w + 1
+        i = i + 1
+    }
+
+    // Copy rewritten instructions back into f
+    i = 0
+    while i < w {
+        let p = "i" + i64_to_str(i)
+        let op = map_get_str(tmp, p + "_op")
+        map_set_str(f, p + "_op", op)
+        map_set_i64(f, p + "_d", map_get_i64(tmp, p + "_d"))
+        map_set_i64(f, p + "_a", map_get_i64(tmp, p + "_a"))
+        map_set_i64(f, p + "_b", map_get_i64(tmp, p + "_b"))
+        let argc = map_get_i64(tmp, p + "_argc")
+        map_set_i64(f, p + "_argc", argc)
+        if op == "CALL" {
+            map_set_str(f, p + "_s", map_get_str(tmp, p + "_s"))
+            var j: i64 = 0
+            while j < argc {
+                map_set_i64(f, p + "_arg" + i64_to_str(j), map_get_i64(tmp, p + "_arg" + i64_to_str(j)))
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    map_set_i64(f, "icnt", w)
+}
+
 fn opt_program(ir: i64) -> void {
     let fc = map_get_i64(ir, "fn_cnt")
     var i: i64 = 0
     while i < fc {
-        opt_fn(map_get_i64(ir, "fn_" + i64_to_str(i)))
+        let f = map_get_i64(ir, "fn_" + i64_to_str(i))
+        opt_tco_fn(f)
+        opt_fn(f)
         i = i + 1
     }
 }
@@ -1563,6 +1683,92 @@ fn arm_cmp_op_cond(op: str) -> i64 {
     if op == "CMP_GT" { return 12 }
     return 13 // CMP_LE
 }
+fn arm_add_lsl1(rd: i64, rn: i64, rm: i64) -> i64 { return 2332034048 + rm * 65536 + rn * 32 + rd }
+fn arm_lsl_imm(rd: i64, rn: i64, k: i64) -> i64 { return 3544186880 + (64 - k) * 65536 + (63 - k) * 1024 + rn * 32 + rd }
+fn arm_add_lsr63(rd: i64, rn: i64, rm: i64) -> i64 { return 2336291840 + rm * 65536 + rn * 32 + rd }
+fn arm_asr1(rd: i64, rn: i64) -> i64 { return 2470575104 + rn * 32 + rd }
+fn arm_asr_imm(rd: i64, rn: i64, sh: i64) -> i64 { return 2470509568 + sh * 65536 + rn * 32 + rd }
+fn arm_smulh(rd: i64, rn: i64, rm: i64) -> i64 { return 2604694528 + rm * 65536 + rn * 32 + rd }
+
+fn pow2_exp(d: i64) -> i64 {
+    if d <= 1 { return -1 }
+    var x = d
+    var k: i64 = 0
+    while x > 1 {
+        if x % 2 != 0 { return -1 }
+        x = x / 2
+        k = k + 1
+    }
+    return k
+}
+
+fn try_emit_magic_divmod_arm64(st: i64, op: str, ar: i64, d: i64, dr: i64) -> i64 {
+    if d == 2 {
+        let _s0 = ac_emit(st, arm_add_lsr63(11, ar, ar))
+        let _s1 = ac_emit(st, arm_asr1(11, 11))
+        if op == "DIV" {
+            if dr != 11 { let _mv = ac_emit(st, arm_mov_reg(dr, 11)) }
+        } else {
+            let _l = ac_emit(st, arm_lsl_imm(10, 11, 1))
+            let _sb = ac_emit(st, arm_sub_reg(dr, ar, 10))
+        }
+        return 1
+    }
+    var mag: i64 = 0
+    var sh: i64 = 0
+    var need_add: i64 = 0
+    if d == 3 { mag = 6148914691236517206; sh = 0; need_add = 0 }
+    else if d == 7 { mag = 5270498306774157605; sh = 1; need_add = 0 }
+    else if d == 10 { mag = 7378697629483820647; sh = 2; need_add = 0 }
+    else if d == 13 { mag = 5675921253449092805; sh = 2; need_add = 0 }
+    else if d == 97 { mag = -6275696437447579415; sh = 6; need_add = 1 }
+    else if d == 100 { mag = -6640827866535438581; sh = 6; need_add = 1 }
+    else if d == 1000 { mag = 2361183241434822607; sh = 7; need_add = 0 }
+    else if d == 998244353 { mag = 155014655926305585; sh = 23; need_add = 0 }
+    else if d == 1000000007 { mag = -8543223828751151131; sh = 29; need_add = 1 }
+    else if d == 2147483647 { mag = -9223372032559808509; sh = 30; need_add = 1 }
+    else { return 0 }
+
+    var mreg = map_get_or(st, "hreg_" + i64_to_str(mag), -1)
+    if mreg < 0 {
+        ac_imm64(st, 10, mag)
+        mreg = 10
+    }
+    let _sm = ac_emit(st, arm_smulh(11, ar, mreg))
+    if need_add == 1 {
+        let _na = ac_emit(st, arm_add_reg(11, 11, ar))
+    }
+    if sh > 0 {
+        let _sh = ac_emit(st, arm_asr_imm(11, 11, sh))
+    }
+    let _sc = ac_emit(st, arm_add_lsr63(11, 11, ar))
+    if op == "DIV" {
+        if dr != 11 { let _mv = ac_emit(st, arm_mov_reg(dr, 11)) }
+    } else {
+        var dreg = map_get_or(st, "hreg_" + i64_to_str(d), -1)
+        if dreg < 0 {
+            ac_imm64(st, 10, d)
+            dreg = 10
+        }
+        let _ms = ac_emit(st, arm_msub(dr, 11, dreg, ar))
+    }
+    return 1
+}
+
+fn magic_for_div(d: i64) -> i64 {
+    if d == 3 { return 6148914691236517206 }
+    if d == 7 { return 5270498306774157605 }
+    if d == 10 { return 7378697629483820647 }
+    if d == 13 { return 5675921253449092805 }
+    if d == 97 { return -6275696437447579415 }
+    if d == 100 { return -6640827866535438581 }
+    if d == 1000 { return 2361183241434822607 }
+    if d == 998244353 { return 155014655926305585 }
+    if d == 1000000007 { return -8543223828751151131 }
+    if d == 2147483647 { return -9223372032559808509 }
+    return 0
+}
+
 fn arm_lsl4(rd: i64, rn: i64) -> i64 {
     // LSL Xd, Xn, #4  -> UBFM Xd, Xn, #60, #59 (sf=1, opc=10 -> 0xD3400000)
     return 3544186880 + 60 * 65536 + 59 * 1024 + rn * 32 + rd
@@ -2163,17 +2369,35 @@ fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
     return ridx + 2
 }
 
-fn emit_arm64_macho(ir: i64, out_path: str) -> void {
+fn emit_arm64_code(ir: i64, is_jit: i64) -> i64 {
     let st = map_new()
     map_set_i64(st, "clen", 0)
     map_set_i64(st, "fx_cnt", 0)
     let svc = 3556773889
 
-    // Entry _start: bl main; mov x16, #1; svc #0x80
+    // Entry _start: (if JIT save callee-saved x19..x28, x29, x30) -> bl main -> ret (JIT) or exit syscall
+    if is_jit == 1 {
+        let _j0 = ac_emit(st, 2847570941) // stp x29, x30, [sp, #-96]!
+        let _j1 = ac_emit(st, 2835436531) // stp x19, x20, [sp, #16]
+        let _j2 = ac_emit(st, 2835504117) // stp x21, x22, [sp, #32]
+        let _j3 = ac_emit(st, 2835571703) // stp x23, x24, [sp, #48]
+        let _j4 = ac_emit(st, 2835639289) // stp x25, x26, [sp, #64]
+        let _j5 = ac_emit(st, 2835706875) // stp x27, x28, [sp, #80]
+    }
     let bl_main = ac_emit(st, arm_bl(0))
     ac_add_fixup(st, bl_main, "BL", "main")
-    let _ex0 = ac_emit(st, arm_movz(16, 1))
-    let _ex1 = ac_emit(st, svc)
+    if is_jit == 1 {
+        let _r0 = ac_emit(st, 2839901179) // ldp x27, x28, [sp, #80]
+        let _r1 = ac_emit(st, 2839833593) // ldp x25, x26, [sp, #64]
+        let _r2 = ac_emit(st, 2839766007) // ldp x23, x24, [sp, #48]
+        let _r3 = ac_emit(st, 2839698421) // ldp x21, x22, [sp, #32]
+        let _r4 = ac_emit(st, 2839630835) // ldp x19, x20, [sp, #16]
+        let _r5 = ac_emit(st, 2831580157) // ldp x29, x30, [sp], #96
+        let _jr = ac_emit(st, arm_ret())
+    } else {
+        let _ex0 = ac_emit(st, arm_movz(16, 1))
+        let _ex1 = ac_emit(st, svc)
+    }
 
     // Helper: __ir_print_str(x0 = str_id)
     let sc = map_get_i64(ir, "str_cnt")
@@ -2204,7 +2428,47 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
         let nspills = map_get_i64(ra, "nspills")
         let ncallee = map_get_i64(ra, "ncallee")
         let has_call = map_get_i64(ra, "has_call")
-        var callee_pairs = (ncallee + 1) / 2
+        // Collect loop-invariant constants (large CMP bounds, magic divisors, MOD divisors)
+        // and hoist them into unused callee-saved regs x{19+ncallee}..x27!
+        let hoist_vals: [i64] = []
+        var hv: [i64] = hoist_vals
+        let hoist_seen = map_new()
+        var hk: i64 = 0
+        while hk < icnt {
+            let hp = "i" + i64_to_str(hk)
+            let hop = map_get_str(f, hp + "_op")
+            let ha = map_get_i64(f, hp + "_a")
+            let hb = map_get_i64(f, hp + "_b")
+            if hop == "DIV" || hop == "MOD" {
+                if map_get_or(ra, "has_c_" + i64_to_str(hb), 0) == 1 {
+                    let dv = map_get_i64(ra, "cval_" + i64_to_str(hb))
+                    let mg = magic_for_div(dv)
+                    if mg != 0 && !map_has(hoist_seen, i64_to_str(mg)) {
+                        map_set_i64(hoist_seen, i64_to_str(mg), 1)
+                        push(hv, mg)
+                    }
+                    if hop == "MOD" && mg != 0 && !map_has(hoist_seen, i64_to_str(dv)) {
+                        map_set_i64(hoist_seen, i64_to_str(dv), 1)
+                        push(hv, dv)
+                    }
+                }
+            } else if hop == "CMP_EQ" || hop == "CMP_NE" || hop == "CMP_LT" || hop == "CMP_LE" || hop == "CMP_GT" || hop == "CMP_GE" {
+                if map_get_or(ra, "has_c_" + i64_to_str(hb), 0) == 1 {
+                    let cv = map_get_i64(ra, "cval_" + i64_to_str(hb))
+                    if (cv < 0 || cv > 4095) && !map_has(hoist_seen, i64_to_str(cv)) {
+                        map_set_i64(hoist_seen, i64_to_str(cv), 1)
+                        push(hv, cv)
+                    }
+                }
+            }
+            hk = hk + 1
+        }
+        let max_hoist = 9 - ncallee
+        var n_hoist = len(hv)
+        if n_hoist > max_hoist { n_hoist = max_hoist }
+        if n_hoist < 0 { n_hoist = 0 }
+        let total_callee = ncallee + n_hoist
+        var callee_pairs = (total_callee + 1) / 2
         var save_fp: i64 = has_call
         var frame: i64 = 0
         if nspills > 0 { frame = align_up(nspills * 8, 16) }
@@ -2235,6 +2499,16 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
         }
         if frame > 0 {
             ac_emit_sub_sp(st, frame)
+        }
+
+        // Bind hoisted constants for this function (cleared after function)
+        var hi: i64 = 0
+        while hi < n_hoist {
+            let hreg = 19 + ncallee + hi
+            let hval = hv[hi]
+            ac_imm64(st, hreg, hval)
+            map_set_i64(st, "hreg_" + i64_to_str(hval), hreg)
+            hi = hi + 1
         }
 
         // Move incoming args x0..x{np-1} into allocated registers / spill slots
@@ -2431,26 +2705,63 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
                     ra_store_if_spill(st, ra, d, dr)
                 }
             } else if op == "MUL" || op == "DIV" || op == "MOD" {
-                var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
-                } else {
-                    ar = ra_load(st, ra, a, 9)
-                }
-                var br = 10
-                if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                    ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
-                } else {
-                    br = ra_load(st, ra, b, 10)
-                }
                 let dr = ra_dst_reg(ra, d, 9)
-                if op == "MUL" {
-                    let _e = ac_emit(st, arm_mul_reg(dr, ar, br))
-                } else if op == "DIV" {
-                    let _e = ac_emit(st, arm_sdiv(dr, ar, br))
-                } else {
-                    let _q = ac_emit(st, arm_sdiv(11, ar, br))
-                    let _r = ac_emit(st, arm_msub(dr, 11, br, ar))
+                let hc_a = map_get_or(ra, "has_c_" + i64_to_str(a), 0)
+                let hc_b = map_get_or(ra, "has_c_" + i64_to_str(b), 0)
+                var sr_done: i64 = 0
+                if op == "MUL" && (hc_b == 1 || hc_a == 1) {
+                    var cv: i64 = 0
+                    var vr: i64 = a
+                    if hc_b == 1 { cv = map_get_i64(ra, "cval_" + i64_to_str(b)) }
+                    else { cv = map_get_i64(ra, "cval_" + i64_to_str(a)); vr = b }
+                    if map_get_or(ra, "has_c_" + i64_to_str(vr), 0) == 0 {
+                        let ar = ra_load(st, ra, vr, 9)
+                        if cv == 0 {
+                            let _z = ac_emit(st, arm_movz(dr, 0))
+                            sr_done = 1
+                        } else if cv == 1 {
+                            if dr != ar { let _m = ac_emit(st, arm_mov_reg(dr, ar)) }
+                            sr_done = 1
+                        } else if cv == 2 {
+                            let _e = ac_emit(st, arm_add_reg(dr, ar, ar))
+                            sr_done = 1
+                        } else if cv == 3 {
+                            let _e = ac_emit(st, arm_add_lsl1(dr, ar, ar))
+                            sr_done = 1
+                        } else {
+                            let pk = pow2_exp(cv)
+                            if pk >= 1 && pk <= 63 {
+                                let _e = ac_emit(st, arm_lsl_imm(dr, ar, pk))
+                                sr_done = 1
+                            }
+                        }
+                    }
+                } else if (op == "DIV" || op == "MOD") && hc_b == 1 && hc_a == 0 {
+                    let ar = ra_load(st, ra, a, 9)
+                    let dv = map_get_i64(ra, "cval_" + i64_to_str(b))
+                    sr_done = try_emit_magic_divmod_arm64(st, op, ar, dv, dr)
+                }
+                if sr_done == 0 {
+                    var ar = 9
+                    if hc_a == 1 {
+                        ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                    } else {
+                        ar = ra_load(st, ra, a, 9)
+                    }
+                    var br = 10
+                    if hc_b == 1 {
+                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
+                    } else {
+                        br = ra_load(st, ra, b, 10)
+                    }
+                    if op == "MUL" {
+                        let _e = ac_emit(st, arm_mul_reg(dr, ar, br))
+                    } else if op == "DIV" {
+                        let _e = ac_emit(st, arm_sdiv(dr, ar, br))
+                    } else {
+                        let _q = ac_emit(st, arm_sdiv(11, ar, br))
+                        let _r = ac_emit(st, arm_msub(dr, 11, br, ar))
+                    }
                 }
                 ra_store_if_spill(st, ra, d, dr)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
@@ -2466,7 +2777,10 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
                 } else {
                     var br = 10
                     if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
+                        let cv_b = map_get_i64(ra, "cval_" + i64_to_str(b))
+                        let hr_b = map_get_or(st, "hreg_" + i64_to_str(cv_b), -1)
+                        if hr_b >= 0 { br = hr_b }
+                        else { ac_imm64(st, 10, cv_b) }
                     } else {
                         br = ra_load(st, ra, b, 10)
                     }
@@ -2559,6 +2873,12 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
             }
             lf = lf + 1
         }
+        // Clear per-function hoisted constant map
+        hi = 0
+        while hi < n_hoist {
+            map_set_i64(st, "hreg_" + i64_to_str(hv[hi]), -1)
+            hi = hi + 1
+        }
         fi = fi + 1
     }
 
@@ -2608,7 +2928,21 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
             si = si + 1
         }
     }
-    let pool_len = len(data_buf)
+    map_set_i64(st, "code_insns", code_insns)
+    map_set_i64(st, "pool_len", len(data_buf))
+    var di: i64 = 0
+    while di < len(data_buf) {
+        map_set_i64(st, "d" + i64_to_str(di), data_buf[di])
+        di = di + 1
+    }
+    return st
+}
+
+fn emit_arm64_macho(ir: i64, out_path: str) -> void {
+    let st = emit_arm64_code(ir, 0)
+    let code_insns = map_get_i64(st, "code_insns")
+    let code_bytes = code_insns * 4
+    let pool_len = map_get_i64(st, "pool_len")
     let text_sz = align_up(1024 + code_bytes + pool_len, 16384)
 
     var b: [i64] = []
@@ -2702,7 +3036,11 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
         b = emit_u32_le(b, map_get_i64(st, "c" + i64_to_str(ci)))
         ci = ci + 1
     }
-    b = emit_bytes_append(b, data_buf)
+    var di: i64 = 0
+    while di < pool_len {
+        push(b, map_get_i64(st, "d" + i64_to_str(di)))
+        di = di + 1
+    }
     if len(b) < text_sz {
         b = emit_zeros(b, text_sz - len(b))
     }
@@ -2711,6 +3049,71 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
     }
     let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
     print("Built ARM64 Mach-O from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(pool_len) + "B data)")
+}
+
+fn jit_run_ir(ir: i64) -> i64 {
+    let st = emit_arm64_code(ir, 1)
+    let code_insns = map_get_i64(st, "code_insns")
+    let pool_len = map_get_i64(st, "pool_len")
+    var jb: [i64] = []
+    var ci: i64 = 0
+    while ci < code_insns {
+        jb = emit_u32_le(jb, map_get_i64(st, "c" + i64_to_str(ci)))
+        ci = ci + 1
+    }
+    var di: i64 = 0
+    while di < pool_len {
+        push(jb, map_get_i64(st, "d" + i64_to_str(di)))
+        di = di + 1
+    }
+    return jit_exec_arm64(jb)
+}
+
+fn run_repl_ir(do_opt: i64) -> void {
+    print("Wang IR ARM64 MAP_JIT REPL (nekat) - live Linear IR straight to RAM!")
+    print("  Commands: :q quit, :clear reset, :fns list, :ir dump last IR")
+    var defs = ""
+    var last_ir: i64 = -1
+    while true {
+        let raw = input("wang-ir> ")
+        let ln = str_trim(raw)
+        if ln == "" { continue }
+        if ln == ":q" || ln == ":quit" || ln == "quit" || ln == "exit" { break }
+        if ln == ":clear" {
+            defs = ""
+            last_ir = -1
+            print("(session cleared)")
+            continue
+        }
+        if ln == ":fns" {
+            if defs == "" { print("(no functions defined)") } else { print(defs) }
+            continue
+        }
+        if ln == ":ir" {
+            if last_ir < 0 { print("(no IR compiled yet)") } else { dump_ir(last_ir) }
+            continue
+        }
+        if str_starts_with(ln, "fn ") {
+            var block = ln
+            while !str_contains(block, "}") {
+                let cont = input("  ... ")
+                block = block + "\n" + cont
+            }
+            defs = defs + block + "\n"
+            print("(defined)")
+            continue
+        }
+        var prog = defs + "fn main() -> i64 {\n"
+        if str_starts_with(ln, "print(") || str_starts_with(ln, "print_num(") || str_starts_with(ln, "eprint(") {
+            prog = prog + "    " + ln + "\n    return 0\n}\n"
+        } else {
+            prog = prog + "    print_num(" + ln + ")\n    return 0\n}\n"
+        }
+        let ir = parse_program(prog)
+        if do_opt == 1 { opt_program(ir) }
+        last_ir = ir
+        let _r = jit_run_ir(ir)
+    }
 }
 
 // ── Backend 2: Zero-toolchain WebAssembly (.wasm) ────────────────────────────
@@ -3740,12 +4143,165 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     print("Built Linux x86_64 ELF64 from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(data_bytes) + "B data)")
 }
 
+// ── Backend 4: Clean C99 emitter (--target=c) ────────────────────────────────
+
+fn c_escape_str(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let ch = str_byte(s, i)
+        if ch == 92 { out = out + "\\\\" }
+        else if ch == 34 { out = out + "\\\"" }
+        else if ch == 10 { out = out + "\\n" }
+        else if ch == 13 { out = out + "\\r" }
+        else if ch == 9 { out = out + "\\t" }
+        else { out = out + str_sub(s, i, i + 1) }
+        i = i + 1
+    }
+    return out
+}
+
+fn c_i64_lit(v: i64) -> str {
+    if v == -9223372036854775807 - 1 {
+        return "(-9223372036854775807LL - 1LL)"
+    }
+    return i64_to_str(v) + "LL"
+}
+
+fn emit_c99(ir: i64, out_path: str) -> void {
+    var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n\n"
+    let sc = map_get_i64(ir, "str_cnt")
+    if sc > 0 {
+        out = out + "static const char *wg_strs[] = {\n"
+        var si: i64 = 0
+        while si < sc {
+            out = out + "    \"" + c_escape_str(map_get_str(ir, "str_" + i64_to_str(si))) + "\",\n"
+            si = si + 1
+        }
+        out = out + "};\n\n"
+    }
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let name = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        var sig = "static long long wg_fn_" + name + "("
+        var pi: i64 = 0
+        while pi < np {
+            if pi > 0 { sig = sig + ", " }
+            sig = sig + "long long t" + i64_to_str(pi)
+            pi = pi + 1
+        }
+        out = out + sig + ");\n"
+        fi = fi + 1
+    }
+    out = out + "\n"
+    fi = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let name = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        let nregs = map_get_i64(f, "nregs")
+        var sig = "static long long wg_fn_" + name + "("
+        var pi: i64 = 0
+        while pi < np {
+            if pi > 0 { sig = sig + ", " }
+            sig = sig + "long long t" + i64_to_str(pi)
+            pi = pi + 1
+        }
+        out = out + sig + ") {\n"
+        var ri = np
+        while ri < nregs {
+            out = out + "    long long t" + i64_to_str(ri) + " = 0;\n"
+            ri = ri + 1
+        }
+        let icnt = map_get_i64(f, "icnt")
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            let op = map_get_str(f, p + "_op")
+            let d = map_get_i64(f, p + "_d")
+            let a = map_get_i64(f, p + "_a")
+            let b = map_get_i64(f, p + "_b")
+            let ds = "t" + i64_to_str(d)
+            let as_ = "t" + i64_to_str(a)
+            let bs = "t" + i64_to_str(b)
+            if op == "LABEL" { out = out + "L" + i64_to_str(d) + ":;\n" }
+            else if op == "CONST_I64" { out = out + "    " + ds + " = " + c_i64_lit(a) + ";\n" }
+            else if op == "CONST_STR" { out = out + "    " + ds + " = " + i64_to_str(a) + "LL;\n" }
+            else if op == "COPY" { out = out + "    " + ds + " = " + as_ + ";\n" }
+            else if op == "NEG" { out = out + "    " + ds + " = -" + as_ + ";\n" }
+            else if op == "NOT" { out = out + "    " + ds + " = !" + as_ + ";\n" }
+            else if op == "ADD" { out = out + "    " + ds + " = " + as_ + " + " + bs + ";\n" }
+            else if op == "SUB" { out = out + "    " + ds + " = " + as_ + " - " + bs + ";\n" }
+            else if op == "MUL" { out = out + "    " + ds + " = " + as_ + " * " + bs + ";\n" }
+            else if op == "DIV" { out = out + "    " + ds + " = " + as_ + " / " + bs + ";\n" }
+            else if op == "MOD" { out = out + "    " + ds + " = " + as_ + " % " + bs + ";\n" }
+            else if op == "CMP_EQ" { out = out + "    " + ds + " = (" + as_ + " == " + bs + ");\n" }
+            else if op == "CMP_NE" { out = out + "    " + ds + " = (" + as_ + " != " + bs + ");\n" }
+            else if op == "CMP_LT" { out = out + "    " + ds + " = (" + as_ + " < " + bs + ");\n" }
+            else if op == "CMP_LE" { out = out + "    " + ds + " = (" + as_ + " <= " + bs + ");\n" }
+            else if op == "CMP_GT" { out = out + "    " + ds + " = (" + as_ + " > " + bs + ");\n" }
+            else if op == "CMP_GE" { out = out + "    " + ds + " = (" + as_ + " >= " + bs + ");\n" }
+            else if op == "JMP" { out = out + "    goto L" + i64_to_str(d) + ";\n" }
+            else if op == "JMP_Z" { out = out + "    if (!" + as_ + ") goto L" + i64_to_str(b) + ";\n" }
+            else if op == "PRINT_I64" { out = out + "    printf(\"%lld\\n\", " + as_ + ");\n" }
+            else if op == "PRINT_STR" { out = out + "    puts(wg_strs[" + as_ + "]);\n" }
+            else if op == "EXIT" { out = out + "    exit((int)" + as_ + ");\n" }
+            else if op == "RET" { out = out + "    return " + ds + ";\n" }
+            else if op == "CALL" {
+                let callee = map_get_str(f, p + "_s")
+                let argc = map_get_i64(f, p + "_argc")
+                var call_s = "    " + ds + " = wg_fn_" + callee + "("
+                var j: i64 = 0
+                while j < argc {
+                    if j > 0 { call_s = call_s + ", " }
+                    call_s = call_s + "t" + i64_to_str(map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                    j = j + 1
+                }
+                out = out + call_s + ");\n"
+            }
+            k = k + 1
+        }
+        out = out + "}\n\n"
+        fi = fi + 1
+    }
+    out = out + "int main(void) { return (int)wg_fn_main(); }\n"
+    if !fs_write(out_path, out) {
+        fail_msg("failed to write " + out_path)
+    }
+    print("Emitted C99 from Wang IR: " + out_path + " (" + i64_to_str(str_len(out)) + "B)")
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 fn main() -> i64 {
+    var do_opt: i64 = 1
+    if arg_has("--no-opt") { do_opt = 0 }
+    if arg_has("--repl") {
+        run_repl_ir(do_opt)
+        return 0
+    }
+    let eval_expr = arg_val("--eval", "")
+    if eval_expr != "" {
+        var esrc = "fn main() -> i64 {\n"
+        if str_starts_with(eval_expr, "print(") || str_starts_with(eval_expr, "print_num(") {
+            esrc = esrc + "    " + eval_expr + "\n    return 0\n}\n"
+        } else {
+            esrc = esrc + "    print_num(" + eval_expr + ")\n    return 0\n}\n"
+        }
+        let eir = parse_program(esrc)
+        if do_opt == 1 { opt_program(eir) }
+        let erc = jit_run_ir(eir)
+        os_exit(erc)
+        return 0
+    }
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_ir <file.wg> [--dump-ir] [--dump-regalloc] [--target=macos-arm64|wasm|linux-x86_64] [-o <out>] [--no-opt]")
+        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
         os_exit(1)
     }
     let in_path = pos[0]
@@ -3754,7 +4310,7 @@ fn main() -> i64 {
     }
     let src = fs_read(in_path)
     let ir = parse_program(src)
-    if !arg_has("--no-opt") {
+    if do_opt == 1 {
         opt_program(ir)
     }
     if arg_has("--dump-ir") {
@@ -3763,6 +4319,11 @@ fn main() -> i64 {
     }
     if arg_has("--dump-regalloc") {
         dump_regalloc(ir)
+        return 0
+    }
+    if arg_has("--jit") {
+        let jrc = jit_run_ir(ir)
+        os_exit(jrc)
         return 0
     }
     let target = arg_val("--target", "macos-arm64")
@@ -3776,11 +4337,16 @@ fn main() -> i64 {
         emit_linux_x86_64_elf(ir, out_path)
         return 0
     }
+    if target == "c" {
+        let out_path = arg_val("-o", "a.c")
+        emit_c99(ir, out_path)
+        return 0
+    }
     if target == "macos-arm64" {
         let out_path = arg_val("-o", "a.out")
         emit_arm64_macho(ir, out_path)
         return 0
     }
-    fail_msg("unknown target: " + target + " (expected macos-arm64, wasm, or linux-x86_64)")
+    fail_msg("unknown target: " + target + " (expected macos-arm64, wasm, linux-x86_64, or c)")
     return 1
 }

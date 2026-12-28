@@ -227,4 +227,51 @@ file "$TMPD/fib.elf" | grep -q "ELF 64-bit LSB executable, x86-64" || fail "fib.
 file "$TMPD/hello.elf" | grep -q "ELF 64-bit LSB executable, x86-64" || fail "hello.elf not valid x86_64 ELF64"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + WebAssembly + x86_64 ELF64 + optimizer)."
+# 9. In-memory ARM64 MAP_JIT (--jit and --eval)
+test "$("$WANG_IR" --eval "6 * 7 + 100")" = "142" || fail "--eval 6*7+100"
+test "$("$WANG_IR" examples/fib.wg --jit)" = "102334155" || fail "--jit fib(40)"
+"$WANG_IR" examples/hello.wg --jit | grep -q "Answer verified." || fail "--jit hello"
+ok
+
+# 10. Backend #4: --target=c (C99) parity check
+"$WANG_IR" examples/fib.wg --target=c -o "$TMPD/fib.c" >/dev/null
+cc -O3 "$TMPD/fib.c" -o "$TMPD/fib_c"
+test "$("$TMPD/fib_c")" = "102334155" || fail "--target=c fib(40)"
+ok
+
+# 11. TCO arg-swap (gcd) + magic divmod & strength-reduction edge cases (incl. negatives & INT64_MIN)
+cat << 'EOF' > "$TMPD/tco_magic.wg"
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+fn main() -> i64 {
+    print_num(gcd(1071, 462))
+    print_num(gcd(123456, 7890))
+    print_num(-100 / 7)
+    print_num(-100 % 7)
+    print_num(-999 / 97)
+    print_num(-999 % 97)
+    print_num((-9223372036854775807 - 1) / 13)
+    print_num((-9223372036854775807 - 1) % 13)
+    print_num((-9223372036854775807 - 1) / 2)
+    print_num((-9223372036854775807 - 1) % 2)
+    print_num(-17 / 3)
+    print_num(-17 % 3)
+    print_num(100 * 3)
+    print_num(-100 * 16)
+    return 0
+}
+EOF
+WANT_TM="21,6,-14,-2,-10,-29,-709490156681136600,-8,-4611686018427387904,0,-5,-2,300,-1600,"
+check_parity tco_magic "$TMPD/tco_magic.wg" "$WANT_TM"
+OUT_TM_JIT=$("$WANG_IR" "$TMPD/tco_magic.wg" --jit | tr '\n' ',')
+test "$OUT_TM_JIT" = "$WANT_TM" || fail "tco_magic JIT got: [$OUT_TM_JIT]"
+"$WANG_IR" "$TMPD/tco_magic.wg" --target=c -o "$TMPD/tm.c" >/dev/null
+cc -O3 "$TMPD/tm.c" -o "$TMPD/tm_c"
+OUT_TM_C=$("$TMPD/tm_c" | tr '\n' ',')
+test "$OUT_TM_C" = "$WANT_TM" || fail "tco_magic C99 got: [$OUT_TM_C]"
+"$WANG_IR" "$TMPD/tco_magic.wg" --dump-ir | grep -q "jmp L" || fail "TCO did not rewrite gcd to jmp"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + MAP_JIT + WASM + x86_64 ELF64 + C99 + TCO/magic-divmod)."
