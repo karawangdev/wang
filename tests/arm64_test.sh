@@ -456,4 +456,37 @@ JOUT=$(tr '\n' '|' < "$TMPD/vecs_j.out")
 test "$JOUT" = "30|465|100|0|NEKAT_JIT|ARRAY|" || fail "vecs --jit got: $JOUT"
 ok
 
+# 16. Zero-cc FNV-1a Hash Map (rehash >100 keys, map_inc, get_or, has, len, str values) + --jit
+cat << 'EOF' > "$TMPD/map.wg"
+fn main() -> i64 {
+    let m = map_new()
+    for i in 0..100 {
+        let k = "k_" + i64_to_str(i)
+        map_set_i64(m, k, i * 3)
+    }
+    print_num(map_len(m))
+    print_num(map_get_i64(m, "k_0"))
+    print_num(map_get_i64(m, "k_42"))
+    print_num(map_get_i64(m, "k_99"))
+    print_num(map_has(m, "k_42"))
+    print_num(map_has(m, "nope"))
+    print_num(map_get_or(m, "nope", 777))
+    print_num(map_inc(m, "hits"))
+    print_num(map_inc(m, "hits"))
+    print_num(map_get_i64(m, "hits"))
+    print_num(map_len(m))
+    map_set_str(m, "lang", "wang_jit")
+    print(map_get_str(m, "lang"))
+    print("miss=[" + map_get_str(m, "missing") + "]")
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/map.wg" -o "$TMPD/map" >/dev/null
+OUT=$("$TMPD/map" | tr '\n' '|')
+EXP_MAP="100|0|126|297|1|0|777|1|2|2|101|wang_jit|miss=[]|"
+test "$OUT" = "$EXP_MAP" || fail "map got: $OUT want: $EXP_MAP"
+JOUT=$("$WANG_ARM64" "$TMPD/map.wg" --jit | tr '\n' '|')
+test "$JOUT" = "$EXP_MAP" || fail "map --jit got: $JOUT want: $EXP_MAP"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

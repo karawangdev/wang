@@ -3063,19 +3063,19 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let err_log = "/tmp/wang_cc_err.log"
         var cc_cmd = "cc " + cc_flags + " " + tmp_c + " -o " + bin + " 2>" + err_log
         if u_jit {
-        push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
-        push(out, "#include <sys/mman.h>")
-        push(out, "#include <libkern/OSCacheControl.h>")
-        push(out, "#include <pthread.h>")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
-        push(out, "#elif defined(__linux__) && defined(__aarch64__)")
-        push(out, "#include <sys/mman.h>")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
-        push(out, "#else")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
-        push(out, "#endif")
-    }
-    if u_pty {
+            push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
+            push(out, "#include <sys/mman.h>")
+            push(out, "#include <libkern/OSCacheControl.h>")
+            push(out, "#include <pthread.h>")
+            push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+            push(out, "#elif defined(__linux__) && defined(__aarch64__)")
+            push(out, "#include <sys/mman.h>")
+            push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+            push(out, "#else")
+            push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
+            push(out, "#endif")
+        }
+        if u_pty {
             push(out, "#include <fcntl.h>")
             push(out, "#include <signal.h>")
             push(out, "#include <sys/ioctl.h>")
@@ -3135,19 +3135,19 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let err_log = "/tmp/wang_cc_err.log"
             var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin + " 2>" + err_log
             if u_jit {
-        push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
-        push(out, "#include <sys/mman.h>")
-        push(out, "#include <libkern/OSCacheControl.h>")
-        push(out, "#include <pthread.h>")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
-        push(out, "#elif defined(__linux__) && defined(__aarch64__)")
-        push(out, "#include <sys/mman.h>")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
-        push(out, "#else")
-        push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
-        push(out, "#endif")
-    }
-    if u_pty {
+                push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
+                push(out, "#include <sys/mman.h>")
+                push(out, "#include <libkern/OSCacheControl.h>")
+                push(out, "#include <pthread.h>")
+                push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 16383u) & ~(size_t)16383u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0); if (p == MAP_FAILED) return -1; pthread_jit_write_protect_np(0); unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); pthread_jit_write_protect_np(1); sys_icache_invalidate(p, (size_t)b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+                push(out, "#elif defined(__linux__) && defined(__aarch64__)")
+                push(out, "#include <sys/mman.h>")
+                push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { if (b.len <= 0) return -1; size_t sz = (((size_t)b.len) + 4095u) & ~(size_t)4095u; void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0); if (p == MAP_FAILED) return -1; unsigned char *dst = (unsigned char *)p; for (long long i = 0; i < b.len; i++) dst[i] = (unsigned char)(b.data[i] & 0xFF); __builtin___clear_cache((char *)p, (char *)p + b.len); long long (*fn)(void) = (long long (*)(void))p; long long rc = fn(); munmap(p, sz); return rc; }")
+                push(out, "#else")
+                push(out, "static long long wg_jit_exec_arm64(WgVecI64 b) { (void)b; return -1; }")
+                push(out, "#endif")
+            }
+            if u_pty {
                 push(out, "#include <fcntl.h>")
                 push(out, "#include <signal.h>")
                 push(out, "#include <sys/ioctl.h>")

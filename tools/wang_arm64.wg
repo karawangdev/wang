@@ -186,6 +186,21 @@ fn arm_lsl3(rd: i64, rn: i64) -> i64 {
     return 3548246016 + rn * 32 + rd
 }
 
+// LSL Xd, Xn, #5 (UBFM Xd, Xn, #59, #58)
+fn arm_lsl5(rd: i64, rn: i64) -> i64 {
+    return 3548112896 + rn * 32 + rd
+}
+
+// AND Xd, Xn, Xm
+fn arm_and_reg(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2315255808 + rm * 65536 + rn * 32 + rd
+}
+
+// EOR Xd, Xn, Xm
+fn arm_eor_reg(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 3388997632 + rm * 65536 + rn * 32 + rd
+}
+
 // LSL Xd, Xn, #k (1 <= k <= 63)
 fn arm_lsl_imm(rd: i64, rn: i64, k: i64) -> i64 {
     return 3544186880 + (64 - k) * 65536 + (63 - k) * 1024 + rn * 32 + rd
@@ -1465,6 +1480,286 @@ fn emit_runtime_routines(st: i64) -> void {
     let _vpx0 = c_emit(st, arm_add_sp(32))
     let _vpx1 = c_emit(st, arm_ldp_fp_lr_post())
     let _vpx2 = c_emit(st, arm_ret())
+
+    // ── Zero-cc FNV-1a Open-Addressing Hash Map (mmap bump arena x28) ─────────
+    // Header (24B): [m+0]=slots_ptr, [m+8]=len, [m+16]=cap (power of 2, init 64)
+    // Entry  (32B): [e+0]=key_ptr (0=empty), [e+8]=hash, [e+16]=i64_val, [e+24]=str_val
+
+    // __rt_hash_str(s: x0) -> hash: x0
+    rt_reg_fn(st, "__rt_hash_str")
+    c_emit_imm64(st, 9, -3750763034362895579) // FNV offset basis 0xcbf29ce484222325
+    c_emit_imm64(st, 10, 1099511628211)       // FNV prime 0x100000001b3
+    let hs_nil = c_emit(st, arm_cbz(0, 0))
+    let _hs0 = c_emit(st, arm_movz(11, 0))
+    let hs_loop = c_pc(st)
+    let _hs1 = c_emit(st, arm_ldrb_idx(12, 0, 11))
+    let hs_done = c_emit(st, arm_cbz(12, 0))
+    let _hs2 = c_emit(st, arm_eor_reg(9, 9, 12))
+    let _hs3 = c_emit(st, arm_mul_reg(9, 9, 10))
+    let _hs4 = c_emit(st, arm_add_imm(11, 11, 1))
+    let _hs5 = c_emit(st, arm_b(hs_loop - c_pc(st)))
+    let hs_end = c_pc(st)
+    c_patch(st, hs_nil, arm_cbz(0, hs_end - hs_nil))
+    c_patch(st, hs_done, arm_cbz(12, hs_end - hs_done))
+    let _hs6 = c_emit(st, arm_mov_reg(0, 9))
+    let _hs7 = c_emit(st, arm_ret())
+
+    // __rt_map_new() -> m: x0
+    rt_reg_fn(st, "__rt_map_new")
+    let _mn0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _mn1 = c_emit(st, arm_sub_sp(16))
+    let _mn2 = c_emit(st, arm_movz(0, 24))
+    let bl_mn1 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mn1, "__rt_alloc", 0)
+    let _mn3 = c_emit(st, arm_str_slot(0, 31, 0))
+    let _mn4 = c_emit(st, arm_movz(0, 2048)) // 64 * 32B (fresh mmap pages are zeroed!)
+    let bl_mn2 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mn2, "__rt_alloc", 0)
+    let _mn5 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _mn6 = c_emit(st, arm_str_slot(0, 9, 0))  // slots
+    let _mn7 = c_emit(st, arm_str_slot(31, 9, 1)) // len = 0
+    let _mn8 = c_emit(st, arm_movz(10, 64))
+    let _mn9 = c_emit(st, arm_str_slot(10, 9, 2)) // cap = 64
+    let _mna = c_emit(st, arm_mov_reg(0, 9))
+    let _mnx0 = c_emit(st, arm_add_sp(16))
+    let _mnx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _mnx2 = c_emit(st, arm_ret())
+
+    // __rt_map_slot(m: x0, k: x1, create: x2) -> entry_ptr: x0 (0 if missing & !create)
+    rt_reg_fn(st, "__rt_map_slot")
+    let _ms0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _ms1 = c_emit(st, arm_sub_sp(64))
+    let ms_nil = c_emit(st, arm_cbz(0, 0))
+    let _ms2 = c_emit(st, arm_str_slot(0, 31, 0)) // m
+    let _ms3 = c_emit(st, arm_str_slot(1, 31, 1)) // k
+    let _ms4 = c_emit(st, arm_str_slot(2, 31, 2)) // create
+    // If create && len * 2 >= cap -> rehash to cap * 2
+    let ms_nogrow = c_emit(st, arm_cbz(2, 0))
+    let _mg0 = c_emit(st, arm_ldr_slot(9, 0, 1))  // len
+    let _mg1 = c_emit(st, arm_ldr_slot(10, 0, 2)) // cap
+    let _mg2 = c_emit(st, arm_add_reg(9, 9, 9))   // len * 2
+    let _mg3 = c_emit(st, arm_cmp_reg(9, 10))
+    let ms_fit = c_emit(st, arm_b_cond(11, 0))    // b.lt fit
+    // Grow & rehash
+    let _mg4 = c_emit(st, arm_ldr_slot(11, 0, 0)) // old_slots
+    let _mg5 = c_emit(st, arm_str_slot(11, 31, 5))
+    let _mg6 = c_emit(st, arm_str_slot(10, 31, 6)) // old_cap
+    let _mg7 = c_emit(st, arm_add_reg(12, 10, 10)) // new_cap = cap * 2
+    let _mg8 = c_emit(st, arm_str_slot(12, 31, 4))
+    let _mg9 = c_emit(st, arm_lsl5(0, 12))         // new_cap * 32
+    let bl_mga = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mga, "__rt_alloc", 0)
+    let _mga = c_emit(st, arm_str_slot(0, 31, 7))  // new_slots
+    let _mgb = c_emit(st, arm_ldr_slot(10, 31, 5)) // old_slots
+    let _mgc = c_emit(st, arm_ldr_slot(11, 31, 6)) // old_cap
+    let _mgd = c_emit(st, arm_ldr_slot(12, 31, 4)) // new_cap
+    let _mge = c_emit(st, arm_sub_imm(12, 12, 1))  // mask = new_cap - 1
+    let _mgf = c_emit(st, arm_movz(13, 0))         // i = 0
+    let rh_outer = c_pc(st)
+    let _rh0 = c_emit(st, arm_cmp_reg(13, 11))
+    let rh_done = c_emit(st, arm_b_cond(10, 0))
+    let _rh1 = c_emit(st, arm_lsl5(14, 13))
+    let _rh2 = c_emit(st, arm_add_reg(14, 10, 14)) // oe = old_slots + i*32
+    let _rh3 = c_emit(st, arm_ldr_slot(15, 14, 0)) // oe->key
+    let rh_skip = c_emit(st, arm_cbz(15, 0))
+    let _rh4 = c_emit(st, arm_ldr_slot(16, 14, 1)) // oe->hash
+    let _rh5 = c_emit(st, arm_and_reg(16, 16, 12)) // idx = hash & mask
+    let rh_probe = c_pc(st)
+    let _rh6 = c_emit(st, arm_lsl5(17, 16))
+    let _rh7 = c_emit(st, arm_add_reg(17, 0, 17))  // ne = new_slots + idx*32
+    let _rh8 = c_emit(st, arm_ldr_slot(9, 17, 0))
+    let rh_put = c_emit(st, arm_cbz(9, 0))
+    let _rh9 = c_emit(st, arm_add_imm(16, 16, 1))
+    let _rha = c_emit(st, arm_and_reg(16, 16, 12))
+    let _rhb = c_emit(st, arm_b(rh_probe - c_pc(st)))
+    c_patch(st, rh_put, arm_cbz(9, c_pc(st) - rh_put))
+    let _rhc = c_emit(st, arm_str_slot(15, 17, 0)) // key
+    let _rhd = c_emit(st, arm_ldr_slot(9, 14, 1))
+    let _rhe = c_emit(st, arm_str_slot(9, 17, 1))  // hash
+    let _rhf = c_emit(st, arm_ldr_slot(9, 14, 2))
+    let _rhg = c_emit(st, arm_str_slot(9, 17, 2))  // i64_val
+    let _rhh = c_emit(st, arm_ldr_slot(9, 14, 3))
+    let _rhi = c_emit(st, arm_str_slot(9, 17, 3))  // str_val
+    c_patch(st, rh_skip, arm_cbz(15, c_pc(st) - rh_skip))
+    let _rhj = c_emit(st, arm_add_imm(13, 13, 1))
+    let _rhk = c_emit(st, arm_b(rh_outer - c_pc(st)))
+    c_patch(st, rh_done, arm_b_cond(10, c_pc(st) - rh_done))
+    let _rhl = c_emit(st, arm_ldr_slot(9, 31, 0))  // m
+    let _rhm = c_emit(st, arm_str_slot(0, 9, 0))   // m->slots = new_slots
+    let _rhn = c_emit(st, arm_ldr_slot(12, 31, 4))
+    let _rho = c_emit(st, arm_str_slot(12, 9, 2))  // m->cap = new_cap
+    let ms_ready = c_pc(st)
+    c_patch(st, ms_nogrow, arm_cbz(2, ms_ready - ms_nogrow))
+    c_patch(st, ms_fit, arm_b_cond(11, ms_ready - ms_fit))
+    // Hash key
+    let _mh0 = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let bl_mhh = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mhh, "__rt_hash_str", 0)
+    let _mh1 = c_emit(st, arm_str_slot(0, 31, 3))  // h
+    let _mh2 = c_emit(st, arm_ldr_slot(9, 31, 0))  // m
+    let _mh3 = c_emit(st, arm_ldr_slot(10, 9, 0))  // slots
+    let _mh4 = c_emit(st, arm_ldr_slot(11, 9, 2))  // cap
+    let _mh5 = c_emit(st, arm_sub_imm(11, 11, 1))  // mask = cap - 1
+    let _mh6 = c_emit(st, arm_and_reg(12, 0, 11))  // idx = h & mask
+    let _mh7 = c_emit(st, arm_str_slot(12, 31, 4)) // save idx in slot 4
+    let mp_loop = c_pc(st)
+    let _mp0 = c_emit(st, arm_ldr_slot(9, 31, 0))  // m
+    let _mp1 = c_emit(st, arm_ldr_slot(10, 9, 0))  // slots
+    let _mp2 = c_emit(st, arm_ldr_slot(12, 31, 4)) // idx
+    let _mp3 = c_emit(st, arm_lsl5(13, 12))
+    let _mp4 = c_emit(st, arm_add_reg(13, 10, 13)) // e = slots + idx*32
+    let _mp5 = c_emit(st, arm_ldr_slot(14, 13, 0)) // e->key
+    let mp_empty = c_emit(st, arm_cbz(14, 0))
+    // Non-empty: compare cached hash first, then __rt_streq
+    let _mp6 = c_emit(st, arm_ldr_slot(15, 13, 1)) // e->hash
+    let _mp7 = c_emit(st, arm_ldr_slot(16, 31, 3)) // h
+    let _mp8 = c_emit(st, arm_cmp_reg(15, 16))
+    let mp_next1 = c_emit(st, arm_b_cond(1, 0))
+    let _mp9 = c_emit(st, arm_str_slot(13, 31, 5)) // save e
+    let _mpa = c_emit(st, arm_mov_reg(0, 14))
+    let _mpb = c_emit(st, arm_ldr_slot(1, 31, 1))
+    let bl_mpeq = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mpeq, "__rt_streq", 0)
+    let _mpc = c_emit(st, arm_ldr_slot(13, 31, 5))
+    let mp_found = c_emit(st, arm_cbnz(0, 0))
+    let mp_adv = c_pc(st)
+    c_patch(st, mp_next1, arm_b_cond(1, mp_adv - mp_next1))
+    let _mpd = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _mpe = c_emit(st, arm_ldr_slot(11, 9, 2))
+    let _mpf = c_emit(st, arm_sub_imm(11, 11, 1))
+    let _mpg = c_emit(st, arm_ldr_slot(12, 31, 4))
+    let _mph = c_emit(st, arm_add_imm(12, 12, 1))
+    let _mpi = c_emit(st, arm_and_reg(12, 12, 11))
+    let _mpj = c_emit(st, arm_str_slot(12, 31, 4))
+    let _mpk = c_emit(st, arm_b(mp_loop - c_pc(st)))
+    // Empty slot
+    c_patch(st, mp_empty, arm_cbz(14, c_pc(st) - mp_empty))
+    let _me0 = c_emit(st, arm_ldr_slot(15, 31, 2)) // create
+    let me_miss = c_emit(st, arm_cbz(15, 0))
+    let _me1 = c_emit(st, arm_ldr_slot(14, 31, 1)) // k
+    let _me2 = c_emit(st, arm_str_slot(14, 13, 0)) // e->key = k
+    let _me3 = c_emit(st, arm_ldr_slot(16, 31, 3)) // h
+    let _me4 = c_emit(st, arm_str_slot(16, 13, 1)) // e->hash = h
+    let _me5 = c_emit(st, arm_ldr_slot(9, 31, 0))  // m
+    let _me6 = c_emit(st, arm_ldr_slot(11, 9, 1))  // len
+    let _me7 = c_emit(st, arm_add_imm(11, 11, 1))
+    let _me8 = c_emit(st, arm_str_slot(11, 9, 1))  // len++
+    c_patch(st, mp_found, arm_cbnz(0, c_pc(st) - mp_found))
+    let _mfr = c_emit(st, arm_mov_reg(0, 13))
+    let ms_ret = c_emit(st, arm_b(0))
+    let ms_zpc = c_pc(st)
+    c_patch(st, ms_nil, arm_cbz(0, ms_zpc - ms_nil))
+    c_patch(st, me_miss, arm_cbz(15, ms_zpc - me_miss))
+    let _mz0 = c_emit(st, arm_movz(0, 0))
+    c_patch(st, ms_ret, arm_b(c_pc(st) - ms_ret))
+    let _msx0 = c_emit(st, arm_add_sp(64))
+    let _msx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _msx2 = c_emit(st, arm_ret())
+
+    // __rt_map_set_i64(m: x0, k: x1, v: x2)
+    rt_reg_fn(st, "__rt_map_set_i64")
+    let _si0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _si1 = c_emit(st, arm_sub_sp(16))
+    let _si2 = c_emit(st, arm_str_slot(2, 31, 0))
+    let _si3 = c_emit(st, arm_movz(2, 1))
+    let bl_si = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_si, "__rt_map_slot", 0)
+    let _si4 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _si5 = c_emit(st, arm_str_slot(9, 0, 2))
+    let _six0 = c_emit(st, arm_add_sp(16))
+    let _six1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _six2 = c_emit(st, arm_ret())
+
+    // __rt_map_get_i64(m: x0, k: x1) -> i64: x0
+    rt_reg_fn(st, "__rt_map_get_i64")
+    let _gi0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _gi1 = c_emit(st, arm_movz(2, 0))
+    let bl_gi = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_gi, "__rt_map_slot", 0)
+    let gi_m = c_emit(st, arm_cbz(0, 0))
+    let _gi2 = c_emit(st, arm_ldr_slot(0, 0, 2))
+    c_patch(st, gi_m, arm_cbz(0, c_pc(st) - gi_m))
+    let _gi3 = c_emit(st, arm_ldp_fp_lr_post())
+    let _gi4 = c_emit(st, arm_ret())
+
+    // __rt_map_get_or(m: x0, k: x1, def: x2) -> i64: x0
+    rt_reg_fn(st, "__rt_map_get_or")
+    let _go0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _go1 = c_emit(st, arm_sub_sp(16))
+    let _go2 = c_emit(st, arm_str_slot(2, 31, 0))
+    let _go3 = c_emit(st, arm_movz(2, 0))
+    let bl_go = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_go, "__rt_map_slot", 0)
+    let go_m = c_emit(st, arm_cbz(0, 0))
+    let _go4 = c_emit(st, arm_ldr_slot(0, 0, 2))
+    let go_ok = c_emit(st, arm_b(0))
+    c_patch(st, go_m, arm_cbz(0, c_pc(st) - go_m))
+    let _go5 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    c_patch(st, go_ok, arm_b(c_pc(st) - go_ok))
+    let _gox0 = c_emit(st, arm_add_sp(16))
+    let _gox1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _gox2 = c_emit(st, arm_ret())
+
+    // __rt_map_inc(m: x0, k: x1) -> new_val: x0
+    rt_reg_fn(st, "__rt_map_inc")
+    let _in0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _in1 = c_emit(st, arm_movz(2, 1))
+    let bl_in = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_in, "__rt_map_slot", 0)
+    let _in2 = c_emit(st, arm_ldr_slot(9, 0, 2))
+    let _in3 = c_emit(st, arm_add_imm(9, 9, 1))
+    let _in4 = c_emit(st, arm_str_slot(9, 0, 2))
+    let _in5 = c_emit(st, arm_mov_reg(0, 9))
+    let _in6 = c_emit(st, arm_ldp_fp_lr_post())
+    let _in7 = c_emit(st, arm_ret())
+
+    // __rt_map_has(m: x0, k: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_map_has")
+    let _mh_0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _mh_1 = c_emit(st, arm_movz(2, 0))
+    let bl_mh = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_mh, "__rt_map_slot", 0)
+    let _mh_2 = c_emit(st, arm_cmp_reg(0, 31))
+    let _mh_3 = c_emit(st, arm_cset(0, 1)) // NE
+    let _mh_4 = c_emit(st, arm_ldp_fp_lr_post())
+    let _mh_5 = c_emit(st, arm_ret())
+
+    // __rt_map_len(m: x0) -> i64: x0
+    rt_reg_fn(st, "__rt_map_len")
+    let ml_n = c_emit(st, arm_cbz(0, 0))
+    let _ml0 = c_emit(st, arm_ldr_slot(0, 0, 1))
+    c_patch(st, ml_n, arm_cbz(0, c_pc(st) - ml_n))
+    let _ml1 = c_emit(st, arm_ret())
+
+    // __rt_map_set_str(m: x0, k: x1, v: x2)
+    rt_reg_fn(st, "__rt_map_set_str")
+    let _ss_0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _ss_1 = c_emit(st, arm_sub_sp(16))
+    let _ss_2 = c_emit(st, arm_str_slot(2, 31, 0))
+    let _ss_3 = c_emit(st, arm_movz(2, 1))
+    let bl_ss = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_ss, "__rt_map_slot", 0)
+    let _ss_4 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _ss_5 = c_emit(st, arm_str_slot(9, 0, 3))
+    let _ssx0 = c_emit(st, arm_add_sp(16))
+    let _ssx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _ssx2 = c_emit(st, arm_ret())
+
+    // __rt_map_get_str(m: x0, k: x1) -> str: x0
+    rt_reg_fn(st, "__rt_map_get_str")
+    let _gs0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _gs1 = c_emit(st, arm_movz(2, 0))
+    let bl_gs = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_gs, "__rt_map_slot", 0)
+    let gs_m1 = c_emit(st, arm_cbz(0, 0))
+    let _gs2 = c_emit(st, arm_ldr_slot(0, 0, 3))
+    let gs_ok = c_emit(st, arm_cbnz(0, 0))
+    let gs_epc = c_pc(st)
+    c_patch(st, gs_m1, arm_cbz(0, gs_epc - gs_m1))
+    emit_adr_str(st, 0, "")
+    c_patch(st, gs_ok, arm_cbnz(0, c_pc(st) - gs_ok))
+    let _gs3 = c_emit(st, arm_ldp_fp_lr_post())
+    let _gs4 = c_emit(st, arm_ret())
 }
 
 // ── Tokenizer ────────────────────────────────────────────────────────────────
@@ -1764,7 +2059,7 @@ fn prescan_program(lx: i64, st: i64) -> void {
             }
         }
         if k == 3 {
-            if s == "args_count" || s == "arg" || s == "str_len" || s == "str_eq" || s == "str_cat" || s == "str_slice" || s == "str_sub" || s == "str_byte" || s == "str_contains" || s == "str_starts_with" || s == "str_ends_with" || s == "i64_to_str" || s == "fs_exists" || s == "fs_size" || s == "fs_read" || s == "fs_write" || s == "fs_cat" || s == "push" || s == "len" {
+            if s == "args_count" || s == "arg" || s == "str_len" || s == "str_eq" || s == "str_cat" || s == "str_slice" || s == "str_sub" || s == "str_byte" || s == "str_contains" || s == "str_starts_with" || s == "str_ends_with" || s == "i64_to_str" || s == "fs_exists" || s == "fs_size" || s == "fs_read" || s == "fs_write" || s == "fs_cat" || s == "push" || s == "len" || s == "map_new" || s == "map_set_i64" || s == "map_get_i64" || s == "map_get_or" || s == "map_inc" || s == "map_has" || s == "map_len" || s == "map_set_str" || s == "map_get_str" {
                 needs_rt = 1
             }
             if s == "fn" && p + 1 < n && tk_at(lx, p + 1) == 3 {
@@ -2374,11 +2669,20 @@ fn map_builtin_rt(name: str) -> str {
     if name == "fs_cat" { return "__rt_fs_cat" }
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
+    if name == "map_new" { return "__rt_map_new" }
+    if name == "map_set_i64" { return "__rt_map_set_i64" }
+    if name == "map_get_i64" { return "__rt_map_get_i64" }
+    if name == "map_get_or" { return "__rt_map_get_or" }
+    if name == "map_inc" { return "__rt_map_inc" }
+    if name == "map_has" { return "__rt_map_has" }
+    if name == "map_len" { return "__rt_map_len" }
+    if name == "map_set_str" { return "__rt_map_set_str" }
+    if name == "map_get_str" { return "__rt_map_get_str" }
     return name
 }
 
 fn builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "i64_to_str" || name == "fs_read" {
+    if name == "arg" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" {
         return 1
     }
     return 0
