@@ -767,7 +767,7 @@ fn print_help() -> void {
     print("  wangc_mini fmt [--check|--stdout] <f>   Canonical 4-space formatter")
     print("  wangc_mini test [--json] <file.wg>      Run all fn test_*() functions")
     print("  wangc_mini emit-c <file.wg> [-o out.c]  Emit standalone ISO C99")
-    print("  wangc_mini build <file.wg> [-o out] [--strip]")
+    print("  wangc_mini build <file.wg> [-o out] [--strip] [--backend=arm64]")
     print("  wangc_mini run <file.wg>                Compile & execute")
 }
 
@@ -775,6 +775,30 @@ fn print_help() -> void {
 fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if !fs_exists(src_p) {
         diag_fail(src_p, json_mode, "W0001", 0, 0, "file not found: " + src_p)
+    }
+    if cmd == "build" && arg_val("--backend", "") == "arm64" {
+        var bin = "a.out"
+        if out_p != "" { bin = out_p }
+        var tool = ""
+        let home = env_get("HOME")
+        if fs_exists("./tools/wang_arm64") {
+            tool = "./tools/wang_arm64"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_arm64") {
+            tool = home + "/.local/bin/wang_arm64"
+        } else {
+            eprint("wangc: --backend=arm64 requires wang_arm64 (run: make install-arm64)")
+            os_exit(1)
+        }
+        var acmd = shell_quote(tool) + " " + shell_quote(src_p) + " -o " + shell_quote(bin)
+        let tgt = arg_val("--target", "")
+        if tgt != "" {
+            acmd = acmd + " --target=" + shell_quote(tgt)
+        }
+        let _ao = proc_run(acmd)
+        if proc_last_code() != 0 {
+            os_exit(1)
+        }
+        return
     }
     let src = load_with_imports(src_p)
 

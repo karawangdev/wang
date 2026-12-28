@@ -1,20 +1,24 @@
-// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code Compiler (Phase 1)
+// tools/wang_arm64.wg - Zero-cc Wang -> Raw ARM64 Machine Code Compiler (Phase 2)
 // Compiles Wang directly to raw 32-bit ARM64 opcodes inside a standalone Mach-O (macOS),
 // ELF64 (Linux ARM64 / x86_64), or PE32+ (Windows ARM64) executable —
 // NO cc, NO clang, NO ld, NO assembler, NO libc!
 //
-// Supported Phase 1 subset (macOS ARM64 & Linux ARM64):
+// Supported Phase 2 subset (macOS ARM64 & Linux ARM64):
 //   - Real tokenizer (comments, escapes, hex/dec i64 literals, multi-char ops)
-//   - User-defined functions: fn name(a: i64, b: i64) -> i64 { ... } (up to 8 args, full recursion)
+//   - User-defined functions: fn name(a: i64, s: str, ...) -> i64|str|void (up to 8 args, recursion)
 //   - Stack-frame locals (unlimited let/var per function via x29 frame pointer)
-//   - Optional type annotations (: i64, : bool, : str, -> i64, -> void) ignored safely
+//   - Immediate fast-paths: x + imm12, x - imm12, cmp x, imm12, direct branch on compare
 //   - Full precedence-aware expressions:
 //       ||  &&  == != < <= > >=  + -  * / %  unary - !  (...)  calls  true/false
 //   - Control flow: if / else if / else, while, for i in a..b (and a..=b), break, continue
 //   - Compound assignments: +=, -=, *=, /=, %=
-//   - Builtins: print("..."), eprint("..."), print_num(expr), os_exit(expr)
+//   - Zero-libc syscall runtime (emitted on demand when used, mmap bump arena in x28):
+//       args_count(), arg(i)
+//       str_len(s), str_eq(a,b), str_cat(a,b) / (s+t), str_slice/str_sub(s,a,b), str_byte(s,i)
+//       str_contains(h,n), str_starts_with(s,p), str_ends_with(s,p), i64_to_str(n)
+//       fs_exists(p), fs_size(p), fs_read(p), fs_write(p,c), fs_cat(p)
+//   - Builtins: print(x), eprint(x), print_num(expr), os_exit(expr)
 //   - Signed 64-bit print_num (handles 0, negatives, INT64_MIN, INT64_MAX)
-//   - Entry stub calls main() from anywhere in file and exits via SYS_exit
 //   - Dynamic Mach-O __TEXT segment sizing (16 KB page aligned)
 //
 // Usage: wang_arm64 <input.wg> -o <output> [--target=macos-arm64|linux-arm64|windows-arm64|linux-x86_64]
@@ -129,6 +133,11 @@ fn arm_cmp_reg(rn: i64, rm: i64) -> i64 {
     return 3942645791 + rm * 65536 + rn * 32
 }
 
+// CMP Xn, #imm12 (SUBS XZR, Xn, #imm12)
+fn arm_cmp_imm(rn: i64, imm12: i64) -> i64 {
+    return 4043309087 + imm12 * 1024 + rn * 32
+}
+
 // CSET Xd, cond  ->  CSINC Xd, XZR, XZR, invert(cond)
 fn arm_cset(rd: i64, cond: i64) -> i64 {
     var inv = cond + 1
@@ -160,6 +169,16 @@ fn arm_sub_sp_x15() -> i64 {
 // ADD SP, SP, X15 (extended register UXTX)
 fn arm_add_sp_x15() -> i64 {
     return 2335138815
+}
+
+// LSR Xd, Xn, #3 (UBFM Xd, Xn, #3, #63)
+fn arm_lsr3(rd: i64, rn: i64) -> i64 {
+    return 3544448000 + rn * 32 + rd
+}
+
+// LSL Xd, Xn, #3 (UBFM Xd, Xn, #61, #60)
+fn arm_lsl3(rd: i64, rn: i64) -> i64 {
+    return 3548246016 + rn * 32 + rd
 }
 
 // MOV X29, SP  (ADD X29, SP, #0)
@@ -197,9 +216,29 @@ fn arm_ldr_slot(rt: i64, rn: i64, slot: i64) -> i64 {
     return 4181721088 + slot * 1024 + rn * 32 + rt
 }
 
+// LDR Xt, [Xn, Xm, LSL #3]
+fn arm_ldr_idx8(rt: i64, rn: i64, rm: i64) -> i64 {
+    return 4167071744 + rm * 65536 + rn * 32 + rt
+}
+
 // STRB Wt, [Xn, Xm]
 fn arm_strb_idx(rt: i64, rn: i64, rm: i64) -> i64 {
     return 941647872 + rm * 65536 + rn * 32 + rt
+}
+
+// LDRB Wt, [Xn, Xm]
+fn arm_ldrb_idx(rt: i64, rn: i64, rm: i64) -> i64 {
+    return 945842176 + rm * 65536 + rn * 32 + rt
+}
+
+// STRB Wt, [Xn, #uimm12]
+fn arm_strb_imm(rt: i64, rn: i64, uimm12: i64) -> i64 {
+    return 956301312 + uimm12 * 1024 + rn * 32 + rt
+}
+
+// LDRB Wt, [Xn, #uimm12]
+fn arm_ldrb_imm(rt: i64, rn: i64, uimm12: i64) -> i64 {
+    return 960495616 + uimm12 * 1024 + rn * 32 + rt
 }
 
 fn arm_b_cond(cond: i64, delta_insns: i64) -> i64 {
@@ -232,10 +271,18 @@ fn arm_bl(delta_insns: i64) -> i64 {
     return 2483027968 + imm26
 }
 
-fn arm_adr_x1(imm: i64) -> i64 {
-    let immlo = imm % 4
-    let immhi = imm / 4
-    return 268435457 + immlo * 536870912 + immhi * 32
+// ADR Xd, #imm (signed byte offset within +-1MB)
+fn arm_adr_reg(rd: i64, imm: i64) -> i64 {
+    var v = imm
+    if v < 0 { v = v + 2097152 }
+    let immlo = v % 4
+    let immhi = v / 4
+    return 268435456 + immlo * 536870912 + immhi * 32 + rd
+}
+
+fn inv_cond(cond: i64) -> i64 {
+    if cond % 2 == 1 { return cond - 1 }
+    return cond + 1
 }
 
 // ── Code buffer helpers (O(1) map-backed state) ──────────────────────────────
@@ -260,7 +307,7 @@ fn c_emit_imm64(st: i64, rd: i64, val: i64) -> void {
         let _p = c_emit(st, arm_movz_hw(rd, val, 0))
         return
     }
-    // Special guard for INT64_MIN (-9223372036854775808 = 0x8000_0000_0000_0000)
+    // Guard INT64_MIN (-9223372036854775808 = 0x8000_0000_0000_0000)
     if val == -9223372036854775807 - 1 {
         let _p = c_emit(st, arm_movz_hw(rd, 32768, 3))
         return
@@ -311,22 +358,25 @@ fn c_emit_ldr_slot(st: i64, rt: i64, slot: i64) -> void {
     let _p2 = c_emit(st, arm_ldr_slot(rt, 15, 0))
 }
 
-fn add_str_pool(st: i64, s: str) -> i64 {
+// Add string to pool (always null-terminated when used as C-string)
+fn add_str_pool_z(st: i64, s: str, add_nul: i64) -> i64 {
     let idx = map_get_i64(st, "scnt")
     let off = map_get_i64(st, "spool_len")
     let sl = str_len(s)
     map_set_str(st, "s" + i64_to_str(idx), s)
     map_set_i64(st, "so" + i64_to_str(idx), off)
     map_set_i64(st, "sl" + i64_to_str(idx), sl)
+    map_set_i64(st, "sz" + i64_to_str(idx), add_nul)
     map_set_i64(st, "scnt", idx + 1)
-    map_set_i64(st, "spool_len", off + sl)
+    map_set_i64(st, "spool_len", off + sl + add_nul)
     return idx
 }
 
-fn add_str_fixup(st: i64, pc: i64, str_idx: i64) -> void {
+fn add_str_fixup_rd(st: i64, pc: i64, str_idx: i64, rd: i64) -> void {
     let fx = map_get_i64(st, "fx_cnt")
     map_set_i64(st, "fxi" + i64_to_str(fx), pc)
     map_set_i64(st, "fxs" + i64_to_str(fx), str_idx)
+    map_set_i64(st, "fxr" + i64_to_str(fx), rd)
     map_set_i64(st, "fx_cnt", fx + 1)
 }
 
@@ -338,78 +388,80 @@ fn add_bl_fixup(st: i64, pc: i64, fname: str, line: i64) -> void {
     map_set_i64(st, "bl_cnt", cnt + 1)
 }
 
+fn emit_adr_str(st: i64, rd: i64, s: str) -> void {
+    let sidx = add_str_pool_z(st, s, 1)
+    let pc = c_emit(st, arm_adr_reg(rd, 0))
+    add_str_fixup_rd(st, pc, sidx, rd)
+}
+
 fn emit_write_lit(st: i64, fd: i64, msg: str) -> void {
     let is_win = map_get_i64(st, "is_win")
     let sys_reg = map_get_i64(st, "sys_reg")
     let sys_write = map_get_i64(st, "sys_write")
     let svc_insn = map_get_i64(st, "svc_insn")
-    let sidx = add_str_pool(st, msg)
+    let sidx = add_str_pool_z(st, msg, 0)
     let mlen = str_len(msg)
     if is_win == 1 {
-        // GetStdHandle(STD_OUTPUT_HANDLE = -11 / STD_ERROR_HANDLE = -12) -> x0
-        let _w0 = c_emit(st, 3506471935) // sub sp, sp, #32
-        var h_imm = 310378816            // movn w0, #10 (-11)
-        if fd == 2 { h_imm = 310378848 } // movn w0, #11 (-12)
+        let _w0 = c_emit(st, 3506471935)
+        var h_imm = 310378816
+        if fd == 2 { h_imm = 310378848 }
         let _w1 = c_emit(st, h_imm)
-        let _w2 = c_emit(st, 2952790032) // adrp x16, #0x1000
-        let _w3 = c_emit(st, 4181731856) // ldr x16, [x16, #0x50] (GetStdHandle)
-        let _w4 = c_emit(st, 3594453504) // blr x16
-        let fix_pc = c_emit(st, 268435457)
-        add_str_fixup(st, fix_pc, sidx)
+        let _w2 = c_emit(st, 2952790032)
+        let _w3 = c_emit(st, 4181731856)
+        let _w4 = c_emit(st, 3594453504)
+        let fix_pc = c_emit(st, arm_adr_reg(1, 0))
+        add_str_fixup_rd(st, fix_pc, sidx, 1)
         c_emit_imm64(st, 2, mlen)
-        let _w5 = c_emit(st, 2432697315) // add x3, sp, #0
-        let _w6 = c_emit(st, 3531603972) // movz x4, #0
-        let _w7 = c_emit(st, 2952790032) // adrp x16, #0x1000
-        let _w8 = c_emit(st, 4181732880) // ldr x16, [x16, #0x58] (WriteFile)
-        let _w9 = c_emit(st, 3594453504) // blr x16
-        let _wa = c_emit(st, 2432730111) // add sp, sp, #32
+        let _w5 = c_emit(st, 2432697315)
+        let _w6 = c_emit(st, 3531603972)
+        let _w7 = c_emit(st, 2952790032)
+        let _w8 = c_emit(st, 4181732880)
+        let _w9 = c_emit(st, 3594453504)
+        let _wa = c_emit(st, 2432730111)
         return
     }
     let _p0 = c_emit(st, arm_movz(0, fd))
-    let fix_pc = c_emit(st, 268435457) // patched with ADR x1, #imm
-    add_str_fixup(st, fix_pc, sidx)
+    let fix_pc = c_emit(st, arm_adr_reg(1, 0))
+    add_str_fixup_rd(st, fix_pc, sidx, 1)
     c_emit_imm64(st, 2, mlen)
     let _p1 = c_emit(st, arm_movz(sys_reg, sys_write))
     let _p2 = c_emit(st, svc_insn)
 }
 
-// Signed 64-bit decimal print_num using value already in x0 (handles 0, negatives, INT64_MIN)
+// Signed 64-bit decimal print_num using value already in x0
 fn emit_print_x0_i64(st: i64) -> void {
     let sys_reg = map_get_i64(st, "sys_reg")
     let sys_write = map_get_i64(st, "sys_write")
     let svc_insn = map_get_i64(st, "svc_insn")
-    let _p0 = c_emit(st, arm_mov_reg(11, 0))       // x11 = val
-    let _p1 = c_emit(st, arm_sub_sp(32))           // reserve 32B stack buf
-    let _p2 = c_emit(st, arm_add_imm(14, 31, 0))   // x14 = sp
-    let _p3 = c_emit(st, arm_movz(12, 31))         // x12 = idx = 31
-    let _p4 = c_emit(st, arm_movz(13, 10))         // x13 = '\n'
-    let _p5 = c_emit(st, arm_strb_idx(13, 14, 12)) // buf[31] = '\n'
-    // Save sign flag in x17 (0 = positive, 1 = negative)
-    let _s0 = c_emit(st, arm_movz(17, 0))          // x17 = 0
-    let _s1 = c_emit(st, arm_cmp_reg(11, 31))      // cmp x11, xzr
-    let skip_neg_pc = c_emit(st, arm_b_cond(10, 0)) // b.ge skip_neg
-    let _s2 = c_emit(st, arm_movz(17, 1))          // x17 = 1
-    let _s3 = c_emit(st, arm_sub_reg(11, 31, 11))  // x11 = -x11 (INT64_MIN stays 0x8000... -> unsigned!)
+    let _p0 = c_emit(st, arm_mov_reg(11, 0))
+    let _p1 = c_emit(st, arm_sub_sp(32))
+    let _p2 = c_emit(st, arm_add_imm(14, 31, 0))
+    let _p3 = c_emit(st, arm_movz(12, 31))
+    let _p4 = c_emit(st, arm_movz(13, 10))
+    let _p5 = c_emit(st, arm_strb_idx(13, 14, 12))
+    let _s0 = c_emit(st, arm_movz(17, 0))
+    let _s1 = c_emit(st, arm_cmp_reg(11, 31))
+    let skip_neg_pc = c_emit(st, arm_b_cond(10, 0))
+    let _s2 = c_emit(st, arm_movz(17, 1))
+    let _s3 = c_emit(st, arm_sub_reg(11, 31, 11))
     c_patch(st, skip_neg_pc, arm_b_cond(10, c_pc(st) - skip_neg_pc))
-    let _l0 = c_emit(st, arm_movz(15, 10))         // x15 = 10
+    let _l0 = c_emit(st, arm_movz(15, 10))
     let loop_pc = c_pc(st)
-    let _l1 = c_emit(st, arm_udiv(9, 11, 15))      // x9 = val / 10 (unsigned)
-    let _l2 = c_emit(st, arm_msub(10, 9, 15, 11))  // x10 = val - x9 * 10
-    let _l3 = c_emit(st, arm_add_imm(10, 10, 48))  // x10 += '0'
+    let _l1 = c_emit(st, arm_udiv(9, 11, 15))
+    let _l2 = c_emit(st, arm_msub(10, 9, 15, 11))
+    let _l3 = c_emit(st, arm_add_imm(10, 10, 48))
     let _l4 = c_emit(st, arm_movz(13, 1))
-    let _l5 = c_emit(st, arm_sub_reg(12, 12, 13))  // x12 -= 1
-    let _l6 = c_emit(st, arm_strb_idx(10, 14, 12)) // buf[x12] = digit
-    let _l7 = c_emit(st, arm_mov_reg(11, 9))       // val = x9
-    let _l8 = c_emit(st, arm_cmp_reg(11, 31))      // cmp val, 0
-    let _l9 = c_emit(st, arm_b_cond(1, loop_pc - c_pc(st))) // b.ne loop
-    // Prepend '-' if negative
+    let _l5 = c_emit(st, arm_sub_reg(12, 12, 13))
+    let _l6 = c_emit(st, arm_strb_idx(10, 14, 12))
+    let _l7 = c_emit(st, arm_mov_reg(11, 9))
+    let _l8 = c_emit(st, arm_cmp_reg(11, 31))
+    let _l9 = c_emit(st, arm_b_cond(1, loop_pc - c_pc(st)))
     let skip_minus_pc = c_emit(st, arm_cbz(17, 0))
     let _m0 = c_emit(st, arm_movz(13, 1))
-    let _m1 = c_emit(st, arm_sub_reg(12, 12, 13))  // x12 -= 1
-    let _m2 = c_emit(st, arm_movz(10, 45))         // '-'
+    let _m1 = c_emit(st, arm_sub_reg(12, 12, 13))
+    let _m2 = c_emit(st, arm_movz(10, 45))
     let _m3 = c_emit(st, arm_strb_idx(10, 14, 12))
     c_patch(st, skip_minus_pc, arm_cbz(17, c_pc(st) - skip_minus_pc))
-    // write(1, sp + x12, 32 - x12)
     let _w0 = c_emit(st, arm_movz(0, 1))
     let _w1 = c_emit(st, arm_add_reg(1, 14, 12))
     let _w2 = c_emit(st, arm_movz(13, 32))
@@ -425,18 +477,654 @@ fn emit_exit_stub(st: i64) -> void {
     let sys_exit = map_get_i64(st, "sys_exit")
     let svc_insn = map_get_i64(st, "svc_insn")
     if is_win == 1 {
-        let _w0 = c_emit(st, 2952790032) // adrp x16, #0x1000
-        let _w1 = c_emit(st, 4181730832) // ldr x16, [x16, #0x48] (ExitProcess)
-        let _w2 = c_emit(st, 3592356352) // br x16
+        let _w0 = c_emit(st, 2952790032)
+        let _w1 = c_emit(st, 4181730832)
+        let _w2 = c_emit(st, 3592356352)
         return
     }
     let _e0 = c_emit(st, arm_movz(sys_reg, sys_exit))
     let _e1 = c_emit(st, svc_insn)
 }
 
+// ── Zero-libc AArch64 Syscall Runtime (emitted on demand when needs_rt == 1) ─
+
+fn rt_reg_fn(st: i64, name: str) -> void {
+    map_set_i64(st, "fn_has_" + name, 1)
+    map_set_i64(st, "fn_pc_" + name, c_pc(st))
+}
+
+// Emit syscall failure jump: Darwin uses CF=1 (b.cs), Linux uses x0 < 0 (b.lt)
+fn emit_sys_err_branch(st: i64) -> i64 {
+    if map_get_i64(st, "is_linux") == 1 {
+        let _c = c_emit(st, arm_cmp_reg(0, 31))
+        return c_emit(st, arm_b_cond(11, 0)) // b.lt
+    }
+    return c_emit(st, arm_b_cond(2, 0)) // b.cs
+}
+
+fn patch_sys_err_branch(st: i64, pc: i64, target_pc: i64) -> void {
+    if map_get_i64(st, "is_linux") == 1 {
+        c_patch(st, pc, arm_b_cond(11, target_pc - pc))
+        return
+    }
+    c_patch(st, pc, arm_b_cond(2, target_pc - pc))
+}
+
+// Emit mmap(0, size_in_x1, PROT_RW=3, MAP_PRIV|MAP_ANON, -1, 0) -> x0 (0 on failure)
+fn emit_mmap_x1(st: i64) -> void {
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let sys_mmap = map_get_i64(st, "sys_mmap")
+    let map_flags = map_get_i64(st, "map_flags")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    let _m0 = c_emit(st, arm_movz(0, 0))
+    let _m1 = c_emit(st, arm_movz(2, 3))
+    c_emit_imm64(st, 3, map_flags)
+    c_emit_imm64(st, 4, -1)
+    let _m2 = c_emit(st, arm_movz(5, 0))
+    let _m3 = c_emit(st, arm_movz(sys_reg, sys_mmap))
+    let _m4 = c_emit(st, svc_insn)
+    let err_pc = emit_sys_err_branch(st)
+    let ok_b = c_emit(st, arm_b(0))
+    patch_sys_err_branch(st, err_pc, c_pc(st))
+    let _z = c_emit(st, arm_movz(0, 0))
+    c_patch(st, ok_b, arm_b(c_pc(st) - ok_b))
+}
+
+// Emit open(path_in_x0, flags_in_x1, mode_in_x2) -> fd in x0 (<0 on failure)
+fn emit_open_call(st: i64) -> void {
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    if map_get_i64(st, "is_linux") == 1 {
+        // openat(AT_FDCWD=-100, path, flags, mode)
+        let _s0 = c_emit(st, arm_mov_reg(3, 2))
+        let _s1 = c_emit(st, arm_mov_reg(2, 1))
+        let _s2 = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_imm64(st, 0, -100)
+        let _s3 = c_emit(st, arm_movz(sys_reg, 56))
+        let _s4 = c_emit(st, svc_insn)
+        return
+    }
+    let _s0 = c_emit(st, arm_movz(sys_reg, 5))
+    let _s1 = c_emit(st, svc_insn)
+    let err_pc = c_emit(st, arm_b_cond(2, 0)) // b.cs
+    let ok_b = c_emit(st, arm_b(0))
+    c_patch(st, err_pc, arm_b_cond(2, c_pc(st) - err_pc))
+    c_emit_imm64(st, 0, -1)
+    c_patch(st, ok_b, arm_b(c_pc(st) - ok_b))
+}
+
+fn emit_runtime_init_stub(st: i64) -> void {
+    // Save argc/argv from entry registers x0, x1
+    let _s0 = c_emit(st, arm_mov_reg(19, 0))
+    let _s1 = c_emit(st, arm_mov_reg(20, 1))
+    // Allocate initial 16 MB arena via SYS_mmap
+    c_emit_imm64(st, 1, 16777216)
+    emit_mmap_x1(st)
+    let _ok = c_emit(st, arm_mov_reg(28, 0))
+    let bad = c_emit(st, arm_cbz(28, 0))
+    // [x28+0] = x28 + 64 (bump_cur)
+    let _i0 = c_emit(st, arm_add_imm(9, 28, 64))
+    let _i1 = c_emit(st, arm_str_slot(9, 28, 0))
+    // [x28+8] = x28 + 16777216 (bump_end)
+    c_emit_imm64(st, 9, 16777216)
+    let _i2 = c_emit(st, arm_add_reg(9, 28, 9))
+    let _i3 = c_emit(st, arm_str_slot(9, 28, 1))
+    // [x28+16] = argc, [x28+24] = argv
+    let _i4 = c_emit(st, arm_str_slot(19, 28, 2))
+    let _i5 = c_emit(st, arm_str_slot(20, 28, 3))
+    c_patch(st, bad, arm_cbz(28, c_pc(st) - bad))
+}
+
+fn emit_runtime_routines(st: i64) -> void {
+    let sys_reg = map_get_i64(st, "sys_reg")
+    let sys_read = map_get_i64(st, "sys_read")
+    let sys_write = map_get_i64(st, "sys_write")
+    let sys_close = map_get_i64(st, "sys_close")
+    let sys_lseek = map_get_i64(st, "sys_lseek")
+    let o_wcreat = map_get_i64(st, "o_wcreat")
+    let svc_insn = map_get_i64(st, "svc_insn")
+    let is_linux = map_get_i64(st, "is_linux")
+
+    // __rt_alloc(size: x0) -> ptr: x0  (8-byte aligned bump arena, auto-grows via mmap)
+    rt_reg_fn(st, "__rt_alloc")
+    let _a0 = c_emit(st, arm_add_imm(10, 0, 7))
+    let _a1 = c_emit(st, arm_lsr3(10, 10))
+    let _a2 = c_emit(st, arm_lsl3(10, 10))        // x10 = align8(size)
+    let _a3 = c_emit(st, arm_ldr_slot(9, 28, 0))  // x9 = cur
+    let _a4 = c_emit(st, arm_ldr_slot(11, 28, 1)) // x11 = end
+    let _a5 = c_emit(st, arm_add_reg(12, 9, 10))  // x12 = new_cur
+    let _a6 = c_emit(st, arm_cmp_reg(12, 11))
+    let grow_pc = c_emit(st, arm_b_cond(12, 0))   // b.gt grow
+    let _a7 = c_emit(st, arm_str_slot(12, 28, 0))
+    let _a8 = c_emit(st, arm_mov_reg(0, 9))
+    let _a9 = c_emit(st, arm_ret())
+    c_patch(st, grow_pc, arm_b_cond(12, c_pc(st) - grow_pc))
+    let _g0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _g1 = c_emit(st, arm_sub_sp(16))
+    let _g2 = c_emit(st, arm_str_slot(10, 31, 0))
+    c_emit_imm64(st, 1, 16777216)
+    let _g3 = c_emit(st, arm_cmp_reg(10, 1))
+    let use_big = c_emit(st, arm_b_cond(13, 0))   // b.le use 16MB
+    let _g4 = c_emit(st, arm_add_imm(1, 10, 64))
+    c_emit_imm64(st, 13, 16384)
+    let _g5 = c_emit(st, arm_add_reg(1, 1, 13))
+    let _g6 = c_emit(st, arm_udiv(14, 1, 13))
+    let _g7 = c_emit(st, arm_mul_reg(1, 14, 13))
+    c_patch(st, use_big, arm_b_cond(13, c_pc(st) - use_big))
+    let _g8 = c_emit(st, arm_str_slot(1, 31, 1))
+    emit_mmap_x1(st)
+    let _g9 = c_emit(st, arm_ldr_slot(10, 31, 0))
+    let _ga = c_emit(st, arm_ldr_slot(11, 31, 1))
+    let _gb = c_emit(st, arm_add_reg(12, 0, 10))
+    let _gc = c_emit(st, arm_str_slot(12, 28, 0))
+    let _gd = c_emit(st, arm_add_reg(11, 0, 11))
+    let _ge = c_emit(st, arm_str_slot(11, 28, 1))
+    let _gf = c_emit(st, arm_add_sp(16))
+    let _gg = c_emit(st, arm_ldp_fp_lr_post())
+    let _gh = c_emit(st, arm_ret())
+
+    // __rt_strlen(s: x0) -> len: x0
+    rt_reg_fn(st, "__rt_strlen")
+    let _sl0 = c_emit(st, arm_mov_reg(9, 0))
+    let _sl1 = c_emit(st, arm_movz(0, 0))
+    let sl_null = c_emit(st, arm_cbz(9, 0))
+    let sl_loop = c_pc(st)
+    let _sl2 = c_emit(st, arm_ldrb_idx(10, 9, 0))
+    let sl_done = c_emit(st, arm_cbz(10, 0))
+    let _sl3 = c_emit(st, arm_add_imm(0, 0, 1))
+    let _sl4 = c_emit(st, arm_b(sl_loop - c_pc(st)))
+    let sl_end = c_pc(st)
+    c_patch(st, sl_null, arm_cbz(9, sl_end - sl_null))
+    c_patch(st, sl_done, arm_cbz(10, sl_end - sl_done))
+    let _sl5 = c_emit(st, arm_ret())
+
+    // __rt_streq(a: x0, b: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_streq")
+    let _se0 = c_emit(st, arm_movz(9, 0))
+    let se_loop = c_pc(st)
+    let _se1 = c_emit(st, arm_ldrb_idx(10, 0, 9))
+    let _se2 = c_emit(st, arm_ldrb_idx(11, 1, 9))
+    let _se3 = c_emit(st, arm_cmp_reg(10, 11))
+    let se_neq = c_emit(st, arm_b_cond(1, 0))
+    let se_eq = c_emit(st, arm_cbz(10, 0))
+    let _se4 = c_emit(st, arm_add_imm(9, 9, 1))
+    let _se5 = c_emit(st, arm_b(se_loop - c_pc(st)))
+    c_patch(st, se_neq, arm_b_cond(1, c_pc(st) - se_neq))
+    let _se6 = c_emit(st, arm_movz(0, 0))
+    let _se7 = c_emit(st, arm_ret())
+    c_patch(st, se_eq, arm_cbz(10, c_pc(st) - se_eq))
+    let _se8 = c_emit(st, arm_movz(0, 1))
+    let _se9 = c_emit(st, arm_ret())
+
+    // __rt_strcat(a: x0, b: x1) -> ptr: x0
+    rt_reg_fn(st, "__rt_strcat")
+    let _sc0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _sc1 = c_emit(st, arm_sub_sp(48))
+    let _sc2 = c_emit(st, arm_str_slot(0, 31, 0)) // a
+    let _sc3 = c_emit(st, arm_str_slot(1, 31, 1)) // b
+    let bl_la = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_la, "__rt_strlen", 0)
+    let _sc4 = c_emit(st, arm_str_slot(0, 31, 2)) // la
+    let _sc5 = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let bl_lb = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_lb, "__rt_strlen", 0)
+    let _sc6 = c_emit(st, arm_str_slot(0, 31, 3)) // lb
+    let _sc7 = c_emit(st, arm_ldr_slot(9, 31, 2))
+    let _sc8 = c_emit(st, arm_add_reg(0, 9, 0))
+    let _sc9 = c_emit(st, arm_add_imm(0, 0, 1))
+    let bl_al = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_al, "__rt_alloc", 0)
+    let _sca = c_emit(st, arm_str_slot(0, 31, 4)) // dst
+    // Copy a
+    let _ca0 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _ca1 = c_emit(st, arm_ldr_slot(10, 31, 2))
+    let _ca2 = c_emit(st, arm_movz(11, 0))
+    let ca_loop = c_pc(st)
+    let _ca3 = c_emit(st, arm_cmp_reg(11, 10))
+    let ca_done = c_emit(st, arm_b_cond(10, 0))
+    let _ca4 = c_emit(st, arm_ldrb_idx(12, 9, 11))
+    let _ca5 = c_emit(st, arm_strb_idx(12, 0, 11))
+    let _ca6 = c_emit(st, arm_add_imm(11, 11, 1))
+    let _ca7 = c_emit(st, arm_b(ca_loop - c_pc(st)))
+    c_patch(st, ca_done, arm_b_cond(10, c_pc(st) - ca_done))
+    // Copy b
+    let _cb0 = c_emit(st, arm_ldr_slot(9, 31, 1))
+    let _cb1 = c_emit(st, arm_ldr_slot(10, 31, 3))
+    let _cb2 = c_emit(st, arm_ldr_slot(13, 31, 2)) // la
+    let _cb3 = c_emit(st, arm_add_reg(14, 0, 13))  // dst + la
+    let _cb4 = c_emit(st, arm_movz(11, 0))
+    let cb_loop = c_pc(st)
+    let _cb5 = c_emit(st, arm_cmp_reg(11, 10))
+    let cb_done = c_emit(st, arm_b_cond(10, 0))
+    let _cb6 = c_emit(st, arm_ldrb_idx(12, 9, 11))
+    let _cb7 = c_emit(st, arm_strb_idx(12, 14, 11))
+    let _cb8 = c_emit(st, arm_add_imm(11, 11, 1))
+    let _cb9 = c_emit(st, arm_b(cb_loop - c_pc(st)))
+    c_patch(st, cb_done, arm_b_cond(10, c_pc(st) - cb_done))
+    let _cz = c_emit(st, arm_strb_idx(31, 14, 10)) // '\0'
+    let _cr = c_emit(st, arm_ldr_slot(0, 31, 4))
+    let _cx0 = c_emit(st, arm_add_sp(48))
+    let _cx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _cx2 = c_emit(st, arm_ret())
+
+    // __rt_strslice(s: x0, start: x1, end: x2) -> ptr: x0
+    rt_reg_fn(st, "__rt_strslice")
+    let _ss0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _ss1 = c_emit(st, arm_sub_sp(48))
+    let _ss2 = c_emit(st, arm_str_slot(0, 31, 0)) // s
+    let _ss3 = c_emit(st, arm_str_slot(1, 31, 1)) // start
+    let _ss4 = c_emit(st, arm_str_slot(2, 31, 2)) // end
+    let bl_ssl = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_ssl, "__rt_strlen", 0)
+    // x0 = len; clamp start & end to [0, len]
+    let _cl0 = c_emit(st, arm_ldr_slot(9, 31, 1))
+    let _cl1 = c_emit(st, arm_cmp_reg(9, 31))
+    let cl_s0 = c_emit(st, arm_b_cond(10, 0))
+    let _cl2 = c_emit(st, arm_movz(9, 0))
+    c_patch(st, cl_s0, arm_b_cond(10, c_pc(st) - cl_s0))
+    let _cl3 = c_emit(st, arm_cmp_reg(9, 0))
+    let cl_s1 = c_emit(st, arm_b_cond(13, 0))
+    let _cl4 = c_emit(st, arm_mov_reg(9, 0))
+    c_patch(st, cl_s1, arm_b_cond(13, c_pc(st) - cl_s1))
+    let _cl5 = c_emit(st, arm_ldr_slot(10, 31, 2))
+    let _cl6 = c_emit(st, arm_cmp_reg(10, 0))
+    let cl_e1 = c_emit(st, arm_b_cond(13, 0))
+    let _cl7 = c_emit(st, arm_mov_reg(10, 0))
+    c_patch(st, cl_e1, arm_b_cond(13, c_pc(st) - cl_e1))
+    let _cl8 = c_emit(st, arm_cmp_reg(10, 9))
+    let cl_e2 = c_emit(st, arm_b_cond(10, 0))
+    let _cl9 = c_emit(st, arm_mov_reg(10, 9))
+    c_patch(st, cl_e2, arm_b_cond(10, c_pc(st) - cl_e2))
+    let _cla = c_emit(st, arm_str_slot(9, 31, 1))
+    let _clb = c_emit(st, arm_sub_reg(11, 10, 9)) // slen
+    let _clc = c_emit(st, arm_str_slot(11, 31, 3))
+    let _cld = c_emit(st, arm_add_imm(0, 11, 1))
+    let bl_ssa = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_ssa, "__rt_alloc", 0)
+    let _cs0 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _cs1 = c_emit(st, arm_ldr_slot(10, 31, 1))
+    let _cs2 = c_emit(st, arm_add_reg(9, 9, 10)) // s + start
+    let _cs3 = c_emit(st, arm_ldr_slot(11, 31, 3)) // slen
+    let _cs4 = c_emit(st, arm_movz(12, 0))
+    let cs_loop = c_pc(st)
+    let _cs5 = c_emit(st, arm_cmp_reg(12, 11))
+    let cs_done = c_emit(st, arm_b_cond(10, 0))
+    let _cs6 = c_emit(st, arm_ldrb_idx(13, 9, 12))
+    let _cs7 = c_emit(st, arm_strb_idx(13, 0, 12))
+    let _cs8 = c_emit(st, arm_add_imm(12, 12, 1))
+    let _cs9 = c_emit(st, arm_b(cs_loop - c_pc(st)))
+    c_patch(st, cs_done, arm_b_cond(10, c_pc(st) - cs_done))
+    let _csz = c_emit(st, arm_strb_idx(31, 0, 11))
+    let _csx0 = c_emit(st, arm_add_sp(48))
+    let _csx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _csx2 = c_emit(st, arm_ret())
+
+    // __rt_strbyte(s: x0, idx: x1) -> i64: x0
+    rt_reg_fn(st, "__rt_strbyte")
+    let _sb0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _sb1 = c_emit(st, arm_sub_sp(16))
+    let _sb2 = c_emit(st, arm_str_slot(0, 31, 0))
+    let _sb3 = c_emit(st, arm_str_slot(1, 31, 1))
+    let bl_sbl = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_sbl, "__rt_strlen", 0)
+    let _sb4 = c_emit(st, arm_ldr_slot(9, 31, 0))
+    let _sb5 = c_emit(st, arm_ldr_slot(10, 31, 1))
+    let _sb6 = c_emit(st, arm_cmp_reg(10, 31))
+    let sb_oob1 = c_emit(st, arm_b_cond(11, 0))
+    let _sb7 = c_emit(st, arm_cmp_reg(10, 0))
+    let sb_oob2 = c_emit(st, arm_b_cond(10, 0))
+    let _sb8 = c_emit(st, arm_ldrb_idx(0, 9, 10))
+    let sb_ok = c_emit(st, arm_b(0))
+    let sb_zpc = c_pc(st)
+    c_patch(st, sb_oob1, arm_b_cond(11, sb_zpc - sb_oob1))
+    c_patch(st, sb_oob2, arm_b_cond(10, sb_zpc - sb_oob2))
+    let _sb9 = c_emit(st, arm_movz(0, 0))
+    c_patch(st, sb_ok, arm_b(c_pc(st) - sb_ok))
+    let _sbx0 = c_emit(st, arm_add_sp(16))
+    let _sbx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _sbx2 = c_emit(st, arm_ret())
+
+    // __rt_str_contains(hay: x0, ndl: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_str_contains")
+    let _cn0 = c_emit(st, arm_movz(9, 0)) // i = 0
+    let _cn1 = c_emit(st, arm_ldrb_idx(12, 1, 9))
+    let cn_empty = c_emit(st, arm_cbz(12, 0))
+    let cn_outer = c_pc(st)
+    let _cn2 = c_emit(st, arm_ldrb_idx(12, 0, 9))
+    let cn_fail = c_emit(st, arm_cbz(12, 0))
+    let _cn3 = c_emit(st, arm_movz(10, 0)) // j = 0
+    let cn_inner = c_pc(st)
+    let _cn4 = c_emit(st, arm_ldrb_idx(13, 1, 10))
+    let cn_match = c_emit(st, arm_cbz(13, 0))
+    let _cn5 = c_emit(st, arm_add_reg(11, 9, 10))
+    let _cn6 = c_emit(st, arm_ldrb_idx(14, 0, 11))
+    let _cn7 = c_emit(st, arm_cmp_reg(13, 14))
+    let cn_next = c_emit(st, arm_b_cond(1, 0))
+    let _cn8 = c_emit(st, arm_add_imm(10, 10, 1))
+    let _cn9 = c_emit(st, arm_b(cn_inner - c_pc(st)))
+    c_patch(st, cn_next, arm_b_cond(1, c_pc(st) - cn_next))
+    let _cna = c_emit(st, arm_add_imm(9, 9, 1))
+    let _cnb = c_emit(st, arm_b(cn_outer - c_pc(st)))
+    let cn_okpc = c_pc(st)
+    c_patch(st, cn_empty, arm_cbz(12, cn_okpc - cn_empty))
+    c_patch(st, cn_match, arm_cbz(13, cn_okpc - cn_match))
+    let _cnr1 = c_emit(st, arm_movz(0, 1))
+    let _cnr2 = c_emit(st, arm_ret())
+    c_patch(st, cn_fail, arm_cbz(12, c_pc(st) - cn_fail))
+    let _cnr3 = c_emit(st, arm_movz(0, 0))
+    let _cnr4 = c_emit(st, arm_ret())
+
+    // __rt_str_starts(s: x0, pfx: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_str_starts")
+    let _sw0 = c_emit(st, arm_movz(9, 0))
+    let sw_loop = c_pc(st)
+    let _sw1 = c_emit(st, arm_ldrb_idx(10, 1, 9))
+    let sw_ok = c_emit(st, arm_cbz(10, 0))
+    let _sw2 = c_emit(st, arm_ldrb_idx(11, 0, 9))
+    let _sw3 = c_emit(st, arm_cmp_reg(10, 11))
+    let sw_bad = c_emit(st, arm_b_cond(1, 0))
+    let _sw4 = c_emit(st, arm_add_imm(9, 9, 1))
+    let _sw5 = c_emit(st, arm_b(sw_loop - c_pc(st)))
+    c_patch(st, sw_ok, arm_cbz(10, c_pc(st) - sw_ok))
+    let _swr1 = c_emit(st, arm_movz(0, 1))
+    let _swr2 = c_emit(st, arm_ret())
+    c_patch(st, sw_bad, arm_b_cond(1, c_pc(st) - sw_bad))
+    let _swr3 = c_emit(st, arm_movz(0, 0))
+    let _swr4 = c_emit(st, arm_ret())
+
+    // __rt_str_ends(s: x0, sfx: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_str_ends")
+    let _ew0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _ew1 = c_emit(st, arm_sub_sp(32))
+    let _ew2 = c_emit(st, arm_str_slot(0, 31, 0))
+    let _ew3 = c_emit(st, arm_str_slot(1, 31, 1))
+    let bl_el1 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_el1, "__rt_strlen", 0)
+    let _ew4 = c_emit(st, arm_str_slot(0, 31, 2)) // ls
+    let _ew5 = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let bl_el2 = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_el2, "__rt_strlen", 0) // x0 = lsf
+    let _ew6 = c_emit(st, arm_ldr_slot(9, 31, 2))
+    let _ew7 = c_emit(st, arm_cmp_reg(9, 0))
+    let ew_short = c_emit(st, arm_b_cond(11, 0))
+    let _ew8 = c_emit(st, arm_sub_reg(9, 9, 0))
+    let _ew9 = c_emit(st, arm_ldr_slot(10, 31, 0))
+    let _ewa = c_emit(st, arm_add_reg(0, 10, 9))
+    let _ewb = c_emit(st, arm_ldr_slot(1, 31, 1))
+    let bl_eeq = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_eeq, "__rt_streq", 0)
+    let ew_done = c_emit(st, arm_b(0))
+    c_patch(st, ew_short, arm_b_cond(11, c_pc(st) - ew_short))
+    let _ewz = c_emit(st, arm_movz(0, 0))
+    c_patch(st, ew_done, arm_b(c_pc(st) - ew_done))
+    let _ewx0 = c_emit(st, arm_add_sp(32))
+    let _ewx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _ewx2 = c_emit(st, arm_ret())
+
+    // __rt_write_cstr(fd: x0, s: x1) -> void
+    rt_reg_fn(st, "__rt_write_cstr")
+    let _wc0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _wc1 = c_emit(st, arm_sub_sp(16))
+    let _wc2 = c_emit(st, arm_str_slot(0, 31, 0))
+    let _wc3 = c_emit(st, arm_str_slot(1, 31, 1))
+    let _wc4 = c_emit(st, arm_mov_reg(0, 1))
+    let bl_wcl = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_wcl, "__rt_strlen", 0)
+    let _wc5 = c_emit(st, arm_mov_reg(2, 0))
+    let _wc6 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _wc7 = c_emit(st, arm_ldr_slot(1, 31, 1))
+    let _wc8 = c_emit(st, arm_movz(sys_reg, sys_write))
+    let _wc9 = c_emit(st, svc_insn)
+    let _wcx0 = c_emit(st, arm_add_sp(16))
+    let _wcx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _wcx2 = c_emit(st, arm_ret())
+
+    // __rt_i64_to_str(val: x0) -> str: x0
+    rt_reg_fn(st, "__rt_i64_to_str")
+    let _it0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _it1 = c_emit(st, arm_sub_sp(16))
+    let _it2 = c_emit(st, arm_str_slot(0, 31, 0))
+    let _it3 = c_emit(st, arm_movz(0, 24))
+    let bl_ita = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_ita, "__rt_alloc", 0)
+    let _it4 = c_emit(st, arm_mov_reg(14, 0))     // buf
+    let _it5 = c_emit(st, arm_ldr_slot(11, 31, 0))
+    let _it6 = c_emit(st, arm_movz(12, 23))
+    let _it7 = c_emit(st, arm_strb_idx(31, 14, 12)) // '\0'
+    let _it8 = c_emit(st, arm_movz(17, 0))
+    let _it9 = c_emit(st, arm_cmp_reg(11, 31))
+    let it_pos = c_emit(st, arm_b_cond(10, 0))
+    let _ita = c_emit(st, arm_movz(17, 1))
+    let _itb = c_emit(st, arm_sub_reg(11, 31, 11))
+    c_patch(st, it_pos, arm_b_cond(10, c_pc(st) - it_pos))
+    let _itc = c_emit(st, arm_movz(15, 10))
+    let it_loop = c_pc(st)
+    let _itd = c_emit(st, arm_udiv(9, 11, 15))
+    let _ite = c_emit(st, arm_msub(10, 9, 15, 11))
+    let _itf = c_emit(st, arm_add_imm(10, 10, 48))
+    let _itg = c_emit(st, arm_sub_imm(12, 12, 1))
+    let _ith = c_emit(st, arm_strb_idx(10, 14, 12))
+    let _iti = c_emit(st, arm_mov_reg(11, 9))
+    let _itj = c_emit(st, arm_cmp_reg(11, 31))
+    let _itk = c_emit(st, arm_b_cond(1, it_loop - c_pc(st)))
+    let it_nm = c_emit(st, arm_cbz(17, 0))
+    let _itl = c_emit(st, arm_sub_imm(12, 12, 1))
+    let _itm = c_emit(st, arm_movz(10, 45))
+    let _itn = c_emit(st, arm_strb_idx(10, 14, 12))
+    c_patch(st, it_nm, arm_cbz(17, c_pc(st) - it_nm))
+    let _ito = c_emit(st, arm_add_reg(0, 14, 12))
+    let _itx0 = c_emit(st, arm_add_sp(16))
+    let _itx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _itx2 = c_emit(st, arm_ret())
+
+    // __rt_args_count() -> i64: x0
+    rt_reg_fn(st, "__rt_args_count")
+    let _ac0 = c_emit(st, arm_ldr_slot(0, 28, 2))
+    let _ac1 = c_emit(st, arm_ret())
+
+    // __rt_arg(i: x0) -> str: x0
+    rt_reg_fn(st, "__rt_arg")
+    let _ag0 = c_emit(st, arm_ldr_slot(9, 28, 2)) // argc
+    let _ag1 = c_emit(st, arm_cmp_reg(0, 31))
+    let ag_bad1 = c_emit(st, arm_b_cond(11, 0))
+    let _ag2 = c_emit(st, arm_cmp_reg(0, 9))
+    let ag_bad2 = c_emit(st, arm_b_cond(10, 0))
+    let _ag3 = c_emit(st, arm_ldr_slot(10, 28, 3)) // argv
+    let _ag4 = c_emit(st, arm_ldr_idx8(0, 10, 0))  // argv[i]
+    let _ag5 = c_emit(st, arm_ret())
+    let ag_epc = c_pc(st)
+    c_patch(st, ag_bad1, arm_b_cond(11, ag_epc - ag_bad1))
+    c_patch(st, ag_bad2, arm_b_cond(10, ag_epc - ag_bad2))
+    emit_adr_str(st, 0, "")
+    let _ag6 = c_emit(st, arm_ret())
+
+    // __rt_fs_exists(path: x0) -> bool: x0
+    rt_reg_fn(st, "__rt_fs_exists")
+    if is_linux == 1 {
+        // faccessat(AT_FDCWD=-100, path, F_OK=0, 0)
+        let _fe0 = c_emit(st, arm_mov_reg(1, 0))
+        c_emit_imm64(st, 0, -100)
+        let _fe1 = c_emit(st, arm_movz(2, 0))
+        let _fe2 = c_emit(st, arm_movz(3, 0))
+        let _fe3 = c_emit(st, arm_movz(sys_reg, 48))
+        let _fe4 = c_emit(st, svc_insn)
+        let _fe5 = c_emit(st, arm_cmp_reg(0, 31))
+        let _fe6 = c_emit(st, arm_cset(0, 0)) // EQ
+        let _fe7 = c_emit(st, arm_ret())
+    } else {
+        // macOS access(path, F_OK=0) -> CF=0 on success
+        let _fe0 = c_emit(st, arm_movz(1, 0))
+        let _fe1 = c_emit(st, arm_movz(sys_reg, 33))
+        let _fe2 = c_emit(st, svc_insn)
+        let _fe3 = c_emit(st, arm_cset(0, 3)) // CC (CF == 0)
+        let _fe4 = c_emit(st, arm_ret())
+    }
+
+    // __rt_fs_size(path: x0) -> i64: x0 (-1 if missing)
+    rt_reg_fn(st, "__rt_fs_size")
+    let _fs0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _fs1 = c_emit(st, arm_sub_sp(16))
+    let _fs2 = c_emit(st, arm_movz(1, 0)) // O_RDONLY
+    let _fs3 = c_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _fs4 = c_emit(st, arm_cmp_reg(0, 31))
+    let fs_bad = c_emit(st, arm_b_cond(11, 0))
+    let _fs5 = c_emit(st, arm_str_slot(0, 31, 0)) // fd
+    let _fs6 = c_emit(st, arm_movz(1, 0))
+    let _fs7 = c_emit(st, arm_movz(2, 2)) // SEEK_END
+    let _fs8 = c_emit(st, arm_movz(sys_reg, sys_lseek))
+    let _fs9 = c_emit(st, svc_insn)
+    let _fsa = c_emit(st, arm_str_slot(0, 31, 1)) // size
+    let _fsb = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fsc = c_emit(st, arm_movz(sys_reg, sys_close))
+    let _fsd = c_emit(st, svc_insn)
+    let _fse = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let fs_ok = c_emit(st, arm_b(0))
+    c_patch(st, fs_bad, arm_b_cond(11, c_pc(st) - fs_bad))
+    c_emit_imm64(st, 0, -1)
+    c_patch(st, fs_ok, arm_b(c_pc(st) - fs_ok))
+    let _fsx0 = c_emit(st, arm_add_sp(16))
+    let _fsx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _fsx2 = c_emit(st, arm_ret())
+
+    // __rt_fs_read(path: x0) -> str: x0 ("" on failure)
+    rt_reg_fn(st, "__rt_fs_read")
+    let _fr0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _fr1 = c_emit(st, arm_sub_sp(32))
+    let _fr2 = c_emit(st, arm_movz(1, 0))
+    let _fr3 = c_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _fr4 = c_emit(st, arm_cmp_reg(0, 31))
+    let fr_bad = c_emit(st, arm_b_cond(11, 0))
+    let _fr5 = c_emit(st, arm_str_slot(0, 31, 0)) // fd
+    let _fr6 = c_emit(st, arm_movz(1, 0))
+    let _fr7 = c_emit(st, arm_movz(2, 2)) // SEEK_END
+    let _fr8 = c_emit(st, arm_movz(sys_reg, sys_lseek))
+    let _fr9 = c_emit(st, svc_insn)
+    let _fra = c_emit(st, arm_str_slot(0, 31, 1)) // size
+    // Seek back to 0
+    let _frb = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _frc = c_emit(st, arm_movz(1, 0))
+    let _frd = c_emit(st, arm_movz(2, 0))
+    let _fre = c_emit(st, arm_movz(sys_reg, sys_lseek))
+    let _frf = c_emit(st, svc_insn)
+    // Alloc size + 1
+    let _frg = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let _frh = c_emit(st, arm_add_imm(0, 0, 1))
+    let bl_fra = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_fra, "__rt_alloc", 0)
+    let _fri = c_emit(st, arm_str_slot(0, 31, 2)) // buf
+    let _frj = c_emit(st, arm_str_slot(31, 31, 3)) // off = 0
+    let fr_loop = c_pc(st)
+    let _frk = c_emit(st, arm_ldr_slot(9, 31, 3)) // off
+    let _frl = c_emit(st, arm_ldr_slot(10, 31, 1)) // size
+    let _frm = c_emit(st, arm_sub_reg(2, 10, 9))   // rem
+    let _frn = c_emit(st, arm_cmp_reg(2, 31))
+    let fr_done = c_emit(st, arm_b_cond(13, 0))
+    let _fro = c_emit(st, arm_ldr_slot(11, 31, 2))
+    let _frp = c_emit(st, arm_add_reg(1, 11, 9))   // buf + off
+    let _frq = c_emit(st, arm_ldr_slot(0, 31, 0))  // fd
+    let _frr = c_emit(st, arm_movz(sys_reg, sys_read))
+    let _frs = c_emit(st, svc_insn)
+    let _frt = c_emit(st, arm_cmp_reg(0, 31))
+    let fr_eof = c_emit(st, arm_b_cond(13, 0))
+    let _fru = c_emit(st, arm_ldr_slot(9, 31, 3))
+    let _frv = c_emit(st, arm_add_reg(9, 9, 0))
+    let _frw = c_emit(st, arm_str_slot(9, 31, 3))
+    let _frx = c_emit(st, arm_b(fr_loop - c_pc(st)))
+    let fr_endpc = c_pc(st)
+    c_patch(st, fr_done, arm_b_cond(13, fr_endpc - fr_done))
+    c_patch(st, fr_eof, arm_b_cond(13, fr_endpc - fr_eof))
+    let _fry = c_emit(st, arm_ldr_slot(11, 31, 2))
+    let _frz = c_emit(st, arm_ldr_slot(9, 31, 3))
+    let _frz2 = c_emit(st, arm_strb_idx(31, 11, 9)) // null terminate
+    let _frz3 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _frz4 = c_emit(st, arm_movz(sys_reg, sys_close))
+    let _frz5 = c_emit(st, svc_insn)
+    let _frz6 = c_emit(st, arm_ldr_slot(0, 31, 2))
+    let fr_ok = c_emit(st, arm_b(0))
+    c_patch(st, fr_bad, arm_b_cond(11, c_pc(st) - fr_bad))
+    emit_adr_str(st, 0, "")
+    c_patch(st, fr_ok, arm_b(c_pc(st) - fr_ok))
+    let _frx0 = c_emit(st, arm_add_sp(32))
+    let _frx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _frx2 = c_emit(st, arm_ret())
+
+    // __rt_fs_write(path: x0, content: x1) -> bool: x0
+    rt_reg_fn(st, "__rt_fs_write")
+    let _fw0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _fw1 = c_emit(st, arm_sub_sp(32))
+    let _fw2 = c_emit(st, arm_str_slot(1, 31, 1)) // content
+    c_emit_imm64(st, 1, o_wcreat)
+    c_emit_imm64(st, 2, 420) // 0644
+    emit_open_call(st)
+    let _fw3 = c_emit(st, arm_cmp_reg(0, 31))
+    let fw_bad = c_emit(st, arm_b_cond(11, 0))
+    let _fw4 = c_emit(st, arm_str_slot(0, 31, 0)) // fd
+    let _fw5 = c_emit(st, arm_ldr_slot(0, 31, 1))
+    let bl_fwl = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_fwl, "__rt_strlen", 0)
+    let _fw6 = c_emit(st, arm_mov_reg(2, 0))
+    let _fw7 = c_emit(st, arm_ldr_slot(1, 31, 1))
+    let _fw8 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fw9 = c_emit(st, arm_movz(sys_reg, sys_write))
+    let _fwa = c_emit(st, svc_insn)
+    let _fwb = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fwc = c_emit(st, arm_movz(sys_reg, sys_close))
+    let _fwd = c_emit(st, svc_insn)
+    let _fwe = c_emit(st, arm_movz(0, 1))
+    let fw_ok = c_emit(st, arm_b(0))
+    c_patch(st, fw_bad, arm_b_cond(11, c_pc(st) - fw_bad))
+    let _fwz = c_emit(st, arm_movz(0, 0))
+    c_patch(st, fw_ok, arm_b(c_pc(st) - fw_ok))
+    let _fwx0 = c_emit(st, arm_add_sp(32))
+    let _fwx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _fwx2 = c_emit(st, arm_ret())
+
+    // __rt_fs_cat(path: x0) -> bool: x0 (reads file directly to stdout in 4KB chunks)
+    rt_reg_fn(st, "__rt_fs_cat")
+    let _fc0 = c_emit(st, arm_stp_fp_lr_pre())
+    let _fc1 = c_emit(st, arm_sub_sp(16))
+    let _fc2 = c_emit(st, arm_movz(1, 0))
+    let _fc3 = c_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _fc4 = c_emit(st, arm_cmp_reg(0, 31))
+    let fc_bad = c_emit(st, arm_b_cond(11, 0))
+    let _fc5 = c_emit(st, arm_str_slot(0, 31, 0)) // fd
+    c_emit_imm64(st, 0, 4096)
+    let bl_fca = c_emit(st, arm_bl(0))
+    add_bl_fixup(st, bl_fca, "__rt_alloc", 0)
+    let _fc6 = c_emit(st, arm_str_slot(0, 31, 1)) // buf
+    let fc_loop = c_pc(st)
+    let _fc7 = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fc8 = c_emit(st, arm_ldr_slot(1, 31, 1))
+    c_emit_imm64(st, 2, 4096)
+    let _fc9 = c_emit(st, arm_movz(sys_reg, sys_read))
+    let _fca = c_emit(st, svc_insn)
+    let _fcb = c_emit(st, arm_cmp_reg(0, 31))
+    let fc_done = c_emit(st, arm_b_cond(13, 0))
+    let _fcc = c_emit(st, arm_mov_reg(2, 0))
+    let _fcd = c_emit(st, arm_movz(0, 1))
+    let _fce = c_emit(st, arm_ldr_slot(1, 31, 1))
+    let _fcf = c_emit(st, arm_movz(sys_reg, sys_write))
+    let _fcg = c_emit(st, svc_insn)
+    let _fch = c_emit(st, arm_b(fc_loop - c_pc(st)))
+    c_patch(st, fc_done, arm_b_cond(13, c_pc(st) - fc_done))
+    let _fci = c_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fcj = c_emit(st, arm_movz(sys_reg, sys_close))
+    let _fck = c_emit(st, svc_insn)
+    let _fcl = c_emit(st, arm_movz(0, 1))
+    let fc_ok = c_emit(st, arm_b(0))
+    c_patch(st, fc_bad, arm_b_cond(11, c_pc(st) - fc_bad))
+    let _fcz = c_emit(st, arm_movz(0, 0))
+    c_patch(st, fc_ok, arm_b(c_pc(st) - fc_ok))
+    let _fcx0 = c_emit(st, arm_add_sp(16))
+    let _fcx1 = c_emit(st, arm_ldp_fp_lr_post())
+    let _fcx2 = c_emit(st, arm_ret())
+}
+
 // ── Tokenizer ────────────────────────────────────────────────────────────────
-// Token kinds:
-//   0 = EOF, 1 = INT, 2 = STR, 3 = IDENT, 4 = SYM/OP
+// Token kinds: 0 = EOF, 1 = INT, 2 = STR, 3 = IDENT, 4 = SYM/OP
 
 fn is_alpha(b: i64) -> bool {
     return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
@@ -483,12 +1171,10 @@ fn tokenize(src: str) -> i64 {
             i = i + 1
             continue
         }
-        // Line comment //
         if b == 47 && i + 1 < n && str_byte(src, i + 1) == 47 {
             while i < n && str_byte(src, i) != 10 { i = i + 1 }
             continue
         }
-        // Block comment /* ... */
         if b == 47 && i + 1 < n && str_byte(src, i + 1) == 42 {
             i = i + 2
             while i + 1 < n && !(str_byte(src, i) == 42 && str_byte(src, i + 1) == 47) {
@@ -498,7 +1184,6 @@ fn tokenize(src: str) -> i64 {
             if i + 1 < n { i = i + 2 }
             continue
         }
-        // String literal "..."
         if b == 34 {
             i = i + 1
             var s = ""
@@ -523,7 +1208,6 @@ fn tokenize(src: str) -> i64 {
             tok_add(lx, 2, s, line)
             continue
         }
-        // Integer literal (decimal or 0x hex)
         if is_digit(b) {
             if b == 48 && i + 1 < n && (str_byte(src, i + 1) == 120 || str_byte(src, i + 1) == 88) {
                 i = i + 2
@@ -545,20 +1229,17 @@ fn tokenize(src: str) -> i64 {
             tok_add(lx, 1, raw, line)
             continue
         }
-        // Identifier / keyword
         if is_alpha(b) {
             let st_i = i
             while i < n && is_alnum(str_byte(src, i)) { i = i + 1 }
             tok_add(lx, 3, str_sub(src, st_i, i), line)
             continue
         }
-        // 3-char operator ..=
         if i + 2 < n && str_sub(src, i, i + 3) == "..=" {
             tok_add(lx, 4, "..=", line)
             i = i + 3
             continue
         }
-        // 2-char operators
         if i + 1 < n {
             let two = str_sub(src, i, i + 2)
             if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "::" {
@@ -567,7 +1248,6 @@ fn tokenize(src: str) -> i64 {
                 continue
             }
         }
-        // Single-char symbol
         tok_add(lx, 4, str_sub(src, i, i + 1), line)
         i = i + 1
     }
@@ -576,27 +1256,32 @@ fn tokenize(src: str) -> i64 {
 }
 
 fn tk(lx: i64) -> i64 {
-    let p = map_get_i64(lx, "pos")
-    return map_get_i64(lx, "tk" + i64_to_str(p))
+    return map_get_i64(lx, "tk" + i64_to_str(map_get_i64(lx, "pos")))
 }
 
 fn tv(lx: i64) -> str {
-    let p = map_get_i64(lx, "pos")
-    return map_get_str(lx, "tv" + i64_to_str(p))
+    return map_get_str(lx, "tv" + i64_to_str(map_get_i64(lx, "pos")))
 }
 
 fn tl(lx: i64) -> i64 {
-    let p = map_get_i64(lx, "pos")
-    return map_get_i64(lx, "tl" + i64_to_str(p))
+    return map_get_i64(lx, "tl" + i64_to_str(map_get_i64(lx, "pos")))
+}
+
+fn tk_at(lx: i64, p: i64) -> i64 {
+    return map_get_i64(lx, "tk" + i64_to_str(p))
+}
+
+fn tv_at(lx: i64, p: i64) -> str {
+    return map_get_str(lx, "tv" + i64_to_str(p))
 }
 
 fn t_adv(lx: i64) -> void {
-    let p = map_get_i64(lx, "pos")
-    map_set_i64(lx, "pos", p + 1)
+    map_set_i64(lx, "pos", map_get_i64(lx, "pos") + 1)
 }
 
 fn t_is(lx: i64, s: str) -> bool {
-    return tk(lx) != 0 && tv(lx) == s
+    let k = tk(lx)
+    return (k == 3 || k == 4) && tv(lx) == s
 }
 
 fn t_eat(lx: i64, s: str) -> bool {
@@ -612,7 +1297,7 @@ fn fail_at(line: i64, msg: str) -> void {
     os_exit(1)
 }
 
-// ── Frame slot helpers ───────────────────────────────────────────────────────
+// ── Frame & type helpers ─────────────────────────────────────────────────────
 
 fn fn_reset_frame(st: i64, fname: str, local_base: i64) -> void {
     map_set_str(st, "cur_fn", fname)
@@ -646,6 +1331,16 @@ fn find_local(st: i64, name: str) -> i64 {
     return -1
 }
 
+fn set_local_str(st: i64, name: str, is_s: i64) -> void {
+    let gen = map_get_i64(st, "fn_gen")
+    map_set_i64(st, "vt" + i64_to_str(gen) + "_" + name, is_s)
+}
+
+fn is_local_str(st: i64, name: str) -> i64 {
+    let gen = map_get_i64(st, "fn_gen")
+    return map_get_i64(st, "vt" + i64_to_str(gen) + "_" + name)
+}
+
 fn push_tmp(st: i64) -> i64 {
     let d = map_get_i64(st, "tmp_depth")
     let base = map_get_i64(st, "tmp_base")
@@ -662,22 +1357,67 @@ fn pop_tmp(st: i64) -> void {
     if d > 0 { map_set_i64(st, "tmp_depth", d - 1) }
 }
 
-// ── Type annotation skipper (optional : Type) ────────────────────────────────
-
-fn skip_type(lx: i64) -> void {
+fn skip_type_is_str(lx: i64) -> i64 {
     if t_eat(lx, "[") {
-        skip_type(lx)
-        let _r = t_eat(lx, "]")
-        return
+        let _r1 = skip_type_is_str(lx)
+        let _r2 = t_eat(lx, "]")
+        return 0
     }
     if tk(lx) == 3 {
+        let tn = tv(lx)
         t_adv(lx)
-        if t_eat(lx, "?") { return }
+        let _q = t_eat(lx, "?")
+        if tn == "str" { return 1 }
     }
+    return 0
 }
 
-// ── Pre-scan local count inside a function body ──────────────────────────────
-// Guarantees zero slot collision between locals and expression temporaries.
+// Pre-scan all function signatures (for return types) and detect if runtime is needed
+fn prescan_program(lx: i64, st: i64) -> void {
+    let n = map_get_i64(lx, "tlen")
+    var p: i64 = 0
+    var needs_rt: i64 = 0
+    while p < n {
+        let k = tk_at(lx, p)
+        let s = tv_at(lx, p)
+        if k == 2 {
+            let nx = tv_at(lx, p + 1)
+            var pv = ""
+            if p > 0 { pv = tv_at(lx, p - 1) }
+            if nx == "+" || nx == "==" || nx == "!=" || pv == "=" || pv == "+" || pv == "==" || pv == "!=" {
+                needs_rt = 1
+            }
+        }
+        if k == 3 {
+            if s == "args_count" || s == "arg" || s == "str_len" || s == "str_eq" || s == "str_cat" || s == "str_slice" || s == "str_sub" || s == "str_byte" || s == "str_contains" || s == "str_starts_with" || s == "str_ends_with" || s == "i64_to_str" || s == "fs_exists" || s == "fs_size" || s == "fs_read" || s == "fs_write" || s == "fs_cat" {
+                needs_rt = 1
+            }
+            if s == "fn" && p + 1 < n && tk_at(lx, p + 1) == 3 {
+                let fname = tv_at(lx, p + 1)
+                var q = p + 2
+                var depth: i64 = 0
+                while q < n {
+                    let qs = tv_at(lx, q)
+                    if qs == "(" { depth = depth + 1 }
+                    else if qs == ")" {
+                        depth = depth - 1
+                        if depth == 0 { q = q + 1; break }
+                    }
+                    q = q + 1
+                }
+                if q + 1 < n && tv_at(lx, q) == "->" && tv_at(lx, q + 1) == "str" {
+                    map_set_i64(st, "fn_rstr_" + fname, 1)
+                    needs_rt = 1
+                }
+            }
+        }
+        p = p + 1
+    }
+    if map_get_i64(st, "is_win") == 1 {
+        needs_rt = 0
+    }
+    map_set_i64(st, "needs_rt", needs_rt)
+}
 
 fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
     var count = nparams
@@ -685,8 +1425,8 @@ fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
     var p = start_pos
     let total = map_get_i64(lx, "tlen")
     while p < total {
-        let s = map_get_str(lx, "tv" + i64_to_str(p))
-        let k = map_get_i64(lx, "tk" + i64_to_str(p))
+        let s = tv_at(lx, p)
+        let k = tk_at(lx, p)
         if k == 0 { break }
         if s == "{" { depth = depth + 1 }
         else if s == "}" {
@@ -695,7 +1435,6 @@ fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
         } else if k == 3 && (s == "let" || s == "var") {
             count = count + 1
         } else if k == 3 && s == "for" {
-            // loop var + hidden __end slot
             count = count + 2
         }
         p = p + 1
@@ -703,7 +1442,18 @@ fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
     return count
 }
 
-// ── Recursive-descent expression compiler (result always in x0) ──────────────
+// Fast-path helper: check if next token is a small integer literal 0..4095 not followed by * / %
+fn peek_small_imm(lx: i64) -> i64 {
+    let p = map_get_i64(lx, "pos")
+    if tk_at(lx, p) != 1 { return -1 }
+    let nx = tv_at(lx, p + 1)
+    if nx == "*" || nx == "/" || nx == "%" { return -1 }
+    let v = str_to_i64(tv_at(lx, p))
+    if v >= 0 && v <= 4095 { return v }
+    return -1
+}
+
+// ── Recursive-descent expression compiler (result in x0, type in last_str) ──
 
 fn compile_expr(lx: i64, st: i64) -> void {
     compile_or(lx, st)
@@ -715,11 +1465,12 @@ fn compile_or(lx: i64, st: i64) -> void {
         let cbnz_pc = c_emit(st, arm_cbnz(0, 0))
         compile_and(lx, st)
         let _c0 = c_emit(st, arm_cmp_reg(0, 31))
-        let _c1 = c_emit(st, arm_cset(0, 1)) // NE
+        let _c1 = c_emit(st, arm_cset(0, 1))
         let end_b = c_emit(st, arm_b(0))
         c_patch(st, cbnz_pc, arm_cbnz(0, c_pc(st) - cbnz_pc))
         let _t0 = c_emit(st, arm_movz(0, 1))
         c_patch(st, end_b, arm_b(c_pc(st) - end_b))
+        map_set_i64(st, "last_str", 0)
     }
 }
 
@@ -729,8 +1480,9 @@ fn compile_and(lx: i64, st: i64) -> void {
         let cbz_pc = c_emit(st, arm_cbz(0, 0))
         compile_eq(lx, st)
         let _c0 = c_emit(st, arm_cmp_reg(0, 31))
-        let _c1 = c_emit(st, arm_cset(0, 1)) // NE
+        let _c1 = c_emit(st, arm_cset(0, 1))
         c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+        map_set_i64(st, "last_str", 0)
     }
 }
 
@@ -744,14 +1496,40 @@ fn compile_eq(lx: i64, st: i64) -> void {
     while t_is(lx, "==") || t_is(lx, "!=") {
         let op = tv(lx)
         t_adv(lx)
+        let l_str = map_get_i64(st, "last_str")
+        // Fast-path: integer == / != imm12
+        if l_str == 0 {
+            let imm = peek_small_imm(lx)
+            let p = map_get_i64(lx, "pos")
+            let nx = tv_at(lx, p + 1)
+            if imm >= 0 && nx != "+" && nx != "-" {
+                t_adv(lx)
+                let _c0 = c_emit(st, arm_cmp_imm(0, imm))
+                if op == "==" { let _c1 = c_emit(st, arm_cset(0, 0)) }
+                else { let _c1 = c_emit(st, arm_cset(0, 1)) }
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+        }
         let ts = push_tmp(st)
         c_emit_str_slot(st, 0, ts)
         compile_rel(lx, st)
+        let r_str = map_get_i64(st, "last_str")
         let _m = c_emit(st, arm_mov_reg(1, 0))
         c_emit_ldr_slot(st, 0, ts)
         pop_tmp(st)
-        if op == "==" { emit_cmp_op(st, 0) }
-        else { emit_cmp_op(st, 1) }
+        if l_str == 1 || r_str == 1 {
+            let bl_eq = c_emit(st, arm_bl(0))
+            add_bl_fixup(st, bl_eq, "__rt_streq", tl(lx))
+            if op == "!=" {
+                let _c0 = c_emit(st, arm_cmp_reg(0, 31))
+                let _c1 = c_emit(st, arm_cset(0, 0))
+            }
+        } else {
+            if op == "==" { emit_cmp_op(st, 0) }
+            else { emit_cmp_op(st, 1) }
+        }
+        map_set_i64(st, "last_str", 0)
     }
 }
 
@@ -760,16 +1538,31 @@ fn compile_rel(lx: i64, st: i64) -> void {
     while t_is(lx, "<") || t_is(lx, "<=") || t_is(lx, ">") || t_is(lx, ">=") {
         let op = tv(lx)
         t_adv(lx)
+        // Fast-path: cmp x0, #imm12 (no spill, no reload!)
+        let imm = peek_small_imm(lx)
+        let p = map_get_i64(lx, "pos")
+        let nx = tv_at(lx, p + 1)
+        if imm >= 0 && nx != "+" && nx != "-" {
+            t_adv(lx)
+            let _c0 = c_emit(st, arm_cmp_imm(0, imm))
+            if op == "<" { let _c1 = c_emit(st, arm_cset(0, 11)) }
+            else if op == "<=" { let _c1 = c_emit(st, arm_cset(0, 13)) }
+            else if op == ">" { let _c1 = c_emit(st, arm_cset(0, 12)) }
+            else { let _c1 = c_emit(st, arm_cset(0, 10)) }
+            map_set_i64(st, "last_str", 0)
+            continue
+        }
         let ts = push_tmp(st)
         c_emit_str_slot(st, 0, ts)
         compile_add(lx, st)
         let _m = c_emit(st, arm_mov_reg(1, 0))
         c_emit_ldr_slot(st, 0, ts)
         pop_tmp(st)
-        if op == "<" { emit_cmp_op(st, 11) }       // LT
-        else if op == "<=" { emit_cmp_op(st, 13) } // LE
-        else if op == ">" { emit_cmp_op(st, 12) }  // GT
-        else { emit_cmp_op(st, 10) }               // GE
+        if op == "<" { emit_cmp_op(st, 11) }
+        else if op == "<=" { emit_cmp_op(st, 13) }
+        else if op == ">" { emit_cmp_op(st, 12) }
+        else { emit_cmp_op(st, 10) }
+        map_set_i64(st, "last_str", 0)
     }
 }
 
@@ -778,16 +1571,37 @@ fn compile_add(lx: i64, st: i64) -> void {
     while t_is(lx, "+") || t_is(lx, "-") {
         let op = tv(lx)
         t_adv(lx)
+        let l_str = map_get_i64(st, "last_str")
+        // Fast-path: integer +/- small imm12 (eliminates spill+reload in fib(n-1), i+1, etc.)
+        if l_str == 0 {
+            let imm = peek_small_imm(lx)
+            if imm >= 0 {
+                t_adv(lx)
+                if imm != 0 {
+                    if op == "+" { let _a = c_emit(st, arm_add_imm(0, 0, imm)) }
+                    else { let _s = c_emit(st, arm_sub_imm(0, 0, imm)) }
+                }
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+        }
         let ts = push_tmp(st)
         c_emit_str_slot(st, 0, ts)
         compile_mul(lx, st)
+        let r_str = map_get_i64(st, "last_str")
         let _m = c_emit(st, arm_mov_reg(1, 0))
         c_emit_ldr_slot(st, 0, ts)
         pop_tmp(st)
-        if op == "+" {
+        if op == "+" && (l_str == 1 || r_str == 1) {
+            let bl_sc = c_emit(st, arm_bl(0))
+            add_bl_fixup(st, bl_sc, "__rt_strcat", tl(lx))
+            map_set_i64(st, "last_str", 1)
+        } else if op == "+" {
             let _a = c_emit(st, arm_add_reg(0, 0, 1))
+            map_set_i64(st, "last_str", 0)
         } else {
             let _s = c_emit(st, arm_sub_reg(0, 0, 1))
+            map_set_i64(st, "last_str", 0)
         }
     }
 }
@@ -811,26 +1625,29 @@ fn compile_mul(lx: i64, st: i64) -> void {
             let _p0 = c_emit(st, arm_sdiv(9, 0, 1))
             let _p1 = c_emit(st, arm_msub(0, 9, 1, 0))
         }
+        map_set_i64(st, "last_str", 0)
     }
 }
 
 fn compile_unary(lx: i64, st: i64) -> void {
     if t_eat(lx, "-") {
-        // Constant fold negative integer literal directly
         if tk(lx) == 1 {
             let num_s = tv(lx)
             t_adv(lx)
             c_emit_imm64(st, 0, 0 - str_to_i64(num_s))
+            map_set_i64(st, "last_str", 0)
             return
         }
         compile_unary(lx, st)
         let _n = c_emit(st, arm_sub_reg(0, 31, 0))
+        map_set_i64(st, "last_str", 0)
         return
     }
     if t_eat(lx, "!") {
         compile_unary(lx, st)
         let _c0 = c_emit(st, arm_cmp_reg(0, 31))
-        let _c1 = c_emit(st, arm_cset(0, 0)) // EQ
+        let _c1 = c_emit(st, arm_cset(0, 0))
+        map_set_i64(st, "last_str", 0)
         return
     }
     if t_eat(lx, "+") {
@@ -840,6 +1657,33 @@ fn compile_unary(lx: i64, st: i64) -> void {
     compile_primary(lx, st)
 }
 
+fn map_builtin_rt(name: str) -> str {
+    if name == "args_count" { return "__rt_args_count" }
+    if name == "arg" { return "__rt_arg" }
+    if name == "str_len" { return "__rt_strlen" }
+    if name == "str_eq" { return "__rt_streq" }
+    if name == "str_cat" { return "__rt_strcat" }
+    if name == "str_slice" || name == "str_sub" { return "__rt_strslice" }
+    if name == "str_byte" { return "__rt_strbyte" }
+    if name == "str_contains" { return "__rt_str_contains" }
+    if name == "str_starts_with" { return "__rt_str_starts" }
+    if name == "str_ends_with" { return "__rt_str_ends" }
+    if name == "i64_to_str" { return "__rt_i64_to_str" }
+    if name == "fs_exists" { return "__rt_fs_exists" }
+    if name == "fs_size" { return "__rt_fs_size" }
+    if name == "fs_read" { return "__rt_fs_read" }
+    if name == "fs_write" { return "__rt_fs_write" }
+    if name == "fs_cat" { return "__rt_fs_cat" }
+    return name
+}
+
+fn builtin_ret_str(name: str) -> i64 {
+    if name == "arg" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "i64_to_str" || name == "fs_read" {
+        return 1
+    }
+    return 0
+}
+
 fn compile_primary(lx: i64, st: i64) -> void {
     let k = tk(lx)
     let line = tl(lx)
@@ -847,6 +1691,14 @@ fn compile_primary(lx: i64, st: i64) -> void {
         let v = str_to_i64(tv(lx))
         t_adv(lx)
         c_emit_imm64(st, 0, v)
+        map_set_i64(st, "last_str", 0)
+        return
+    }
+    if k == 2 {
+        let s = tv(lx)
+        t_adv(lx)
+        emit_adr_str(st, 0, s)
+        map_set_i64(st, "last_str", 1)
         return
     }
     if t_eat(lx, "(") {
@@ -861,19 +1713,20 @@ fn compile_primary(lx: i64, st: i64) -> void {
         t_adv(lx)
         if name == "true" {
             let _p = c_emit(st, arm_movz(0, 1))
+            map_set_i64(st, "last_str", 0)
             return
         }
         if name == "false" {
             let _p = c_emit(st, arm_movz(0, 0))
+            map_set_i64(st, "last_str", 0)
             return
         }
-        // Function call
         if t_eat(lx, "(") {
             var argc: i64 = 0
             var arg_slots: [i64] = []
             while !t_is(lx, ")") && tk(lx) != 0 {
                 if argc >= 8 {
-                    fail_at(line, "max 8 arguments supported in Phase 1 ARM64 backend: " + name)
+                    fail_at(line, "max 8 arguments supported in ARM64 backend: " + name)
                 }
                 compile_expr(lx, st)
                 let ts = push_tmp(st)
@@ -895,16 +1748,20 @@ fn compile_primary(lx: i64, st: i64) -> void {
                 pop_tmp(st)
                 pi = pi + 1
             }
+            let target_name = map_builtin_rt(name)
             let bl_pc = c_emit(st, arm_bl(0))
-            add_bl_fixup(st, bl_pc, name, line)
+            add_bl_fixup(st, bl_pc, target_name, line)
+            var rs = builtin_ret_str(name)
+            if rs == 0 { rs = map_get_i64(st, "fn_rstr_" + name) }
+            map_set_i64(st, "last_str", rs)
             return
         }
-        // Variable load
         let slot = find_local(st, name)
         if slot < 0 {
             fail_at(line, "unknown variable: " + name)
         }
         c_emit_ldr_slot(st, 0, slot)
+        map_set_i64(st, "last_str", is_local_str(st, name))
         return
     }
     fail_at(line, "unexpected token in expression: " + tv(lx))
@@ -968,13 +1825,55 @@ fn compile_block(lx: i64, st: i64) -> void {
     }
 }
 
-fn compile_if(lx: i64, st: i64) -> void {
+// Compile condition expression and emit branch-if-false (returns patch PC + cond encoding in st)
+// Fast-path: `var <rel> imm12 {` emits ldr + cmp #imm + b.<inv> directly (saves cset+cbz!)
+fn emit_cond_branch_false(lx: i64, st: i64) -> i64 {
+    let p = map_get_i64(lx, "pos")
+    if tk_at(lx, p) == 3 {
+        let op = tv_at(lx, p + 1)
+        let is_rel: bool = op == "<=" || op == ">=" || op == "<" || op == ">" || op == "==" || op == "!="
+        if is_rel && tk_at(lx, p + 2) == 1 && tv_at(lx, p + 3) == "{" {
+            let vname = tv_at(lx, p)
+            let slot = find_local(st, vname)
+            let imm = str_to_i64(tv_at(lx, p + 2))
+            if slot >= 0 && is_local_str(st, vname) == 0 && imm >= 0 && imm <= 4095 {
+                t_adv(lx)
+                t_adv(lx)
+                t_adv(lx)
+                c_emit_ldr_slot(st, 0, slot)
+                let _cm = c_emit(st, arm_cmp_imm(0, imm))
+                var bc: i64 = 1 // NE (skip when != for ==)
+                if op == "==" { bc = 1 }
+                else if op == "!=" { bc = 0 }
+                else if op == "<" { bc = 10 }
+                else if op == "<=" { bc = 12 }
+                else if op == ">" { bc = 13 }
+                else if op == ">=" { bc = 11 }
+                map_set_i64(st, "last_br_cond", bc)
+                return c_emit(st, arm_b_cond(bc, 0))
+            }
+        }
+    }
     compile_expr(lx, st)
-    let cbz_pc = c_emit(st, arm_cbz(0, 0))
+    map_set_i64(st, "last_br_cond", -1)
+    return c_emit(st, arm_cbz(0, 0))
+}
+
+fn patch_cond_branch_false(st: i64, pc: i64, bc: i64, target_pc: i64) -> void {
+    if bc >= 0 {
+        c_patch(st, pc, arm_b_cond(bc, target_pc - pc))
+        return
+    }
+    c_patch(st, pc, arm_cbz(0, target_pc - pc))
+}
+
+fn compile_if(lx: i64, st: i64) -> void {
+    let br_pc = emit_cond_branch_false(lx, st)
+    let br_bc = map_get_i64(st, "last_br_cond")
     compile_block(lx, st)
     if t_eat(lx, "else") {
         let end_b = c_emit(st, arm_b(0))
-        c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+        patch_cond_branch_false(st, br_pc, br_bc, c_pc(st))
         if t_eat(lx, "if") {
             compile_if(lx, st)
         } else {
@@ -983,7 +1882,30 @@ fn compile_if(lx: i64, st: i64) -> void {
         c_patch(st, end_b, arm_b(c_pc(st) - end_b))
         return
     }
-    c_patch(st, cbz_pc, arm_cbz(0, c_pc(st) - cbz_pc))
+    patch_cond_branch_false(st, br_pc, br_bc, c_pc(st))
+}
+
+fn emit_print_call(lx: i64, st: i64, fd: i64, line: i64) -> void {
+    let p = map_get_i64(lx, "pos")
+    // Literal fast-path: print("...") with no binary op after it
+    if tk(lx) == 2 && tv_at(lx, p + 1) == ")" {
+        let msg = tv(lx) + "\n"
+        t_adv(lx)
+        t_adv(lx)
+        emit_write_lit(st, fd, msg)
+        return
+    }
+    compile_expr(lx, st)
+    if !t_eat(lx, ")") { fail_at(line, "expected ')' after print/eprint") }
+    if map_get_i64(st, "last_str") == 1 {
+        let _m = c_emit(st, arm_mov_reg(1, 0))
+        let _f = c_emit(st, arm_movz(0, fd))
+        let bl_wc = c_emit(st, arm_bl(0))
+        add_bl_fixup(st, bl_wc, "__rt_write_cstr", line)
+        emit_write_lit(st, fd, "\n")
+        return
+    }
+    emit_print_x0_i64(st)
 }
 
 fn compile_stmt(lx: i64, st: i64) -> void {
@@ -995,10 +1917,14 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             if tk(lx) != 3 { fail_at(line, "expected variable name") }
             let vname = tv(lx)
             t_adv(lx)
-            if t_eat(lx, ":") { skip_type(lx) }
+            var ann_str: i64 = 0
+            if t_eat(lx, ":") { ann_str = skip_type_is_str(lx) }
             if !t_eat(lx, "=") { fail_at(line, "expected '=' in " + kw) }
             compile_expr(lx, st)
             let slot = alloc_local(st, vname)
+            var is_s = map_get_i64(st, "last_str")
+            if ann_str == 1 { is_s = 1 }
+            set_local_str(st, vname, is_s)
             c_emit_str_slot(st, 0, slot)
             return
         }
@@ -1011,13 +1937,13 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             t_adv(lx)
             let ld = loop_push(st)
             let start_pc = c_pc(st)
-            compile_expr(lx, st)
-            let cbz_pc = c_emit(st, arm_cbz(0, 0))
+            let br_pc = emit_cond_branch_false(lx, st)
+            let br_bc = map_get_i64(st, "last_br_cond")
             compile_block(lx, st)
             loop_patch_conts(st, ld, start_pc)
             let _b = c_emit(st, arm_b(start_pc - c_pc(st)))
             let end_pc = c_pc(st)
-            c_patch(st, cbz_pc, arm_cbz(0, end_pc - cbz_pc))
+            patch_cond_branch_false(st, br_pc, br_bc, end_pc)
             loop_patch_breaks_and_pop(st, ld, end_pc)
             return
         }
@@ -1028,6 +1954,7 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             t_adv(lx)
             if !t_eat(lx, "in") { fail_at(line, "expected 'in' in for loop") }
             let v_slot = alloc_local(st, vname)
+            set_local_str(st, vname, 0)
             let e_slot = alloc_local(st, "__fend_" + i64_to_str(map_get_i64(st, "slot_cnt")))
             compile_expr(lx, st)
             c_emit_str_slot(st, 0, v_slot)
@@ -1044,8 +1971,8 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             c_emit_ldr_slot(st, 9, v_slot)
             c_emit_ldr_slot(st, 10, e_slot)
             let _cm = c_emit(st, arm_cmp_reg(9, 10))
-            var exit_cond: i64 = 10 // GE (skip when v >= end)
-            if inclusive { exit_cond = 12 } // GT (skip when v > end)
+            var exit_cond: i64 = 10
+            if inclusive { exit_cond = 12 }
             let br_exit = c_emit(st, arm_b_cond(exit_cond, 0))
             compile_block(lx, st)
             let step_pc = c_pc(st)
@@ -1063,16 +1990,14 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             t_adv(lx)
             let ld = map_get_i64(st, "loop_depth")
             if ld <= 0 { fail_at(line, "'break' outside loop") }
-            let jpc = c_emit(st, arm_b(0))
-            loop_add_break(st, ld, jpc)
+            loop_add_break(st, ld, c_emit(st, arm_b(0)))
             return
         }
         if kw == "continue" {
             t_adv(lx)
             let ld = map_get_i64(st, "loop_depth")
             if ld <= 0 { fail_at(line, "'continue' outside loop") }
-            let jpc = c_emit(st, arm_b(0))
-            loop_add_cont(st, ld, jpc)
+            loop_add_cont(st, ld, c_emit(st, arm_b(0)))
             return
         }
         if kw == "return" {
@@ -1090,28 +2015,18 @@ fn compile_stmt(lx: i64, st: i64) -> void {
         }
         if kw == "print" || kw == "eprint" {
             let next_p = map_get_i64(lx, "pos") + 1
-            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+            if tv_at(lx, next_p) == "(" {
                 t_adv(lx)
                 t_adv(lx)
                 var fd: i64 = 1
                 if kw == "eprint" { fd = 2 }
-                if tk(lx) == 2 {
-                    let msg = tv(lx) + "\n"
-                    t_adv(lx)
-                    if !t_eat(lx, ")") { fail_at(line, "expected ')' after " + kw) }
-                    emit_write_lit(st, fd, msg)
-                    return
-                }
-                // Fallback: integer expression inside print(expr)
-                compile_expr(lx, st)
-                if !t_eat(lx, ")") { fail_at(line, "expected ')' after " + kw) }
-                emit_print_x0_i64(st)
+                emit_print_call(lx, st, fd, line)
                 return
             }
         }
         if kw == "print_num" {
             let next_p = map_get_i64(lx, "pos") + 1
-            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+            if tv_at(lx, next_p) == "(" {
                 t_adv(lx)
                 t_adv(lx)
                 compile_expr(lx, st)
@@ -1122,7 +2037,7 @@ fn compile_stmt(lx: i64, st: i64) -> void {
         }
         if kw == "os_exit" {
             let next_p = map_get_i64(lx, "pos") + 1
-            if map_get_str(lx, "tv" + i64_to_str(next_p)) == "(" {
+            if tv_at(lx, next_p) == "(" {
                 t_adv(lx)
                 t_adv(lx)
                 compile_expr(lx, st)
@@ -1131,9 +2046,8 @@ fn compile_stmt(lx: i64, st: i64) -> void {
                 return
             }
         }
-        // Assignment or standalone function call
         let next_p = map_get_i64(lx, "pos") + 1
-        let nxt = map_get_str(lx, "tv" + i64_to_str(next_p))
+        let nxt = tv_at(lx, next_p)
         if nxt == "=" || nxt == "+=" || nxt == "-=" || nxt == "*=" || nxt == "/=" || nxt == "%=" {
             let vname = kw
             t_adv(lx)
@@ -1141,11 +2055,19 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             t_adv(lx)
             let slot = find_local(st, vname)
             if slot < 0 { fail_at(line, "unknown variable: " + vname) }
+            let lhs_str = is_local_str(st, vname)
             compile_expr(lx, st)
-            if op != "=" {
+            let rhs_str = map_get_i64(st, "last_str")
+            if op == "=" {
+                set_local_str(st, vname, rhs_str)
+            } else {
                 let _m = c_emit(st, arm_mov_reg(1, 0))
                 c_emit_ldr_slot(st, 0, slot)
-                if op == "+=" { let _a = c_emit(st, arm_add_reg(0, 0, 1)) }
+                if op == "+=" && (lhs_str == 1 || rhs_str == 1) {
+                    let bl_sc = c_emit(st, arm_bl(0))
+                    add_bl_fixup(st, bl_sc, "__rt_strcat", line)
+                    set_local_str(st, vname, 1)
+                } else if op == "+=" { let _a = c_emit(st, arm_add_reg(0, 0, 1)) }
                 else if op == "-=" { let _s = c_emit(st, arm_sub_reg(0, 0, 1)) }
                 else if op == "*=" { let _u = c_emit(st, arm_mul_reg(0, 0, 1)) }
                 else if op == "/=" { let _d = c_emit(st, arm_sdiv(0, 0, 1)) }
@@ -1158,7 +2080,6 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             return
         }
     }
-    // Standalone expression statement (e.g. function call)
     compile_expr(lx, st)
 }
 
@@ -1169,40 +2090,39 @@ fn compile_function(lx: i64, st: i64) -> void {
     t_adv(lx)
     if !t_eat(lx, "(") { fail_at(line, "expected '(' after fn " + fname) }
     var params: [str] = []
+    var param_is_str: [i64] = []
     while !t_is(lx, ")") && tk(lx) != 0 {
         if len(params) >= 8 { fail_at(line, "max 8 parameters supported: " + fname) }
         if tk(lx) != 3 { fail_at(line, "expected parameter name in fn " + fname) }
         push(params, tv(lx))
         t_adv(lx)
-        if t_eat(lx, ":") { skip_type(lx) }
+        var pis: i64 = 0
+        if t_eat(lx, ":") { pis = skip_type_is_str(lx) }
+        push(param_is_str, pis)
         let _cm = t_eat(lx, ",")
     }
     if !t_eat(lx, ")") { fail_at(line, "expected ')' after params in fn " + fname) }
-    if t_eat(lx, "->") { skip_type(lx) }
+    if t_eat(lx, "->") { let _rt = skip_type_is_str(lx) }
     let body_pos = map_get_i64(lx, "pos")
     let local_cap = count_fn_locals(lx, body_pos, len(params)) + 2
-    // Register function entry
     let entry_pc = c_pc(st)
     map_set_i64(st, "fn_has_" + fname, 1)
     map_set_i64(st, "fn_pc_" + fname, entry_pc)
     map_set_i64(st, "fn_np_" + fname, len(params))
     fn_reset_frame(st, fname, local_cap)
-    // Prologue: stp x29, x30, [sp, #-16]!; movz x15, #frame_sz; sub sp, sp, x15; mov x29, sp
     let _pr0 = c_emit(st, arm_stp_fp_lr_pre())
     let fsz_pc = c_emit(st, arm_movz(15, 0))
     let _pr1 = c_emit(st, arm_sub_sp_x15())
     let _pr2 = c_emit(st, arm_mov_fp_sp())
-    // Store incoming register args x0..x(n-1) into parameter slots
     var pi: i64 = 0
     while pi < len(params) {
         let pslot = alloc_local(st, params[pi])
+        set_local_str(st, params[pi], param_is_str[pi])
         c_emit_str_slot(st, pi, pslot)
         pi = pi + 1
     }
     compile_block(lx, st)
-    // Default fallthrough return 0
     let _z = c_emit(st, arm_movz(0, 0))
-    // Shared epilogue
     let epi_pc = c_pc(st)
     let rcnt = map_get_i64(st, "ret_cnt")
     var ri: i64 = 0
@@ -1216,7 +2136,6 @@ fn compile_function(lx: i64, st: i64) -> void {
     let _ep0b = c_emit(st, arm_add_sp_x15())
     let _ep1 = c_emit(st, arm_ldp_fp_lr_post())
     let _ep2 = c_emit(st, arm_ret())
-    // Patch frame size (aligned to 16 bytes)
     let total_slots = local_cap + map_get_i64(st, "max_tmp")
     let frame_sz = align_up(total_slots * 8, 16)
     if frame_sz > 65535 {
@@ -1228,10 +2147,19 @@ fn compile_function(lx: i64, st: i64) -> void {
 
 fn compile_program_arm64(src: str, st: i64) -> void {
     let lx = tokenize(src)
-    // Entry stub at pc=0: bl main; SYS_exit(x0)
+    prescan_program(lx, st)
+    let needs_rt = map_get_i64(st, "needs_rt")
+    // Entry stub at pc=0: (optional mmap arena init) -> bl main -> SYS_exit(x0)
+    if needs_rt == 1 {
+        emit_runtime_init_stub(st)
+    }
     let entry_bl = c_emit(st, arm_bl(0))
     add_bl_fixup(st, entry_bl, "main", 1)
     emit_exit_stub(st)
+    // Emit runtime helper routines only when program needs them
+    if needs_rt == 1 {
+        emit_runtime_routines(st)
+    }
     while tk(lx) != 0 {
         if t_eat(lx, "fn") {
             compile_function(lx, st)
@@ -1243,7 +2171,6 @@ fn compile_program_arm64(src: str, st: i64) -> void {
         eprint("wang_arm64: missing fn main()")
         os_exit(1)
     }
-    // Resolve all BL fixups
     let bl_cnt = map_get_i64(st, "bl_cnt")
     var bi: i64 = 0
     while bi < bl_cnt {
@@ -1257,16 +2184,16 @@ fn compile_program_arm64(src: str, st: i64) -> void {
         c_patch(st, pc, arm_bl(target_pc - pc))
         bi = bi + 1
     }
-    // Resolve all ADR x1 string fixups
     let code_bytes = c_pc(st) * 4
     let fx_cnt = map_get_i64(st, "fx_cnt")
     var fi: i64 = 0
     while fi < fx_cnt {
         let pc = map_get_i64(st, "fxi" + i64_to_str(fi))
         let sidx = map_get_i64(st, "fxs" + i64_to_str(fi))
+        let rd = map_get_i64(st, "fxr" + i64_to_str(fi))
         let soff = map_get_i64(st, "so" + i64_to_str(sidx))
         let imm = (code_bytes + soff) - (pc * 4)
-        c_patch(st, pc, arm_adr_x1(imm))
+        c_patch(st, pc, arm_adr_reg(rd, imm))
         fi = fi + 1
     }
 }
@@ -1295,6 +2222,9 @@ fn append_str_pool(buf: [i64], st: i64) -> [i64] {
         while si < sn {
             push(b, str_byte(s, si))
             si = si + 1
+        }
+        if map_get_i64(st, "sz" + i64_to_str(k)) == 1 {
+            push(b, 0)
         }
         k = k + 1
     }
@@ -1422,7 +2352,6 @@ fn main() {
         return
     }
 
-    // ARM64 targets (macOS, Linux, Windows)
     let st = map_new()
     map_set_i64(st, "clen", 0)
     map_set_i64(st, "scnt", 0)
@@ -1432,20 +2361,41 @@ fn main() {
     map_set_i64(st, "fn_gen", 0)
     if is_win {
         map_set_i64(st, "is_win", 1)
+        map_set_i64(st, "is_linux", 0)
         map_set_i64(st, "sys_reg", 16)
+        map_set_i64(st, "sys_read", 3)
         map_set_i64(st, "sys_write", 4)
+        map_set_i64(st, "sys_close", 6)
+        map_set_i64(st, "sys_lseek", 199)
+        map_set_i64(st, "sys_mmap", 197)
+        map_set_i64(st, "map_flags", 4098)
+        map_set_i64(st, "o_wcreat", 1537)
         map_set_i64(st, "sys_exit", 1)
         map_set_i64(st, "svc_insn", 3556773889)
     } else if is_linux {
         map_set_i64(st, "is_win", 0)
+        map_set_i64(st, "is_linux", 1)
         map_set_i64(st, "sys_reg", 8)
+        map_set_i64(st, "sys_read", 63)
         map_set_i64(st, "sys_write", 64)
+        map_set_i64(st, "sys_close", 57)
+        map_set_i64(st, "sys_lseek", 62)
+        map_set_i64(st, "sys_mmap", 222)
+        map_set_i64(st, "map_flags", 34)
+        map_set_i64(st, "o_wcreat", 577)
         map_set_i64(st, "sys_exit", 93)
         map_set_i64(st, "svc_insn", 3556769793)
     } else {
         map_set_i64(st, "is_win", 0)
+        map_set_i64(st, "is_linux", 0)
         map_set_i64(st, "sys_reg", 16)
+        map_set_i64(st, "sys_read", 3)
         map_set_i64(st, "sys_write", 4)
+        map_set_i64(st, "sys_close", 6)
+        map_set_i64(st, "sys_lseek", 199)
+        map_set_i64(st, "sys_mmap", 197)
+        map_set_i64(st, "map_flags", 4098)
+        map_set_i64(st, "o_wcreat", 1537)
         map_set_i64(st, "sys_exit", 1)
         map_set_i64(st, "svc_insn", 3556773889)
     }
@@ -1541,6 +2491,10 @@ fn main() {
                 w_written = w_written + 1
                 si = si + 1
             }
+            if map_get_i64(st, "sz" + i64_to_str(sk)) == 1 && w_written < 512 {
+                push(wb, 0)
+                w_written = w_written + 1
+            }
             sk = sk + 1
         }
         wb = emit_zeros(wb, 512 - w_written)
@@ -1635,7 +2589,6 @@ fn main() {
     b = emit_u32_le(b, 2097285)
     b = emit_u32_le(b, 0)
 
-    // __PAGEZERO
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 72)
     b = emit_ascii_pad(b, "__PAGEZERO", 16)
@@ -1648,7 +2601,6 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // __TEXT (dynamic 16 KB page-aligned size)
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 152)
     b = emit_ascii_pad(b, "__TEXT", 16)
@@ -1661,7 +2613,6 @@ fn main() {
     b = emit_u32_le(b, 1)
     b = emit_u32_le(b, 0)
 
-    // __text section
     b = emit_ascii_pad(b, "__text", 16)
     b = emit_ascii_pad(b, "__TEXT", 16)
     b = emit_u64_le(b, 1024, 1)
@@ -1675,19 +2626,16 @@ fn main() {
     b = emit_u32_le(b, 0)
     b = emit_u32_le(b, 0)
 
-    // LC_LOAD_DYLINKER
     b = emit_u32_le(b, 14)
     b = emit_u32_le(b, 32)
     b = emit_u32_le(b, 12)
     b = emit_ascii_pad(b, "/usr/lib/dyld", 20)
 
-    // LC_MAIN
     b = emit_u32_le(b, 2147483688)
     b = emit_u32_le(b, 24)
     b = emit_u64_le(b, 1024, 0)
     b = emit_u64_le(b, 0, 0)
 
-    // LC_BUILD_VERSION
     b = emit_u32_le(b, 50)
     b = emit_u32_le(b, 24)
     b = emit_u32_le(b, 1)
@@ -1695,7 +2643,6 @@ fn main() {
     b = emit_u32_le(b, 983040)
     b = emit_u32_le(b, 0)
 
-    // LC_LOAD_DYLIB
     b = emit_u32_le(b, 12)
     b = emit_u32_le(b, 56)
     b = emit_u32_le(b, 24)
@@ -1704,7 +2651,6 @@ fn main() {
     b = emit_u32_le(b, 65536)
     b = emit_ascii_pad(b, "/usr/lib/libSystem.B.dylib", 32)
 
-    // __LINKEDIT (starts right after __TEXT)
     b = emit_u32_le(b, 25)
     b = emit_u32_le(b, 72)
     b = emit_ascii_pad(b, "__LINKEDIT", 16)

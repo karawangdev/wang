@@ -201,4 +201,55 @@ test "$BIG_SZ" -gt 16384 || fail "expected > 16KB image, got $BIG_SZ"
 "$TMPD/big" | tail -n 1 | grep -q "dynamic_page_ok" || fail "big output"
 ok
 
+# 8. Zero-libc syscall runtime: mmap arena, argv, str_*, i64_to_str, fs_*
+cat << 'EOF' > "$TMPD/rt.wg"
+fn greet(name: str) -> str {
+    return "hi, " + name + "!"
+}
+
+fn main() -> i64 {
+    print_num(args_count())
+    let a1 = arg(1)
+    print(greet(a1))
+    print_num(str_len(a1))
+    print_num(str_byte(a1, 0))
+    print_num(str_byte(a1, 99))
+    print(str_slice(a1, 1, 4))
+    print_num(str_contains("karawangdev", "wang"))
+    print_num(str_contains("karawangdev", "rust"))
+    print_num(str_starts_with("wang_arm64", "wang"))
+    print_num(str_ends_with("wang_arm64", "arm64"))
+    print_num(a1 == "wang")
+    print_num(a1 != "kara")
+    print("num=" + i64_to_str(-42) + ":" + i64_to_str(0))
+    let path = "/tmp/wg_arm64_suite_rt.txt"
+    let wok = fs_write(path, "hello_zero_libc")
+    print_num(wok)
+    print_num(fs_exists(path))
+    print_num(fs_size(path))
+    print(fs_read(path))
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/rt.wg" -o "$TMPD/rt" >/dev/null
+rm -f /tmp/wg_arm64_suite_rt.txt
+OUT=$("$TMPD/rt" wang | tr '\n' '|')
+rm -f /tmp/wg_arm64_suite_rt.txt
+EXPECTED='2|hi, wang!|4|119|0|ang|1|0|1|1|1|1|num=-42:0|1|1|15|hello_zero_libc|'
+test "$OUT" = "$EXPECTED" || fail "rt got: $OUT"
+ok
+
+# 9. String literal ==/!= without explicit str_* calls (auto-enables rt)
+cat << 'EOF' > "$TMPD/streq_only.wg"
+fn main() -> i64 {
+    if "a" == "a" && "a" != "b" {
+        print("streq_auto_ok")
+    }
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/streq_only.wg" -o "$TMPD/streq_only" >/dev/null
+"$TMPD/streq_only" | grep -q "streq_auto_ok" || fail "streq_only"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

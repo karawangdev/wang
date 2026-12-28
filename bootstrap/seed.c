@@ -1275,13 +1275,38 @@ void wg_fn_print_help(void) {
     wg_print_str("  wangc_mini fmt [--check|--stdout] <f>   Canonical 4-space formatter");
     wg_print_str("  wangc_mini test [--json] <file.wg>      Run all fn test_*() functions");
     wg_print_str("  wangc_mini emit-c <file.wg> [-o out.c]  Emit standalone ISO C99");
-    wg_print_str("  wangc_mini build <file.wg> [-o out] [--strip]");
+    wg_print_str("  wangc_mini build <file.wg> [-o out] [--strip] [--backend=arm64]");
     wg_print_str("  wangc_mini run <file.wg>                Compile & execute");
 }
 
 void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_v_json_mode, const char * wg_v_out_p) {
         if (!wg_fs_exists(wg_v_src_p)) {
         wg_fn_diag_fail(wg_v_src_p,wg_v_json_mode,"W0001",0LL,0LL,wg_str_cat("file not found: ", wg_v_src_p));
+    }
+        if (wg_str_eq(wg_v_cmd, "build")&&wg_str_eq(wg_arg_val("--backend",""), "arm64")) {
+        const char * wg_v_bin="a.out";
+            if ((!wg_str_eq(wg_v_out_p, ""))) {wg_v_bin=wg_v_out_p;
+        }
+        const char * wg_v_tool="";
+        const char * wg_v_home=wg_env_get("HOME");
+            if (wg_fs_exists("./tools/wang_arm64")) {
+            wg_v_tool="./tools/wang_arm64";
+            }else if ((!wg_str_eq(wg_v_home, ""))&&wg_fs_exists(wg_str_cat(wg_v_home, "/.local/bin/wang_arm64"))) {
+            wg_v_tool=wg_str_cat(wg_v_home, "/.local/bin/wang_arm64");
+            }else  {
+            wg_eprint("wangc: --backend=arm64 requires wang_arm64 (run: make install-arm64)");
+            wg_exit(1LL);
+        }
+        const char * wg_v_acmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_shell_quote(wg_v_tool), " "), wg_shell_quote(wg_v_src_p)), " -o "), wg_shell_quote(wg_v_bin));
+        const char * wg_v_tgt=wg_arg_val("--target","");
+            if ((!wg_str_eq(wg_v_tgt, ""))) {
+            wg_v_acmd=wg_str_cat(wg_str_cat(wg_v_acmd, " --target="), wg_shell_quote(wg_v_tgt));
+        }
+        const char * wg_v__ao=wg_proc_run(wg_v_acmd);
+            if (wg_proc_last_code()!=0LL) {
+            wg_exit(1LL);
+        }
+        return;
     }
     const char * wg_v_src=wg_fn_load_with_imports(wg_v_src_p);
     WgVecI64 wg_v_tk_kind={0};
