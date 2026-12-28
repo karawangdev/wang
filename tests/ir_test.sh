@@ -387,4 +387,28 @@ fn main() -> i64 {
 EOF
 check_parity wasm_rt "$TMPD/wasm_rt.wg" "Hello, Karawang!,16,1,1,1,0,30,465,100,0,kara-wang-wasm,"
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec + x86_64 ELF64 + C99 + SCEV + fused slice_trim)."
+# 16. WASM i64_to_str + str_slice + str_trim + fused trim_slice_len + bin-accum edge cases
+cat << 'EOF' > "$TMPD/wasm_str_ext.wg"
+fn f2(n: i64) -> i64 {
+    if n <= 2 { return n }
+    return f2(n - 1) + f2(n - 3)
+}
+fn main() -> i64 {
+    print(i64_to_str(0))
+    print(i64_to_str(-42))
+    print(i64_to_str(9223372036854775807))
+    print(i64_to_str(-9223372036854775807 - 1))
+    print("[" + str_slice("karawangdev", 4, 8) + "]")
+    print("[" + str_slice("short", -5, 99) + "]")
+    print("[" + str_trim("  \t hello wasm \r\n ") + "]")
+    print("[" + str_trim("   ") + "]")
+    let src = "    karawang_zero_cc_benchmark_string    "
+    print_num(str_len(str_trim(str_slice(src, 2, 39))))
+    print_num(f2(-5))
+    print_num(f2(8))
+    return 0
+}
+EOF
+check_parity wasm_str_ext "$TMPD/wasm_str_ext.wg" "0,-42,9223372036854775807,-9223372036854775808,[wang],[short],[hello wasm],[],33,-5,15,"
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec/itoa/slice/trim + x86_64 ELF64 + C99 + bin-accum + SCEV)."
