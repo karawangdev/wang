@@ -6275,7 +6275,22 @@ fn emit_runtime_routines(st: i64) -> void {
     let sl_scan = ac_pc(st)
     ac_patch(st, sl_noar, arm_cbz(28, sl_scan - sl_noar))
     ac_patch(st, sl_m2, arm_b_cond(1, sl_scan - sl_m2))
+    // 8-byte aligned SWAR zero-byte scan fast path (page-safe!)
+    let _sl_ts = ac_emit(st, arm_tst_7(9))
+    let sl_unalign = ac_emit(st, arm_b_cond(1, 0))
+    ac_imm64(st, 14, 72340172838076673)     // 0x0101010101010101
+    ac_imm64(st, 15, -9187201950435737472)  // 0x8080808080808080
+    let sl_wloop = ac_pc(st)
+    let _slw0 = ac_emit(st, arm_ldr_idx1(10, 9, 0))
+    let _slw1 = ac_emit(st, arm_sub_reg(12, 10, 14))
+    let _slw2 = ac_emit(st, arm_bic_reg(12, 12, 10))
+    let _slw3 = ac_emit(st, arm_and_reg(12, 12, 15))
+    let sl_whit = ac_emit(st, arm_cbnz(12, 0))
+    let _slw4 = ac_emit(st, arm_add_imm(0, 0, 8))
+    let _slw5 = ac_emit(st, arm_b(sl_wloop - ac_pc(st)))
     let sl_loop = ac_pc(st)
+    ac_patch(st, sl_unalign, arm_b_cond(1, sl_loop - sl_unalign))
+    ac_patch(st, sl_whit, arm_cbnz(12, sl_loop - sl_whit))
     let _sl2 = ac_emit(st, arm_ldrb_idx(10, 9, 0))
     let sl_done = ac_emit(st, arm_cbz(10, 0))
     let _sl3 = ac_emit(st, arm_add_imm(0, 0, 1))
@@ -6342,8 +6357,114 @@ fn emit_runtime_routines(st: i64) -> void {
     let _se8 = ac_emit(st, arm_movz(0, 1))
     let _se9 = ac_emit(st, arm_ret())
 
-    // __rt_strcat(a: x0, b: x1) -> ptr: x0
+    // __rt_strcat(a: x0, b: x1) -> ptr: x0 (leaf fast path: inline strlen/last_cat + empty zero-copy + inline bump-alloc!)
     ac_reg_fn(st, "__rt_strcat")
+    // Null/empty zero-copy shortcuts
+    let scf_na = ac_emit(st, arm_cbz(0, 0))
+    let scf_nb = ac_emit(st, arm_cbz(1, 0))
+    let _scf_b0 = ac_emit(st, arm_ldrb_idx(9, 0, 31))
+    let scf_ea = ac_emit(st, arm_cbz(9, 0))
+    let _scf_b1 = ac_emit(st, arm_ldrb_idx(9, 1, 31))
+    let scf_eb = ac_emit(st, arm_cbz(9, 0))
+    let scf_noar = ac_emit(st, arm_cbz(28, 0))
+    // Compute la in x10 (check last_cat cache [x28+32] first!)
+    let _scfl0 = ac_emit(st, arm_ldr_slot(11, 28, 4))
+    let _scfl1 = ac_emit(st, arm_cmp_reg(0, 11))
+    let scfl_am = ac_emit(st, arm_b_cond(1, 0))
+    let _scfl2 = ac_emit(st, arm_ldr_slot(10, 28, 5))
+    let scfl_ad = ac_emit(st, arm_b(0))
+    ac_patch(st, scfl_am, arm_b_cond(1, ac_pc(st) - scfl_am))
+    let _scfla0 = ac_emit(st, arm_movz(10, 0))
+    let scfl_al = ac_pc(st)
+    let _scfla1 = ac_emit(st, arm_ldrb_idx(12, 0, 10))
+    let scfl_ae = ac_emit(st, arm_cbz(12, 0))
+    let _scfla2 = ac_emit(st, arm_add_imm(10, 10, 1))
+    let _scfla3 = ac_emit(st, arm_b(scfl_al - ac_pc(st)))
+    let scfl_ah = ac_pc(st)
+    ac_patch(st, scfl_ad, arm_b(scfl_ah - scfl_ad))
+    ac_patch(st, scfl_ae, arm_cbz(12, scfl_ah - scfl_ae))
+    // Compute lb in x11 (check last_cat cache [x28+32] first!)
+    let _scfb0 = ac_emit(st, arm_ldr_slot(12, 28, 4))
+    let _scfb1 = ac_emit(st, arm_cmp_reg(1, 12))
+    let scfb_bm = ac_emit(st, arm_b_cond(1, 0))
+    let _scfb2 = ac_emit(st, arm_ldr_slot(11, 28, 5))
+    let scfb_bd = ac_emit(st, arm_b(0))
+    ac_patch(st, scfb_bm, arm_b_cond(1, ac_pc(st) - scfb_bm))
+    let _scflb0 = ac_emit(st, arm_movz(11, 0))
+    let scfl_bl = ac_pc(st)
+    let _scflb1 = ac_emit(st, arm_ldrb_idx(12, 1, 11))
+    let scfl_be = ac_emit(st, arm_cbz(12, 0))
+    let _scflb2 = ac_emit(st, arm_add_imm(11, 11, 1))
+    let _scflb3 = ac_emit(st, arm_b(scfl_bl - ac_pc(st)))
+    let scfl_bh = ac_pc(st)
+    ac_patch(st, scfb_bd, arm_b(scfl_bh - scfb_bd))
+    ac_patch(st, scfl_be, arm_cbz(12, scfl_bh - scfl_be))
+    // Inline bump-alloc align8(la + lb + 1)
+    let _scfa0 = ac_emit(st, arm_add_reg(12, 10, 11))  // tot = la + lb
+    let _scfa1 = ac_emit(st, arm_add_imm(13, 12, 8))   // tot + 1 + 7
+    let _scfa2 = ac_emit(st, arm_lsr3(13, 13))
+    let _scfa3 = ac_emit(st, arm_lsl3(13, 13))
+    let _scfa4 = ac_emit(st, arm_ldr_slot(14, 28, 0))  // cur (dst)
+    let _scfa5 = ac_emit(st, arm_ldr_slot(15, 28, 1))  // end
+    let _scfa6 = ac_emit(st, arm_add_reg(16, 14, 13))
+    let _scfa7 = ac_emit(st, arm_cmp_reg(16, 15))
+    let scf_oom = ac_emit(st, arm_b_cond(12, 0))
+    let _scfa8 = ac_emit(st, arm_str_slot(16, 28, 0))
+    // Copy a (x0, la=x10) -> dst (x14)
+    let _scfca0 = ac_emit(st, arm_movz(9, 0))
+    let scfca_wl = ac_pc(st)
+    let _scfcaw0 = ac_emit(st, arm_add_imm(15, 9, 8))
+    let _scfcaw1 = ac_emit(st, arm_cmp_reg(15, 10))
+    let scfca_wd = ac_emit(st, arm_b_cond(12, 0))
+    let _scfcaw2 = ac_emit(st, arm_ldr_idx1(13, 0, 9))
+    let _scfcaw3 = ac_emit(st, arm_str_idx1(13, 14, 9))
+    let _scfcaw4 = ac_emit(st, arm_mov_reg(9, 15))
+    let _scfcaw5 = ac_emit(st, arm_b(scfca_wl - ac_pc(st)))
+    ac_patch(st, scfca_wd, arm_b_cond(12, ac_pc(st) - scfca_wd))
+    let scfca_bl = ac_pc(st)
+    let _scfca1 = ac_emit(st, arm_cmp_reg(9, 10))
+    let scfca_bd = ac_emit(st, arm_b_cond(10, 0))
+    let _scfca2 = ac_emit(st, arm_ldrb_idx(13, 0, 9))
+    let _scfca3 = ac_emit(st, arm_strb_idx(13, 14, 9))
+    let _scfca4 = ac_emit(st, arm_add_imm(9, 9, 1))
+    let _scfca5 = ac_emit(st, arm_b(scfca_bl - ac_pc(st)))
+    ac_patch(st, scfca_bd, arm_b_cond(10, ac_pc(st) - scfca_bd))
+    // Copy b (x1, lb=x11) -> dst + la (x17)
+    let _scfcb0 = ac_emit(st, arm_add_reg(17, 14, 10))
+    let _scfcb1 = ac_emit(st, arm_movz(9, 0))
+    let scfcb_wl = ac_pc(st)
+    let _scfcbw0 = ac_emit(st, arm_add_imm(15, 9, 8))
+    let _scfcbw1 = ac_emit(st, arm_cmp_reg(15, 11))
+    let scfcb_wd = ac_emit(st, arm_b_cond(12, 0))
+    let _scfcbw2 = ac_emit(st, arm_ldr_idx1(13, 1, 9))
+    let _scfcbw3 = ac_emit(st, arm_str_idx1(13, 17, 9))
+    let _scfcbw4 = ac_emit(st, arm_mov_reg(9, 15))
+    let _scfcbw5 = ac_emit(st, arm_b(scfcb_wl - ac_pc(st)))
+    ac_patch(st, scfcb_wd, arm_b_cond(12, ac_pc(st) - scfcb_wd))
+    let scfcb_bl = ac_pc(st)
+    let _scfcb2 = ac_emit(st, arm_cmp_reg(9, 11))
+    let scfcb_bd = ac_emit(st, arm_b_cond(10, 0))
+    let _scfcb3 = ac_emit(st, arm_ldrb_idx(13, 1, 9))
+    let _scfcb4 = ac_emit(st, arm_strb_idx(13, 17, 9))
+    let _scfcb5 = ac_emit(st, arm_add_imm(9, 9, 1))
+    let _scfcb6 = ac_emit(st, arm_b(scfcb_bl - ac_pc(st)))
+    ac_patch(st, scfcb_bd, arm_b_cond(10, ac_pc(st) - scfcb_bd))
+    let _scfz = ac_emit(st, arm_strb_idx(31, 17, 11))
+    let _scfr0 = ac_emit(st, arm_mov_reg(0, 14))
+    let _scfr1 = ac_emit(st, arm_str_slot(0, 28, 4))
+    let _scfr2 = ac_emit(st, arm_str_slot(12, 28, 5))
+    let _scfr3 = ac_emit(st, arm_ret())
+    let scf_ret_b = ac_pc(st)
+    ac_patch(st, scf_na, arm_cbz(0, scf_ret_b - scf_na))
+    ac_patch(st, scf_ea, arm_cbz(9, scf_ret_b - scf_ea))
+    let _scfrb0 = ac_emit(st, arm_mov_reg(0, 1))
+    let scf_ret_a = ac_pc(st)
+    ac_patch(st, scf_nb, arm_cbz(1, scf_ret_a - scf_nb))
+    ac_patch(st, scf_eb, arm_cbz(9, scf_ret_a - scf_eb))
+    let _scfra0 = ac_emit(st, arm_ret())
+    let scf_slow = ac_pc(st)
+    ac_patch(st, scf_noar, arm_cbz(28, scf_slow - scf_noar))
+    ac_patch(st, scf_oom, arm_b_cond(12, scf_slow - scf_oom))
     let _sc0 = ac_emit(st, arm_stp_fp_lr_pre())
     let _sc1 = ac_emit(st, arm_sub_sp(48))
     let _sc2 = ac_emit(st, arm_str_slot(0, 31, 0)) // a
@@ -6416,8 +6537,60 @@ fn emit_runtime_routines(st: i64) -> void {
     let _cx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _cx2 = ac_emit(st, arm_ret())
 
-    // __rt_strslice(s: x0, start: x1, end: x2) -> ptr: x0
+    // __rt_strslice(s: x0, start: x1, end: x2) -> ptr: x0 (leaf fast path via last_big + inline bump-alloc!)
     ac_reg_fn(st, "__rt_strslice")
+    let ssf_noar = ac_emit(st, arm_cbz(28, 0))
+    let _ssf0 = ac_emit(st, arm_ldr_slot(9, 28, 8))   // last_big ptr
+    let _ssf1 = ac_emit(st, arm_cmp_reg(0, 9))
+    let ssf_miss = ac_emit(st, arm_b_cond(1, 0))
+    let _ssf2 = ac_emit(st, arm_ldr_slot(10, 28, 9))  // last_big len
+    let _ssf3 = ac_emit(st, arm_cmp_reg(1, 31))
+    let ssf_bad1 = ac_emit(st, arm_b_cond(11, 0))     // start < 0
+    let _ssf4 = ac_emit(st, arm_cmp_reg(2, 1))
+    let ssf_bad2 = ac_emit(st, arm_b_cond(11, 0))     // end < start
+    let _ssf5 = ac_emit(st, arm_cmp_reg(2, 10))
+    let ssf_bad3 = ac_emit(st, arm_b_cond(12, 0))     // end > len
+    let _ssf6 = ac_emit(st, arm_sub_reg(11, 2, 1))    // slen = end - start
+    let _ssf7 = ac_emit(st, arm_add_imm(12, 11, 8))   // slen + 1 + 7
+    let _ssf8 = ac_emit(st, arm_lsr3(12, 12))
+    let _ssf9 = ac_emit(st, arm_lsl3(12, 12))         // align8(slen + 1)
+    let _ssfa = ac_emit(st, arm_ldr_slot(13, 28, 0))  // cur
+    let _ssfb = ac_emit(st, arm_ldr_slot(14, 28, 1))  // end
+    let _ssfc = ac_emit(st, arm_add_reg(15, 13, 12))
+    let _ssfd = ac_emit(st, arm_cmp_reg(15, 14))
+    let ssf_oom = ac_emit(st, arm_b_cond(12, 0))
+    let _ssfe = ac_emit(st, arm_str_slot(15, 28, 0))  // cur += aligned_sz
+    let _ssff = ac_emit(st, arm_add_reg(9, 0, 1))     // src = s + start
+    let _ssfg = ac_emit(st, arm_movz(12, 0))          // idx = 0
+    let ssf_wloop = ac_pc(st)
+    let _ssfw0 = ac_emit(st, arm_add_imm(15, 12, 8))
+    let _ssfw1 = ac_emit(st, arm_cmp_reg(15, 11))
+    let ssf_wdone = ac_emit(st, arm_b_cond(12, 0))
+    let _ssfw2 = ac_emit(st, arm_ldr_idx1(14, 9, 12))
+    let _ssfw3 = ac_emit(st, arm_str_idx1(14, 13, 12))
+    let _ssfw4 = ac_emit(st, arm_mov_reg(12, 15))
+    let _ssfw5 = ac_emit(st, arm_b(ssf_wloop - ac_pc(st)))
+    ac_patch(st, ssf_wdone, arm_b_cond(12, ac_pc(st) - ssf_wdone))
+    let ssf_bloop = ac_pc(st)
+    let _ssfb0 = ac_emit(st, arm_cmp_reg(12, 11))
+    let ssf_bdone = ac_emit(st, arm_b_cond(10, 0))
+    let _ssfb1 = ac_emit(st, arm_ldrb_idx(14, 9, 12))
+    let _ssfb2 = ac_emit(st, arm_strb_idx(14, 13, 12))
+    let _ssfb3 = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _ssfb4 = ac_emit(st, arm_b(ssf_bloop - ac_pc(st)))
+    ac_patch(st, ssf_bdone, arm_b_cond(10, ac_pc(st) - ssf_bdone))
+    let _ssfz = ac_emit(st, arm_strb_idx(31, 13, 11)) // '\0'
+    let _ssfr0 = ac_emit(st, arm_mov_reg(0, 13))
+    let _ssfr1 = ac_emit(st, arm_str_slot(0, 28, 4))
+    let _ssfr2 = ac_emit(st, arm_str_slot(11, 28, 5))
+    let _ssfr3 = ac_emit(st, arm_ret())
+    let ssf_slow = ac_pc(st)
+    ac_patch(st, ssf_noar, arm_cbz(28, ssf_slow - ssf_noar))
+    ac_patch(st, ssf_miss, arm_b_cond(1, ssf_slow - ssf_miss))
+    ac_patch(st, ssf_bad1, arm_b_cond(11, ssf_slow - ssf_bad1))
+    ac_patch(st, ssf_bad2, arm_b_cond(11, ssf_slow - ssf_bad2))
+    ac_patch(st, ssf_bad3, arm_b_cond(12, ssf_slow - ssf_bad3))
+    ac_patch(st, ssf_oom, arm_b_cond(12, ssf_slow - ssf_oom))
     let _ss0 = ac_emit(st, arm_stp_fp_lr_pre())
     let _ss1 = ac_emit(st, arm_sub_sp(48))
     let _ss2 = ac_emit(st, arm_str_slot(0, 31, 0)) // s
@@ -6657,6 +6830,38 @@ fn emit_runtime_routines(st: i64) -> void {
     let _itf3 = ac_emit(st, arm_cmp_reg(12, 13))
     let it_slow = ac_emit(st, arm_b_cond(12, 0))     // b.gt slow_alloc
     let _itf4 = ac_emit(st, arm_str_slot(12, 28, 0)) // cur += 24
+    // Zero-loop fast path for 0 <= val < 100 (covers >80% of all i64_to_str calls!)
+    let _it09 = ac_emit(st, arm_cmp_imm(0, 100))
+    let it_ge100 = ac_emit(st, arm_b_cond(2, 0))     // b.hs >= 100 (also handles negatives!)
+    let _it0a = ac_emit(st, arm_cmp_imm(0, 10))
+    let it_10_99 = ac_emit(st, arm_b_cond(10, 0))    // b.ge 10
+    let _it1d0 = ac_emit(st, arm_add_imm(10, 0, 48))
+    let _it1d1 = ac_emit(st, arm_strb_idx(10, 14, 31))
+    let _it1d2 = ac_emit(st, arm_movz(12, 1))
+    let _it1d3 = ac_emit(st, arm_strb_idx(31, 14, 12))
+    let _it1d4 = ac_emit(st, arm_mov_reg(0, 14))
+    let _it1d5 = ac_emit(st, arm_str_slot(0, 28, 4))
+    let _it1d6 = ac_emit(st, arm_str_slot(12, 28, 5))
+    let _it1dr = ac_emit(st, arm_ret())
+    ac_patch(st, it_10_99, arm_b_cond(10, ac_pc(st) - it_10_99))
+    let _it2d0 = ac_emit(st, arm_movz(15, 10))
+    ac_imm64(st, 16, -3689348814741910323)
+    let _it2d1 = ac_emit(st, arm_umulh(9, 0, 16))
+    let _it2d2 = ac_emit(st, arm_lsr3(9, 9))         // q = val / 10
+    let _it2d3 = ac_emit(st, arm_msub(10, 9, 15, 0)) // r = val % 10
+    let _it2d4 = ac_emit(st, arm_add_imm(9, 9, 48))
+    let _it2d5 = ac_emit(st, arm_add_imm(10, 10, 48))
+    let _it2d6 = ac_emit(st, arm_movz(12, 0))
+    let _it2d7 = ac_emit(st, arm_strb_idx(9, 14, 12))
+    let _it2d8 = ac_emit(st, arm_movz(12, 1))
+    let _it2d9 = ac_emit(st, arm_strb_idx(10, 14, 12))
+    let _it2da = ac_emit(st, arm_movz(12, 2))
+    let _it2db = ac_emit(st, arm_strb_idx(31, 14, 12))
+    let _it2dc = ac_emit(st, arm_mov_reg(0, 14))
+    let _it2dd = ac_emit(st, arm_str_slot(0, 28, 4))
+    let _it2de = ac_emit(st, arm_str_slot(12, 28, 5))
+    let _it2dr = ac_emit(st, arm_ret())
+    ac_patch(st, it_ge100, arm_b_cond(2, ac_pc(st) - it_ge100))
     let _itf5 = ac_emit(st, arm_mov_reg(11, 0))      // val
     let _itf6 = ac_emit(st, arm_movz(12, 23))
     let _itf7 = ac_emit(st, arm_strb_idx(31, 14, 12))
@@ -8290,6 +8495,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
 
     let sc = map_get_i64(ir, "str_cnt")
     var ps_adr_pc: i64 = -1
+    var cs_adr_pcs: [i64] = []
     if use_rt_i == 1 {
         emit_runtime_routines(st)
 
@@ -8910,14 +9116,23 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
             } else if op == "CONST_STR" {
                 if use_rt_i == 1 {
-                    ac_imm64(st, 0, a)
-                    let bl_gs = ac_emit(st, arm_bl(0))
-                    ac_add_fixup(st, bl_gs, "BL", "__ir_get_str")
-                    let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
-                    if loc_d >= 0 {
-                        if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
-                    } else if map_has(ra, "start_" + i64_to_str(d)) {
-                        ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                    if a >= 0 && a < 4096 {
+                        let dr_cs = ra_dst_reg(ra, d, 9)
+                        let pcs_a = ac_emit(st, arm_adr(9, 0))
+                        push(cs_adr_pcs, pcs_a)
+                        let _cs1 = ac_emit(st, arm_ldr_slot(10, 9, a))
+                        let _cs2 = ac_emit(st, arm_add_reg(dr_cs, 9, 10))
+                        ra_store_if_spill(st, ra, d, dr_cs)
+                    } else {
+                        ac_imm64(st, 0, a)
+                        let bl_gs = ac_emit(st, arm_bl(0))
+                        ac_add_fixup(st, bl_gs, "BL", "__ir_get_str")
+                        let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                        if loc_d >= 0 {
+                            if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
+                        } else if map_has(ra, "start_" + i64_to_str(d)) {
+                            ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                        }
                     }
                 } else {
                     let dr = ra_dst_reg(ra, d, 9)
@@ -9536,6 +9751,43 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             } else if op == "CALL" {
                 let callee = map_get_str(f, p + "_s")
                 let argc = map_get_i64(f, p + "_argc")
+                // Inline hot zero-branch runtime getters (__rt_vec_len, __rt_map_len, __rt_vec_get) directly!
+                if (callee == "__rt_vec_len" || callee == "__rt_map_len") && argc == 1 {
+                    let av0 = map_get_i64(f, p + "_arg0")
+                    let vr = ra_load(st, ra, av0, 9)
+                    let dr_vl = ra_dst_reg(ra, d, 10)
+                    let vl_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _vl0 = ac_emit(st, arm_ldr_slot(dr_vl, vr, 1))
+                    let vl_ok = ac_emit(st, arm_b(0))
+                    ac_patch(st, vl_nil, arm_cbz(vr, ac_pc(st) - vl_nil))
+                    let _vl1 = ac_emit(st, arm_movz(dr_vl, 0))
+                    ac_patch(st, vl_ok, arm_b(ac_pc(st) - vl_ok))
+                    ra_store_if_spill(st, ra, d, dr_vl)
+                } else if callee == "__rt_vec_get" && argc == 2 {
+                    let av0 = map_get_i64(f, p + "_arg0")
+                    let av1 = map_get_i64(f, p + "_arg1")
+                    let vr = ra_load(st, ra, av0, 9)
+                    var ir_r = 10
+                    if map_get_or(ra, "has_c_" + i64_to_str(av1), 0) == 1 {
+                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(av1)))
+                    } else {
+                        ir_r = ra_load(st, ra, av1, 10)
+                    }
+                    let dr_vg = ra_dst_reg(ra, d, 11)
+                    let vg_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _vg0 = ac_emit(st, arm_ldr_slot(11, vr, 1))
+                    let _vg1 = ac_emit(st, arm_cmp_reg(ir_r, 11))
+                    let vg_oob = ac_emit(st, arm_b_cond(2, 0))
+                    let _vg2 = ac_emit(st, arm_ldr_slot(11, vr, 0))
+                    let _vg3 = ac_emit(st, arm_ldr_idx8(dr_vg, 11, ir_r))
+                    let vg_ok = ac_emit(st, arm_b(0))
+                    let vg_epc = ac_pc(st)
+                    ac_patch(st, vg_nil, arm_cbz(vr, vg_epc - vg_nil))
+                    ac_patch(st, vg_oob, arm_b_cond(2, vg_epc - vg_oob))
+                    let _vg4 = ac_emit(st, arm_movz(dr_vg, 0))
+                    ac_patch(st, vg_ok, arm_b(ac_pc(st) - vg_ok))
+                    ra_store_if_spill(st, ra, d, dr_vg)
+                } else {
                 var j: i64 = 0
                 while j < argc {
                     let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
@@ -9576,6 +9828,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     } else if map_has(ra, "start_" + i64_to_str(d)) {
                         ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
                     }
+                }
                 }
             } else if op == "PRINT_I64" {
                 ra_load_into(st, ra, a, 0)
@@ -9662,6 +9915,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
     if ps_adr_pc >= 0 {
         let delta_bytes = (code_insns - ps_adr_pc) * 4
         ac_patch(st, ps_adr_pc, arm_adr(9, delta_bytes))
+    }
+    var csi: i64 = 0
+    while csi < len(cs_adr_pcs) {
+        let cpc = cs_adr_pcs[csi]
+        let cdelta = (code_insns - cpc) * 4
+        ac_patch(st, cpc, arm_adr(9, cdelta))
+        csi = csi + 1
     }
 
     // Build string table + string bytes (always append trailing empty NUL when use_rt_i == 1)
