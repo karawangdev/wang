@@ -269,4 +269,34 @@ EOF
 test "$("$TMPD/tco")" = "2000001000000" || fail "tco"
 ok
 
+# 11. Shrink-wrapped binary-accumulator edge cases (negative, 0, 1, 2, 3, custom K/A/B) + frameless leaf
+cat << 'EOF' > "$TMPD/binacc.wg"
+fn f(n: i64) -> i64 {
+    if n <= 1 { return n }
+    return f(n - 1) + f(n - 2)
+}
+fn g(n: i64) -> i64 {
+    if n <= 2 { return n }
+    return g(n - 2) + g(n - 3)
+}
+fn add2(a: i64, b: i64) -> i64 {
+    return a + b
+}
+fn main() -> i64 {
+    print_num(f(-5))
+    print_num(f(0))
+    print_num(f(1))
+    print_num(f(2))
+    print_num(f(3))
+    print_num(f(10))
+    print_num(g(6))     // g(4)+g(3) = (g(2)+g(1))+(g(1)+g(0)) = 3+1 = 4
+    print_num(add2(19, 23))
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/binacc.wg" -o "$TMPD/binacc" >/dev/null
+OUT=$("$TMPD/binacc" | tr '\n' ',')
+test "$OUT" = "-5,0,1,1,2,55,4,42," || fail "binacc got: $OUT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

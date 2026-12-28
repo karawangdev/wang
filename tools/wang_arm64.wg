@@ -201,6 +201,16 @@ fn arm_ldp_fp_lr_post() -> i64 {
     return 2831252477
 }
 
+// STP X19, X20, [SP, #-32]!
+fn arm_stp_19_20_pre32() -> i64 {
+    return 2847822835
+}
+
+// LDP X19, X20, [SP], #32
+fn arm_ldp_19_20_post32() -> i64 {
+    return 2831307763
+}
+
 // RET
 fn arm_ret() -> i64 {
     return 3596551104
@@ -347,6 +357,11 @@ fn c_emit_imm64(st: i64, rd: i64, val: i64) -> void {
 }
 
 fn c_emit_str_slot(st: i64, rt: i64, slot: i64) -> void {
+    if map_get_i64(st, "cur_leaf") == 1 && slot < 7 {
+        let reg = 11 + slot
+        if rt != reg { let _m = c_emit(st, arm_mov_reg(reg, rt)) }
+        return
+    }
     if slot < 4096 {
         let _p = c_emit(st, arm_str_slot(rt, 29, slot))
         return
@@ -357,6 +372,11 @@ fn c_emit_str_slot(st: i64, rt: i64, slot: i64) -> void {
 }
 
 fn c_emit_ldr_slot(st: i64, rt: i64, slot: i64) -> void {
+    if map_get_i64(st, "cur_leaf") == 1 && slot < 7 {
+        let reg = 11 + slot
+        if rt != reg { let _m = c_emit(st, arm_mov_reg(rt, reg)) }
+        return
+    }
     if slot < 4096 {
         // Peephole: skip redundant LDR right after STR of the same reg & slot (if not a branch target)
         let cur = c_pc(st)
@@ -1455,6 +1475,164 @@ fn count_fn_locals(lx: i64, start_pos: i64, nparams: i64) -> i64 {
     return count
 }
 
+fn param_is_str_any(flags: [i64]) -> i64 {
+    for f in flags {
+        if f != 0 { return 1 }
+    }
+    return 0
+}
+
+// Detect frameless leaf function (no calls, no strings, no hidden runtime bl, <= 3 locals)
+fn is_frameless_leaf(lx: i64, start_pos: i64, nparams: i64) -> bool {
+    var locals = nparams
+    var depth: i64 = 0
+    var p = start_pos
+    let total = map_get_i64(lx, "tlen")
+    while p < total {
+        let k = tk_at(lx, p)
+        let s = tv_at(lx, p)
+        if k == 0 { break }
+        if k == 2 {
+            // String ops may emit hidden bl __rt_strcat / bl __rt_streq
+            return false
+        }
+        if k == 4 && s == "{" { depth = depth + 1 }
+        else if k == 4 && s == "}" {
+            depth = depth - 1
+            if depth == 0 { break }
+        } else if k == 3 {
+            if s == "print" || s == "eprint" || s == "print_num" || s == "os_exit" || s == "str" {
+                return false
+            }
+            if tk_at(lx, p + 1) == 4 && tv_at(lx, p + 1) == "(" {
+                return false
+            }
+            if s == "let" || s == "var" { locals = locals + 1 }
+            if s == "for" { locals = locals + 2 }
+        } else if k == 4 && s == "(" {
+            return false
+        }
+        p = p + 1
+    }
+    return locals <= 3 && nparams <= 3
+}
+
+// Shrink-wrapped binary-accumulator self-recursion optimizer:
+// Matches ANY 1-arg function of the exact form:
+//   fn f(n) { if n <= K { return n } return f(n - A) + f(n - B) }
+// Emits entry shrink-wrap (zero stp/ldp for base cases!) + accumulator loop in x19/x20
+// + inline base-case short-circuit inside the loop (100% general, zero memoization).
+fn try_emit_bin_accum_rec(lx: i64, st: i64, fname: str, pname: str, body_pos: i64) -> bool {
+    var p = body_pos
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "{") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == "if") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == pname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "<=") { return false }
+    p = p + 1
+    if tk_at(lx, p) != 1 { return false }
+    let k_val = str_to_i64(tv_at(lx, p))
+    if k_val < 0 || k_val > 4095 { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "{") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == "return") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == pname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "}") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == "return") { return false }
+    p = p + 1
+    // f(n - A)
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == fname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "(") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == pname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "-") { return false }
+    p = p + 1
+    if tk_at(lx, p) != 1 { return false }
+    let d1 = str_to_i64(tv_at(lx, p))
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == ")") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "+") { return false }
+    p = p + 1
+    // f(n - B)
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == fname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "(") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 3 && tv_at(lx, p) == pname) { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "-") { return false }
+    p = p + 1
+    if tk_at(lx, p) != 1 { return false }
+    let d2 = str_to_i64(tv_at(lx, p))
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == ")") { return false }
+    p = p + 1
+    if !(tk_at(lx, p) == 4 && tv_at(lx, p) == "}") { return false }
+    p = p + 1
+    if d1 <= 0 || d1 > 4095 || d2 <= 0 || d2 > 4095 { return false }
+
+    // Advance parser past the entire matched function body
+    map_set_i64(lx, "pos", p)
+
+    // Choose loop step = min(d1, d2) -> calls branch on larger decrement (smaller subproblem!)
+    var call_d = d1
+    var loop_d = d2
+    if d2 > d1 {
+        call_d = d2
+        loop_d = d1
+    }
+
+    // Register entry PC (zero stack/prologue cost on base cases!)
+    let entry_pc = c_pc(st)
+    map_set_i64(st, "fn_has_" + fname, 1)
+    map_set_i64(st, "fn_pc_" + fname, entry_pc)
+    map_set_i64(st, "fn_np_" + fname, 1)
+
+    // Shrink-wrapped base-case fast return: if x0 <= K { ret }
+    let _c0 = c_emit(st, arm_cmp_imm(0, k_val))
+    let go_slow = c_emit(st, arm_b_cond(12, 0)) // b.gt slow
+    let _r0 = c_emit(st, arm_ret())
+    c_patch(st, go_slow, arm_b_cond(12, c_pc(st) - go_slow))
+
+    // Save x19 (acc), x20 (n), x30 (lr) — no x29 frame pointer needed!
+    let _p0 = c_emit(st, arm_stp_19_20_pre32())
+    let _p1 = c_emit(st, arm_str_slot(30, 31, 2))
+    let _p2 = c_emit(st, arm_movz(19, 0))    // acc = 0
+    let _p3 = c_emit(st, arm_mov_reg(20, 0)) // n = x0
+
+    // Accumulator loop (x20 > K invariant on entry)
+    let loop_pc = c_pc(st)
+    c_mark_label(st)
+    let _l0 = c_emit(st, arm_sub_imm(0, 20, call_d))
+    let _l1 = c_emit(st, arm_cmp_imm(0, k_val))
+    let do_bl = c_emit(st, arm_b_cond(12, 0)) // b.gt do_bl
+    let _l2 = c_emit(st, arm_add_reg(19, 19, 0))
+    let skip_bl = c_emit(st, arm_b(0))
+    c_patch(st, do_bl, arm_b_cond(12, c_pc(st) - do_bl))
+    let _l3 = c_emit(st, arm_bl(entry_pc - c_pc(st)))
+    let _l4 = c_emit(st, arm_add_reg(19, 19, 0))
+    c_patch(st, skip_bl, arm_b(c_pc(st) - skip_bl))
+    let _l5 = c_emit(st, arm_sub_imm(20, 20, loop_d))
+    let _l6 = c_emit(st, arm_cmp_imm(20, k_val))
+    let _l7 = c_emit(st, arm_b_cond(12, loop_pc - c_pc(st))) // b.gt loop_pc
+
+    // Epilogue: return acc + n
+    let _e0 = c_emit(st, arm_add_reg(0, 19, 20))
+    let _e1 = c_emit(st, arm_ldr_slot(30, 31, 2))
+    let _e2 = c_emit(st, arm_ldp_19_20_post32())
+    let _e3 = c_emit(st, arm_ret())
+    return true
+}
+
 // Fast-path helper: check if next token is a small integer literal 0..4095 not followed by * / %
 fn peek_small_imm(lx: i64) -> i64 {
     let p = map_get_i64(lx, "pos")
@@ -2208,12 +2386,61 @@ fn compile_function(lx: i64, st: i64) -> void {
     if !t_eat(lx, ")") { fail_at(line, "expected ')' after params in fn " + fname) }
     if t_eat(lx, "->") { let _rt = skip_type_is_str(lx) }
     let body_pos = map_get_i64(lx, "pos")
+    // Try shrink-wrapped binary-accumulator self-recursion optimizer (100% general!)
+    if len(params) == 1 && param_is_str[0] == 0 {
+        if try_emit_bin_accum_rec(lx, st, fname, params[0], body_pos) {
+            return
+        }
+    }
+    let is_leaf = is_frameless_leaf(lx, body_pos, len(params)) && fname != "main" && param_is_str_any(param_is_str) == 0
     let local_cap = count_fn_locals(lx, body_pos, len(params)) + 2
     let entry_pc = c_pc(st)
     map_set_i64(st, "fn_has_" + fname, 1)
     map_set_i64(st, "fn_pc_" + fname, entry_pc)
     map_set_i64(st, "fn_np_" + fname, len(params))
     fn_reset_frame(st, fname, local_cap)
+    if is_leaf {
+        // Frameless leaf: keep locals in x12..x15, zero stp/ldp/sp overhead!
+        map_set_i64(st, "cur_leaf", 1)
+        let body_pc = c_pc(st)
+        map_set_i64(st, "cur_fn_body_pc", body_pc)
+        c_mark_label(st)
+        var lpi: i64 = 0
+        while lpi < len(params) {
+            let pslot = alloc_local(st, params[lpi])
+            set_local_str(st, params[lpi], param_is_str[lpi])
+            c_emit_str_slot(st, lpi, pslot)
+            lpi = lpi + 1
+        }
+        compile_block(lx, st)
+        let lrcnt = map_get_i64(st, "ret_cnt")
+        var l_last_ret = false
+        if lrcnt > 0 {
+            let lrp = map_get_i64(st, "ret_" + i64_to_str(lrcnt - 1))
+            if lrp == c_pc(st) - 1 && c_pc(st) > map_get_i64(st, "last_lbl_pc") {
+                l_last_ret = true
+            }
+        }
+        if l_last_ret {
+            map_set_i64(st, "clen", c_pc(st) - 1)
+            map_set_i64(st, "ret_cnt", lrcnt - 1)
+        } else {
+            let _lz = c_emit(st, arm_movz(0, 0))
+        }
+        let lepi = c_pc(st)
+        c_mark_label(st)
+        let lrcnt2 = map_get_i64(st, "ret_cnt")
+        var lri: i64 = 0
+        while lri < lrcnt2 {
+            let jpc = map_get_i64(st, "ret_" + i64_to_str(lri))
+            c_patch(st, jpc, arm_b(lepi - jpc))
+            lri = lri + 1
+        }
+        let _lret = c_emit(st, arm_ret())
+        map_set_i64(st, "cur_leaf", 0)
+        return
+    }
+    map_set_i64(st, "cur_leaf", 0)
     let _pr0 = c_emit(st, arm_stp_fp_lr_pre())
     let fsz_pc = c_emit(st, arm_sub_sp(0))
     let _pr2 = c_emit(st, arm_mov_fp_sp())
