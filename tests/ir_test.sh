@@ -504,4 +504,83 @@ assert b"hello from wang windows arm64\n" in b
 PY
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + Windows ARM64 PE32+ + MAP_JIT + WASM str/vec/itoa/slice/trim/split/map/sort + x86_64 ELF64 + C99 + bin-accum + SCEV)."
+# 19. struct, enum (unit + payload), match, defer (LIFO), function inlining, and local CSE
+cat << 'EOF' > "$TMPD/lang_ext.wg"
+struct Point {
+    x: i64,
+    y: i64,
+}
+enum Color { Red, Green, Blue }
+enum Res { Ok(i64), Err(str) }
+
+fn make_point(x: i64, y: i64) -> Point {
+    return Point { x, y }
+}
+fn add_sq(a: i64, b: i64) -> i64 {
+    let s = a + b
+    let t = a + b
+    return s * t
+}
+fn safe_div(a: i64, b: i64) -> Res {
+    if b == 0 { return Res::Err("div0") }
+    return Res::Ok(a / b)
+}
+fn test_defer() -> i64 {
+    defer print("defer_outer_1")
+    defer { print("defer_outer_2") }
+    if true {
+        defer print("defer_inner")
+        print("inside_if")
+    }
+    print("before_ret")
+    return 77
+}
+fn main() -> i64 {
+    var p = make_point(3, 4)
+    print_num(p.x + p.y)
+    p.x += 10
+    p.y = 20
+    print_num(p.x * p.y)
+    let cname = match Color::Green {
+        Color::Red => "red",
+        .Green => "green",
+        .Blue => "blue",
+    }
+    print(cname)
+    print_num(match safe_div(84, 2) { Res::Ok(v) => v, Res::Err(m) => -1 })
+    print(match safe_div(10, 0) { .Ok(v) => "ok", .Err(msg) => msg })
+    print(match 2 { 0 => "zero", 1 => "one", _ => "many" })
+    print_num(match "wang" { "kara" => 1, "wang" => 2, _ => 0 })
+    print_num(test_defer())
+    print_num(add_sq(3, 4))
+    return 0
+}
+EOF
+WANT_LE="7,260,green,42,div0,many,2,inside_if,defer_inner,before_ret,defer_outer_2,defer_outer_1,77,49,"
+check_parity lang_ext "$TMPD/lang_ext.wg" "$WANT_LE"
+"$WANG_IR" "$TMPD/lang_ext.wg" --dump-ir | grep -q "call @add_sq" && fail "add_sq was not inlined"
+"$WANG_IR" "$TMPD/lang_ext.wg" --dump-ir | grep -q "mul %t[0-9]*, %t[0-9]*" || fail "CSE check failed"
+ok
+
+# 20. OS/CLI builtins: fs_append, time_ms, env_get
+cat << 'EOF' > "$TMPD/os_ext.wg"
+fn main() -> i64 {
+    let p = "/tmp/wang_ir_test_append.txt"
+    let _w = fs_write(p, "alpha\n")
+    let _a = fs_append(p, "beta\n")
+    print(str_trim(fs_read(p)))
+    print_num(fs_exists(p))
+    print_num(time_ms() > 1700000000000)
+    print("env=" + env_get("WANG_IR_ENV"))
+    print("miss=[" + env_get("WANG_IR_MISSING_XYZ") + "]")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/os_ext.wg" --target=macos-arm64 -o "$TMPD/os_ext.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/os_ext.arm64" >/dev/null 2>&1 || true
+OUT_OE=$(WANG_IR_ENV="karawang_ok" "$TMPD/os_ext.arm64" | tr '\n' ',')
+rm -f /tmp/wang_ir_test_append.txt
+test "$OUT_OE" = "alpha,beta,1,1,env=karawang_ok,miss=[]," || fail "os_ext got: [$OUT_OE]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (struct/enum/match/defer + inline/CSE + fs_append/time_ms/env_get + ARM64/Linux/WinPE/JIT/WASM/x86_64/C99)."

@@ -293,7 +293,7 @@ fn lex_source(src: str) -> i64 {
         // 2-char operators
         if i + 1 < n {
             let two = str_sub(src, i, i + 2)
-            if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" {
+            if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "::" || two == "=>" {
                 map_set_i64(lx, "k" + pfx, 4)
                 map_set_str(lx, "s" + pfx, two)
                 map_set_i64(lx, "l" + pfx, line)
@@ -487,6 +487,65 @@ fn ps_scope_push(ps: i64) -> void {
     let d = map_get_i64(ps, "depth") + 1
     map_set_i64(ps, "depth", d)
     map_set_i64(ps, "scnt_" + i64_to_str(d), 0)
+    map_set_i64(ps, "dcnt_" + i64_to_str(d), 0)
+}
+
+fn ps_replay_defers_range(lx: i64, ps: i64, d: i64) -> void {
+    if map_get_or(ps, "in_defer", 0) == 1 { return }
+    let dcnt = map_get_or(ps, "dcnt_" + i64_to_str(d), 0)
+    if dcnt <= 0 { return }
+    let saved_pos = map_get_i64(lx, "pos")
+    let saved_cnt = map_get_i64(lx, "cnt")
+    map_set_i64(ps, "in_defer", 1)
+    var di = dcnt - 1
+    while di >= 0 {
+        let ds = map_get_i64(ps, "ds_" + i64_to_str(d) + "_" + i64_to_str(di))
+        let de = map_get_i64(ps, "de_" + i64_to_str(d) + "_" + i64_to_str(di))
+        map_set_i64(lx, "pos", ds)
+        map_set_i64(lx, "cnt", de)
+        while map_get_i64(lx, "pos") < de && tk_kind(lx) != 0 {
+            parse_stmt(lx, ps)
+        }
+        di = di - 1
+    }
+    map_set_i64(lx, "cnt", saved_cnt)
+    map_set_i64(lx, "pos", saved_pos)
+    map_set_i64(ps, "in_defer", 0)
+}
+
+fn ps_has_any_defer(ps: i64) -> bool {
+    var d = map_get_i64(ps, "depth")
+    while d >= 1 {
+        if map_get_or(ps, "dcnt_" + i64_to_str(d), 0) > 0 { return true }
+        d = d - 1
+    }
+    return false
+}
+
+fn ps_replay_all_defers(lx: i64, ps: i64) -> void {
+    if map_get_or(ps, "in_defer", 0) == 1 { return }
+    var d = map_get_i64(ps, "depth")
+    while d >= 1 {
+        ps_replay_defers_range(lx, ps, d)
+        d = d - 1
+    }
+}
+
+fn ps_scope_pop_lx(lx: i64, ps: i64, run_defers: i64) -> void {
+    let d = map_get_i64(ps, "depth")
+    if run_defers == 1 {
+        ps_replay_defers_range(lx, ps, d)
+    }
+    let cnt = map_get_i64(ps, "scnt_" + i64_to_str(d))
+    var i: i64 = 0
+    while i < cnt {
+        let name = map_get_str(ps, "sn_" + i64_to_str(d) + "_" + i64_to_str(i))
+        let prev = map_get_i64(ps, "sp_" + i64_to_str(d) + "_" + i64_to_str(i))
+        map_set_i64(ps, "var_" + name, prev)
+        i = i + 1
+    }
+    map_set_i64(ps, "dcnt_" + i64_to_str(d), 0)
+    map_set_i64(ps, "depth", d - 1)
 }
 
 fn ps_scope_pop(ps: i64) -> void {
@@ -499,7 +558,28 @@ fn ps_scope_pop(ps: i64) -> void {
         map_set_i64(ps, "var_" + name, prev)
         i = i + 1
     }
+    map_set_i64(ps, "dcnt_" + i64_to_str(d), 0)
     map_set_i64(ps, "depth", d - 1)
+}
+
+fn ps_mark_stype(ps: i64, reg: i64, sname: str) -> void {
+    map_set_str(ps, "stype_" + i64_to_str(reg), sname)
+}
+
+fn ps_get_stype(ps: i64, reg: i64) -> str {
+    let key = "stype_" + i64_to_str(reg)
+    if !map_has(ps, key) { return "" }
+    return map_get_str(ps, key)
+}
+
+fn ps_mark_etype(ps: i64, reg: i64, ename: str) -> void {
+    map_set_str(ps, "etype_" + i64_to_str(reg), ename)
+}
+
+fn ps_get_etype(ps: i64, reg: i64) -> str {
+    let key = "etype_" + i64_to_str(reg)
+    if !map_has(ps, key) { return "" }
+    return map_get_str(ps, key)
 }
 
 fn ps_bind_var(ps: i64, name: str, reg: i64) -> void {
@@ -615,7 +695,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_size" { return "__rt_fs_size" }
     if name == "fs_read" { return "__rt_fs_read" }
     if name == "fs_write" { return "__rt_fs_write" }
+    if name == "fs_append" { return "__rt_fs_append" }
     if name == "fs_cat" { return "__rt_fs_cat" }
+    if name == "time_ms" { return "__rt_time_ms" }
+    if name == "env_get" { return "__rt_env_get" }
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
     if name == "map_new" { return "__rt_map_new" }
@@ -640,7 +723,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" {
+    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" {
         return 1
     }
     return 0
@@ -650,6 +733,11 @@ fn ir_builtin_ret_arr(name: str) -> i64 {
     if name == "str_split" || name == "map_keys" || name == "sort_str" { return 2 }
     if name == "sort_i64" { return 1 }
     return 0
+}
+
+fn parse_type_name(lx: i64) -> str {
+    if tk_kind(lx) == 3 { return tk_str(lx) }
+    return ""
 }
 
 fn parse_type_kind(lx: i64) -> i64 {
@@ -667,6 +755,182 @@ fn parse_type_kind(lx: i64) -> i64 {
         if t == "str" { return 3 }
     }
     return 0
+}
+
+fn parse_match_expr(lx: i64, ps: i64) -> i64 {
+    let ir = map_get_i64(ps, "ir")
+    let f = map_get_i64(ps, "f")
+    let scrut = parse_expr(lx, ps)
+    let ename = ps_get_etype(ps, scrut)
+    let scr_is_str = ps_is_str(ps, scrut)
+    // Determine if scrutinizing a payload-enum heap tuple ([tag, payload])
+    var is_epay: i64 = 0
+    if ename != "" && map_get_or(ir, "enum_has_payload_" + ename, 0) == 1 {
+        is_epay = 1
+    }
+    if map_get_or(ps, "epay_" + i64_to_str(scrut), 0) == 1 {
+        is_epay = 1
+    }
+    var tag_reg = scrut
+    if is_epay == 1 {
+        map_set_i64(ir, "needs_rt", 1)
+        map_set_i64(ir, "needs_str_rt", 1)
+        let z0 = fn_new_reg(f)
+        let _cz = fn_emit(f, "CONST_I64", z0, 0, 0)
+        var targs: [i64] = []
+        push(targs, scrut)
+        push(targs, z0)
+        tag_reg = fn_new_reg(f)
+        let _tg = fn_emit_call(f, tag_reg, "__rt_vec_get", targs)
+    }
+    let res_r = fn_new_reg(f)
+    let _rz = fn_emit(f, "CONST_I64", res_r, 0, 0)
+    let l_end = fn_new_lbl(f)
+    var res_is_str: i64 = 0
+    tk_expect_op(lx, "{")
+    while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
+        var is_wild: i64 = 0
+        var has_bind: i64 = 0
+        var bind_name = ""
+        var bind_pk: i64 = 0
+        var l_next = fn_new_lbl(f)
+        if tk_kind(lx) == 3 && tk_str(lx) == "_" {
+            tk_adv(lx)
+            is_wild = 1
+        } else if tk_kind(lx) == 1 || (tk_is_op(lx, "-") && tk_peek_kind(lx, 1) == 1) {
+            var pv: i64 = 0
+            if tk_is_op(lx, "-") {
+                tk_adv(lx)
+                pv = 0 - tk_int(lx)
+                tk_adv(lx)
+            } else {
+                pv = tk_int(lx)
+                tk_adv(lx)
+            }
+            let pr = fn_new_reg(f)
+            let _cp = fn_emit(f, "CONST_I64", pr, pv, 0)
+            let cr = fn_new_reg(f)
+            let _cm = fn_emit(f, "CMP_EQ", cr, tag_reg, pr)
+            let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
+        } else if tk_kind(lx) == 2 {
+            let sv = tk_str(lx)
+            tk_adv(lx)
+            let sid = ir_intern_str(ir, sv)
+            let pr = fn_new_reg(f)
+            let _cp = fn_emit(f, "CONST_STR", pr, sid, 0)
+            map_set_i64(ir, "needs_rt", 1)
+            map_set_i64(ir, "needs_str_rt", 1)
+            let cr = fn_new_reg(f)
+            let _cm = fn_emit(f, "STR_EQ", cr, scrut, pr)
+            let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
+        } else {
+            // Enum::Variant[(bind)] or .Variant[(bind)]
+            var v_ename = ename
+            var vname = ""
+            if tk_is_op(lx, ".") {
+                tk_adv(lx)
+                vname = tk_expect_ident(lx)
+            } else {
+                let first = tk_expect_ident(lx)
+                if tk_is_op(lx, "::") {
+                    tk_adv(lx)
+                    v_ename = first
+                    vname = tk_expect_ident(lx)
+                } else {
+                    vname = first
+                }
+            }
+            if v_ename == "" || map_get_or(ir, "enum_exists_" + v_ename, 0) != 1 {
+                fail_msg("line " + i64_to_str(tk_line(lx)) + ": cannot resolve enum variant '" + vname + "' in match")
+            }
+            let vk = "enum_vtag_" + v_ename + "_" + vname
+            if !map_has(ir, vk) {
+                fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown variant '" + v_ename + "::" + vname + "'")
+            }
+            let vtag = map_get_i64(ir, vk)
+            let vhp = map_get_or(ir, "enum_vhp_" + v_ename + "_" + vname, 0)
+            bind_pk = map_get_or(ir, "enum_vpk_" + v_ename + "_" + vname, 0)
+            if vhp == 1 && is_epay == 0 {
+                // Re-read tag slot if enum name came from arm instead of scrutinee annotation
+                is_epay = 1
+                let z0 = fn_new_reg(f)
+                let _cz = fn_emit(f, "CONST_I64", z0, 0, 0)
+                var targs: [i64] = []
+                push(targs, scrut)
+                push(targs, z0)
+                tag_reg = fn_new_reg(f)
+                let _tg = fn_emit_call(f, tag_reg, "__rt_vec_get", targs)
+            }
+            if tk_is_op(lx, "(") {
+                tk_adv(lx)
+                bind_name = tk_expect_ident(lx)
+                tk_expect_op(lx, ")")
+                has_bind = 1
+            }
+            let pr = fn_new_reg(f)
+            let _cp = fn_emit(f, "CONST_I64", pr, vtag, 0)
+            let cr = fn_new_reg(f)
+            let _cm = fn_emit(f, "CMP_EQ", cr, tag_reg, pr)
+            let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
+        }
+        tk_expect_op(lx, "=>")
+        ps_scope_push(ps)
+        if has_bind == 1 && bind_name != "_" {
+            let one_r = fn_new_reg(f)
+            let _co = fn_emit(f, "CONST_I64", one_r, 1, 0)
+            var pargs: [i64] = []
+            push(pargs, scrut)
+            push(pargs, one_r)
+            let pay_r = fn_new_reg(f)
+            let _pg = fn_emit_call(f, pay_r, "__rt_vec_get", pargs)
+            if bind_pk == 3 { ps_mark_str(ps, pay_r) }
+            else if bind_pk == 1 || bind_pk == 2 { ps_mark_arr(ps, pay_r, bind_pk) }
+            ps_bind_var(ps, bind_name, pay_r)
+        }
+        if tk_is_op(lx, "{") {
+            tk_adv(lx)
+            var last_v = -1
+            while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
+                let p_k = tk_kind(lx)
+                let p_s = tk_str(lx)
+                if p_k == 3 && (p_s == "let" || p_s == "var" || p_s == "return" || p_s == "if" || p_s == "while" || p_s == "for" || p_s == "break" || p_s == "continue" || p_s == "defer") {
+                    parse_stmt(lx, ps)
+                    last_v = -1
+                } else if tk_is_op(lx, ";") {
+                    tk_adv(lx)
+                } else {
+                    let pk1 = tk_peek_kind(lx, 1)
+                    let ps1 = tk_peek_str(lx, 1)
+                    if p_k == 3 && pk1 == 4 && (ps1 == "=" || ps1 == "+=" || ps1 == "-=" || ps1 == "*=" || ps1 == "/=" || ps1 == "%=" || ps1 == "[" || ps1 == ".") {
+                        parse_stmt(lx, ps)
+                        last_v = -1
+                    } else {
+                        last_v = parse_expr(lx, ps)
+                    }
+                }
+            }
+            tk_expect_op(lx, "}")
+            if last_v >= 0 {
+                let _cp = fn_emit(f, "COPY", res_r, last_v, 0)
+                if ps_is_str(ps, last_v) { res_is_str = 1 }
+            }
+        } else {
+            let av = parse_expr(lx, ps)
+            let _cp = fn_emit(f, "COPY", res_r, av, 0)
+            if ps_is_str(ps, av) { res_is_str = 1 }
+        }
+        ps_scope_pop_lx(lx, ps, 1)
+        let _je = fn_emit(f, "JMP", l_end, 0, 0)
+        if is_wild == 0 {
+            let _ln = fn_emit(f, "LABEL", l_next, 0, 0)
+        }
+        if tk_is_op(lx, ",") { tk_adv(lx) }
+    }
+    tk_expect_op(lx, "}")
+    let _le = fn_emit(f, "LABEL", l_end, 0, 0)
+    if res_is_str == 1 { ps_mark_str(ps, res_r) }
+    if scr_is_str { /* keep */ }
+    return res_r
 }
 
 fn parse_eq(lx: i64, ps: i64) -> i64 {
@@ -824,6 +1088,10 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
     }
     if k == 3 {
         let name = tk_str(lx)
+        if name == "match" {
+            tk_adv(lx)
+            return parse_match_expr(lx, ps)
+        }
         tk_adv(lx)
         if name == "true" {
             let dst = fn_new_reg(f)
@@ -836,7 +1104,96 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
             return dst
         }
         var res_reg: i64 = -1
-        if tk_is_op(lx, "(") {
+        if tk_is_op(lx, "::") && map_get_or(ir, "enum_exists_" + name, 0) == 1 {
+            tk_adv(lx)
+            let vname = tk_expect_ident(lx)
+            let vk = "enum_vtag_" + name + "_" + vname
+            if !map_has(ir, vk) {
+                fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown enum variant '" + name + "::" + vname + "'")
+            }
+            let vtag = map_get_i64(ir, vk)
+            let vhp = map_get_or(ir, "enum_vhp_" + name + "_" + vname, 0)
+            if vhp == 1 || map_get_or(ir, "enum_has_payload_" + name, 0) == 1 {
+                map_set_i64(ir, "needs_rt", 1)
+                map_set_i64(ir, "needs_str_rt", 1)
+                let ev = fn_new_reg(f)
+                let eargs: [i64] = []
+                let _vn = fn_emit_call(f, ev, "__rt_vec_new", eargs)
+                let tr = fn_new_reg(f)
+                let _ct = fn_emit(f, "CONST_I64", tr, vtag, 0)
+                var pa0: [i64] = []
+                push(pa0, ev)
+                push(pa0, tr)
+                let _d0 = fn_new_reg(f)
+                let _p0 = fn_emit_call(f, _d0, "__rt_vec_push", pa0)
+                var pay_r = fn_new_reg(f)
+                if tk_is_op(lx, "(") {
+                    tk_adv(lx)
+                    pay_r = parse_expr(lx, ps)
+                    tk_expect_op(lx, ")")
+                } else {
+                    let _pz = fn_emit(f, "CONST_I64", pay_r, 0, 0)
+                }
+                var pa1: [i64] = []
+                push(pa1, ev)
+                push(pa1, pay_r)
+                let _d1 = fn_new_reg(f)
+                let _p1 = fn_emit_call(f, _d1, "__rt_vec_push", pa1)
+                ps_mark_etype(ps, ev, name)
+                map_set_i64(ps, "epay_" + i64_to_str(ev), 1)
+                res_reg = ev
+            } else {
+                let dst = fn_new_reg(f)
+                let _ct = fn_emit(f, "CONST_I64", dst, vtag, 0)
+                ps_mark_etype(ps, dst, name)
+                res_reg = dst
+            }
+        } else if tk_is_op(lx, "{") && map_has(ir, "struct_nfields_" + name) {
+            // Struct literal: Point { x: 1, y: 2 } or shorthand Point { x, y }
+            tk_adv(lx)
+            let nf = map_get_i64(ir, "struct_nfields_" + name)
+            var vals = map_new()
+            while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
+                let fn_name = tk_expect_ident(lx)
+                if tk_is_op(lx, ":") {
+                    tk_adv(lx)
+                    let fv = parse_expr(lx, ps)
+                    map_set_i64(vals, fn_name, fv)
+                } else {
+                    let sv = ps_lookup_var(ps, fn_name)
+                    if sv < 0 {
+                        fail_msg("line " + i64_to_str(tk_line(lx)) + ": undefined variable '" + fn_name + "' in struct shorthand")
+                    }
+                    map_set_i64(vals, fn_name, sv)
+                }
+                if tk_is_op(lx, ",") { tk_adv(lx) }
+            }
+            tk_expect_op(lx, "}")
+            map_set_i64(ir, "needs_rt", 1)
+            map_set_i64(ir, "needs_str_rt", 1)
+            let sv_r = fn_new_reg(f)
+            let eargs: [i64] = []
+            let _vn = fn_emit_call(f, sv_r, "__rt_vec_new", eargs)
+            var fi: i64 = 0
+            while fi < nf {
+                let fnn = map_get_str(ir, "struct_fname_" + name + "_" + i64_to_str(fi))
+                var fr: i64 = -1
+                if map_has(vals, fnn) {
+                    fr = map_get_i64(vals, fnn)
+                } else {
+                    fr = fn_new_reg(f)
+                    let _fz = fn_emit(f, "CONST_I64", fr, 0, 0)
+                }
+                var pa: [i64] = []
+                push(pa, sv_r)
+                push(pa, fr)
+                let _dp = fn_new_reg(f)
+                let _pp = fn_emit_call(f, _dp, "__rt_vec_push", pa)
+                fi = fi + 1
+            }
+            ps_mark_stype(ps, sv_r, name)
+            res_reg = sv_r
+        } else if tk_is_op(lx, "(") {
             tk_adv(lx)
             var args: [i64] = []
             while !tk_is_op(lx, ")") && tk_kind(lx) != 0 {
@@ -916,6 +1273,18 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 if fr_a > 0 {
                     ps_mark_arr(ps, dst, fr_a)
                 }
+                let fr_s_key = "fn_ret_stype_" + name
+                if map_has(ir, fr_s_key) {
+                    ps_mark_stype(ps, dst, map_get_str(ir, fr_s_key))
+                }
+                let fr_e_key = "fn_ret_etype_" + name
+                if map_has(ir, fr_e_key) {
+                    let ren = map_get_str(ir, fr_e_key)
+                    ps_mark_etype(ps, dst, ren)
+                    if map_get_or(ir, "enum_has_payload_" + ren, 0) == 1 {
+                        map_set_i64(ps, "epay_" + i64_to_str(dst), 1)
+                    }
+                }
                 res_reg = dst
             }
         } else {
@@ -925,8 +1294,42 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
             }
             res_reg = reg
         }
-        // Postfix array indexing: expr[idx] (supports chained a[i][j] and v[0] + v[len(v)-1])
-        while tk_is_op(lx, "[") {
+        // Postfix array indexing expr[idx] and struct field access expr.field
+        while tk_is_op(lx, "[") || tk_is_op(lx, ".") {
+            if tk_is_op(lx, ".") {
+                tk_adv(lx)
+                let fld = tk_expect_ident(lx)
+                let sn = ps_get_stype(ps, res_reg)
+                if sn == "" || !map_has(ir, "struct_fidx_" + sn + "_" + fld) {
+                    fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown field '" + fld + "' on value")
+                }
+                let fidx = map_get_i64(ir, "struct_fidx_" + sn + "_" + fld)
+                let fk = map_get_or(ir, "struct_fk_" + sn + "_" + i64_to_str(fidx), 0)
+                let ft_key = "struct_ft_" + sn + "_" + i64_to_str(fidx)
+                map_set_i64(ir, "needs_rt", 1)
+                map_set_i64(ir, "needs_str_rt", 1)
+                let irg = fn_new_reg(f)
+                let _ci = fn_emit(f, "CONST_I64", irg, fidx, 0)
+                var ga: [i64] = []
+                push(ga, res_reg)
+                push(ga, irg)
+                let dst = fn_new_reg(f)
+                let _g = fn_emit_call(f, dst, "__rt_vec_get", ga)
+                if fk == 3 { ps_mark_str(ps, dst) }
+                else if fk == 1 || fk == 2 { ps_mark_arr(ps, dst, fk) }
+                if map_has(ir, ft_key) {
+                    let ftn = map_get_str(ir, ft_key)
+                    if map_has(ir, "struct_nfields_" + ftn) { ps_mark_stype(ps, dst, ftn) }
+                    else if map_get_or(ir, "enum_exists_" + ftn, 0) == 1 {
+                        ps_mark_etype(ps, dst, ftn)
+                        if map_get_or(ir, "enum_has_payload_" + ftn, 0) == 1 {
+                            map_set_i64(ps, "epay_" + i64_to_str(dst), 1)
+                        }
+                    }
+                }
+                res_reg = dst
+                continue
+            }
             tk_adv(lx)
             let idx_r = parse_expr(lx, ps)
             tk_expect_op(lx, "]")
@@ -955,7 +1358,7 @@ fn parse_block(lx: i64, ps: i64) -> void {
     while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
         parse_stmt(lx, ps)
     }
-    ps_scope_pop(ps)
+    ps_scope_pop_lx(lx, ps, 1)
     tk_expect_op(lx, "}")
 }
 
@@ -992,8 +1395,10 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
         tk_adv(lx)
         let name = tk_expect_ident(lx)
         var ann_k: i64 = 0
+        var ann_tn = ""
         if tk_is_op(lx, ":") {
             tk_adv(lx)
+            ann_tn = parse_type_name(lx)
             ann_k = parse_type_kind(lx)
         }
         tk_expect_op(lx, "=")
@@ -1007,18 +1412,76 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
             let vk = ps_arr_kind(ps, val)
             if vk > 0 { ps_mark_arr(ps, slot, vk) }
         }
+        let ir = map_get_i64(ps, "ir")
+        let vsn = ps_get_stype(ps, val)
+        if vsn != "" { ps_mark_stype(ps, slot, vsn) }
+        else if ann_tn != "" && map_has(ir, "struct_nfields_" + ann_tn) { ps_mark_stype(ps, slot, ann_tn) }
+        let ven = ps_get_etype(ps, val)
+        if ven != "" {
+            ps_mark_etype(ps, slot, ven)
+            if map_get_or(ps, "epay_" + i64_to_str(val), 0) == 1 || map_get_or(ir, "enum_has_payload_" + ven, 0) == 1 {
+                map_set_i64(ps, "epay_" + i64_to_str(slot), 1)
+            }
+        } else if ann_tn != "" && map_get_or(ir, "enum_exists_" + ann_tn, 0) == 1 {
+            ps_mark_etype(ps, slot, ann_tn)
+            if map_get_or(ir, "enum_has_payload_" + ann_tn, 0) == 1 {
+                map_set_i64(ps, "epay_" + i64_to_str(slot), 1)
+            }
+        }
         ps_bind_var(ps, name, slot)
+        return
+    }
+    if tk_is_kw(lx, "defer") {
+        tk_adv(lx)
+        let d = map_get_i64(ps, "depth")
+        let di = map_get_or(ps, "dcnt_" + i64_to_str(d), 0)
+        var ds = map_get_i64(lx, "pos")
+        var de = ds
+        if tk_is_op(lx, "{") {
+            ds = map_get_i64(lx, "pos") + 1
+            var bd: i64 = 1
+            tk_adv(lx)
+            while tk_kind(lx) != 0 && bd > 0 {
+                if tk_is_op(lx, "{") { bd = bd + 1 }
+                else if tk_is_op(lx, "}") { bd = bd - 1 }
+                if bd > 0 { tk_adv(lx) }
+            }
+            de = map_get_i64(lx, "pos")
+            tk_expect_op(lx, "}")
+        } else {
+            let line0 = tk_line(lx)
+            var pd: i64 = 0
+            while tk_kind(lx) != 0 && !tk_is_op(lx, ";") && !tk_is_op(lx, "}") {
+                if pd == 0 && tk_line(lx) != line0 { break }
+                if tk_is_op(lx, "(") || tk_is_op(lx, "[") { pd = pd + 1 }
+                else if tk_is_op(lx, ")") || tk_is_op(lx, "]") { pd = pd - 1 }
+                tk_adv(lx)
+            }
+            de = map_get_i64(lx, "pos")
+            if tk_is_op(lx, ";") { tk_adv(lx) }
+        }
+        map_set_i64(ps, "ds_" + i64_to_str(d) + "_" + i64_to_str(di), ds)
+        map_set_i64(ps, "de_" + i64_to_str(d) + "_" + i64_to_str(di), de)
+        map_set_i64(ps, "dcnt_" + i64_to_str(d), di + 1)
         return
     }
     if tk_is_kw(lx, "return") {
         tk_adv(lx)
         if tk_is_op(lx, "}") || tk_is_op(lx, ";") {
+            ps_replay_all_defers(lx, ps)
             let z = fn_new_reg(f)
             let _c = fn_emit(f, "CONST_I64", z, 0, 0)
             let _r = fn_emit(f, "RET", z, 0, 0)
             return
         }
         let val = parse_expr(lx, ps)
+        if ps_has_any_defer(ps) {
+            let ret_tmp = fn_new_reg(f)
+            let _cp = fn_emit(f, "COPY", ret_tmp, val, 0)
+            ps_replay_all_defers(lx, ps)
+            let _r = fn_emit(f, "RET", ret_tmp, 0, 0)
+            return
+        }
         let _r = fn_emit(f, "RET", val, 0, 0)
         return
     }
@@ -1181,6 +1644,47 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
             let _st = fn_emit_call(f, _sd, "__rt_vec_set", sa)
             return
         }
+        if pk1 == 4 && ps1 == "." {
+            let name = tk_str(lx)
+            let slot = ps_lookup_var(ps, name)
+            let sn = ps_get_stype(ps, slot)
+            if slot >= 0 && sn != "" && tk_peek_kind(lx, 2) == 3 {
+                let pk3 = tk_peek_kind(lx, 3)
+                let ps3 = tk_peek_str(lx, 3)
+                if pk3 == 4 && (ps3 == "=" || ps3 == "+=" || ps3 == "-=" || ps3 == "*=" || ps3 == "/=" || ps3 == "%=") {
+                    let fld = tk_peek_str(lx, 2)
+                    let ir = map_get_i64(ps, "ir")
+                    if !map_has(ir, "struct_fidx_" + sn + "_" + fld) {
+                        fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown field '" + fld + "' on struct '" + sn + "'")
+                    }
+                    let fidx = map_get_i64(ir, "struct_fidx_" + sn + "_" + fld)
+                    tk_adv(lx); tk_adv(lx); tk_adv(lx); tk_adv(lx)
+                    var rhs = parse_expr(lx, ps)
+                    let irg = fn_new_reg(f)
+                    let _ci = fn_emit(f, "CONST_I64", irg, fidx, 0)
+                    if ps3 != "=" {
+                        var ga: [i64] = []
+                        push(ga, slot); push(ga, irg)
+                        let cur_v = fn_new_reg(f)
+                        let _gv = fn_emit_call(f, cur_v, "__rt_vec_get", ga)
+                        let nv = fn_new_reg(f)
+                        if ps3 == "+=" { let _e = fn_emit(f, "ADD", nv, cur_v, rhs) }
+                        else if ps3 == "-=" { let _e = fn_emit(f, "SUB", nv, cur_v, rhs) }
+                        else if ps3 == "*=" { let _e = fn_emit(f, "MUL", nv, cur_v, rhs) }
+                        else if ps3 == "/=" { let _e = fn_emit(f, "DIV", nv, cur_v, rhs) }
+                        else if ps3 == "%=" { let _e = fn_emit(f, "MOD", nv, cur_v, rhs) }
+                        rhs = nv
+                    }
+                    map_set_i64(ir, "needs_rt", 1)
+                    map_set_i64(ir, "needs_str_rt", 1)
+                    var sa: [i64] = []
+                    push(sa, slot); push(sa, irg); push(sa, rhs)
+                    let _sd = fn_new_reg(f)
+                    let _st = fn_emit_call(f, _sd, "__rt_vec_set", sa)
+                    return
+                }
+            }
+        }
         if pk1 == 4 && (ps1 == "=" || ps1 == "+=" || ps1 == "-=" || ps1 == "*=" || ps1 == "/=" || ps1 == "%=") {
             let name = tk_str(lx)
             tk_adv(lx)
@@ -1224,6 +1728,57 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
     while map_get_i64(lx, "pos") < cnt {
         if tk_is_op(lx, "{") { depth = depth + 1; tk_adv(lx); continue }
         if tk_is_op(lx, "}") { depth = depth - 1; tk_adv(lx); continue }
+        if depth == 0 && tk_is_kw(lx, "struct") {
+            tk_adv(lx)
+            let sname = tk_expect_ident(lx)
+            tk_expect_op(lx, "{")
+            var nf: i64 = 0
+            while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
+                let fname = tk_expect_ident(lx)
+                var fk: i64 = 0
+                var ftn = ""
+                if tk_is_op(lx, ":") {
+                    tk_adv(lx)
+                    ftn = parse_type_name(lx)
+                    fk = parse_type_kind(lx)
+                }
+                map_set_i64(ir, "struct_fidx_" + sname + "_" + fname, nf)
+                map_set_str(ir, "struct_fname_" + sname + "_" + i64_to_str(nf), fname)
+                map_set_i64(ir, "struct_fk_" + sname + "_" + i64_to_str(nf), fk)
+                if ftn != "" { map_set_str(ir, "struct_ft_" + sname + "_" + i64_to_str(nf), ftn) }
+                nf = nf + 1
+                if tk_is_op(lx, ",") { tk_adv(lx) }
+            }
+            tk_expect_op(lx, "}")
+            map_set_i64(ir, "struct_nfields_" + sname, nf)
+            continue
+        }
+        if depth == 0 && tk_is_kw(lx, "enum") {
+            tk_adv(lx)
+            let ename = tk_expect_ident(lx)
+            map_set_i64(ir, "enum_exists_" + ename, 1)
+            map_set_i64(ir, "enum_has_payload_" + ename, 0)
+            tk_expect_op(lx, "{")
+            var tag: i64 = 0
+            while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
+                let vname = tk_expect_ident(lx)
+                map_set_i64(ir, "enum_vtag_" + ename + "_" + vname, tag)
+                if tk_is_op(lx, "(") {
+                    tk_adv(lx)
+                    let pk = parse_type_kind(lx)
+                    tk_expect_op(lx, ")")
+                    map_set_i64(ir, "enum_vhp_" + ename + "_" + vname, 1)
+                    map_set_i64(ir, "enum_vpk_" + ename + "_" + vname, pk)
+                    map_set_i64(ir, "enum_has_payload_" + ename, 1)
+                } else {
+                    map_set_i64(ir, "enum_vhp_" + ename + "_" + vname, 0)
+                }
+                tag = tag + 1
+                if tk_is_op(lx, ",") { tk_adv(lx) }
+            }
+            tk_expect_op(lx, "}")
+            continue
+        }
         if depth == 0 && tk_is_kw(lx, "fn") {
             tk_adv(lx)
             if tk_kind(lx) == 3 {
@@ -1240,9 +1795,14 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
                 }
                 if tk_is_op(lx, "->") {
                     tk_adv(lx)
+                    let rtn = parse_type_name(lx)
                     let rk = parse_type_kind(lx)
                     if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fn_name, 1) }
                     else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fn_name, rk) }
+                    if rtn != "" {
+                        if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fn_name, rtn) }
+                        else if map_get_or(ir, "enum_exists_" + rtn, 0) == 1 { map_set_str(ir, "fn_ret_etype_" + fn_name, rtn) }
+                    }
                 }
             }
             continue
@@ -1257,6 +1817,18 @@ fn parse_program(src: str) -> i64 {
     let ir = ir_new()
     prescan_fns(lx, ir)
     while tk_kind(lx) != 0 {
+        if tk_is_kw(lx, "struct") || tk_is_kw(lx, "enum") {
+            tk_adv(lx)
+            let _dn = tk_expect_ident(lx)
+            tk_expect_op(lx, "{")
+            var bd: i64 = 1
+            while tk_kind(lx) != 0 && bd > 0 {
+                if tk_is_op(lx, "{") { bd = bd + 1 }
+                else if tk_is_op(lx, "}") { bd = bd - 1 }
+                tk_adv(lx)
+            }
+            continue
+        }
         if !tk_is_kw(lx, "fn") {
             fail_msg("line " + i64_to_str(tk_line(lx)) + ": expected 'fn', got '" + tk_str(lx) + "'")
         }
@@ -1270,13 +1842,24 @@ fn parse_program(src: str) -> i64 {
         while !tk_is_op(lx, ")") && tk_kind(lx) != 0 {
             let pname = tk_expect_ident(lx)
             var pk: i64 = 0
+            var ptn = ""
             if tk_is_op(lx, ":") {
                 tk_adv(lx)
+                ptn = parse_type_name(lx)
                 pk = parse_type_kind(lx)
             }
             let preg = fn_new_reg(f)
             if pk == 3 { ps_mark_str(ps, preg) }
             else if pk == 1 || pk == 2 { ps_mark_arr(ps, preg, pk) }
+            if ptn != "" {
+                if map_has(ir, "struct_nfields_" + ptn) { ps_mark_stype(ps, preg, ptn) }
+                else if map_get_or(ir, "enum_exists_" + ptn, 0) == 1 {
+                    ps_mark_etype(ps, preg, ptn)
+                    if map_get_or(ir, "enum_has_payload_" + ptn, 0) == 1 {
+                        map_set_i64(ps, "epay_" + i64_to_str(preg), 1)
+                    }
+                }
+            }
             ps_bind_var(ps, pname, preg)
             np = np + 1
             if tk_is_op(lx, ",") { tk_adv(lx) }
@@ -1288,16 +1871,21 @@ fn parse_program(src: str) -> i64 {
         map_set_i64(f, "nparams", np)
         if tk_is_op(lx, "->") {
             tk_adv(lx)
+            let rtn = parse_type_name(lx)
             let rk = parse_type_kind(lx)
             if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fname, 1) }
             else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fname, rk) }
+            if rtn != "" {
+                if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fname, rtn) }
+                else if map_get_or(ir, "enum_exists_" + rtn, 0) == 1 { map_set_str(ir, "fn_ret_etype_" + fname, rtn) }
+            }
         }
         tk_expect_op(lx, "{")
         while !tk_is_op(lx, "}") && tk_kind(lx) != 0 {
             parse_stmt(lx, ps)
         }
         tk_expect_op(lx, "}")
-        ps_scope_pop(ps)
+        ps_scope_pop_lx(lx, ps, 1)
         // Implicit return 0 at end of function
         let icnt = map_get_i64(f, "icnt")
         var need_ret = 1
@@ -2641,12 +3229,216 @@ fn opt_bin_accum_rec_fn(f: i64) -> void {
     let _eo = fn_emit(f, "RET", r_out, 0, 0)
 }
 
+// ── Function Inlining (small straight-line leaf functions) ──────────────────
+fn opt_is_inlinable_leaf(f: i64) -> bool {
+    let name = map_get_str(f, "name")
+    if name == "main" { return false }
+    let icnt = map_get_i64(f, "icnt")
+    if icnt <= 0 || icnt > 24 { return false }
+    var k: i64 = 0
+    while k < icnt {
+        let op = map_get_str(f, "i" + i64_to_str(k) + "_op")
+        if op == "CALL" || op == "JMP" || op == "JMP_Z" || op == "LABEL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" {
+            return false
+        }
+        if op == "RET" && k != icnt - 1 {
+            return false
+        }
+        k = k + 1
+    }
+    return map_get_str(f, "i" + i64_to_str(icnt - 1) + "_op") == "RET"
+}
+
+fn opt_inline_program(ir: i64) -> void {
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let caller = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let icnt = map_get_i64(caller, "icnt")
+        var has_inline: i64 = 0
+        var ck: i64 = 0
+        while ck < icnt {
+            let p = "i" + i64_to_str(ck)
+            if map_get_str(caller, p + "_op") == "CALL" {
+                let cn = map_get_str(caller, p + "_s")
+                if map_has(ir, "fidx_" + cn) {
+                    let cfn = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_" + cn)))
+                    if opt_is_inlinable_leaf(cfn) {
+                        has_inline = 1
+                        break
+                    }
+                }
+            }
+            ck = ck + 1
+        }
+        if has_inline == 0 {
+            fi = fi + 1
+            continue
+        }
+        var nf = map_new()
+        let old_nregs = map_get_i64(caller, "nregs")
+        map_set_i64(nf, "nregs", old_nregs)
+        map_set_i64(nf, "icnt", 0)
+        var inlined_cnt: i64 = 0
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            let op = map_get_str(caller, p + "_op")
+            var did_in: i64 = 0
+            if op == "CALL" && inlined_cnt < 8 {
+                let cn = map_get_str(caller, p + "_s")
+                if map_has(ir, "fidx_" + cn) && cn != map_get_str(caller, "name") {
+                    let cfn = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_" + cn)))
+                    let argc = map_get_i64(caller, p + "_argc")
+                    if opt_is_inlinable_leaf(cfn) && argc == map_get_i64(cfn, "nparams") {
+                        let base_r = map_get_i64(nf, "nregs")
+                        let cnregs = map_get_i64(cfn, "nregs")
+                        map_set_i64(nf, "nregs", base_r + cnregs)
+                        var ai: i64 = 0
+                        while ai < argc {
+                            let arg_v = map_get_i64(caller, p + "_arg" + i64_to_str(ai))
+                            let _cp = fn_emit(nf, "COPY", base_r + ai, arg_v, 0)
+                            ai = ai + 1
+                        }
+                        let dst_r = map_get_i64(caller, p + "_d")
+                        let cic = map_get_i64(cfn, "icnt")
+                        var ik: i64 = 0
+                        while ik < cic {
+                            let cp = "i" + i64_to_str(ik)
+                            let iop = map_get_str(cfn, cp + "_op")
+                            let id = map_get_i64(cfn, cp + "_d")
+                            let ia = map_get_i64(cfn, cp + "_a")
+                            let ib = map_get_i64(cfn, cp + "_b")
+                            if iop == "RET" {
+                                let _rc = fn_emit(nf, "COPY", dst_r, base_r + id, 0)
+                            } else if iop == "CONST_I64" || iop == "CONST_STR" {
+                                let _rc = fn_emit(nf, iop, base_r + id, ia, 0)
+                            } else if iop == "COPY" || iop == "NEG" || iop == "NOT" || iop == "STR_LEN" {
+                                let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, 0)
+                            } else {
+                                let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, base_r + ib)
+                            }
+                            ik = ik + 1
+                        }
+                        did_in = 1
+                        inlined_cnt = inlined_cnt + 1
+                    }
+                }
+            }
+            if did_in == 0 {
+                let ni = map_get_i64(nf, "icnt")
+                let np = "i" + i64_to_str(ni)
+                map_set_str(nf, np + "_op", op)
+                map_set_i64(nf, np + "_d", map_get_i64(caller, p + "_d"))
+                map_set_i64(nf, np + "_a", map_get_i64(caller, p + "_a"))
+                map_set_i64(nf, np + "_b", map_get_i64(caller, p + "_b"))
+                let ac = map_get_or(caller, p + "_argc", 0)
+                map_set_i64(nf, np + "_argc", ac)
+                if op == "CALL" {
+                    map_set_str(nf, np + "_s", map_get_str(caller, p + "_s"))
+                    var j: i64 = 0
+                    while j < ac {
+                        map_set_i64(nf, np + "_arg" + i64_to_str(j), map_get_i64(caller, p + "_arg" + i64_to_str(j)))
+                        j = j + 1
+                    }
+                }
+                map_set_i64(nf, "icnt", ni + 1)
+            }
+            k = k + 1
+        }
+        let n_ic = map_get_i64(nf, "icnt")
+        map_set_i64(caller, "icnt", n_ic)
+        map_set_i64(caller, "nregs", map_get_i64(nf, "nregs"))
+        var wi: i64 = 0
+        while wi < n_ic {
+            let sp = "i" + i64_to_str(wi)
+            let wop = map_get_str(nf, sp + "_op")
+            map_set_str(caller, sp + "_op", wop)
+            map_set_i64(caller, sp + "_d", map_get_i64(nf, sp + "_d"))
+            map_set_i64(caller, sp + "_a", map_get_i64(nf, sp + "_a"))
+            map_set_i64(caller, sp + "_b", map_get_i64(nf, sp + "_b"))
+            let wac = map_get_or(nf, sp + "_argc", 0)
+            map_set_i64(caller, sp + "_argc", wac)
+            if wop == "CALL" {
+                map_set_str(caller, sp + "_s", map_get_str(nf, sp + "_s"))
+                var j: i64 = 0
+                while j < wac {
+                    map_set_i64(caller, sp + "_arg" + i64_to_str(j), map_get_i64(nf, sp + "_arg" + i64_to_str(j)))
+                    j = j + 1
+                }
+            }
+            wi = wi + 1
+        }
+        fi = fi + 1
+    }
+}
+
+// ── Local Common Subexpression Elimination (within basic blocks) ────────────
+fn opt_is_comm(op: str) -> bool {
+    return op == "ADD" || op == "MUL" || op == "CMP_EQ" || op == "CMP_NE"
+}
+
+fn opt_cse_fn(f: i64) -> void {
+    let icnt = map_get_i64(f, "icnt")
+    var avail = map_new()
+    var gen: i64 = 0
+    var k: i64 = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "CALL" || op == "RET" || op == "EXIT" {
+            // Reset available expressions at basic block / call boundaries
+            gen = gen + 1
+            k = k + 1
+            continue
+        }
+        let d = map_get_i64(f, p + "_d")
+        if opt_is_binop(op) {
+            var a = map_get_i64(f, p + "_a")
+            var b = map_get_i64(f, p + "_b")
+            var ka = a
+            var kb = b
+            if opt_is_comm(op) && kb < ka {
+                ka = b
+                kb = a
+            }
+            let ekey = "g" + i64_to_str(gen) + "_" + op + "_" + i64_to_str(ka) + "_" + i64_to_str(kb)
+            if map_has(avail, ekey) {
+                let prev_d = map_get_i64(avail, ekey)
+                let prev_v = map_get_or(avail, "ver_" + i64_to_str(prev_d), 0)
+                let cur_va = map_get_or(avail, "ver_" + i64_to_str(a), 0)
+                let cur_vb = map_get_or(avail, "ver_" + i64_to_str(b), 0)
+                let old_va = map_get_or(avail, "va_" + ekey, -1)
+                let old_vb = map_get_or(avail, "vb_" + ekey, -1)
+                let old_vd = map_get_or(avail, "vd_" + ekey, -1)
+                if prev_v == old_vd && cur_va == old_va && cur_vb == old_vb && prev_d != d {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_a", prev_d)
+                    map_set_i64(f, p + "_b", 0)
+                }
+            } else {
+                map_set_i64(avail, ekey, d)
+                map_set_i64(avail, "va_" + ekey, map_get_or(avail, "ver_" + i64_to_str(a), 0))
+                map_set_i64(avail, "vb_" + ekey, map_get_or(avail, "ver_" + i64_to_str(b), 0))
+                map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + i64_to_str(d), 0) + 1)
+            }
+        }
+        if opt_writes_d(op) {
+            map_set_i64(avail, "ver_" + i64_to_str(d), map_get_or(avail, "ver_" + i64_to_str(d), 0) + 1)
+        }
+        k = k + 1
+    }
+}
+
 fn opt_program(ir: i64) -> void {
+    opt_inline_program(ir)
     let fc = map_get_i64(ir, "fn_cnt")
     var i: i64 = 0
     while i < fc {
         let f = map_get_i64(ir, "fn_" + i64_to_str(i))
         opt_tco_fn(f)
+        opt_fn(f)
+        opt_cse_fn(f)
         opt_fn(f)
         if map_get_or(ir, "skip_bin_acc", 0) == 0 {
             opt_bin_accum_rec_fn(f)
@@ -3240,7 +4032,7 @@ fn arm64_regalloc(f: i64) -> i64 {
             var ci: i64 = 0
             while ci < len(calls) {
                 let cs = calls[ci]
-                if vs < cs && ve > cs {
+                if (vs < cs || (v < map_get_i64(f, "nparams") && cs == 0)) && ve > cs {
                     cross = 1
                     break
                 }
@@ -3594,6 +4386,8 @@ fn arm64_set_os_consts(st: i64, is_linux: i64) -> void {
         map_set_i64(st, "sys_mmap", 222)
         map_set_i64(st, "map_flags", 34)
         map_set_i64(st, "o_wcreat", 577)
+        map_set_i64(st, "o_wappend", 1089)
+        map_set_i64(st, "sys_gtod", 169)
         map_set_i64(st, "sys_exit", 93)
         map_set_i64(st, "svc_insn", 3556769793)
     } else {
@@ -3606,6 +4400,8 @@ fn arm64_set_os_consts(st: i64, is_linux: i64) -> void {
         map_set_i64(st, "sys_mmap", 197)
         map_set_i64(st, "map_flags", 4098)
         map_set_i64(st, "o_wcreat", 1537)
+        map_set_i64(st, "o_wappend", 521)
+        map_set_i64(st, "sys_gtod", 116)
         map_set_i64(st, "sys_exit", 1)
         map_set_i64(st, "svc_insn", 3556773889)
     }
@@ -4301,6 +5097,98 @@ fn emit_runtime_routines(st: i64) -> void {
     let _fwx0 = ac_emit(st, arm_add_sp(32))
     let _fwx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _fwx2 = ac_emit(st, arm_ret())
+
+    // __rt_fs_append(path: x0, content: x1) -> bool: x0
+    let o_wappend = map_get_i64(st, "o_wappend")
+    ac_reg_fn(st, "__rt_fs_append")
+    let _fa0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _fa1 = ac_emit(st, arm_sub_sp(32))
+    let _fa2 = ac_emit(st, arm_str_slot(1, 31, 1))
+    ac_imm64(st, 1, o_wappend)
+    ac_imm64(st, 2, 420) // 0644
+    emit_open_call(st)
+    let _fa3 = ac_emit(st, arm_cmp_reg(0, 31))
+    let fa_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _fa4 = ac_emit(st, arm_str_slot(0, 31, 0))
+    let _fa5 = ac_emit(st, arm_ldr_slot(0, 31, 1))
+    let bl_fal = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_fal, "__rt_strlen", 0)
+    let _fa6 = ac_emit(st, arm_mov_reg(2, 0))
+    let _fa7 = ac_emit(st, arm_ldr_slot(1, 31, 1))
+    let _fa8 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fa9 = ac_emit(st, arm_movz(sys_reg, sys_write))
+    let _faa = ac_emit(st, svc_insn)
+    let _fab = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fac = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _fad = ac_emit(st, svc_insn)
+    let _fae = ac_emit(st, arm_movz(0, 1))
+    let fa_ok = ac_emit(st, arm_b(0))
+    ac_patch(st, fa_bad, arm_b_cond(11, ac_pc(st) - fa_bad))
+    let _faz = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, fa_ok, arm_b(ac_pc(st) - fa_ok))
+    let _fax0 = ac_emit(st, arm_add_sp(32))
+    let _fax1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _fax2 = ac_emit(st, arm_ret())
+
+    // __rt_time_ms() -> i64: x0 (Unix epoch milliseconds via gettimeofday)
+    let sys_gtod = map_get_i64(st, "sys_gtod")
+    ac_reg_fn(st, "__rt_time_ms")
+    let _tm0 = ac_emit(st, arm_sub_sp(32))
+    let _tm1 = ac_emit(st, arm_add_imm(0, 31, 0)) // x0 = sp (&tv)
+    let _tm2 = ac_emit(st, arm_movz(1, 0))
+    let _tm3 = ac_emit(st, arm_movz(2, 0))
+    let _tm4 = ac_emit(st, arm_movz(sys_reg, sys_gtod))
+    let _tm5 = ac_emit(st, svc_insn)
+    // Both Linux LP64 and Darwin ARM64 write timeval { i64 tv_sec, tv_usec } at [sp]
+    let _tl0 = ac_emit(st, arm_ldr_slot(9, 31, 0))  // tv_sec (i64)
+    let _tl1 = ac_emit(st, arm_ldr_slot(10, 31, 1)) // tv_usec
+    if is_linux == 0 {
+        let _td0 = ac_emit(st, 705299434) // mov w10, w10 (zero-extend 32-bit Darwin tv_usec)
+    }
+    let _tm6 = ac_emit(st, arm_movz(11, 1000))
+    let _tm7 = ac_emit(st, arm_mul_reg(9, 9, 11))
+    let _tm8 = ac_emit(st, arm_udiv(10, 10, 11))
+    let _tm9 = ac_emit(st, arm_add_reg(0, 9, 10))
+    let _tma = ac_emit(st, arm_add_sp(32))
+    let _tmb = ac_emit(st, arm_ret())
+
+    // __rt_env_get(name: x0) -> str: x0 (scans envp = argv + (argc+1)*8)
+    ac_reg_fn(st, "__rt_env_get")
+    let _eg0 = ac_emit(st, arm_ldr_slot(10, 28, 3)) // argv
+    let eg_no = ac_emit(st, arm_cbz(10, 0))
+    let _eg1 = ac_emit(st, arm_ldr_slot(9, 28, 2))  // argc
+    let _eg2 = ac_emit(st, arm_add_imm(9, 9, 1))
+    let _eg3 = ac_emit(st, arm_lsl3(9, 9))
+    let _eg4 = ac_emit(st, arm_add_reg(10, 10, 9))  // envp = &argv[argc+1]
+    let eg_loop = ac_pc(st)
+    let _eg5 = ac_emit(st, arm_ldr_slot(11, 10, 0)) // entry = *envp
+    let eg_end = ac_emit(st, arm_cbz(11, 0))
+    let _eg6 = ac_emit(st, arm_movz(12, 0))         // j = 0
+    let eg_cmp = ac_pc(st)
+    let _eg7 = ac_emit(st, arm_ldrb_idx(13, 0, 12)) // name[j]
+    let _eg8 = ac_emit(st, arm_ldrb_idx(14, 11, 12)) // entry[j]
+    let eg_nend = ac_emit(st, arm_cbz(13, 0))       // if name[j] == 0
+    let _eg9 = ac_emit(st, arm_cmp_reg(13, 14))
+    let eg_ne = ac_emit(st, arm_b_cond(1, 0))       // b.ne next entry
+    let _ega = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _egb = ac_emit(st, arm_b(eg_cmp - ac_pc(st)))
+    // name ended: check entry[j] == '=' (61)
+    ac_patch(st, eg_nend, arm_cbz(13, ac_pc(st) - eg_nend))
+    let _egc = ac_emit(st, arm_cmp_imm(14, 61))
+    let eg_ne2 = ac_emit(st, arm_b_cond(1, 0))
+    let _egd = ac_emit(st, arm_add_reg(0, 11, 12))
+    let _ege = ac_emit(st, arm_add_imm(0, 0, 1))    // return &entry[j+1]
+    let _egf = ac_emit(st, arm_ret())
+    let eg_next = ac_pc(st)
+    ac_patch(st, eg_ne, arm_b_cond(1, eg_next - eg_ne))
+    ac_patch(st, eg_ne2, arm_b_cond(1, eg_next - eg_ne2))
+    let _egg = ac_emit(st, arm_add_imm(10, 10, 8))
+    let _egh = ac_emit(st, arm_b(eg_loop - ac_pc(st)))
+    let eg_miss = ac_pc(st)
+    ac_patch(st, eg_no, arm_cbz(10, eg_miss - eg_no))
+    ac_patch(st, eg_end, arm_cbz(11, eg_miss - eg_end))
+    ac_emit_adr_empty(st, 0)
+    let _egi = ac_emit(st, arm_ret())
 
     // __rt_fs_cat(path: x0) -> bool: x0 (reads file directly to stdout in 4KB chunks)
     ac_reg_fn(st, "__rt_fs_cat")
