@@ -497,4 +497,75 @@ echo "$ROUT" | grep -q "144" || fail "repl sq(12): $ROUT"
 echo "$ROUT" | grep -q "100" || fail "repl sq(9)+19: $ROUT"
 ok
 
+# 18. Zero-cc map_keys + str_split + read_all_stdin (real wcount tool running via --jit!)
+cat << 'EOF' > "$TMPD/wcount_jit.wg"
+fn main() -> i64 {
+    let raw = read_all_stdin()
+    let lines = str_split(raw, "\n")
+    let counts = map_new()
+    for i in 0..len(lines) {
+        let line = lines[i]
+        if str_len(line) > 0 {
+            let _c = map_inc(counts, line)
+        }
+    }
+    let keys = map_keys(counts)
+    print_num(len(keys))
+    for i in 0..len(keys) {
+        let k = keys[i]
+        print(k + "=" + i64_to_str(map_get_i64(counts, k)))
+    }
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/wcount_jit.wg" -o "$TMPD/wcount_jit" >/dev/null
+WCOUT=$(printf 'wang\nkara\nwang\nwang\nnumbawang\nkara\n' | "$TMPD/wcount_jit" | sort | tr '\n' '|')
+test "$WCOUT" = "3|kara=2|numbawang=1|wang=3|" || fail "wcount_jit got: $WCOUT"
+WCJOUT=$(printf 'wang\nkara\nwang\nwang\nnumbawang\nkara\n' | "$WANG_ARM64" "$TMPD/wcount_jit.wg" --jit | sort | tr '\n' '|')
+test "$WCJOUT" = "3|kara=2|numbawang=1|wang=3|" || fail "wcount_jit --jit got: $WCJOUT"
+ok
+
+# 19. SWAR str_contains edge cases + loop arena reset + escaping safety + i64_to_str UMULH
+cat << 'EOF' > "$TMPD/swar_arena.wg"
+fn main() -> i64 {
+    let hay = "01234567abcdef999xyz_karawang_end"
+    print_num(str_contains(hay, ""))
+    print_num(str_contains(hay, "012"))
+    print_num(str_contains(hay, "7ab"))
+    print_num(str_contains(hay, "999"))
+    print_num(str_contains(hay, "end"))
+    print_num(str_contains(hay, "zzz"))
+    print_num(str_contains(str_slice(hay, 1, 20), "999"))
+    print_num(str_contains(str_slice(hay, 1, 20), "karawang"))
+    print(i64_to_str(0))
+    print(i64_to_str(-42))
+    print(i64_to_str(9223372036854775807))
+    var acc: i64 = 0
+    for i in 0..350000 {
+        let s = str_cat("prefix_", i64_to_str(i))
+        acc += str_len(s)
+        if str_contains(s, "777") { acc += 1 }
+    }
+    print_num(acc)
+    var last = ""
+    for i in 0..5 {
+        let t = str_cat("keep_", i64_to_str(i))
+        last = t
+    }
+    print(last)
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/swar_arena.wg" -o "$TMPD/swar_arena" >/dev/null
+SAOUT=$("$TMPD/swar_arena" | tr '\n' '|')
+EXP_ACC=$(python3 -c 'a=0
+for i in range(350000):
+    s=f"prefix_{i}"
+    a+=len(s)
+    if "777" in s: a+=1
+print(a)')
+EXP_SA="1|1|1|1|1|0|1|0|0|-42|9223372036854775807|$EXP_ACC|keep_4|"
+test "$SAOUT" = "$EXP_SA" || fail "swar_arena got: $SAOUT want: $EXP_SA"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
