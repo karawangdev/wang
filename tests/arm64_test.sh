@@ -252,4 +252,21 @@ EOF
 "$TMPD/streq_only" | grep -q "streq_auto_ok" || fail "streq_only"
 ok
 
+# 10. Self tail-call optimization (2M-deep recursion without stack overflow)
+cat << 'EOF' > "$TMPD/tco.wg"
+fn sum_tail(n: i64, acc: i64) -> i64 {
+    if n <= 0 {
+        return acc
+    }
+    return sum_tail(n - 1, acc + n)
+}
+fn main() -> i64 {
+    print_num(sum_tail(2000000, 0))
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/tco.wg" -o "$TMPD/tco" >/dev/null
+test "$("$TMPD/tco")" = "2000001000000" || fail "tco"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
