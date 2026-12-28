@@ -367,4 +367,58 @@ OUT=$("$TMPD/csel" | tr '\n' ',')
 test "$OUT" = "0,111,-2," || fail "csel got: $OUT"
 ok
 
+# 14. Euclid tail-call loop, SMULH signed-exact magic div/mod (pos/neg/limits), pinned main() >8 locals
+cat << 'EOF' > "$TMPD/magic_gcd.wg"
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+fn main() -> i64 {
+    print_num(gcd(0, 5))
+    print_num(gcd(48, 18))
+    print_num(gcd(1071, 462))
+    print_num(-123456789 / 10)
+    print_num(-123456789 % 10)
+    print_num(-123456789 / 100)
+    print_num(-123456789 % 100)
+    print_num(123456789 / 1000)
+    print_num(123456789 % 1000)
+    print_num(-9223372036854775807 % 1000000007)
+    print_num(-9223372036854775807 % 2147483647)
+    print_num(9223372036854775807 % 998244353)
+    var a1 = 1
+    var a2 = 2
+    var a3 = 3
+    var a4 = 4
+    var a5 = 5
+    var a6 = 6
+    var a7 = 7
+    var a8 = 8
+    var a9 = 9
+    var a10 = 10
+    print_num(a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10)
+    var x: i64 = 123456789
+    var sum: i64 = 0
+    for i in 0..1000 {
+        x = (x * 1103515245 + 12345) % 2147483647
+        sum = (sum + x) % 1000000007
+    }
+    print_num(sum)
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/magic_gcd.wg" -o "$TMPD/magic_gcd" >/dev/null
+OUT=$("$TMPD/magic_gcd" | tr '\n' ',')
+EXP_LCG=$(python3 -c 'x=123456789; s=0
+for _ in range(1000):
+    x=(x*1103515245+12345)%2147483647
+    s=(s+x)%1000000007
+print(s)')
+EXP_M1=$(python3 -c 'n=-9223372036854775807; d=1000000007; print(-((-n)%d))')
+EXP_M2=$(python3 -c 'n=-9223372036854775807; d=2147483647; print(-((-n)%d))')
+EXP_M3=$(python3 -c 'print(9223372036854775807%998244353)')
+EXPECTED="5,6,21,-12345678,-9,-1234567,-89,123456,789,$EXP_M1,$EXP_M2,$EXP_M3,55,$EXP_LCG,"
+test "$OUT" = "$EXPECTED" || fail "magic_gcd got: $OUT want: $EXPECTED"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
