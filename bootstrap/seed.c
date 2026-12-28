@@ -2371,10 +2371,15 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                 WgVecStr wg_v_tgt_a={0};
                 WgVecStr wg_v_tgt_b={0};
                 bool wg_v_is_range=false;
+                bool wg_v_is_incl=false;
                     while (wg_v_p<wg_v_nt&&(!wg_str_eq(wg_v_tk_text.data[wg_v_p], "{"))) {
                         if (wg_str_eq(wg_v_tk_text.data[wg_v_p], "..")) {
                         wg_v_is_range=true;
                         wg_v_p=wg_v_p+1LL;
+                            if (wg_v_p<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p], "=")) {
+                            wg_v_is_incl=true;
+                            wg_v_p=wg_v_p+1LL;
+                        }
                         continue;
                     }
                     long long wg_v_tk_=wg_v_tk_kind.data[wg_v_p];
@@ -2409,7 +2414,10 @@ void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, bool wg_
                     wg_vec_str_push(&wg_v_sym_tys,"i64");
                     const char * wg_v_lo_s=wg_str_join(wg_v_tgt_a,"");
                     const char * wg_v_hi_s=wg_str_join(wg_v_tgt_b,"");
-                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("for (long long wg_v_", wg_v_it_name), " = "), wg_v_lo_s), "; wg_v_"), wg_v_it_name), " < "), wg_v_hi_s), "; wg_v_"), wg_v_it_name), "++)"));
+                    const char * wg_v_cmp_op=" < ";
+                        if (wg_v_is_incl) {wg_v_cmp_op=" <= ";
+                    }
+                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("for (long long wg_v_", wg_v_it_name), " = "), wg_v_lo_s), "; wg_v_"), wg_v_it_name), wg_v_cmp_op), wg_v_hi_s), "; wg_v_"), wg_v_it_name), "++)"));
                     }else  {
                     const char * wg_v_arr_s=wg_str_join(wg_v_tgt_a,"");
                     const char * wg_v_arr_raw="";

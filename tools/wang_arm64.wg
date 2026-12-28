@@ -181,6 +181,36 @@ fn arm_lsl3(rd: i64, rn: i64) -> i64 {
     return 3548246016 + rn * 32 + rd
 }
 
+// LSL Xd, Xn, #k (1 <= k <= 63)
+fn arm_lsl_imm(rd: i64, rn: i64, k: i64) -> i64 {
+    return 3544186880 + (64 - k) * 65536 + (63 - k) * 1024 + rn * 32 + rd
+}
+
+// ADD Xd, Xn, Xm, LSL #1 (exact x * 3 when rn == rm)
+fn arm_add_lsl1(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2332034048 + rm * 65536 + rn * 32 + rd
+}
+
+// ADD Xd, Xn, Xm, LSR #63 (adds sign bit 0/1 for signed / 2 and % 2)
+fn arm_add_lsr63(rd: i64, rn: i64, rm: i64) -> i64 {
+    return 2336291840 + rm * 65536 + rn * 32 + rd
+}
+
+// ASR Xd, Xn, #1 (SBFM Xd, Xn, #1, #63)
+fn arm_asr1(rd: i64, rn: i64) -> i64 {
+    return 2470575104 + rn * 32 + rd
+}
+
+// AND Xd, Xn, #~1 (clears bit 0: 0xFFFFFFFFFFFFFFFE)
+fn arm_and_not1(rd: i64, rn: i64) -> i64 {
+    return 2457860096 + rn * 32 + rd
+}
+
+// TST Xn, #1 (ANDS XZR, Xn, #1 -> Z=1 iff even)
+fn arm_tst_1(rn: i64) -> i64 {
+    return 4064280607 + rn * 32
+}
+
 // MOV X29, SP  (ADD X29, SP, #0)
 fn arm_mov_fp_sp() -> i64 {
     return 2432697341
@@ -1802,6 +1832,50 @@ fn compile_mul(lx: i64, st: i64) -> void {
     while t_is(lx, "*") || t_is(lx, "/") || t_is(lx, "%") {
         let op = tv(lx)
         t_adv(lx)
+        // Signed-exact strength reduction for small constant RHS (no spill, no SDIV!)
+        if tk(lx) == 1 {
+            let rv = str_to_i64(tv(lx))
+            if op == "*" && rv == 2 {
+                t_adv(lx)
+                let _p = c_emit(st, arm_add_reg(0, 0, 0))
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+            if op == "*" && rv == 3 {
+                t_adv(lx)
+                let _p = c_emit(st, arm_add_lsl1(0, 0, 0))
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+            if op == "*" && (rv == 4 || rv == 8 || rv == 16 || rv == 32 || rv == 64) {
+                t_adv(lx)
+                var sh: i64 = 2
+                if rv == 8 { sh = 3 }
+                else if rv == 16 { sh = 4 }
+                else if rv == 32 { sh = 5 }
+                else if rv == 64 { sh = 6 }
+                let _p = c_emit(st, arm_lsl_imm(0, 0, sh))
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+            if op == "/" && rv == 2 {
+                // Exact signed truncate-toward-zero / 2: (x + (x >>u 63)) >>s 1
+                t_adv(lx)
+                let _p0 = c_emit(st, arm_add_lsr63(9, 0, 0))
+                let _p1 = c_emit(st, arm_asr1(0, 9))
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+            if op == "%" && rv == 2 {
+                // Exact signed remainder % 2: x - ((x + (x >>u 63)) & ~1)
+                t_adv(lx)
+                let _p0 = c_emit(st, arm_add_lsr63(9, 0, 0))
+                let _p1 = c_emit(st, arm_and_not1(9, 9))
+                let _p2 = c_emit(st, arm_sub_reg(0, 0, 9))
+                map_set_i64(st, "last_str", 0)
+                continue
+            }
+        }
         let ts = push_tmp(st)
         c_emit_str_slot(st, 0, ts)
         compile_unary(lx, st)
@@ -2056,6 +2130,24 @@ fn compile_block(lx: i64, st: i64) -> void {
 // Fast-path: `var <rel> imm12 {` emits ldr + cmp #imm + b.<inv> directly (saves cset+cbz!)
 fn emit_cond_branch_false(lx: i64, st: i64) -> i64 {
     let p = map_get_i64(lx, "pos")
+    // Fast-path: `var % 2 == 0 {` or `var % 2 != 0 {` -> ldr + tst #1 + b.ne/b.eq (signed-exact!)
+    if tk_at(lx, p) == 3 && tv_at(lx, p + 1) == "%" && tk_at(lx, p + 2) == 1 && tv_at(lx, p + 2) == "2" {
+        let eqop = tv_at(lx, p + 3)
+        if (eqop == "==" || eqop == "!=") && tk_at(lx, p + 4) == 1 && tv_at(lx, p + 4) == "0" && tv_at(lx, p + 5) == "{" {
+            let vname = tv_at(lx, p)
+            let slot = find_local(st, vname)
+            if slot >= 0 && is_local_str(st, vname) == 0 {
+                var ti: i64 = 0
+                while ti < 5 { t_adv(lx); ti = ti + 1 }
+                c_emit_ldr_slot(st, 0, slot)
+                let _ts = c_emit(st, arm_tst_1(0))
+                var bc: i64 = 1 // NE (skip body when odd for == 0)
+                if eqop == "!=" { bc = 0 }
+                map_set_i64(st, "last_br_cond", bc)
+                return c_emit(st, arm_b_cond(bc, 0))
+            }
+        }
+    }
     if tk_at(lx, p) == 3 {
         let op = tv_at(lx, p + 1)
         let is_rel: bool = op == "<=" || op == ">=" || op == "<" || op == ">" || op == "==" || op == "!="
@@ -2338,6 +2430,23 @@ fn compile_stmt(lx: i64, st: i64) -> void {
             let slot = find_local(st, vname)
             if slot < 0 { fail_at(line, "unknown variable: " + vname) }
             let lhs_str = is_local_str(st, vname)
+            // Fast-path: int var += / -= small imm12 (no spill, no mov!)
+            if lhs_str == 0 && (op == "+=" || op == "-=") {
+                let imm = peek_small_imm(lx)
+                let p_rhs = map_get_i64(lx, "pos")
+                let nx_rhs = tv_at(lx, p_rhs + 1)
+                let nk_rhs = tk_at(lx, p_rhs + 1)
+                if imm >= 0 && (nk_rhs == 0 || nx_rhs == "}" || nk_rhs == 3) {
+                    t_adv(lx)
+                    if imm != 0 {
+                        c_emit_ldr_slot(st, 0, slot)
+                        if op == "+=" { let _a = c_emit(st, arm_add_imm(0, 0, imm)) }
+                        else { let _s = c_emit(st, arm_sub_imm(0, 0, imm)) }
+                        c_emit_str_slot(st, 0, slot)
+                    }
+                    return
+                }
+            }
             compile_expr(lx, st)
             let rhs_str = map_get_i64(st, "last_str")
             if op == "=" {

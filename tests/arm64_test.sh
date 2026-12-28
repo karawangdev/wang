@@ -299,4 +299,32 @@ OUT=$("$TMPD/binacc" | tr '\n' ',')
 test "$OUT" = "-5,0,1,1,2,55,4,42," || fail "binacc got: $OUT"
 ok
 
+# 12. Signed-exact strength reduction (*2, *3, *4/8/16, /2, %2, %2==0) on negative & positive i64
+cat << 'EOF' > "$TMPD/sred.wg"
+fn main() -> i64 {
+    var a: i64 = -5
+    print_num(a / 2)   // -2
+    print_num(a % 2)   // -1
+    print_num(a * 2)   // -10
+    print_num(a * 3)   // -15
+    print_num(a * 4)   // -20
+    print_num(a * 8)   // -40
+    var b: i64 = -4
+    print_num(b / 2)   // -2
+    print_num(b % 2)   // 0
+    if a % 2 == 0 { print_num(99) } else { print_num(11) }  // 11
+    if b % 2 == 0 { print_num(22) } else { print_num(99) }  // 22
+    if a % 2 != 0 { print_num(33) } else { print_num(99) }  // 33
+    a += 10
+    print_num(a)       // 5
+    a -= 3
+    print_num(a)       // 2
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/sred.wg" -o "$TMPD/sred" >/dev/null
+OUT=$("$TMPD/sred" | tr '\n' ',')
+test "$OUT" = "-2,-1,-10,-15,-20,-40,-2,0,11,22,33,5,2," || fail "sred got: $OUT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

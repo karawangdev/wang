@@ -1833,10 +1833,15 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 var tgt_a: [str] = []
                 var tgt_b: [str] = []
                 var is_range = false
+                var is_incl = false
                 while p < nt && tk_text[p] != "{" {
                     if tk_text[p] == ".." {
                         is_range = true
                         p = p + 1
+                        if p < nt && tk_text[p] == "=" {
+                            is_incl = true
+                            p = p + 1
+                        }
                         continue
                     }
                     let tk_ = tk_kind[p]
@@ -1865,7 +1870,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     push(sym_tys, "i64")
                     let lo_s = str_join(tgt_a, "")
                     let hi_s = str_join(tgt_b, "")
-                    push(buf, "for (long long wg_v_" + it_name + " = " + lo_s + "; wg_v_" + it_name + " < " + hi_s + "; wg_v_" + it_name + "++)")
+                    var cmp_op = " < "
+                    if is_incl { cmp_op = " <= " }
+                    push(buf, "for (long long wg_v_" + it_name + " = " + lo_s + "; wg_v_" + it_name + cmp_op + hi_s + "; wg_v_" + it_name + "++)")
                 } else {
                     let arr_s = str_join(tgt_a, "")
                     var arr_raw = ""
