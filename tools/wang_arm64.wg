@@ -1031,15 +1031,17 @@ fn emit_runtime_routines(st: i64) -> void {
     let _sbx1 = c_emit(st, arm_ldp_fp_lr_post())
     let _sbx2 = c_emit(st, arm_ret())
 
-    // __rt_str_contains(hay: x0, ndl: x1) -> bool: x0
+    // __rt_str_contains(hay: x0, ndl: x1) -> bool: x0 (first-byte fast scan!)
     rt_reg_fn(st, "__rt_str_contains")
     let _cn0 = c_emit(st, arm_movz(9, 0)) // i = 0
-    let _cn1 = c_emit(st, arm_ldrb_idx(12, 1, 9))
-    let cn_empty = c_emit(st, arm_cbz(12, 0))
+    let _cn1 = c_emit(st, arm_ldrb_idx(15, 1, 9)) // x15 = ndl[0] cached in reg!
+    let cn_empty = c_emit(st, arm_cbz(15, 0))
     let cn_outer = c_pc(st)
     let _cn2 = c_emit(st, arm_ldrb_idx(12, 0, 9))
     let cn_fail = c_emit(st, arm_cbz(12, 0))
-    let _cn3 = c_emit(st, arm_movz(10, 0)) // j = 0
+    let _cn2b = c_emit(st, arm_cmp_reg(12, 15))
+    let cn_skip = c_emit(st, arm_b_cond(1, 0))
+    let _cn3 = c_emit(st, arm_movz(10, 1)) // j = 1 (byte 0 already matched!)
     let cn_inner = c_pc(st)
     let _cn4 = c_emit(st, arm_ldrb_idx(13, 1, 10))
     let cn_match = c_emit(st, arm_cbz(13, 0))
@@ -1049,11 +1051,13 @@ fn emit_runtime_routines(st: i64) -> void {
     let cn_next = c_emit(st, arm_b_cond(1, 0))
     let _cn8 = c_emit(st, arm_add_imm(10, 10, 1))
     let _cn9 = c_emit(st, arm_b(cn_inner - c_pc(st)))
-    c_patch(st, cn_next, arm_b_cond(1, c_pc(st) - cn_next))
+    let cn_adv = c_pc(st)
+    c_patch(st, cn_skip, arm_b_cond(1, cn_adv - cn_skip))
+    c_patch(st, cn_next, arm_b_cond(1, cn_adv - cn_next))
     let _cna = c_emit(st, arm_add_imm(9, 9, 1))
     let _cnb = c_emit(st, arm_b(cn_outer - c_pc(st)))
     let cn_okpc = c_pc(st)
-    c_patch(st, cn_empty, arm_cbz(12, cn_okpc - cn_empty))
+    c_patch(st, cn_empty, arm_cbz(15, cn_okpc - cn_empty))
     c_patch(st, cn_match, arm_cbz(13, cn_okpc - cn_match))
     let _cnr1 = c_emit(st, arm_movz(0, 1))
     let _cnr2 = c_emit(st, arm_ret())

@@ -2473,12 +2473,14 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     push(out, "static unsigned char *wg_arena_cur = NULL;")
     push(out, "static unsigned char *wg_arena_end = NULL;")
     push(out, "static size_t wg_arena_next_cap = 65536;")
+    push(out, "static const char *wg_last_cat_s = NULL;")
+    push(out, "static long long wg_last_cat_l = 0;")
     push(out, "WG_COLD static void *wg_alloc_slow(size_t n) { size_t cap = wg_arena_next_cap; if (cap < 4194304) wg_arena_next_cap = cap * 2; if (n > cap) cap = n; WgChunk *c = (WgChunk *)malloc(sizeof(WgChunk) + cap); c->next = wg_arena; c->cap = cap; c->used = n; wg_arena = c; wg_arena_cur = c->data + n; wg_arena_end = c->data + cap; return c->data; }")
     push(out, "WG_INLINE void *wg_alloc(size_t n) { n = (n + 7) & ~(size_t)7; unsigned char *p = wg_arena_cur; if (WG_LIKELY(p && p + n <= wg_arena_end)) { wg_arena_cur = p + n; return p; } return wg_alloc_slow(n); }")
-    push(out, "WG_INLINE long long wg_str_len(const char *s) { return WG_LIKELY(s != NULL) ? (long long)strlen(s) : 0; }")
+    push(out, "WG_INLINE long long wg_str_len(const char *s) { if (WG_UNLIKELY(!s)) return 0; if (WG_LIKELY(s == wg_last_cat_s)) return wg_last_cat_l; return (long long)strlen(s); }")
     push(out, "WG_INLINE long long wg_str_byte(const char *s, long long i) { return (WG_LIKELY(s != NULL) && i >= 0) ? (long long)(unsigned char)s[i] : -1; }")
     push(out, "WG_INLINE bool wg_str_eq(const char *a, const char *b) { if (a == b) return true; if (!a) a = \"\"; if (!b) b = \"\"; return strcmp(a, b) == 0; }")
-    push(out, "WG_INLINE const char *wg_str_cat(const char *a, const char *b) { if (!a) a = \"\"; if (!b) b = \"\"; size_t la = strlen(a), lb = strlen(b); char *o = (char *)wg_alloc(la + lb + 1); memcpy(o, a, la); memcpy(o + la, b, lb); o[la + lb] = '\\0'; return o; }")
+    push(out, "WG_INLINE const char *wg_str_cat(const char *a, const char *b) { if (!a) a = \"\"; if (!b) b = \"\"; size_t la = (a == wg_last_cat_s) ? (size_t)wg_last_cat_l : strlen(a); size_t lb = (b == wg_last_cat_s) ? (size_t)wg_last_cat_l : strlen(b); size_t tot = la + lb; char *o = (char *)wg_alloc(tot + 1); memcpy(o, a, la); memcpy(o + la, b, lb); o[tot] = '\\0'; wg_last_cat_s = o; wg_last_cat_l = (long long)tot; return o; }")
     push(out, "static void wg_eprint(const char *s) { fprintf(stderr, \"%s\\n\", s ? s : \"\"); }")
     push(out, "static void wg_exit(long long code) { exit((int)code); }")
     if u_print_i64 {
@@ -2506,9 +2508,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "typedef struct { WgChunk *c; unsigned char *cur; } WgMark;")
         push(out, "WG_INLINE WgMark wg_arena_mark(void) { WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }")
         if u_str_sub {
-            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; wg_sub_last_s = NULL; } }")
+            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; wg_sub_last_s = NULL; wg_last_cat_s = NULL; } }")
         } else {
-            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; } }")
+            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; wg_last_cat_s = NULL; } }")
         }
     }
     if u_str_join {
@@ -2516,9 +2518,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
     if u_str_ops {
         push(out, "static const char *wg_i64_to_str(long long v) { static const char d[201] = \"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899\"; char tmp[24]; char *q = tmp + 23; *q = '\\0'; bool neg = v < 0; unsigned long long uv = neg ? (0ULL - (unsigned long long)v) : (unsigned long long)v; while (uv >= 100) { unsigned long long r = uv % 100; uv /= 100; q -= 2; q[0] = d[r * 2]; q[1] = d[r * 2 + 1]; } if (uv >= 10) { q -= 2; q[0] = d[uv * 2]; q[1] = d[uv * 2 + 1]; } else { *--q = (char)('0' + uv); } if (neg) *--q = '-'; size_t l = (size_t)((tmp + 24) - q); char *b = (char *)wg_alloc(l); memcpy(b, q, l); return b; }")
-        push(out, "static bool wg_str_contains(const char *h, const char *nd) { return h && nd && strstr(h, nd) != NULL; }")
-        push(out, "static bool wg_str_starts_with(const char *s, const char *pr) { return s && pr && strncmp(s, pr, strlen(pr)) == 0; }")
-        push(out, "static bool wg_str_ends_with(const char *s, const char *x) { if (!s || !x) return false; size_t sl = strlen(s), xl = strlen(x); return sl >= xl && strcmp(s + sl - xl, x) == 0; }")
+        push(out, "WG_INLINE bool wg_str_contains(const char *h, const char *nd) { if (WG_UNLIKELY(!h || !nd)) return false; size_t nl = strlen(nd); if (WG_UNLIKELY(nl == 0)) return true; size_t hl = (h == wg_last_cat_s) ? (size_t)wg_last_cat_l : strlen(h); if (WG_UNLIKELY(nl > hl)) return false; const char *p = h, *end = h + (hl - nl + 1); unsigned char f = (unsigned char)nd[0]; while ((p = (const char *)memchr(p, f, (size_t)(end - p))) != NULL) { if (nl == 1 || memcmp(p + 1, nd + 1, nl - 1) == 0) return true; p++; } return false; }")
+        push(out, "WG_INLINE bool wg_str_starts_with(const char *s, const char *pr) { return s && pr && strncmp(s, pr, strlen(pr)) == 0; }")
+        push(out, "WG_INLINE bool wg_str_ends_with(const char *s, const char *x) { if (!s || !x) return false; size_t sl = (s == wg_last_cat_s) ? (size_t)wg_last_cat_l : strlen(s); size_t xl = strlen(x); return sl >= xl && memcmp(s + sl - xl, x, xl) == 0; }")
         push(out, "static const char *wg_str_trim(const char *s) { if (!s) return \"\"; while (*s == ' ' || *s == '\\t' || *s == '\\r' || *s == '\\n') s++; size_t l = strlen(s); while (l > 0 && (s[l-1] == ' ' || s[l-1] == '\\t' || s[l-1] == '\\r' || s[l-1] == '\\n')) l--; char *o = (char *)wg_alloc(l + 1); memcpy(o, s, l); o[l] = '\\0'; return o; }")
         push(out, "static const char *wg_str_slice(const char *s, long long a, long long b) { if (!s) return \"\"; long long l = (long long)strlen(s); if (a < 0) a = 0; if (b > l) b = l; if (a >= b) return \"\"; size_t n = (size_t)(b - a); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + a, n); o[n] = '\\0'; return o; }")
         push(out, "static const char *wg_f64_to_str(double v) { char b[64]; snprintf(b, sizeof(b), \"%g\", v); size_t l = strlen(b) + 1; char *o = (char *)wg_alloc(l); memcpy(o, b, l); return o; }")
