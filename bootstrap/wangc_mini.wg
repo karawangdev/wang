@@ -560,11 +560,11 @@ fn c_fn_name(name: str) -> str {
 }
 
 fn is_safe_loop_builtin(nm: str) -> bool {
-    return nm == "str_len" || nm == "str_byte" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
+    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
 }
 
 fn is_alloc_str_builtin(nm: str) -> bool {
-    return nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str"
+    return nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str"
 }
 
 // Conservative escape analysis for loop-scoped arena reset:
@@ -2524,18 +2524,18 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
     if u_vec_i64 {
         push(out, "typedef struct { long long *data; long long len; long long cap; } WgVecI64;")
-        push(out, "static void wg_vec_i64_push(WgVecI64 *v, long long x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 128; v->data = (long long *)realloc(v->data, (size_t)v->cap * sizeof(long long)); } v->data[v->len++] = x; }")
+        push(out, "WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
     }
     if u_vec_str {
         push(out, "typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;")
-        push(out, "static void wg_vec_str_push(WgVecStr *v, WgStr x) { if (v->len == v->cap) { v->cap = v->cap ? v->cap * 2 : 128; v->data = (WgStr *)realloc(v->data, (size_t)v->cap * sizeof(WgStr)); } v->data[v->len++] = x; }")
+        push(out, "WG_INLINE void wg_vec_str_push(WgVecStr *v, WgStr x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; WgStr *nd = (WgStr *)wg_alloc((size_t)nc * sizeof(WgStr)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(WgStr)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
     }
     if u_str_sub {
         push(out, "WG_INLINE WgStr wg_str_sub(WgStr s, long long st, long long en) { if (WG_UNLIKELY(!s.ptr)) return WG_EMPTY; if (st < 0) st = 0; if (en > s.len) en = s.len; if (en <= st) return WG_EMPTY; return (WgStr){ s.ptr + st, en - st }; }")
     }
     if u_arena_mark {
         push(out, "typedef struct { WgChunk *c; unsigned char *cur; } WgMark;")
-        push(out, "WG_INLINE WgMark wg_arena_mark(void) { WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }")
+        push(out, "WG_INLINE WgMark wg_arena_mark(void) { if (WG_UNLIKELY(!wg_arena)) (void)wg_alloc(8); WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }")
         push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; } }")
     }
     if u_str_join {
@@ -2814,7 +2814,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE bool wgs_http_download(WgStr u, WgStr d) { return wg_http_download(wg_cstr(u), wg_cstr(d)); }")
     }
     if u_str_extra {
-        push(out, "static WgVecStr wg_str_split(WgStr s, WgStr sep) { WgVecStr v = {0}; if (!s.ptr) return v; if (!sep.ptr || sep.len == 0) { wg_vec_str_push(&v, s); return v; } size_t sl = (size_t)sep.len; const char *p = s.ptr, *end = s.ptr + s.len; unsigned char f = (unsigned char)sep.ptr[0]; while (1) { const char *q = p, *lim = end - sl + 1; const char *h = NULL; while (q < lim) { const char *m = (const char *)memchr(q, f, (size_t)(lim - q)); if (!m) break; if (sl == 1 || memcmp(m + 1, sep.ptr + 1, sl - 1) == 0) { h = m; break; } q = m + 1; } if (!h) { wg_vec_str_push(&v, (WgStr){ p, (long long)(end - p) }); break; } wg_vec_str_push(&v, (WgStr){ p, (long long)(h - p) }); p = h + sl; } return v; }")
+        push(out, "static WgVecStr wg_str_split(WgStr s, WgStr sep) { WgVecStr v = {0}; if (WG_UNLIKELY(!s.ptr)) return v; if (WG_UNLIKELY(!sep.ptr || sep.len == 0)) { wg_vec_str_push(&v, s); return v; } size_t sl = (size_t)sep.len; const char *p = s.ptr, *end = s.ptr + s.len; unsigned char f = (unsigned char)sep.ptr[0]; if (WG_LIKELY(sl == 1)) { while (1) { const char *m = (const char *)memchr(p, f, (size_t)(end - p)); if (!m) { wg_vec_str_push(&v, (WgStr){ p, (long long)(end - p) }); break; } wg_vec_str_push(&v, (WgStr){ p, (long long)(m - p) }); p = m + 1; } return v; } while (1) { const char *q = p, *lim = end - sl + 1; const char *h = NULL; while (q < lim) { const char *m = (const char *)memchr(q, f, (size_t)(lim - q)); if (!m) break; if (memcmp(m + 1, sep.ptr + 1, sl - 1) == 0) { h = m; break; } q = m + 1; } if (!h) { wg_vec_str_push(&v, (WgStr){ p, (long long)(end - p) }); break; } wg_vec_str_push(&v, (WgStr){ p, (long long)(h - p) }); p = h + sl; } return v; }")
         push(out, "static const char *wg_str_replace(const char *s, const char *from, const char *to) { if (!s || !from || !to || !*from) return s ? s : \"\"; size_t fl = strlen(from), tl = strlen(to), cap = strlen(s) + 32, len = 0; char *o = (char *)malloc(cap); const char *p = s; while (*p) { const char *h = strstr(p, from); size_t ch = h ? (size_t)(h - p) : strlen(p); if (len + ch + tl + 1 > cap) { while (len + ch + tl + 1 > cap) cap *= 2; o = (char *)realloc(o, cap); } memcpy(o + len, p, ch); len += ch; if (!h) break; memcpy(o + len, to, tl); len += tl; p = h + fl; } o[len] = '\\0'; return o; }")
         push(out, "static WgStr wg_str_upper(WgStr s) { if (!s.ptr || s.len == 0) return WG_EMPTY; size_t l = (size_t)s.len; char *o = (char *)wg_alloc(l + 1); for (size_t i = 0; i < l; i++) o[i] = (s.ptr[i] >= 'a' && s.ptr[i] <= 'z') ? (char)(s.ptr[i] - 32) : s.ptr[i]; o[l] = '\\0'; return (WgStr){ o, s.len }; }")
         push(out, "static WgStr wg_str_lower(WgStr s) { if (!s.ptr || s.len == 0) return WG_EMPTY; size_t l = (size_t)s.len; char *o = (char *)wg_alloc(l + 1); for (size_t i = 0; i < l; i++) o[i] = (s.ptr[i] >= 'A' && s.ptr[i] <= 'Z') ? (char)(s.ptr[i] + 32) : s.ptr[i]; o[l] = '\\0'; return (WgStr){ o, s.len }; }")
@@ -2834,8 +2834,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if u_map {
         push(out, "typedef struct { unsigned long long h; WgStr k; WgStr sv; long long iv; bool used; } WgMapE;")
         push(out, "typedef struct { WgMapE *e; long long cap; long long len; } WgMap;")
-        push(out, "static WgMap wg_maps[64]; static long long wg_nmap = 0;")
-        push(out, "static long long wg_map_new(void) { long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }")
+        push(out, "static WgMap *wg_maps = NULL; static long long wg_nmap = 0; static long long wg_map_cap = 0;")
+        push(out, "static long long wg_map_new(void) { if (wg_nmap == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 64; wg_maps = (WgMap *)realloc(wg_maps, (size_t)wg_map_cap * sizeof(WgMap)); } long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }")
         push(out, "WG_INLINE unsigned long long wg_hash(WgStr s) { unsigned long long h = 1469598103934665603ULL; for (long long i = 0; i < s.len; i++) { h ^= (unsigned char)s.ptr[i]; h *= 1099511628211ULL; } return h; }")
         push(out, "WG_INLINE WgMapE *wg_map_slot(long long id, WgStr k, bool create) { WgMap *m = &wg_maps[id]; unsigned long long h = wg_hash(k); if (create && (m->len + 1) * 2 >= m->cap) { long long nc = m->cap * 2; unsigned long long nmask = (unsigned long long)(nc - 1); WgMapE *ne = (WgMapE *)calloc((size_t)nc, sizeof(WgMapE)); for (long long i = 0; i < m->cap; i++) if (m->e[i].used) { unsigned long long j = m->e[i].h & nmask; while (ne[j].used) j = (j + 1) & nmask; ne[j] = m->e[i]; } free(m->e); m->e = ne; m->cap = nc; } unsigned long long mask = (unsigned long long)(m->cap - 1); unsigned long long j = h & mask; while (m->e[j].used && (m->e[j].h != h || !wg_str_eq(m->e[j].k, k))) j = (j + 1) & mask; if (!m->e[j].used) { if (!create) return NULL; m->e[j].used = true; m->e[j].h = h; m->e[j].k = k; m->len++; } return &m->e[j]; }")
         push(out, "static void wg_map_set_i64(long long id, WgStr k, long long v) { WgMapE *e = wg_map_slot(id, k, true); e->iv = v; }")

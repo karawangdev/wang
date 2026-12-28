@@ -568,4 +568,39 @@ EXP_SA="1|1|1|1|1|0|1|0|0|-42|9223372036854775807|$EXP_ACC|keep_4|"
 test "$SAOUT" = "$EXP_SA" || fail "swar_arena got: $SAOUT want: $EXP_SA"
 ok
 
+# 20. Zero-cc str_trim, str_upper/lower, str_index_of, sort_i64, sort_str + sorted wcount --jit
+cat << 'EOF' > "$TMPD/sort_str_ops.wg"
+fn main() -> i64 {
+    print("[" + str_trim("  \t hello wang \r\n ") + "]")
+    print("[" + str_trim("   ") + "]")
+    print(str_upper("KaRaWaNg!123"))
+    print(str_lower("KaRaWaNg!123"))
+    print_num(str_index_of("karawang_jit", ""))
+    print_num(str_index_of("karawang_jit", "wang"))
+    print_num(str_index_of("karawang_jit", "nope"))
+    var nums: [i64] = []
+    push(nums, 42); push(nums, -7); push(nums, 100); push(nums, 0); push(nums, -99); push(nums, 13)
+    let _sn = sort_i64(nums)
+    for i in 0..len(nums) { print_num(nums[i]) }
+    var words: [str] = []
+    push(words, "wang"); push(words, "kara"); push(words, "alpha"); push(words, "numbawang"); push(words, "beta")
+    let sorted = sort_str(words)
+    for i in 0..len(sorted) { print(sorted[i]) }
+    var tot: i64 = 0
+    for i in 0..60000 {
+        let p = str_split("a,b,c,d,e,f,g,h", ",")
+        tot += len(p)
+    }
+    print_num(tot)
+    return 0
+}
+EOF
+"$WANG_ARM64" "$TMPD/sort_str_ops.wg" -o "$TMPD/sort_str_ops" >/dev/null
+SSOUT=$("$TMPD/sort_str_ops" | tr '\n' '|')
+EXP_SS="[hello wang]|[]|KARAWANG!123|karawang!123|0|4|-1|-99|-7|0|13|42|100|alpha|beta|kara|numbawang|wang|480000|"
+test "$SSOUT" = "$EXP_SS" || fail "sort_str_ops got: $SSOUT want: $EXP_SS"
+SSJOUT=$("$WANG_ARM64" "$TMPD/sort_str_ops.wg" --jit | tr '\n' '|')
+test "$SSJOUT" = "$EXP_SS" || fail "sort_str_ops --jit got: $SSJOUT want: $EXP_SS"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
