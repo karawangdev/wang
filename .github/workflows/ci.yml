@@ -25,3 +25,13 @@ jobs:
 
       - name: Build pure-Wang compiler from seed.c and verify fixed point
         run: make && make verify-selfhost && make test-stdlib
+
+      - name: Setup Node.js for WASM parity tests (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify Wang Linear IR ARM64 & WASM parity suites (macOS)
+        if: runner.os == 'macOS'
+        run: make test-arm64 && make test-ir

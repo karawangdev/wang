@@ -444,6 +444,7 @@
           <option value="fold">Constant folding and DCE</option>
           <option value="ctrl">Control flow (for, break, continue)</option>
           <option value="mutual">Mutual recursion and strings</option>
+          <option value="wcount">Word count (split, map, sort)</option>
         </select>
       </div>
       <div class="panel-meta" id="status-line" role="status" aria-live="polite">Ready.</div>
@@ -491,8 +492,8 @@
     </div>
 
     <div class="notes">
-      <span>Native CLI: <code>tools/wang_ir.wg</code> emits macOS ARM64 Mach-O, Linux ARM64 ELF64, in-memory <code>MAP_JIT</code>, WebAssembly <code>.wasm</code> (with strings, vectors, <code>str_split</code>, FNV-1a <code>map_*</code>, and <code>sort_*</code>), Linux <code>x86_64</code> ELF64, and ISO C99 from the same IR.</span>
-      <span>In-browser compiler: core subset</span>
+      <span>Native CLI: <code>tools/wang_ir.wg</code> emits macOS ARM64 Mach-O, Linux ARM64 ELF64, Windows ARM64 PE32+ stub, in-memory <code>MAP_JIT</code>, WebAssembly <code>.wasm</code> (with linear-memory strings, vectors, <code>str_split</code>, FNV-1a <code>map_*</code>, and <code>sort_*</code>), Linux <code>x86_64</code> ELF64, and ISO C99 from the same IR.</span>
+      <span>Playground: standalone <code>.wasm</code> (core) or host <code>rt.*</code> bridge</span>
     </div>
   </main>
 
@@ -589,6 +590,27 @@
           "fn pick(flag: i64) -> str {",
           "    if flag != 0 { return \"branch-yes\" }",
           "    return \"branch-no\"",
+          "}"
+        ].join("\n"),
+        wcount: [
+          "// Word frequency using str_split, FNV-1a map_*, map_keys, sort_str, and i64_to_str",
+          "fn main() -> i64 {",
+          "    let text = \"wang kara wang wasm ir wang kara arm64 ir wang\"",
+          "    let words = str_split(text, \" \")",
+          "    let counts = map_new()",
+          "    for w in words {",
+          "        map_inc(counts, w)",
+          "    }",
+          "    let keys = map_keys(counts)",
+          "    sort_str(keys)",
+          "    print(\"unique=\" + i64_to_str(len(keys)))",
+          "    for k in keys {",
+          "        print(k + \"=\" + i64_to_str(map_get_i64(counts, k)))",
+          "    }",
+          "    var nums = [42, -7, 0, 13, 1, -100]",
+          "    sort_i64(nums)",
+          "    print(\"min=\" + i64_to_str(nums[0]) + \" max=\" + i64_to_str(nums[len(nums) - 1]))",
+          "    return 0",
           "}"
         ].join("\n")
       };
@@ -715,6 +737,17 @@
       const BINOPS = new Set(["ADD", "SUB", "MUL", "DIV", "MOD", "CMP_EQ", "CMP_NE", "CMP_LT", "CMP_LE", "CMP_GT", "CMP_GE"]);
       const PURE_DEFS = new Set(["CONST_I64", "CONST_STR", "COPY", "NEG", "NOT", ...BINOPS]);
 
+      const RT_BUILTINS = {
+        str_len: 1, str_eq: 2, str_cat: 2, str_contains: 2, str_trim: 1, str_slice: 3,
+        str_split: 2, i64_to_str: 1,
+        vec_new: 0, len: 1, push: 2, vec_get: 2, vec_set: 3,
+        map_new: 0, map_set_i64: 3, map_get_i64: 2, map_get_or: 3, map_inc: 2,
+        map_has: 2, map_len: 1, map_set_str: 3, map_get_str: 2, map_keys: 1,
+        sort_i64: 1, sort_str: 1,
+        rt_print_str: 1
+      };
+      const STR_RET_BUILTINS = new Set(["str_cat", "str_trim", "str_slice", "i64_to_str", "map_get_str"]);
+
       function parseProgram(src) {
         const toks = lex(src);
         let pos = 0;
@@ -744,6 +777,8 @@
           return strings.length - 1;
         };
         const fns = [];
+        const rtUsed = new Set();
+        const useRt = name => { rtUsed.add(name); };
 
         while (cur().k !== "EOF") {
           if (!isKw("fn")) throw new Error("line " + cur().line + ": expected 'fn', got '" + cur().v + "'");
@@ -755,6 +790,9 @@
           const emit = (op, d = 0, a = 0, b = 0, extra = {}) => { f.insts.push({ op, d, a, b, ...extra }); };
           const scopes = [new Map()];
           const loops = [];
+          const strRegs = new Set();
+          const markStr = (r, isStr) => { if (isStr) strRegs.add(r); };
+          const isStrReg = r => strRegs.has(r);
           const bind = (v, r) => scopes[scopes.length - 1].set(v, r);
           const lookup = (v) => {
             for (let si = scopes.length - 1; si >= 0; si--) {
@@ -842,7 +880,13 @@
               const op = adv().v;
               const rhs = parseMul();
               const d = newReg();
-              emit(op === "+" ? "ADD" : "SUB", d, lhs, rhs);
+              if (op === "+" && (isStrReg(lhs) || isStrReg(rhs))) {
+                useRt("str_cat");
+                emit("CALL", d, 0, 0, { callee: "str_cat", args: [lhs, rhs], isRt: true });
+                markStr(d, true);
+              } else {
+                emit(op === "+" ? "ADD" : "SUB", d, lhs, rhs);
+              }
               lhs = d;
             }
             return lhs;
@@ -865,14 +909,29 @@
           }
           function parsePrimary() {
             const t = cur();
-            if (t.k === "INT") { adv(); const d = newReg(); emit("CONST_I64", d, t.v, 0); return d; }
-            if (t.k === "STR") { adv(); const d = newReg(); emit("CONST_STR", d, internStr(t.v), 0); return d; }
-            if (isOp("(")) { adv(); const r = parseExpr(); expectOp(")"); return r; }
-            if (t.k === "IDENT") {
+            let base;
+            if (t.k === "INT") { adv(); base = newReg(); emit("CONST_I64", base, t.v, 0); }
+            else if (t.k === "STR") { adv(); base = newReg(); emit("CONST_STR", base, internStr(t.v), 0); markStr(base, true); }
+            else if (isOp("[")) {
+              adv();
+              useRt("vec_new");
+              base = newReg();
+              emit("CALL", base, 0, 0, { callee: "vec_new", args: [], isRt: true });
+              while (!isOp("]") && cur().k !== "EOF") {
+                const ev = parseExpr();
+                useRt("push");
+                const _pd = newReg();
+                emit("CALL", _pd, 0, 0, { callee: "push", args: [base, ev], isRt: true });
+                if (isOp(",")) adv();
+              }
+              expectOp("]");
+            }
+            else if (isOp("(")) { adv(); base = parseExpr(); expectOp(")"); }
+            else if (t.k === "IDENT") {
               const id = adv().v;
-              if (id === "true") { const d = newReg(); emit("CONST_I64", d, 1n, 0); return d; }
-              if (id === "false") { const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
-              if (isOp("(")) {
+              if (id === "true") { base = newReg(); emit("CONST_I64", base, 1n, 0); }
+              else if (id === "false") { base = newReg(); emit("CONST_I64", base, 0n, 0); }
+              else if (isOp("(")) {
                 adv();
                 const args = [];
                 while (!isOp(")") && cur().k !== "EOF") {
@@ -880,19 +939,55 @@
                   if (isOp(",")) adv();
                 }
                 expectOp(")");
-                if (id === "print_num") { emit("PRINT_I64", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
-                if (id === "print" || id === "eprint") { emit("PRINT_STR", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
-                if (id === "os_exit") { emit("EXIT", 0, args[0] ?? 0, 0); const d = newReg(); emit("CONST_I64", d, 0n, 0); return d; }
-                if (args.length > 8) throw new Error("call to '" + id + "' exceeds 8 arguments");
-                const d = newReg();
-                emit("CALL", d, 0, 0, { callee: id, args });
-                return d;
+                if (id === "print_num") { emit("PRINT_I64", 0, args[0] ?? 0, 0); base = newReg(); emit("CONST_I64", base, 0n, 0); }
+                else if (id === "print" || id === "eprint") {
+                  const sarg = args[0] ?? 0;
+                  if (isStrReg(sarg)) {
+                    const last = f.insts[f.insts.length - 1];
+                    const isStatic = f.insts.some(ins => ins.op === "CONST_STR" && ins.d === sarg) && !f.insts.some(ins => ins.op !== "CONST_STR" && ins.d === sarg);
+                    if (!isStatic || rtUsed.size > 0) {
+                      useRt("rt_print_str");
+                      const pd = newReg();
+                      emit("CALL", pd, 0, 0, { callee: "rt_print_str", args: [sarg], isRt: true });
+                    } else {
+                      emit("PRINT_STR", 0, sarg, 0);
+                    }
+                  } else {
+                    emit("PRINT_STR", 0, sarg, 0);
+                  }
+                  base = newReg(); emit("CONST_I64", base, 0n, 0);
+                }
+                else if (id === "os_exit") { emit("EXIT", 0, args[0] ?? 0, 0); base = newReg(); emit("CONST_I64", base, 0n, 0); }
+                else if (Object.prototype.hasOwnProperty.call(RT_BUILTINS, id)) {
+                  if (args.length !== RT_BUILTINS[id]) throw new Error("builtin '" + id + "' expects " + RT_BUILTINS[id] + " arg(s), got " + args.length);
+                  useRt(id);
+                  base = newReg();
+                  emit("CALL", base, 0, 0, { callee: id, args, isRt: true });
+                  if (STR_RET_BUILTINS.has(id)) markStr(base, true);
+                }
+                else {
+                  if (args.length > 8) throw new Error("call to '" + id + "' exceeds 8 arguments");
+                  base = newReg();
+                  emit("CALL", base, 0, 0, { callee: id, args });
+                }
+              } else {
+                const r = lookup(id);
+                if (r < 0) throw new Error("line " + t.line + ": undefined variable '" + id + "'");
+                base = r;
               }
-              const r = lookup(id);
-              if (r < 0) throw new Error("line " + t.line + ": undefined variable '" + id + "'");
-              return r;
+            } else {
+              throw new Error("line " + t.line + ": unexpected token '" + t.v + "' in expression");
             }
-            throw new Error("line " + t.line + ": unexpected token '" + t.v + "' in expression");
+            while (isOp("[")) {
+              adv();
+              const idx = parseExpr();
+              expectOp("]");
+              useRt("vec_get");
+              const vd = newReg();
+              emit("CALL", vd, 0, 0, { callee: "vec_get", args: [base, idx], isRt: true });
+              base = vd;
+            }
+            return base;
           }
 
           function parseBlock() {
@@ -931,6 +1026,7 @@
               const v = parseExpr();
               const s = newReg();
               emit("COPY", s, v, 0);
+              if (isStrReg(v)) markStr(s, true);
               bind(vn, s);
               return;
             }
@@ -961,20 +1057,50 @@
               if (!isKw("in")) throw new Error("line " + cur().line + ": expected 'in' after for variable");
               adv();
               const lo = parseExpr();
-              const incl = isOp("..=");
-              if (incl) adv(); else expectOp("..");
-              const hi = parseExpr();
-              const iv = newReg(), hiv = newReg();
-              emit("COPY", iv, lo, 0);
-              emit("COPY", hiv, hi, 0);
+              if (isOp("..") || isOp("..=")) {
+                const incl = isOp("..=");
+                adv();
+                const hi = parseExpr();
+                const iv = newReg(), hiv = newReg();
+                emit("COPY", iv, lo, 0);
+                emit("COPY", hiv, hi, 0);
+                const lCond = newLbl(), lStep = newLbl(), lEnd = newLbl();
+                loops.push({ brk: lEnd, cont: lStep });
+                emit("LABEL", lCond, 0, 0);
+                const c = newReg();
+                emit(incl ? "CMP_LE" : "CMP_LT", c, iv, hiv);
+                emit("JMP_Z", 0, c, lEnd);
+                scopes.push(new Map());
+                bind(vn, iv);
+                expectOp("{");
+                while (!isOp("}") && cur().k !== "EOF") parseStmt();
+                expectOp("}");
+                scopes.pop();
+                emit("LABEL", lStep, 0, 0);
+                const one = newReg();
+                emit("CONST_I64", one, 1n, 0);
+                emit("ADD", iv, iv, one);
+                emit("JMP", lCond, 0, 0);
+                emit("LABEL", lEnd, 0, 0);
+                loops.pop();
+                return;
+              }
+              // for x in arr (iterates runtime vector handle)
+              useRt("len"); useRt("vec_get");
+              const arrR = newReg(), lenR = newReg(), idxR = newReg(), elR = newReg();
+              emit("COPY", arrR, lo, 0);
+              emit("CALL", lenR, 0, 0, { callee: "len", args: [arrR], isRt: true });
+              emit("CONST_I64", idxR, 0n, 0);
               const lCond = newLbl(), lStep = newLbl(), lEnd = newLbl();
               loops.push({ brk: lEnd, cont: lStep });
               emit("LABEL", lCond, 0, 0);
-              const c = newReg();
-              emit(incl ? "CMP_LE" : "CMP_LT", c, iv, hiv);
-              emit("JMP_Z", 0, c, lEnd);
+              const cc = newReg();
+              emit("CMP_LT", cc, idxR, lenR);
+              emit("JMP_Z", 0, cc, lEnd);
+              emit("CALL", elR, 0, 0, { callee: "vec_get", args: [arrR, idxR], isRt: true });
+              markStr(elR, true);
               scopes.push(new Map());
-              bind(vn, iv);
+              bind(vn, elR);
               expectOp("{");
               while (!isOp("}") && cur().k !== "EOF") parseStmt();
               expectOp("}");
@@ -982,7 +1108,7 @@
               emit("LABEL", lStep, 0, 0);
               const one = newReg();
               emit("CONST_I64", one, 1n, 0);
-              emit("ADD", iv, iv, one);
+              emit("ADD", idxR, idxR, one);
               emit("JMP", lCond, 0, 0);
               emit("LABEL", lEnd, 0, 0);
               loops.pop();
@@ -1029,7 +1155,7 @@
         if (!fns.some(f => f.name === "main")) {
           throw new Error("missing 'fn main()' entry point");
         }
-        return { strings, fns };
+        return { strings, fns, rtList: Array.from(rtUsed) };
       }
 
       function evalBinop(op, a, b) {
@@ -1187,8 +1313,11 @@
       }
 
       function emitWasm(ir) {
+        const rtList = ir.rtList || [];
+        const fnBase = 3 + rtList.length;
         const fnIdx = new Map();
-        ir.fns.forEach((f, i) => fnIdx.set(f.name, 3 + i));
+        rtList.forEach((rn, i) => fnIdx.set(rn, 3 + i));
+        ir.fns.forEach((f, i) => fnIdx.set(f.name, fnBase + i));
         const section = (out, id, payload) => {
           out.push(id);
           emitUleb(out, payload.length);
@@ -1207,10 +1336,13 @@
         }
 
         const imports = [];
-        emitUleb(imports, 3);
+        emitUleb(imports, 3 + rtList.length);
         emitName(imports, "env"); emitName(imports, "print_i64"); imports.push(0, 0);
         emitName(imports, "env"); emitName(imports, "print_str"); imports.push(0, 1);
         emitName(imports, "env"); emitName(imports, "exit"); imports.push(0, 0);
+        for (const rn of rtList) {
+          emitName(imports, "rt"); emitName(imports, rn); imports.push(0, 2 + RT_BUILTINS[rn]);
+        }
 
         const fnSec = [];
         emitUleb(fnSec, ir.fns.length);
@@ -1231,7 +1363,7 @@
         const expSec = [];
         emitUleb(expSec, 1 + ir.fns.length);
         emitName(expSec, "memory"); expSec.push(2, 0);
-        ir.fns.forEach((f, i) => { emitName(expSec, f.name); expSec.push(0); emitUleb(expSec, 3 + i); });
+        ir.fns.forEach((f, i) => { emitName(expSec, f.name); expSec.push(0); emitUleb(expSec, fnBase + i); });
 
         const codeSec = [];
         emitUleb(codeSec, ir.fns.length);
@@ -1465,21 +1597,90 @@
           let mem = null;
           let exitCode = 0;
           const EXIT_SENTINEL = { __wangExit: true };
+          const rtStrs = ir.strings.slice();
+          const rtVecs = [];
+          const rtMaps = [];
+          const getStr = h => rtStrs[Number(h)] ?? "";
+          const putStr = s => { rtStrs.push(String(s)); return BigInt(rtStrs.length - 1); };
+          const rtImpl = {
+            rt_print_str: h => { lines.push(getStr(h)); return 0n; },
+            str_len: h => BigInt(getStr(h).length),
+            str_eq: (a, b) => getStr(a) === getStr(b) ? 1n : 0n,
+            str_cat: (a, b) => putStr(getStr(a) + getStr(b)),
+            str_contains: (a, b) => getStr(a).includes(getStr(b)) ? 1n : 0n,
+            str_trim: a => putStr(getStr(a).trim()),
+            str_slice: (a, s, e) => putStr(getStr(a).slice(Math.max(0, Number(s)), Math.max(0, Number(e)))),
+            str_split: (s, d) => {
+              const ss = getStr(s), dd = getStr(d);
+              const parts = dd === "" ? [ss] : ss.split(dd);
+              rtVecs.push(parts.map(putStr));
+              return BigInt(rtVecs.length - 1);
+            },
+            i64_to_str: x => putStr(x.toString()),
+            vec_new: () => { rtVecs.push([]); return BigInt(rtVecs.length - 1); },
+            len: v => BigInt((rtVecs[Number(v)] || []).length),
+            push: (v, x) => { (rtVecs[Number(v)] || []).push(x); return 0n; },
+            vec_get: (v, i) => {
+              const arr = rtVecs[Number(v)] || [];
+              const idx = Number(i);
+              return idx >= 0 && idx < arr.length ? arr[idx] : 0n;
+            },
+            vec_set: (v, i, x) => {
+              const arr = rtVecs[Number(v)] || [];
+              const idx = Number(i);
+              if (idx >= 0 && idx < arr.length) arr[idx] = x;
+              return 0n;
+            },
+            map_new: () => { rtMaps.push(new Map()); return BigInt(rtMaps.length - 1); },
+            map_set_i64: (m, k, v) => { rtMaps[Number(m)].set(getStr(k), v); return 0n; },
+            map_get_i64: (m, k) => rtMaps[Number(m)].get(getStr(k)) ?? 0n,
+            map_get_or: (m, k, d) => rtMaps[Number(m)].has(getStr(k)) ? rtMaps[Number(m)].get(getStr(k)) : d,
+            map_inc: (m, k) => {
+              const mp = rtMaps[Number(m)], key = getStr(k);
+              const nv = (mp.get(key) ?? 0n) + 1n;
+              mp.set(key, nv);
+              return nv;
+            },
+            map_has: (m, k) => rtMaps[Number(m)].has(getStr(k)) ? 1n : 0n,
+            map_len: m => BigInt(rtMaps[Number(m)].size),
+            map_set_str: (m, k, v) => { rtMaps[Number(m)].set(getStr(k), v); return 0n; },
+            map_get_str: (m, k) => rtMaps[Number(m)].has(getStr(k)) ? rtMaps[Number(m)].get(getStr(k)) : putStr(""),
+            map_keys: m => {
+              const ks = Array.from(rtMaps[Number(m)].keys(), putStr);
+              rtVecs.push(ks);
+              return BigInt(rtVecs.length - 1);
+            },
+            sort_i64: v => {
+              const arr = rtVecs[Number(v)];
+              arr.sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+              return v;
+            },
+            sort_str: v => {
+              const arr = rtVecs[Number(v)];
+              arr.sort((a, b) => {
+                const sa = getStr(a), sb = getStr(b);
+                return sa < sb ? -1 : sa > sb ? 1 : 0;
+              });
+              return v;
+            }
+          };
+          const importObj = {
+            env: {
+              print_i64: v => lines.push(v.toString()),
+              print_str: (p, l) => {
+                const text = new TextDecoder().decode(new Uint8Array(mem.buffer, p, l));
+                lines.push(text);
+              },
+              exit: c => {
+                exitCode = Number(c);
+                throw EXIT_SENTINEL;
+              }
+            }
+          };
+          if ((ir.rtList || []).length > 0) importObj.rt = rtImpl;
           const r0 = performance.now();
           try {
-            const mod = await WebAssembly.instantiate(wasm, {
-              env: {
-                print_i64: v => lines.push(v.toString()),
-                print_str: (p, l) => {
-                  const text = new TextDecoder().decode(new Uint8Array(mem.buffer, p, l));
-                  lines.push(text);
-                },
-                exit: c => {
-                  exitCode = Number(c);
-                  throw EXIT_SENTINEL;
-                }
-              }
-            });
+            const mod = await WebAssembly.instantiate(wasm, importObj);
             mem = mod.instance.exports.memory;
             const rc = mod.instance.exports.main();
             exitCode = Number(rc);
@@ -1496,7 +1697,8 @@
             ir: irText,
             hex: hexDump(wasm)
           };
-          statusLine.textContent = "Ran in " + runMs.toFixed(2) + " ms (" + wasm.length + " B .wasm, optimize " + (optimize ? "on" : "off") + ").";
+          const rtTag = (ir.rtList || []).length > 0 ? ", " + ir.rtList.length + " rt imports" : ", standalone 3-import";
+          statusLine.textContent = "Ran in " + runMs.toFixed(2) + " ms (" + wasm.length + " B .wasm" + rtTag + ", optimize " + (optimize ? "on" : "off") + ").";
           renderView();
         } catch (err) {
           lastWasm = null;

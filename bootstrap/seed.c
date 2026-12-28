@@ -1451,12 +1451,16 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         if (wg_str_eq(wg_v_cmd, WG_S("run"))&&wgs_arg_has(WG_S("--jit"))) {
         WgStr wg_v_tool=WG_S("");
         WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
-            if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
+            if (wgs_fs_exists(WG_S("./tools/wang_ir"))) {
+            wg_v_tool=WG_S("./tools/wang_ir");
+            }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir")))) {
+            wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
             wg_v_tool=WG_S("./tools/wang_arm64");
             }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64")))) {
             wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64"));
             }else  {
-            wg_eprint(WG_S("wangc: --jit requires wang_arm64 (run: make install-arm64)"));
+            wg_eprint(WG_S("wangc: --jit requires wang_ir (run: make install-ir)"));
             wg_exit(1LL);
         }
         WgStr wg_v__jo=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(wgs_shell_quote(wg_v_tool), WG_S(" ")), wgs_shell_quote(wg_v_src_p)), WG_S(" --jit")));
@@ -1466,18 +1470,22 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         }
         return;
     }
-        if (wg_str_eq(wg_v_cmd, WG_S("build"))&&wg_str_eq(wgs_arg_val(WG_S("--backend"),WG_S("")), WG_S("arm64"))) {
+        if (wg_str_eq(wg_v_cmd, WG_S("build"))&&(wg_str_eq(wgs_arg_val(WG_S("--backend"),WG_S("")), WG_S("ir"))||wg_str_eq(wgs_arg_val(WG_S("--backend"),WG_S("")), WG_S("arm64")))) {
         WgStr wg_v_bin=WG_S("a.out");
             if ((!wg_str_eq(wg_v_out_p, WG_S("")))) {wg_v_bin=wg_v_out_p;
         }
         WgStr wg_v_tool=WG_S("");
         WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
-            if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
+            if (wgs_fs_exists(WG_S("./tools/wang_ir"))) {
+            wg_v_tool=WG_S("./tools/wang_ir");
+            }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir")))) {
+            wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
             wg_v_tool=WG_S("./tools/wang_arm64");
             }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64")))) {
             wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64"));
             }else  {
-            wg_eprint(WG_S("wangc: --backend=arm64 requires wang_arm64 (run: make install-arm64)"));
+            wg_eprint(WG_S("wangc: --backend=ir requires wang_ir (run: make install-ir)"));
             wg_exit(1LL);
         }
         WgStr wg_v_acmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wgs_shell_quote(wg_v_tool), WG_S(" ")), wgs_shell_quote(wg_v_src_p)), WG_S(" -o ")), wgs_shell_quote(wg_v_bin));
@@ -4047,12 +4055,16 @@ int main(int argc, char **argv) {
         if (wg_str_eq(wg_v_src_p, WG_S("repl"))) {
         WgStr wg_v_tool=WG_S("");
         WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
-            if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
+            if (wgs_fs_exists(WG_S("./tools/wang_ir"))) {
+            wg_v_tool=WG_S("./tools/wang_ir");
+            }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir")))) {
+            wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_arm64"))) {
             wg_v_tool=WG_S("./tools/wang_arm64");
             }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64")))) {
             wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_arm64"));
             }else  {
-            wg_eprint(WG_S("wangc: repl requires wang_arm64 (run: make install-arm64)"));
+            wg_eprint(WG_S("wangc: repl requires wang_ir (run: make install-ir)"));
             wg_exit(1LL);
         }
         WgStr wg_v__ro=wgs_proc_run(wg_str_cat(wgs_shell_quote(wg_v_tool), WG_S(" --repl")));

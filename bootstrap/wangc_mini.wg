@@ -870,12 +870,16 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if cmd == "run" && arg_has("--jit") {
         var tool = ""
         let home = env_get("HOME")
-        if fs_exists("./tools/wang_arm64") {
+        if fs_exists("./tools/wang_ir") {
+            tool = "./tools/wang_ir"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_ir") {
+            tool = home + "/.local/bin/wang_ir"
+        } else if fs_exists("./tools/wang_arm64") {
             tool = "./tools/wang_arm64"
         } else if home != "" && fs_exists(home + "/.local/bin/wang_arm64") {
             tool = home + "/.local/bin/wang_arm64"
         } else {
-            eprint("wangc: --jit requires wang_arm64 (run: make install-arm64)")
+            eprint("wangc: --jit requires wang_ir (run: make install-ir)")
             os_exit(1)
         }
         let _jo = proc_run(shell_quote(tool) + " " + shell_quote(src_p) + " --jit")
@@ -885,17 +889,21 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         return
     }
-    if cmd == "build" && arg_val("--backend", "") == "arm64" {
+    if cmd == "build" && (arg_val("--backend", "") == "ir" || arg_val("--backend", "") == "arm64") {
         var bin = "a.out"
         if out_p != "" { bin = out_p }
         var tool = ""
         let home = env_get("HOME")
-        if fs_exists("./tools/wang_arm64") {
+        if fs_exists("./tools/wang_ir") {
+            tool = "./tools/wang_ir"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_ir") {
+            tool = home + "/.local/bin/wang_ir"
+        } else if fs_exists("./tools/wang_arm64") {
             tool = "./tools/wang_arm64"
         } else if home != "" && fs_exists(home + "/.local/bin/wang_arm64") {
             tool = home + "/.local/bin/wang_arm64"
         } else {
-            eprint("wangc: --backend=arm64 requires wang_arm64 (run: make install-arm64)")
+            eprint("wangc: --backend=ir requires wang_ir (run: make install-ir)")
             os_exit(1)
         }
         var acmd = shell_quote(tool) + " " + shell_quote(src_p) + " -o " + shell_quote(bin)
@@ -3395,12 +3403,16 @@ fn main() {
     if src_p == "repl" {
         var tool = ""
         let home = env_get("HOME")
-        if fs_exists("./tools/wang_arm64") {
+        if fs_exists("./tools/wang_ir") {
+            tool = "./tools/wang_ir"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_ir") {
+            tool = home + "/.local/bin/wang_ir"
+        } else if fs_exists("./tools/wang_arm64") {
             tool = "./tools/wang_arm64"
         } else if home != "" && fs_exists(home + "/.local/bin/wang_arm64") {
             tool = home + "/.local/bin/wang_arm64"
         } else {
-            eprint("wangc: repl requires wang_arm64 (run: make install-arm64)")
+            eprint("wangc: repl requires wang_ir (run: make install-ir)")
             os_exit(1)
         }
         let _ro = proc_run(shell_quote(tool) + " --repl")

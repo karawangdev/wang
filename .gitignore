@@ -1,9 +1,10 @@
-# Binaries
+# Binaries & packaged artifacts
 /wangc
 /hello
 *.o
 *.dSYM/
 a.out
+*.vsix
 
 # OS
 .DS_Store

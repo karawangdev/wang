@@ -6812,6 +6812,211 @@ fn emit_arm64_linux_elf(ir: i64, out_path: str) -> void {
     print("Built Linux ARM64 ELF64 from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(pool_len) + "B data)")
 }
 
+// ── Backend: Windows ARM64 PE32+ (.exe) stub from Linear IR ─────────────────
+// Emits a valid PE32+ ARM64 (machine 0xAA64) importing kernel32.dll
+// (ExitProcess, GetStdHandle, WriteFile). Supports @main PRINT_STR of string
+// constants + RET of i64 constants (constant-folded via Linear IR optimizer).
+fn pe_align_up(v: i64, a: i64) -> i64 {
+    let r = v % a
+    if r == 0 { return v }
+    return v + (a - r)
+}
+
+fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
+    if !map_has(ir, "fidx_main") {
+        fail_msg("windows-arm64 backend: missing fn main()")
+    }
+    let f = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_main")))
+    let icnt = map_get_i64(f, "icnt")
+    var msgs: [str] = []
+    var r_str = map_new()
+    var r_i64 = map_new()
+    var exit_code: i64 = 0
+    var k: i64 = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        let d = map_get_i64(f, p + "_d")
+        let a = map_get_i64(f, p + "_a")
+        if op == "CONST_STR" {
+            map_set_str(r_str, "r" + i64_to_str(d), map_get_str(ir, "str_" + i64_to_str(a)))
+        } else if op == "CONST_I64" {
+            map_set_i64(r_i64, "r" + i64_to_str(d), a)
+        } else if op == "COPY" {
+            let ka = "r" + i64_to_str(a)
+            let kd = "r" + i64_to_str(d)
+            if map_has(r_str, ka) { map_set_str(r_str, kd, map_get_str(r_str, ka)) }
+            if map_has(r_i64, ka) { map_set_i64(r_i64, kd, map_get_i64(r_i64, ka)) }
+        } else if op == "PRINT_STR" {
+            let ka = "r" + i64_to_str(a)
+            if !map_has(r_str, ka) {
+                fail_msg("windows-arm64 backend: dynamic print() is not yet ported; only string constants are supported in PE32+ stub")
+            }
+            push(msgs, map_get_str(r_str, ka) + "\n")
+        } else if op == "RET" {
+            let kd = "r" + i64_to_str(d)
+            if map_has(r_i64, kd) {
+                exit_code = map_get_i64(r_i64, kd)
+            }
+        } else if op == "LABEL" {
+            // ignore label
+        } else {
+            fail_msg("windows-arm64 backend: IR op '" + op + "' is not yet ported to PE32+ stub (supports constant print() + return N)")
+        }
+        k = k + 1
+    }
+    // Emit ARM64 instructions: 13 insns per print + 4 insns for ExitProcess
+    var code: [i64] = []
+    var fix_pc: [i64] = []
+    var fix_off: [i64] = []
+    var sdata: [i64] = []
+    var mi: i64 = 0
+    while mi < len(msgs) {
+        let msg = msgs[mi]
+        let mlen = str_len(msg)
+        let soff = len(sdata)
+        var si: i64 = 0
+        while si < mlen {
+            push(sdata, str_byte(msg, si))
+            si = si + 1
+        }
+        // sub sp, sp, #32; mov w0, #-11; adrp x16, .idata; ldr x16, [x16,#0x50]; blr x16
+        push(code, 3506471935)
+        push(code, 310378816)
+        push(code, 2952790032)
+        push(code, 4181731856)
+        push(code, 3594453504)
+        // adr x1, msg (patched below)
+        push(fix_pc, len(code))
+        push(fix_off, soff)
+        push(code, 268435457)
+        // mov x2, mlen (lower 16 bits, safe for literal messages < 64 KB)
+        push(code, arm_movz(2, mlen % 65536))
+        // add x3, sp, #0; mov x4, #0; adrp x16, .idata; ldr x16, [x16,#0x58]; blr x16; add sp, sp, #32
+        push(code, 2432697315)
+        push(code, 3531603972)
+        push(code, 2952790032)
+        push(code, 4181732880)
+        push(code, 3594453504)
+        push(code, 2432730111)
+        mi = mi + 1
+    }
+    // ExitProcess(exit_code): movz x0, exit_code&0xffff; adrp x16, .idata; ldr x16, [x16,#0x48]; br x16
+    var ec = exit_code % 65536
+    if ec < 0 { ec = ec + 65536 }
+    push(code, arm_movz(0, ec))
+    push(code, 2952790032)
+    push(code, 4181730832)
+    push(code, 3592356352)
+
+    let code_bytes = len(code) * 4
+    let text_used = code_bytes + len(sdata)
+    if text_used > 4096 {
+        fail_msg("windows-arm64 backend: .text exceeds 4096B single-page stub limit")
+    }
+    let text_raw_sz = pe_align_up(text_used, 512)
+    let idata_raw_off = 512 + text_raw_sz
+    // Patch ADR x1, msg instructions
+    var fi: i64 = 0
+    while fi < len(fix_pc) {
+        let p_i = fix_pc[fi]
+        let delta = (code_bytes + fix_off[fi]) - (p_i * 4)
+        let imm_lo = delta % 4
+        let imm_hi = delta / 4
+        code[p_i] = imm_lo * 536870912 + 268435456 + imm_hi * 32 + 1
+        fi = fi + 1
+    }
+
+    var wb: [i64] = []
+    // DOS header + PE signature + COFF header (ARM64 0xAA64, 2 sections)
+    push(wb, 77); push(wb, 90)
+    wb = emit_zeros(wb, 58)
+    wb = emit_u32_le(wb, 64)
+    push(wb, 80); push(wb, 69); push(wb, 0); push(wb, 0)
+    wb = emit_u16_le(wb, 43620) // IMAGE_FILE_MACHINE_ARM64
+    wb = emit_u16_le(wb, 2)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 240)   // OptionalHeader size
+    wb = emit_u16_le(wb, 34)    // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    // Optional header PE32+ (0x020B)
+    wb = emit_u16_le(wb, 523)
+    push(wb, 14); push(wb, 0)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 4096)  // AddressOfEntryPoint
+    wb = emit_u32_le(wb, 4096)  // BaseOfCode
+    wb = emit_u64_le(wb, 0, 1)  // ImageBase = 0x100000000
+    wb = emit_u32_le(wb, 4096)  // SectionAlignment
+    wb = emit_u32_le(wb, 512)   // FileAlignment
+    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 12288) // SizeOfImage = 0x3000
+    wb = emit_u32_le(wb, 512)   // SizeOfHeaders
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
+    wb = emit_u16_le(wb, 33120) // DllCharacteristics
+    wb = emit_u64_le(wb, 1048576, 0)
+    wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u64_le(wb, 1048576, 0)
+    wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 16)
+    wb = emit_zeros(wb, 8)
+    wb = emit_u32_le(wb, 8192)  // Import Directory RVA (.idata = 0x2000)
+    wb = emit_u32_le(wb, 40)
+    wb = emit_zeros(wb, 8 * 14)
+    // Section 1: .text
+    wb = emit_ascii_pad(wb, ".text", 8)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 1610612768) // CODE | EXECUTE | READ
+    // Section 2: .idata
+    wb = emit_ascii_pad(wb, ".idata", 8)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 8192)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, idata_raw_off)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 3221225536) // INITIALIZED_DATA | READ | WRITE
+    wb = emit_zeros(wb, 512 - len(wb))
+    // .text payload
+    for insn in code { wb = emit_u32_le(wb, insn) }
+    for b in sdata { push(wb, b) }
+    wb = emit_zeros(wb, text_raw_sz - text_used)
+    // .idata payload (RVA 8192: IDT@0, ILT@40, IAT@72, kernel32.dll@104, hints@120/136/152)
+    wb = emit_u32_le(wb, 8232) // OriginalFirstThunk (8192+40)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 8296) // Name RVA (8192+104)
+    wb = emit_u32_le(wb, 8264) // FirstThunk IAT (8192+72)
+    wb = emit_zeros(wb, 20)
+    wb = emit_u64_le(wb, 8312, 0)
+    wb = emit_u64_le(wb, 8328, 0)
+    wb = emit_u64_le(wb, 8344, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_u64_le(wb, 8312, 0)
+    wb = emit_u64_le(wb, 8328, 0)
+    wb = emit_u64_le(wb, 8344, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_ascii_pad(wb, "kernel32.dll", 16)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)
+    wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
+    if !fs_write_bytes(out_path, wb) {
+        fail_msg("failed to write " + out_path)
+    }
+    print("Built Windows ARM64 PE32+ (.exe) stub from Wang IR: " + out_path + " (" + i64_to_str(len(wb)) + "B total, " + i64_to_str(code_bytes) + "B code, " + i64_to_str(len(sdata)) + "B data)")
+}
+
 fn wasm_push_body(code_sec: [i64], body: [i64]) -> [i64] {
     var out = emit_uleb(code_sec, len(body))
     return emit_bytes_append(out, body)
@@ -8582,7 +8787,7 @@ fn main() -> i64 {
     }
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
+        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
         os_exit(1)
     }
     let in_path = pos[0]
@@ -8638,6 +8843,11 @@ fn main() -> i64 {
         emit_arm64_linux_elf(ir, out_path)
         return 0
     }
+    if target == "windows-arm64" {
+        let out_path = arg_val("-o", "a.exe")
+        emit_windows_arm64_pe(ir, out_path)
+        return 0
+    }
     if target == "linux-x86_64" {
         let out_path = arg_val("-o", "a.elf")
         emit_linux_x86_64_elf(ir, out_path)
@@ -8653,6 +8863,6 @@ fn main() -> i64 {
         emit_arm64_macho(ir, out_path)
         return 0
     }
-    fail_msg("unknown target: " + target + " (expected macos-arm64, wasm, linux-x86_64, or c)")
+    fail_msg("unknown target: " + target + " (expected macos-arm64, linux-arm64, windows-arm64, wasm, linux-x86_64, or c)")
     return 1
 }

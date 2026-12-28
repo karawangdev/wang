@@ -478,4 +478,30 @@ EOF
 WANT_WC="5,a|b||c|,4,foo|bar||baz,1,abc,0,80,777,790,1,0,-99,120,121,2,81,wang-karawang-[],5,arm64=1,ir=2,kara=2,wang=4,wasm=1,0,9,0,-9223372036854775808,-100,-7,-7,0,1,13,42,9223372036854775807,"
 check_parity wasm_wcount "$TMPD/wasm_wcount.wg" "$WANT_WC"
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec/itoa/slice/trim/split/map/sort + x86_64 ELF64 + C99 + bin-accum + SCEV)."
+# 18. Windows ARM64 PE32+ (.exe) stub header & kernel32.dll IAT verification
+cat << 'EOF' > "$TMPD/win_hello.wg"
+fn main() -> i64 {
+    print("hello from wang windows arm64")
+    return 7
+}
+EOF
+"$WANG_IR" "$TMPD/win_hello.wg" --target=windows-arm64 -o "$TMPD/win_hello.exe" >/dev/null
+python3 - "$TMPD/win_hello.exe" << 'PY' || fail "windows-arm64 PE32+ structure"
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+assert len(b) >= 1536 and len(b) % 512 == 0, f"bad size {len(b)}"
+assert b[:2] == b"MZ"
+pe = struct.unpack_from("<I", b, 60)[0]
+assert b[pe:pe+4] == b"PE\x00\x00"
+machine, nsec = struct.unpack_from("<HH", b, pe+4)
+assert machine == 0xAA64 and nsec == 2, f"machine={hex(machine)} nsec={nsec}"
+opt = pe + 24
+assert struct.unpack_from("<H", b, opt)[0] == 0x020B  # PE32+
+assert struct.unpack_from("<I", b, opt+16)[0] == 0x1000  # entry RVA
+assert struct.unpack_from("<H", b, opt+68)[0] == 3  # CUI console
+assert b"kernel32.dll" in b and b"ExitProcess" in b and b"GetStdHandle" in b and b"WriteFile" in b
+assert b"hello from wang windows arm64\n" in b
+PY
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + Windows ARM64 PE32+ + MAP_JIT + WASM str/vec/itoa/slice/trim/split/map/sort + x86_64 ELF64 + C99 + bin-accum + SCEV)."
