@@ -602,4 +602,168 @@ MUL_CNT=$("$WANG_IR" "$TMPD/gvn_cse.wg" --dump-ir | grep -c "mul %t" || true)
 test "$MUL_CNT" -eq 1 || fail "semi-GVN CSE expected 1 mul, got $MUL_CNT"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (struct/enum/match/defer + inline/GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinPE/JIT/WASM/x86_64/C99)."
+# 22. Multi-level branching inlining + Dead Function Elimination (DFE)
+cat << 'EOF' > "$TMPD/ml_dfe.wg"
+fn leaf_sq(x: i64) -> i64 { return x * x }
+fn mid_pick(x: i64) -> i64 {
+    if x < 0 { return -leaf_sq(x) }
+    return leaf_sq(x) + 1
+}
+fn dead_fn(x: i64) -> i64 { return x * 999 }
+fn main() -> i64 {
+    print_num(mid_pick(-4))
+    print_num(mid_pick(5))
+    return 0
+}
+EOF
+check_parity ml_dfe "$TMPD/ml_dfe.wg" "-16,26,"
+"$WANG_IR" "$TMPD/ml_dfe.wg" --stats | grep -q "stats: 1 fn," || fail "DFE/multi-level inline did not collapse to 1 fn"
+ok
+
+# 23. LICM + 4x loop unroll (split accumulators) + ARM64 MADD & CSEL fusion
+cat << 'EOF' > "$TMPD/nekat_opt.wg"
+fn run_licm(n: i64, p: i64, q: i64) -> i64 {
+    var s: i64 = 0
+    for i in 0..n {
+        let k = p * q + 13
+        s = s + i + k
+    }
+    return s
+}
+fn run_madd(n: i64, p: i64, q: i64) -> i64 {
+    var s: i64 = 0
+    var x: i64 = 1
+    for i in 0..n {
+        s = s + x * p
+        x = x + q
+    }
+    return s
+}
+fn run_csel(n: i64) -> i64 {
+    var s: i64 = 0
+    for i in 0..n {
+        var v: i64 = 0
+        if i % 3 == 0 { v = 11 } else { v = 5 }
+        s = s + v
+    }
+    return s
+}
+fn main() -> i64 {
+    print_num(run_licm(500, 17, 19))
+    print_num(run_madd(500, 31, 7))
+    print_num(run_csel(500))
+    return 0
+}
+EOF
+check_parity nekat_opt "$TMPD/nekat_opt.wg" "292750,27086250,3502,"
+objdump -d "$TMPD/nekat_opt.arm64" | grep -q "madd" || fail "ARM64 MADD fusion did not trigger"
+objdump -d "$TMPD/nekat_opt.arm64" | grep -q "csel" || fail "ARM64 CSEL fusion did not trigger"
+ok
+
+# 24. Windows x86_64 PE32+ (.exe) with MS x64 ABI & kernel32.dll IAT
+cat << 'EOF' > "$TMPD/win64.wg"
+fn add(a: i64, b: i64) -> i64 { return a + b }
+fn main() -> i64 {
+    print("hello windows x86_64")
+    print_num(add(20, 22))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/win64.wg" --target=windows-x86_64 -o "$TMPD/win64.exe" >/dev/null
+python3 - "$TMPD/win64.exe" << 'PY' || fail "windows-x86_64 PE32+ structure"
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+assert b[:2] == b"MZ"
+pe = struct.unpack_from("<I", b, 60)[0]
+assert b[pe:pe+4] == b"PE\x00\x00"
+machine, nsec = struct.unpack_from("<HH", b, pe+4)
+assert machine == 0x8664 and nsec == 2
+opt = pe + 24
+assert struct.unpack_from("<H", b, opt)[0] == 0x020B
+assert struct.unpack_from("<Q", b, opt+24)[0] == 0x140000000
+assert struct.unpack_from("<I", b, opt+16)[0] == 0x1000
+assert b"kernel32.dll" in b and b"ExitProcess" in b and b"GetStdHandle" in b and b"WriteFile" in b
+assert b"hello windows x86_64\n" in b
+PY
+ok
+
+# 25. Linux x86_64 ELF64 with string heap runtime (2-PHDR W^X)
+cat << 'EOF' > "$TMPD/lx64_str.wg"
+fn main() -> i64 {
+    let a = "Karawang"
+    let b = "Wang"
+    let c = a + " " + b
+    print(c)
+    print_num(str_len(c))
+    print_num(str_eq(a, "Karawang"))
+    print_num(str_contains(c, "Wang"))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/lx64_str.wg" --target=linux-x86_64 -o "$TMPD/lx64_str.elf" >/dev/null
+python3 - "$TMPD/lx64_str.elf" << 'PY' || fail "linux-x86_64 string heap ELF64"
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+assert b[:4] == b"\x7fELF" and b[4] == 2
+assert struct.unpack_from("<H", b, 18)[0] == 62
+assert struct.unpack_from("<Q", b, 24)[0] == 0x4000b0
+assert struct.unpack_from("<H", b, 56)[0] == 2
+assert struct.unpack_from("<I", b, 64 + 56 + 4)[0] == 6
+assert struct.unpack_from("<Q", b, 64 + 56 + 16)[0] == 0x420000
+assert b"Karawang\x00" in b and b"Wang\x00" in b
+PY
+ok
+
+# 26. WASM OS builtins (fs_append, time_ms, env_get) + pure 3-import check
+cat << 'EOF' > "$TMPD/wasm_os.wg"
+fn main() -> i64 {
+    let ok = fs_append("/tmp/wang_ir_wasm_append.txt", "wasm_ok\n")
+    print_num(ok)
+    print_num(time_ms() > 1700000000000)
+    print("env=" + env_get("WANG_IR_WENV"))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wasm_os.wg" --target=wasm -o "$TMPD/wasm_os.wasm" >/dev/null
+"$WANG_IR" examples/fib.wg --target=wasm -o "$TMPD/fib_pure.wasm" >/dev/null
+rm -f /tmp/wang_ir_wasm_append.txt
+OUT_WO=$(WANG_IR_WENV="nekat_ok" node -e '
+const fs = require("fs");
+const fibMod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+if (WebAssembly.Module.imports(fibMod).length !== 3) process.exit(2);
+const osMod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+if (WebAssembly.Module.imports(osMod).length !== 6) process.exit(3);
+let mem, alloc;
+const readC = p => {
+  const u8 = new Uint8Array(mem.buffer);
+  let i = Number(p), e = i;
+  while (u8[e] !== 0) e++;
+  return new TextDecoder().decode(u8.subarray(i, e));
+};
+const writeC = s => {
+  const enc = new TextEncoder().encode(s);
+  const ptr = Number(alloc(BigInt(enc.length + 1)));
+  const u8 = new Uint8Array(mem.buffer);
+  u8.set(enc, ptr);
+  u8[ptr + enc.length] = 0;
+  return BigInt(ptr);
+};
+WebAssembly.instantiate(osMod, { env: {
+  print_i64: v => console.log(v.toString()),
+  print_str: (p, l) => console.log(new TextDecoder().decode(new Uint8Array(mem.buffer, p, l))),
+  exit: c => process.exit(Number(c)),
+  fs_append: (pp, cp) => { fs.appendFileSync(readC(pp), readC(cp)); return 1n; },
+  time_ms: () => BigInt(Date.now()),
+  env_get: np => writeC(process.env[readC(np)] || ""),
+}}).then(inst => {
+  mem = inst.exports.memory;
+  alloc = inst.exports.__w_alloc;
+  if (inst.exports.main() !== 0n) process.exit(4);
+});
+' "$TMPD/wasm_os.wasm" "$TMPD/fib_pure.wasm" | tr '\n' ',')
+test "$OUT_WO" = "1,1,env=nekat_ok," || fail "wasm_os got: [$OUT_WO]"
+test "$(cat /tmp/wang_ir_wasm_append.txt)" = "wasm_ok" || fail "wasm_os file mismatch"
+rm -f /tmp/wang_ir_wasm_append.txt
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (multi-inline/DFE/LICM/unroll/MADD/CSEL + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

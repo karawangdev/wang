@@ -3229,19 +3229,16 @@ fn opt_bin_accum_rec_fn(f: i64) -> void {
     let _eo = fn_emit(f, "RET", r_out, 0, 0)
 }
 
-// ── Function Inlining (small straight-line leaf functions) ──────────────────
-fn opt_is_inlinable_leaf(f: i64) -> bool {
+// ── Function Inlining (multi-level, small leaf & branching functions) ───────
+fn opt_is_inlinable(f: i64) -> bool {
     let name = map_get_str(f, "name")
     if name == "main" { return false }
     let icnt = map_get_i64(f, "icnt")
-    if icnt <= 0 || icnt > 24 { return false }
+    if icnt <= 0 || icnt > 28 { return false }
     var k: i64 = 0
     while k < icnt {
         let op = map_get_str(f, "i" + i64_to_str(k) + "_op")
-        if op == "CALL" || op == "JMP" || op == "JMP_Z" || op == "LABEL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" {
-            return false
-        }
-        if op == "RET" && k != icnt - 1 {
+        if op == "CALL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_MARK" || op == "ARENA_RESET" {
             return false
         }
         k = k + 1
@@ -3249,127 +3246,742 @@ fn opt_is_inlinable_leaf(f: i64) -> bool {
     return map_get_str(f, "i" + i64_to_str(icnt - 1) + "_op") == "RET"
 }
 
+fn opt_max_label(f: i64) -> i64 {
+    let icnt = map_get_i64(f, "icnt")
+    var mx: i64 = 0
+    var k: i64 = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        if op == "LABEL" || op == "JMP" {
+            let v = map_get_i64(f, p + "_d")
+            if v >= mx { mx = v + 1 }
+        } else if op == "JMP_Z" {
+            let v = map_get_i64(f, p + "_b")
+            if v >= mx { mx = v + 1 }
+        }
+        k = k + 1
+    }
+    return mx
+}
+
 fn opt_inline_program(ir: i64) -> void {
+    var round: i64 = 0
+    while round < 2 {
+        let fc = map_get_i64(ir, "fn_cnt")
+        var did_any: i64 = 0
+        var fi: i64 = 0
+        while fi < fc {
+            let caller = map_get_i64(ir, "fn_" + i64_to_str(fi))
+            let caller_name = map_get_str(caller, "name")
+            let icnt = map_get_i64(caller, "icnt")
+            if icnt > 400 {
+                fi = fi + 1
+                continue
+            }
+            var has_inline: i64 = 0
+            var ck: i64 = 0
+            while ck < icnt {
+                let p = "i" + i64_to_str(ck)
+                if map_get_str(caller, p + "_op") == "CALL" {
+                    let cn = map_get_str(caller, p + "_s")
+                    if cn != caller_name && map_has(ir, "fidx_" + cn) {
+                        let fidx = map_get_i64(ir, "fidx_" + cn)
+                        if fidx >= 0 {
+                            let cfn = map_get_i64(ir, "fn_" + i64_to_str(fidx))
+                            if opt_is_inlinable(cfn) {
+                                has_inline = 1
+                                break
+                            }
+                        }
+                    }
+                }
+                ck = ck + 1
+            }
+            if has_inline == 0 {
+                fi = fi + 1
+                continue
+            }
+            var nf = map_new()
+            let old_nregs = map_get_i64(caller, "nregs")
+            map_set_i64(nf, "nregs", old_nregs)
+            map_set_i64(nf, "icnt", 0)
+            var next_lbl = opt_max_label(caller)
+            var inlined_cnt: i64 = 0
+            var k: i64 = 0
+            while k < icnt {
+                let p = "i" + i64_to_str(k)
+                let op = map_get_str(caller, p + "_op")
+                var did_in: i64 = 0
+                if op == "CALL" && inlined_cnt < 12 && map_get_i64(nf, "icnt") < 500 {
+                    let cn = map_get_str(caller, p + "_s")
+                    if cn != caller_name && map_has(ir, "fidx_" + cn) {
+                        let fidx = map_get_i64(ir, "fidx_" + cn)
+                        if fidx >= 0 {
+                            let cfn = map_get_i64(ir, "fn_" + i64_to_str(fidx))
+                            let argc = map_get_i64(caller, p + "_argc")
+                            if opt_is_inlinable(cfn) && argc == map_get_i64(cfn, "nparams") {
+                                let base_r = map_get_i64(nf, "nregs")
+                                let cnregs = map_get_i64(cfn, "nregs")
+                                map_set_i64(nf, "nregs", base_r + cnregs)
+                                let cic = map_get_i64(cfn, "icnt")
+                                var has_early_ret: i64 = 0
+                                var has_lbl: i64 = 0
+                                var scan_k: i64 = 0
+                                while scan_k < cic {
+                                    let sop = map_get_str(cfn, "i" + i64_to_str(scan_k) + "_op")
+                                    if sop == "RET" && scan_k != cic - 1 { has_early_ret = 1 }
+                                    if sop == "LABEL" || sop == "JMP" || sop == "JMP_Z" { has_lbl = 1 }
+                                    scan_k = scan_k + 1
+                                }
+                                let lbl_base = next_lbl
+                                var exit_lbl: i64 = -1
+                                if has_lbl == 1 || has_early_ret == 1 {
+                                    next_lbl = next_lbl + opt_max_label(cfn) + 1
+                                }
+                                if has_early_ret == 1 {
+                                    exit_lbl = next_lbl
+                                    next_lbl = next_lbl + 1
+                                }
+                                var ai: i64 = 0
+                                while ai < argc {
+                                    let arg_v = map_get_i64(caller, p + "_arg" + i64_to_str(ai))
+                                    let _cp = fn_emit(nf, "COPY", base_r + ai, arg_v, 0)
+                                    ai = ai + 1
+                                }
+                                let dst_r = map_get_i64(caller, p + "_d")
+                                var ik: i64 = 0
+                                while ik < cic {
+                                    let cp = "i" + i64_to_str(ik)
+                                    let iop = map_get_str(cfn, cp + "_op")
+                                    let id = map_get_i64(cfn, cp + "_d")
+                                    let ia = map_get_i64(cfn, cp + "_a")
+                                    let ib = map_get_i64(cfn, cp + "_b")
+                                    if iop == "RET" {
+                                        let _rc = fn_emit(nf, "COPY", dst_r, base_r + id, 0)
+                                        if has_early_ret == 1 && ik != cic - 1 {
+                                            let _rj = fn_emit(nf, "JMP", exit_lbl, 0, 0)
+                                        }
+                                    } else if iop == "LABEL" || iop == "JMP" {
+                                        let _rc = fn_emit(nf, iop, lbl_base + id, 0, 0)
+                                    } else if iop == "JMP_Z" {
+                                        let _rc = fn_emit(nf, "JMP_Z", 0, base_r + ia, lbl_base + ib)
+                                    } else if iop == "CONST_I64" || iop == "CONST_STR" {
+                                        let _rc = fn_emit(nf, iop, base_r + id, ia, 0)
+                                    } else if iop == "COPY" || iop == "NEG" || iop == "NOT" || iop == "STR_LEN" {
+                                        let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, 0)
+                                    } else {
+                                        let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, base_r + ib)
+                                    }
+                                    ik = ik + 1
+                                }
+                                if has_early_ret == 1 {
+                                    let _el = fn_emit(nf, "LABEL", exit_lbl, 0, 0)
+                                }
+                                did_in = 1
+                                did_any = 1
+                                inlined_cnt = inlined_cnt + 1
+                            }
+                        }
+                    }
+                }
+                if did_in == 0 {
+                    let ni = map_get_i64(nf, "icnt")
+                    let np = "i" + i64_to_str(ni)
+                    map_set_str(nf, np + "_op", op)
+                    map_set_i64(nf, np + "_d", map_get_i64(caller, p + "_d"))
+                    map_set_i64(nf, np + "_a", map_get_i64(caller, p + "_a"))
+                    map_set_i64(nf, np + "_b", map_get_i64(caller, p + "_b"))
+                    let ac = map_get_or(caller, p + "_argc", 0)
+                    map_set_i64(nf, np + "_argc", ac)
+                    if op == "CALL" {
+                        map_set_str(nf, np + "_s", map_get_str(caller, p + "_s"))
+                        var j: i64 = 0
+                        while j < ac {
+                            map_set_i64(nf, np + "_arg" + i64_to_str(j), map_get_i64(caller, p + "_arg" + i64_to_str(j)))
+                            j = j + 1
+                        }
+                    }
+                    map_set_i64(nf, "icnt", ni + 1)
+                }
+                k = k + 1
+            }
+            let n_ic = map_get_i64(nf, "icnt")
+            map_set_i64(caller, "icnt", n_ic)
+            map_set_i64(caller, "nregs", map_get_i64(nf, "nregs"))
+            var wi: i64 = 0
+            while wi < n_ic {
+                let sp = "i" + i64_to_str(wi)
+                let wop = map_get_str(nf, sp + "_op")
+                map_set_str(caller, sp + "_op", wop)
+                map_set_i64(caller, sp + "_d", map_get_i64(nf, sp + "_d"))
+                map_set_i64(caller, sp + "_a", map_get_i64(nf, sp + "_a"))
+                map_set_i64(caller, sp + "_b", map_get_i64(nf, sp + "_b"))
+                let wac = map_get_or(nf, sp + "_argc", 0)
+                map_set_i64(caller, sp + "_argc", wac)
+                if wop == "CALL" {
+                    map_set_str(caller, sp + "_s", map_get_str(nf, sp + "_s"))
+                    var j: i64 = 0
+                    while j < wac {
+                        map_set_i64(caller, sp + "_arg" + i64_to_str(j), map_get_i64(nf, sp + "_arg" + i64_to_str(j)))
+                        j = j + 1
+                    }
+                }
+                wi = wi + 1
+            }
+            fi = fi + 1
+        }
+        if did_any == 0 { break }
+        round = round + 1
+    }
+}
+
+// ── Dead Function Elimination (BFS reachability from main) ──────────────────
+fn opt_dfe_program(ir: i64) -> void {
+    if !map_has(ir, "fidx_main") { return }
+    let main_idx = map_get_i64(ir, "fidx_main")
+    if main_idx < 0 { return }
     let fc = map_get_i64(ir, "fn_cnt")
+    let seen = map_new()
+    var q: [i64] = []
+    map_set_i64(seen, i64_to_str(main_idx), 1)
+    push(q, main_idx)
+    var qi: i64 = 0
+    while qi < len(q) {
+        let fi = q[qi]
+        qi = qi + 1
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let icnt = map_get_i64(f, "icnt")
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            if map_get_str(f, p + "_op") == "CALL" {
+                let cn = map_get_str(f, p + "_s")
+                if map_has(ir, "fidx_" + cn) {
+                    let cidx = map_get_i64(ir, "fidx_" + cn)
+                    if cidx >= 0 && !map_has(seen, i64_to_str(cidx)) {
+                        map_set_i64(seen, i64_to_str(cidx), 1)
+                        push(q, cidx)
+                    }
+                }
+            }
+            k = k + 1
+        }
+    }
+    var nfc: i64 = 0
+    var kept: [i64] = []
     var fi: i64 = 0
     while fi < fc {
-        let caller = map_get_i64(ir, "fn_" + i64_to_str(fi))
-        let icnt = map_get_i64(caller, "icnt")
-        var has_inline: i64 = 0
-        var ck: i64 = 0
-        while ck < icnt {
-            let p = "i" + i64_to_str(ck)
-            if map_get_str(caller, p + "_op") == "CALL" {
-                let cn = map_get_str(caller, p + "_s")
-                if map_has(ir, "fidx_" + cn) {
-                    let cfn = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_" + cn)))
-                    if opt_is_inlinable_leaf(cfn) {
-                        has_inline = 1
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let fn_name = map_get_str(f, "name")
+        if map_has(seen, i64_to_str(fi)) {
+            push(kept, f)
+            map_set_i64(ir, "fidx_" + fn_name, nfc)
+            nfc = nfc + 1
+        } else {
+            map_set_i64(ir, "fidx_" + fn_name, -1)
+        }
+        fi = fi + 1
+    }
+    if nfc == fc { return }
+    var wi: i64 = 0
+    while wi < nfc {
+        map_set_i64(ir, "fn_" + i64_to_str(wi), kept[wi])
+        wi = wi + 1
+    }
+    map_set_i64(ir, "fn_cnt", nfc)
+}
+
+// ── Loop-Invariant Code Motion (LICM) ───────────────────────────────────────
+fn opt_is_licm_pure(op: str) -> bool {
+    return op == "CONST_I64" || op == "ADD" || op == "SUB" || op == "MUL" || op == "NEG" || op == "NOT" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
+}
+
+fn opt_copy_inst_into(dst: i64, src: i64, sk: i64) -> void {
+    let sp = "i" + i64_to_str(sk)
+    let ni = map_get_i64(dst, "icnt")
+    let dp = "i" + i64_to_str(ni)
+    let op = map_get_str(src, sp + "_op")
+    map_set_str(dst, dp + "_op", op)
+    map_set_i64(dst, dp + "_d", map_get_i64(src, sp + "_d"))
+    map_set_i64(dst, dp + "_a", map_get_i64(src, sp + "_a"))
+    map_set_i64(dst, dp + "_b", map_get_i64(src, sp + "_b"))
+    let ac = map_get_or(src, sp + "_argc", 0)
+    map_set_i64(dst, dp + "_argc", ac)
+    if op == "CALL" {
+        map_set_str(dst, dp + "_s", map_get_str(src, sp + "_s"))
+        var j: i64 = 0
+        while j < ac {
+            map_set_i64(dst, dp + "_arg" + i64_to_str(j), map_get_i64(src, sp + "_arg" + i64_to_str(j)))
+            j = j + 1
+        }
+    }
+    map_set_i64(dst, "icnt", ni + 1)
+}
+
+fn opt_write_back_fn(f: i64, nf: i64) -> void {
+    let n_ic = map_get_i64(nf, "icnt")
+    map_set_i64(f, "icnt", n_ic)
+    map_set_i64(f, "nregs", map_get_i64(nf, "nregs"))
+    var wi: i64 = 0
+    while wi < n_ic {
+        let sp = "i" + i64_to_str(wi)
+        let wop = map_get_str(nf, sp + "_op")
+        map_set_str(f, sp + "_op", wop)
+        map_set_i64(f, sp + "_d", map_get_i64(nf, sp + "_d"))
+        map_set_i64(f, sp + "_a", map_get_i64(nf, sp + "_a"))
+        map_set_i64(f, sp + "_b", map_get_i64(nf, sp + "_b"))
+        let wac = map_get_or(nf, sp + "_argc", 0)
+        map_set_i64(f, sp + "_argc", wac)
+        if wop == "CALL" {
+            map_set_str(f, sp + "_s", map_get_str(nf, sp + "_s"))
+            var j: i64 = 0
+            while j < wac {
+                map_set_i64(f, sp + "_arg" + i64_to_str(j), map_get_i64(nf, sp + "_arg" + i64_to_str(j)))
+                j = j + 1
+            }
+        }
+        wi = wi + 1
+    }
+}
+
+fn opt_licm_fn(f: i64) -> void {
+    let np = map_get_i64(f, "nparams")
+    var pass: i64 = 0
+    while pass < 4 {
+        let icnt = map_get_i64(f, "icnt")
+        var did_hoist: i64 = 0
+        let lbl_pos = map_new()
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            if map_get_str(f, p + "_op") == "LABEL" {
+                map_set_i64(lbl_pos, i64_to_str(map_get_i64(f, p + "_d")), k)
+            }
+            k = k + 1
+        }
+        k = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            if map_get_str(f, p + "_op") == "JMP" {
+                let tgt_lbl = map_get_i64(f, p + "_d")
+                let lk = i64_to_str(tgt_lbl)
+                if map_has(lbl_pos, lk) {
+                    let lpos = map_get_i64(lbl_pos, lk)
+                    if lpos < k {
+                        // Collect inner labels and verify no outside jump targets inside (lpos..k]
+                        let inner_lbls = map_new()
+                        var ik: i64 = lpos + 1
+                        while ik <= k {
+                            let ip = "i" + i64_to_str(ik)
+                            if map_get_str(f, ip + "_op") == "LABEL" {
+                                map_set_i64(inner_lbls, i64_to_str(map_get_i64(f, ip + "_d")), 1)
+                            }
+                            ik = ik + 1
+                        }
+                        var ext_entry: i64 = 0
+                        ik = 0
+                        while ik < icnt {
+                            if ik < lpos || ik > k {
+                                let ip = "i" + i64_to_str(ik)
+                                let iop = map_get_str(f, ip + "_op")
+                                if iop == "JMP" {
+                                    if map_has(inner_lbls, i64_to_str(map_get_i64(f, ip + "_d"))) { ext_entry = 1 }
+                                } else if iop == "JMP_Z" {
+                                    if map_has(inner_lbls, i64_to_str(map_get_i64(f, ip + "_b"))) { ext_entry = 1 }
+                                }
+                            }
+                            ik = ik + 1
+                        }
+                        if ext_entry == 0 {
+                            let pre_def = map_new()
+                            ik = 0
+                            while ik < lpos {
+                                let ip = "i" + i64_to_str(ik)
+                                if opt_writes_d(map_get_str(f, ip + "_op")) {
+                                    map_set_i64(pre_def, i64_to_str(map_get_i64(f, ip + "_d")), 1)
+                                }
+                                ik = ik + 1
+                            }
+                            let ldef = map_new()
+                            let hoisted = map_new()
+                            ik = lpos
+                            while ik <= k {
+                                let ip = "i" + i64_to_str(ik)
+                                if opt_writes_d(map_get_str(f, ip + "_op")) {
+                                    let dk = i64_to_str(map_get_i64(f, ip + "_d"))
+                                    map_set_i64(ldef, dk, map_get_or(ldef, dk, 0) + 1)
+                                }
+                                ik = ik + 1
+                            }
+                            // Determine unconditional body start (skip single header cmp + jmp_z)
+                            var bstart = lpos + 1
+                            if bstart + 1 < k {
+                                let h1 = map_get_str(f, "i" + i64_to_str(bstart) + "_op")
+                                let h2 = map_get_str(f, "i" + i64_to_str(bstart + 1) + "_op")
+                                if (h1 == "CMP_LT" || h1 == "CMP_LE" || h1 == "CMP_GT" || h1 == "CMP_GE" || h1 == "CMP_EQ" || h1 == "CMP_NE") && h2 == "JMP_Z" {
+                                    bstart = bstart + 2
+                                }
+                            }
+                            var hcnt: i64 = 0
+                            ik = bstart
+                            while ik < k {
+                                let ip = "i" + i64_to_str(ik)
+                                let iop = map_get_str(f, ip + "_op")
+                                if iop == "LABEL" || iop == "JMP" || iop == "JMP_Z" || iop == "RET" || iop == "EXIT" {
+                                    break
+                                }
+                                if opt_is_licm_pure(iop) {
+                                    let id = map_get_i64(f, ip + "_d")
+                                    let dk = i64_to_str(id)
+                                    var ok_h: i64 = 1
+                                    if id < np || map_has(pre_def, dk) || map_get_or(ldef, dk, 0) != 1 {
+                                        ok_h = 0
+                                    }
+                                    if ok_h == 1 && opt_uses_a(iop) {
+                                        let ak = i64_to_str(map_get_i64(f, ip + "_a"))
+                                        if map_get_or(ldef, ak, 0) > 0 { ok_h = 0 }
+                                    }
+                                    if ok_h == 1 && opt_uses_b(iop) {
+                                        let bk = i64_to_str(map_get_i64(f, ip + "_b"))
+                                        if map_get_or(ldef, bk, 0) > 0 { ok_h = 0 }
+                                    }
+                                    // Ensure d is not read earlier inside the loop [lpos..ik-1]
+                                    if ok_h == 1 {
+                                        var rk: i64 = lpos
+                                        while rk < ik {
+                                            let rp = "i" + i64_to_str(rk)
+                                            let rop = map_get_str(f, rp + "_op")
+                                            if opt_uses_a(rop) && map_get_i64(f, rp + "_a") == id { ok_h = 0; break }
+                                            if opt_uses_b(rop) && map_get_i64(f, rp + "_b") == id { ok_h = 0; break }
+                                            if rop == "RET" && map_get_i64(f, rp + "_d") == id { ok_h = 0; break }
+                                            if rop == "CALL" {
+                                                let ac = map_get_i64(f, rp + "_argc")
+                                                var aj: i64 = 0
+                                                while aj < ac {
+                                                    if map_get_i64(f, rp + "_arg" + i64_to_str(aj)) == id { ok_h = 0 }
+                                                    aj = aj + 1
+                                                }
+                                                if ok_h == 0 { break }
+                                            }
+                                            rk = rk + 1
+                                        }
+                                    }
+                                    if ok_h == 1 {
+                                        map_set_i64(hoisted, i64_to_str(ik), 1)
+                                        hcnt = hcnt + 1
+                                    }
+                                }
+                                ik = ik + 1
+                            }
+                            if hcnt > 0 {
+                                let nf = map_new()
+                                map_set_i64(nf, "nregs", map_get_i64(f, "nregs"))
+                                map_set_i64(nf, "icnt", 0)
+                                var wk: i64 = 0
+                                while wk < lpos {
+                                    opt_copy_inst_into(nf, f, wk)
+                                    wk = wk + 1
+                                }
+                                wk = bstart
+                                while wk < k {
+                                    if map_has(hoisted, i64_to_str(wk)) {
+                                        opt_copy_inst_into(nf, f, wk)
+                                    }
+                                    wk = wk + 1
+                                }
+                                wk = lpos
+                                while wk < icnt {
+                                    if !map_has(hoisted, i64_to_str(wk)) {
+                                        opt_copy_inst_into(nf, f, wk)
+                                    }
+                                    wk = wk + 1
+                                }
+                                opt_write_back_fn(f, nf)
+                                did_hoist = 1
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            k = k + 1
+        }
+        if did_hoist == 0 { break }
+        pass = pass + 1
+    }
+}
+
+// ── Loop Unrolling 4x + ILP Accumulator Splitting ───────────────────────────
+fn opt_find_const_before(f: i64, end_k: i64, r: i64, out_val: i64) -> bool {
+    var cnt: i64 = 0
+    var val: i64 = 0
+    var k: i64 = 0
+    let icnt = map_get_i64(f, "icnt")
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        if opt_writes_d(op) && map_get_i64(f, p + "_d") == r {
+            cnt = cnt + 1
+            if op == "CONST_I64" && k < end_k {
+                val = map_get_i64(f, p + "_a")
+            } else {
+                return false
+            }
+        }
+        k = k + 1
+    }
+    if cnt == 1 {
+        map_set_i64(out_val, "v", val)
+        return true
+    }
+    return false
+}
+
+fn opt_unroll_fn(f: i64) -> void {
+    let icnt = map_get_i64(f, "icnt")
+    if icnt < 6 { return }
+    let lbl_pos = map_new()
+    let lbl_refs = map_new()
+    var k: i64 = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        if op == "LABEL" {
+            map_set_i64(lbl_pos, i64_to_str(map_get_i64(f, p + "_d")), k)
+        } else if op == "JMP" {
+            let dk = i64_to_str(map_get_i64(f, p + "_d"))
+            map_set_i64(lbl_refs, dk, map_get_or(lbl_refs, dk, 0) + 1)
+        } else if op == "JMP_Z" {
+            let bk = i64_to_str(map_get_i64(f, p + "_b"))
+            map_set_i64(lbl_refs, bk, map_get_or(lbl_refs, bk, 0) + 1)
+        }
+        k = k + 1
+    }
+    var cv_box = map_new()
+    k = 0
+    while k + 5 < icnt {
+        let p0 = "i" + i64_to_str(k)
+        let p1 = "i" + i64_to_str(k + 1)
+        let p2 = "i" + i64_to_str(k + 2)
+        if map_get_str(f, p0 + "_op") != "LABEL" || map_get_str(f, p1 + "_op") != "CMP_LT" || map_get_str(f, p2 + "_op") != "JMP_Z" {
+            k = k + 1
+            continue
+        }
+        let l_hdr = map_get_i64(f, p0 + "_d")
+        let cond_r = map_get_i64(f, p1 + "_d")
+        let iv_r = map_get_i64(f, p1 + "_a")
+        let lim_r = map_get_i64(f, p1 + "_b")
+        let l_exit = map_get_i64(f, p2 + "_b")
+        if map_get_i64(f, p2 + "_a") != cond_r || map_get_or(lbl_refs, i64_to_str(l_hdr), 0) != 1 {
+            k = k + 1
+            continue
+        }
+        // Find matching back-edge JMP l_hdr with straight-line body
+        var jpos: i64 = -1
+        var sk: i64 = k + 3
+        var clean: i64 = 1
+        while sk < icnt {
+            let sp = "i" + i64_to_str(sk)
+            let sop = map_get_str(f, sp + "_op")
+            if sop == "JMP" && map_get_i64(f, sp + "_d") == l_hdr {
+                jpos = sk
+                break
+            }
+            if sop == "LABEL" || sop == "JMP" || sop == "JMP_Z" || sop == "CALL" || sop == "PRINT_I64" || sop == "PRINT_STR" || sop == "EXIT" || sop == "RET" || sop == "ARENA_MARK" || sop == "ARENA_RESET" {
+                clean = 0
+                break
+            }
+            sk = sk + 1
+        }
+        if clean == 0 || jpos < k + 5 || jpos + 1 >= icnt {
+            k = k + 1
+            continue
+        }
+        let ep = "i" + i64_to_str(jpos + 1)
+        if map_get_str(f, ep + "_op") != "LABEL" || map_get_i64(f, ep + "_d") != l_exit {
+            k = k + 1
+            continue
+        }
+        // Check last body instruction is iv = iv + 1 (where 1 is constant before loop)
+        let ip = "i" + i64_to_str(jpos - 1)
+        if map_get_str(f, ip + "_op") != "ADD" || map_get_i64(f, ip + "_d") != iv_r || map_get_i64(f, ip + "_a") != iv_r {
+            k = k + 1
+            continue
+        }
+        let one_r = map_get_i64(f, ip + "_b")
+        if !opt_find_const_before(f, k, one_r, cv_box) || map_get_i64(cv_box, "v") != 1 {
+            k = k + 1
+            continue
+        }
+        // Skip small constant-trip loops (avoids bloating tiny loops & preserves CSE tests)
+        if opt_find_const_before(f, k, lim_r, cv_box) && map_get_i64(cv_box, "v") < 256 {
+            k = k + 1
+            continue
+        }
+        let bstart = k + 3
+        let bend = jpos - 2
+        let blen = bend - bstart + 1
+        if blen <= 0 || blen > 14 {
+            k = k + 1
+            continue
+        }
+        // Verify iv_r, lim_r, cond_r are not clobbered in body
+        var bad_b: i64 = 0
+        var bk: i64 = bstart
+        let body_defs = map_new()
+        while bk <= bend {
+            let bp = "i" + i64_to_str(bk)
+            let bop = map_get_str(f, bp + "_op")
+            if opt_writes_d(bop) {
+                let bd = map_get_i64(f, bp + "_d")
+                if bd == iv_r || bd == lim_r || bd == cond_r { bad_b = 1; break }
+                let bdk = i64_to_str(bd)
+                map_set_i64(body_defs, bdk, map_get_or(body_defs, bdk, 0) + 1)
+            }
+            bk = bk + 1
+        }
+        if bad_b == 1 {
+            k = k + 1
+            continue
+        }
+        // Check if body has a clean ADD-reduction accumulator: ADD tmp, acc, rhs; COPY acc, tmp
+        var acc_r: i64 = -1
+        var acc_add_k: i64 = -1
+        var acc_cp_k: i64 = -1
+        bk = bstart
+        while bk + 1 <= bend {
+            let bp0 = "i" + i64_to_str(bk)
+            let bp1 = "i" + i64_to_str(bk + 1)
+            if map_get_str(f, bp0 + "_op") == "ADD" && map_get_str(f, bp1 + "_op") == "COPY" {
+                let td = map_get_i64(f, bp0 + "_d")
+                let ta = map_get_i64(f, bp0 + "_a")
+                let tb = map_get_i64(f, bp0 + "_b")
+                let cd = map_get_i64(f, bp1 + "_d")
+                let ca = map_get_i64(f, bp1 + "_a")
+                if ca == td && (ta == cd || tb == cd) && cd != iv_r && cd != lim_r {
+                    // Verify cd is only referenced at bp0 (once) and bp1 (dst)
+                    var ref_ok: i64 = 1
+                    if ta == cd && tb == cd { ref_ok = 0 }
+                    var rk: i64 = bstart
+                    while rk <= bend {
+                        if rk != bk && rk != bk + 1 {
+                            let rp = "i" + i64_to_str(rk)
+                            let rop = map_get_str(f, rp + "_op")
+                            if opt_writes_d(rop) && map_get_i64(f, rp + "_d") == cd { ref_ok = 0 }
+                            if opt_uses_a(rop) && map_get_i64(f, rp + "_a") == cd { ref_ok = 0 }
+                            if opt_uses_b(rop) && map_get_i64(f, rp + "_b") == cd { ref_ok = 0 }
+                        }
+                        rk = rk + 1
+                    }
+                    if ref_ok == 1 && map_get_or(body_defs, i64_to_str(td), 0) == 1 && map_get_or(body_defs, i64_to_str(cd), 0) == 1 {
+                        acc_r = cd
+                        acc_add_k = bk
+                        acc_cp_k = bk + 1
                         break
                     }
                 }
             }
-            ck = ck + 1
+            bk = bk + 1
         }
-        if has_inline == 0 {
-            fi = fi + 1
-            continue
-        }
+        // Build rewritten function with 4x unrolled loop + remainder scalar loop
         var nf = map_new()
-        let old_nregs = map_get_i64(caller, "nregs")
-        map_set_i64(nf, "nregs", old_nregs)
+        var nreg = map_get_i64(f, "nregs")
+        map_set_i64(nf, "nregs", nreg)
         map_set_i64(nf, "icnt", 0)
-        var inlined_cnt: i64 = 0
-        var k: i64 = 0
-        while k < icnt {
-            let p = "i" + i64_to_str(k)
-            let op = map_get_str(caller, p + "_op")
-            var did_in: i64 = 0
-            if op == "CALL" && inlined_cnt < 8 {
-                let cn = map_get_str(caller, p + "_s")
-                if map_has(ir, "fidx_" + cn) && cn != map_get_str(caller, "name") {
-                    let cfn = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_" + cn)))
-                    let argc = map_get_i64(caller, p + "_argc")
-                    if opt_is_inlinable_leaf(cfn) && argc == map_get_i64(cfn, "nparams") {
-                        let base_r = map_get_i64(nf, "nregs")
-                        let cnregs = map_get_i64(cfn, "nregs")
-                        map_set_i64(nf, "nregs", base_r + cnregs)
-                        var ai: i64 = 0
-                        while ai < argc {
-                            let arg_v = map_get_i64(caller, p + "_arg" + i64_to_str(ai))
-                            let _cp = fn_emit(nf, "COPY", base_r + ai, arg_v, 0)
-                            ai = ai + 1
-                        }
-                        let dst_r = map_get_i64(caller, p + "_d")
-                        let cic = map_get_i64(cfn, "icnt")
-                        var ik: i64 = 0
-                        while ik < cic {
-                            let cp = "i" + i64_to_str(ik)
-                            let iop = map_get_str(cfn, cp + "_op")
-                            let id = map_get_i64(cfn, cp + "_d")
-                            let ia = map_get_i64(cfn, cp + "_a")
-                            let ib = map_get_i64(cfn, cp + "_b")
-                            if iop == "RET" {
-                                let _rc = fn_emit(nf, "COPY", dst_r, base_r + id, 0)
-                            } else if iop == "CONST_I64" || iop == "CONST_STR" {
-                                let _rc = fn_emit(nf, iop, base_r + id, ia, 0)
-                            } else if iop == "COPY" || iop == "NEG" || iop == "NOT" || iop == "STR_LEN" {
-                                let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, 0)
-                            } else {
-                                let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, base_r + ib)
-                            }
-                            ik = ik + 1
-                        }
-                        did_in = 1
-                        inlined_cnt = inlined_cnt + 1
-                    }
-                }
-            }
-            if did_in == 0 {
-                let ni = map_get_i64(nf, "icnt")
-                let np = "i" + i64_to_str(ni)
-                map_set_str(nf, np + "_op", op)
-                map_set_i64(nf, np + "_d", map_get_i64(caller, p + "_d"))
-                map_set_i64(nf, np + "_a", map_get_i64(caller, p + "_a"))
-                map_set_i64(nf, np + "_b", map_get_i64(caller, p + "_b"))
-                let ac = map_get_or(caller, p + "_argc", 0)
-                map_set_i64(nf, np + "_argc", ac)
-                if op == "CALL" {
-                    map_set_str(nf, np + "_s", map_get_str(caller, p + "_s"))
-                    var j: i64 = 0
-                    while j < ac {
-                        map_set_i64(nf, np + "_arg" + i64_to_str(j), map_get_i64(caller, p + "_arg" + i64_to_str(j)))
-                        j = j + 1
-                    }
-                }
-                map_set_i64(nf, "icnt", ni + 1)
-            }
-            k = k + 1
+        var next_lbl = opt_max_label(f)
+        let l_u4 = next_lbl
+        let l_rem = next_lbl + 1
+
+        var wk: i64 = 0
+        while wk < k {
+            opt_copy_inst_into(nf, f, wk)
+            wk = wk + 1
         }
-        let n_ic = map_get_i64(nf, "icnt")
-        map_set_i64(caller, "icnt", n_ic)
-        map_set_i64(caller, "nregs", map_get_i64(nf, "nregs"))
-        var wi: i64 = 0
-        while wi < n_ic {
-            let sp = "i" + i64_to_str(wi)
-            let wop = map_get_str(nf, sp + "_op")
-            map_set_str(caller, sp + "_op", wop)
-            map_set_i64(caller, sp + "_d", map_get_i64(nf, sp + "_d"))
-            map_set_i64(caller, sp + "_a", map_get_i64(nf, sp + "_a"))
-            map_set_i64(caller, sp + "_b", map_get_i64(nf, sp + "_b"))
-            let wac = map_get_or(nf, sp + "_argc", 0)
-            map_set_i64(caller, sp + "_argc", wac)
-            if wop == "CALL" {
-                map_set_str(caller, sp + "_s", map_get_str(nf, sp + "_s"))
-                var j: i64 = 0
-                while j < wac {
-                    map_set_i64(caller, sp + "_arg" + i64_to_str(j), map_get_i64(nf, sp + "_arg" + i64_to_str(j)))
-                    j = j + 1
+        let three_r = nreg
+        nreg = nreg + 1
+        let lim4_r = nreg
+        nreg = nreg + 1
+        let cu_r = nreg
+        nreg = nreg + 1
+        let acc1_r = nreg
+        let acc2_r = nreg + 1
+        let acc3_r = nreg + 2
+        if acc_r >= 0 {
+            nreg = nreg + 3
+        }
+        map_set_i64(nf, "nregs", nreg)
+        let _c3 = fn_emit(nf, "CONST_I64", three_r, 3, 0)
+        let _s4 = fn_emit(nf, "SUB", lim4_r, lim_r, three_r)
+        if acc_r >= 0 {
+            let _z1 = fn_emit(nf, "CONST_I64", acc1_r, 0, 0)
+            let _z2 = fn_emit(nf, "CONST_I64", acc2_r, 0, 0)
+            let _z3 = fn_emit(nf, "CONST_I64", acc3_r, 0, 0)
+        }
+        let _lu = fn_emit(nf, "LABEL", l_u4, 0, 0)
+        let _cl = fn_emit(nf, "CMP_LT", cu_r, iv_r, lim4_r)
+        let _jz = fn_emit(nf, "JMP_Z", 0, cu_r, l_rem)
+
+        var un: i64 = 0
+        while un < 4 {
+            let rmap = map_new()
+            var my_acc = acc_r
+            if acc_r >= 0 {
+                if un == 1 { my_acc = acc1_r }
+                else if un == 2 { my_acc = acc2_r }
+                else if un == 3 { my_acc = acc3_r }
+                map_set_i64(rmap, i64_to_str(acc_r), my_acc)
+            }
+            // Give body-local single-def temps (except loop-carried COPY targets) fresh vregs per unroll copy
+            if un > 0 {
+                bk = bstart
+                while bk <= bend {
+                    let bp = "i" + i64_to_str(bk)
+                    let bop = map_get_str(f, bp + "_op")
+                    if opt_writes_d(bop) && bop != "COPY" {
+                        let bd = map_get_i64(f, bp + "_d")
+                        if bd != acc_r && map_get_or(body_defs, i64_to_str(bd), 0) == 1 {
+                            map_set_i64(rmap, i64_to_str(bd), nreg)
+                            nreg = nreg + 1
+                            map_set_i64(nf, "nregs", nreg)
+                        }
+                    }
+                    bk = bk + 1
                 }
             }
-            wi = wi + 1
+            bk = bstart
+            while bk <= bend {
+                let bp = "i" + i64_to_str(bk)
+                let bop = map_get_str(f, bp + "_op")
+                let bd = map_get_i64(f, bp + "_d")
+                let ba = map_get_i64(f, bp + "_a")
+                let bb = map_get_i64(f, bp + "_b")
+                var nd = bd
+                var na = ba
+                var nb = bb
+                if map_has(rmap, i64_to_str(bd)) { nd = map_get_i64(rmap, i64_to_str(bd)) }
+                if opt_uses_a(bop) && map_has(rmap, i64_to_str(ba)) { na = map_get_i64(rmap, i64_to_str(ba)) }
+                if opt_uses_b(bop) && map_has(rmap, i64_to_str(bb)) { nb = map_get_i64(rmap, i64_to_str(bb)) }
+                let _em = fn_emit(nf, bop, nd, na, nb)
+                bk = bk + 1
+            }
+            let _inc = fn_emit(nf, "ADD", iv_r, iv_r, one_r)
+            un = un + 1
         }
-        fi = fi + 1
+        let _jb = fn_emit(nf, "JMP", l_u4, 0, 0)
+        let _lr = fn_emit(nf, "LABEL", l_rem, 0, 0)
+        if acc_r >= 0 {
+            let _m1 = fn_emit(nf, "ADD", acc_r, acc_r, acc1_r)
+            let _m2 = fn_emit(nf, "ADD", acc_r, acc_r, acc2_r)
+            let _m3 = fn_emit(nf, "ADD", acc_r, acc_r, acc3_r)
+        }
+        wk = k
+        while wk < icnt {
+            opt_copy_inst_into(nf, f, wk)
+            wk = wk + 1
+        }
+        opt_write_back_fn(f, nf)
+        return
     }
 }
 
@@ -3512,6 +4124,12 @@ fn opt_program(ir: i64) -> void {
         }
         opt_scev_sum_fn(f)
         opt_fn(f)
+        opt_licm_fn(f)
+        opt_fn(f)
+        if map_get_or(ir, "skip_unroll", 0) == 0 {
+            opt_unroll_fn(f)
+            opt_fn(f)
+        }
         if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
             opt_str_view_len_fn(f)
             opt_fn(f)
@@ -3519,6 +4137,7 @@ fn opt_program(ir: i64) -> void {
         }
         i = i + 1
     }
+    opt_dfe_program(ir)
 }
 
 fn count_ir_ops(ir: i64) -> i64 {
@@ -3652,6 +4271,9 @@ fn arm_cset(rd: i64, cond: i64) -> i64 {
     var inv = cond + 1
     if cond % 2 == 1 { inv = cond - 1 }
     return 2594113504 + inv * 4096 + rd
+}
+fn arm_csel(rd: i64, rn: i64, rm: i64, cond: i64) -> i64 {
+    return 2592079872 + rm * 65536 + cond * 4096 + rn * 32 + rd
 }
 fn arm_b_cond(cond: i64, delta: i64) -> i64 {
     var imm19 = delta
@@ -6758,6 +7380,20 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         }
 
         let lpc = map_new()
+        let lbl_refs = map_new()
+        var lrk: i64 = 0
+        while lrk < icnt {
+            let lrp = "i" + i64_to_str(lrk)
+            let lrop = map_get_str(f, lrp + "_op")
+            if lrop == "JMP" {
+                let ldk = i64_to_str(map_get_i64(f, lrp + "_d"))
+                map_set_i64(lbl_refs, ldk, map_get_or(lbl_refs, ldk, 0) + 1)
+            } else if lrop == "JMP_Z" {
+                let lbk = i64_to_str(map_get_i64(f, lrp + "_b"))
+                map_set_i64(lbl_refs, lbk, map_get_or(lbl_refs, lbk, 0) + 1)
+            }
+            lrk = lrk + 1
+        }
         let lfx_pc: [i64] = []
         var lf_pc: [i64] = lfx_pc
         let lf_lbl: [i64] = []
@@ -7038,15 +7674,61 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         br = ra_load(st, ra, b, 10)
                     }
                     if op == "MUL" {
-                        let _e = ac_emit(st, arm_mul_reg(dr, ar, br))
+                        // Fuse MUL + single-use ADD/SUB into MADD/MSUB!
+                        var fused_ma: i64 = 0
+                        if k + 1 < icnt && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                            let np_m = "i" + i64_to_str(k + 1)
+                            let nop = map_get_str(f, np_m + "_op")
+                            let nd = map_get_i64(f, np_m + "_d")
+                            let na = map_get_i64(f, np_m + "_a")
+                            let nb = map_get_i64(f, np_m + "_b")
+                            if nop == "ADD" && (na == d || nb == d) && na != nb {
+                                var c_reg_v = na
+                                if na == d { c_reg_v = nb }
+                                if map_get_or(ra, "has_c_" + i64_to_str(c_reg_v), 0) == 1 {
+                                    ac_imm64(st, 11, map_get_i64(ra, "cval_" + i64_to_str(c_reg_v)))
+                                    let dr2 = ra_dst_reg(ra, nd, 9)
+                                    let _fm = ac_emit(st, arm_madd(dr2, ar, br, 11))
+                                    ra_store_if_spill(st, ra, nd, dr2)
+                                } else {
+                                    let cr = ra_load(st, ra, c_reg_v, 11)
+                                    let dr2 = ra_dst_reg(ra, nd, 9)
+                                    let _fm = ac_emit(st, arm_madd(dr2, ar, br, cr))
+                                    ra_store_if_spill(st, ra, nd, dr2)
+                                }
+                                fused_ma = 1
+                                k = k + 1
+                            } else if nop == "SUB" && nb == d && na != d {
+                                if map_get_or(ra, "has_c_" + i64_to_str(na), 0) == 1 {
+                                    ac_imm64(st, 11, map_get_i64(ra, "cval_" + i64_to_str(na)))
+                                    let dr2 = ra_dst_reg(ra, nd, 9)
+                                    let _fm = ac_emit(st, arm_msub(dr2, ar, br, 11))
+                                    ra_store_if_spill(st, ra, nd, dr2)
+                                } else {
+                                    let cr = ra_load(st, ra, na, 11)
+                                    let dr2 = ra_dst_reg(ra, nd, 9)
+                                    let _fm = ac_emit(st, arm_msub(dr2, ar, br, cr))
+                                    ra_store_if_spill(st, ra, nd, dr2)
+                                }
+                                fused_ma = 1
+                                k = k + 1
+                            }
+                        }
+                        if fused_ma == 0 {
+                            let _e = ac_emit(st, arm_mul_reg(dr, ar, br))
+                            ra_store_if_spill(st, ra, d, dr)
+                        }
                     } else if op == "DIV" {
                         let _e = ac_emit(st, arm_sdiv(dr, ar, br))
+                        ra_store_if_spill(st, ra, d, dr)
                     } else {
                         let _q = ac_emit(st, arm_sdiv(11, ar, br))
                         let _r = ac_emit(st, arm_msub(dr, 11, br, ar))
+                        ra_store_if_spill(st, ra, d, dr)
                     }
+                } else {
+                    ra_store_if_spill(st, ra, d, dr)
                 }
-                ra_store_if_spill(st, ra, d, dr)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
                 var ar = 9
                 if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
@@ -7070,9 +7752,83 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let _c = ac_emit(st, arm_cmp_reg(ar, br))
                 }
                 let cond = arm_cmp_op_cond(op)
-                // Fuse CMP_* + JMP_Z into a single B.<invcond> when cmp result dies immediately
+                // Fuse CMP_* + JMP_Z diamond copy into branchless CSEL!
                 var fused: i64 = 0
-                if k + 1 < icnt {
+                if k + 6 < icnt {
+                    let jzp = "i" + i64_to_str(k + 1)
+                    if map_get_str(f, jzp + "_op") == "JMP_Z" && map_get_i64(f, jzp + "_a") == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                        let l_else = map_get_i64(f, jzp + "_b")
+                        var ti = k + 2
+                        var t_val_r: i64 = -1
+                        var t_is_c: i64 = 0
+                        var t_cval: i64 = 0
+                        var dst_cs: i64 = -1
+                        var ok_cs: i64 = 1
+                        if map_get_str(f, "i" + i64_to_str(ti) + "_op") == "CONST_I64" && ti + 1 < icnt && map_get_str(f, "i" + i64_to_str(ti + 1) + "_op") == "COPY" && map_get_i64(f, "i" + i64_to_str(ti + 1) + "_a") == map_get_i64(f, "i" + i64_to_str(ti) + "_d") {
+                            t_is_c = 1
+                            t_cval = map_get_i64(f, "i" + i64_to_str(ti) + "_a")
+                            t_val_r = map_get_i64(f, "i" + i64_to_str(ti) + "_d")
+                            dst_cs = map_get_i64(f, "i" + i64_to_str(ti + 1) + "_d")
+                            if map_get_i64(ra, "end_" + i64_to_str(t_val_r)) > ti + 1 { ok_cs = 0 }
+                            ti = ti + 2
+                        } else if map_get_str(f, "i" + i64_to_str(ti) + "_op") == "COPY" {
+                            t_val_r = map_get_i64(f, "i" + i64_to_str(ti) + "_a")
+                            dst_cs = map_get_i64(f, "i" + i64_to_str(ti) + "_d")
+                            if map_get_or(ra, "has_c_" + i64_to_str(t_val_r), 0) == 1 {
+                                t_is_c = 1
+                                t_cval = map_get_i64(ra, "cval_" + i64_to_str(t_val_r))
+                            }
+                            ti = ti + 1
+                        } else {
+                            ok_cs = 0
+                        }
+                        if ok_cs == 1 && ti + 2 < icnt && map_get_str(f, "i" + i64_to_str(ti) + "_op") == "JMP" && map_get_str(f, "i" + i64_to_str(ti + 1) + "_op") == "LABEL" && map_get_i64(f, "i" + i64_to_str(ti + 1) + "_d") == l_else {
+                            let l_end = map_get_i64(f, "i" + i64_to_str(ti) + "_d")
+                            if map_get_or(lbl_refs, i64_to_str(l_else), 0) == 1 && map_get_or(lbl_refs, i64_to_str(l_end), 0) == 1 {
+                                var ei = ti + 2
+                                var f_val_r: i64 = -1
+                                var f_is_c: i64 = 0
+                                var f_cval: i64 = 0
+                                var f_dst: i64 = -1
+                                if map_get_str(f, "i" + i64_to_str(ei) + "_op") == "CONST_I64" && ei + 1 < icnt && map_get_str(f, "i" + i64_to_str(ei + 1) + "_op") == "COPY" && map_get_i64(f, "i" + i64_to_str(ei + 1) + "_a") == map_get_i64(f, "i" + i64_to_str(ei) + "_d") {
+                                    f_is_c = 1
+                                    f_cval = map_get_i64(f, "i" + i64_to_str(ei) + "_a")
+                                    f_val_r = map_get_i64(f, "i" + i64_to_str(ei) + "_d")
+                                    f_dst = map_get_i64(f, "i" + i64_to_str(ei + 1) + "_d")
+                                    if map_get_i64(ra, "end_" + i64_to_str(f_val_r)) > ei + 1 { ok_cs = 0 }
+                                    ei = ei + 2
+                                } else if map_get_str(f, "i" + i64_to_str(ei) + "_op") == "COPY" {
+                                    f_val_r = map_get_i64(f, "i" + i64_to_str(ei) + "_a")
+                                    f_dst = map_get_i64(f, "i" + i64_to_str(ei) + "_d")
+                                    if map_get_or(ra, "has_c_" + i64_to_str(f_val_r), 0) == 1 {
+                                        f_is_c = 1
+                                        f_cval = map_get_i64(ra, "cval_" + i64_to_str(f_val_r))
+                                    }
+                                    ei = ei + 1
+                                } else {
+                                    ok_cs = 0
+                                }
+                                if ok_cs == 1 && f_dst == dst_cs && ei < icnt && map_get_str(f, "i" + i64_to_str(ei) + "_op") == "LABEL" && map_get_i64(f, "i" + i64_to_str(ei) + "_d") == l_end {
+                                    var tr = 9
+                                    if t_is_c == 1 { ac_imm64(st, 9, t_cval) }
+                                    else { tr = ra_load(st, ra, t_val_r, 9) }
+                                    var fr = 10
+                                    if f_is_c == 1 { ac_imm64(st, 10, f_cval) }
+                                    else { fr = ra_load(st, ra, f_val_r, 10) }
+                                    let drc = ra_dst_reg(ra, dst_cs, 9)
+                                    let _cs = ac_emit(st, arm_csel(drc, tr, fr, cond))
+                                    ra_store_if_spill(st, ra, dst_cs, drc)
+                                    map_set_i64(lpc, i64_to_str(l_else), ac_pc(st))
+                                    map_set_i64(lpc, i64_to_str(l_end), ac_pc(st))
+                                    fused = 1
+                                    k = ei
+                                }
+                            }
+                        }
+                    }
+                }
+                // Fuse CMP_* + JMP_Z into a single B.<invcond> when cmp result dies immediately
+                if fused == 0 && k + 1 < icnt {
                     let np_p = "i" + i64_to_str(k + 1)
                     if map_get_str(f, np_p + "_op") == "JMP_Z" && map_get_i64(f, np_p + "_a") == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
                         let inv = arm_inv_cond(cond)
@@ -7471,7 +8227,7 @@ fn wasm_name(out: [i64], s: str) -> [i64] {
     return b
 }
 
-fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx: i64, num_blks: i64, pc_local: i64, use_rt: i64, fn_base: i64) -> [i64] {
+fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx: i64, num_blks: i64, pc_local: i64, use_rt: i64, fn_base: i64, imp_shift: i64) -> [i64] {
     var out = body
     let p = "i" + i64_to_str(k)
     let op = map_get_str(f, p + "_op")
@@ -7557,28 +8313,28 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx
     }
     if op == "STR_LEN" {
         push(out, 32); out = emit_uleb(out, a)
-        push(out, 16); out = emit_uleb(out, 4) // __w_strlen
+        push(out, 16); out = emit_uleb(out, 4 + imp_shift) // __w_strlen
         push(out, 33); out = emit_uleb(out, d)
         return out
     }
     if op == "STR_EQ" {
         push(out, 32); out = emit_uleb(out, a)
         push(out, 32); out = emit_uleb(out, b)
-        push(out, 16); out = emit_uleb(out, 5) // __w_streq
+        push(out, 16); out = emit_uleb(out, 5 + imp_shift) // __w_streq
         push(out, 33); out = emit_uleb(out, d)
         return out
     }
     if op == "STR_CAT" {
         push(out, 32); out = emit_uleb(out, a)
         push(out, 32); out = emit_uleb(out, b)
-        push(out, 16); out = emit_uleb(out, 6) // __w_strcat
+        push(out, 16); out = emit_uleb(out, 6 + imp_shift) // __w_strcat
         push(out, 33); out = emit_uleb(out, d)
         return out
     }
     if op == "STR_CONTAINS" {
         push(out, 32); out = emit_uleb(out, a)
         push(out, 32); out = emit_uleb(out, b)
-        push(out, 16); out = emit_uleb(out, 7) // __w_str_contains
+        push(out, 16); out = emit_uleb(out, 7 + imp_shift) // __w_str_contains
         push(out, 33); out = emit_uleb(out, d)
         return out
     }
@@ -7632,34 +8388,41 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx
         let callee = map_get_str(f, p + "_s")
         var cidx: i64 = -1
         if use_rt == 1 {
-            if callee == "__rt_strlen" { cidx = 4 }
-            else if callee == "__rt_streq" { cidx = 5 }
-            else if callee == "__rt_strcat" { cidx = 6 }
-            else if callee == "__rt_str_contains" { cidx = 7 }
-            else if callee == "__rt_vec_new" { cidx = 9 }
-            else if callee == "__rt_vec_len" { cidx = 10 }
-            else if callee == "__rt_vec_get" { cidx = 11 }
-            else if callee == "__rt_vec_set" { cidx = 12 }
-            else if callee == "__rt_vec_push" { cidx = 13 }
-            else if callee == "__rt_i64_to_str" { cidx = 14 }
-            else if callee == "__rt_strslice" { cidx = 15 }
-            else if callee == "__rt_str_trim" { cidx = 16 }
-            else if callee == "__rt_str_slice_len" { cidx = 17 }
-            else if callee == "__rt_str_trim_len" { cidx = 18 }
-            else if callee == "__rt_str_trim_slice_len" { cidx = 19 }
-            else if callee == "__rt_map_new" { cidx = 21 }
-            else if callee == "__rt_map_set_i64" { cidx = 23 }
-            else if callee == "__rt_map_get_i64" { cidx = 24 }
-            else if callee == "__rt_map_get_or" { cidx = 25 }
-            else if callee == "__rt_map_inc" { cidx = 26 }
-            else if callee == "__rt_map_has" { cidx = 27 }
-            else if callee == "__rt_map_len" { cidx = 28 }
-            else if callee == "__rt_map_set_str" { cidx = 29 }
-            else if callee == "__rt_map_get_str" { cidx = 30 }
-            else if callee == "__rt_map_keys" { cidx = 31 }
-            else if callee == "__rt_str_split" { cidx = 32 }
-            else if callee == "__rt_sort_i64" { cidx = 33 }
-            else if callee == "__rt_sort_str" { cidx = 34 }
+            if imp_shift == 3 {
+                if callee == "__rt_fs_append" { cidx = 3 }
+                else if callee == "__rt_time_ms" { cidx = 4 }
+                else if callee == "__rt_env_get" { cidx = 5 }
+            }
+            if cidx < 0 {
+                if callee == "__rt_strlen" { cidx = 4 + imp_shift }
+                else if callee == "__rt_streq" { cidx = 5 + imp_shift }
+                else if callee == "__rt_strcat" { cidx = 6 + imp_shift }
+                else if callee == "__rt_str_contains" { cidx = 7 + imp_shift }
+                else if callee == "__rt_vec_new" { cidx = 9 + imp_shift }
+                else if callee == "__rt_vec_len" { cidx = 10 + imp_shift }
+                else if callee == "__rt_vec_get" { cidx = 11 + imp_shift }
+                else if callee == "__rt_vec_set" { cidx = 12 + imp_shift }
+                else if callee == "__rt_vec_push" { cidx = 13 + imp_shift }
+                else if callee == "__rt_i64_to_str" { cidx = 14 + imp_shift }
+                else if callee == "__rt_strslice" { cidx = 15 + imp_shift }
+                else if callee == "__rt_str_trim" { cidx = 16 + imp_shift }
+                else if callee == "__rt_str_slice_len" { cidx = 17 + imp_shift }
+                else if callee == "__rt_str_trim_len" { cidx = 18 + imp_shift }
+                else if callee == "__rt_str_trim_slice_len" { cidx = 19 + imp_shift }
+                else if callee == "__rt_map_new" { cidx = 21 + imp_shift }
+                else if callee == "__rt_map_set_i64" { cidx = 23 + imp_shift }
+                else if callee == "__rt_map_get_i64" { cidx = 24 + imp_shift }
+                else if callee == "__rt_map_get_or" { cidx = 25 + imp_shift }
+                else if callee == "__rt_map_inc" { cidx = 26 + imp_shift }
+                else if callee == "__rt_map_has" { cidx = 27 + imp_shift }
+                else if callee == "__rt_map_len" { cidx = 28 + imp_shift }
+                else if callee == "__rt_map_set_str" { cidx = 29 + imp_shift }
+                else if callee == "__rt_map_get_str" { cidx = 30 + imp_shift }
+                else if callee == "__rt_map_keys" { cidx = 31 + imp_shift }
+                else if callee == "__rt_str_split" { cidx = 32 + imp_shift }
+                else if callee == "__rt_sort_i64" { cidx = 33 + imp_shift }
+                else if callee == "__rt_sort_str" { cidx = 34 + imp_shift }
+            }
         }
         if cidx < 0 {
             if !map_has(ir, "fidx_" + callee) {
@@ -7690,7 +8453,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx
     if op == "PRINT_STR" {
         if use_rt == 1 {
             push(out, 32); out = emit_uleb(out, a)
-            push(out, 16); out = emit_uleb(out, 8) // __w_print_cstr
+            push(out, 16); out = emit_uleb(out, 8 + imp_shift) // __w_print_cstr
         } else {
             push(out, 32); out = emit_uleb(out, a)
             push(out, 167); push(out, 65); push(out, 8); push(out, 108)
@@ -7988,7 +8751,7 @@ fn wasm_push_body(code_sec: [i64], body: [i64]) -> [i64] {
 //  11: __w_vec_get(v: i64, idx: i64) -> i64
 //  12: __w_vec_set(v: i64, idx: i64, val: i64) -> i64
 //  13: __w_vec_push(v: i64, val: i64) -> i64
-fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
+fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     var cs = code_sec_in
 
     // 3: __w_alloc(n: i64) -> ptr: i64  (locals: 0=n(i64), 1=sz(i32), 2=cur(i32), 3=end(i32), 4=need_pg(i32))
@@ -8055,11 +8818,11 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 6: __w_strcat(a: i64, b: i64) -> ptr: i64  (locals: 0=a, 1=b, 2=la(i32), 3=lb(i32), 4=dst(i32), 5=i(i32), 6=pa(i32), 7=pb(i32))
     var b6: [i64] = []
     push(b6, 1); push(b6, 6); push(b6, 127)
-    push(b6, 32); push(b6, 0); push(b6, 16); push(b6, 4); push(b6, 167); push(b6, 33); push(b6, 2) // la
-    push(b6, 32); push(b6, 1); push(b6, 16); push(b6, 4); push(b6, 167); push(b6, 33); push(b6, 3) // lb
+    push(b6, 32); push(b6, 0); push(b6, 16); push(b6, 4 + imp_shift); push(b6, 167); push(b6, 33); push(b6, 2) // la
+    push(b6, 32); push(b6, 1); push(b6, 16); push(b6, 4 + imp_shift); push(b6, 167); push(b6, 33); push(b6, 3) // lb
     // dst = __w_alloc(i64(la + lb + 1))
     push(b6, 32); push(b6, 2); push(b6, 32); push(b6, 3); push(b6, 106); push(b6, 65); push(b6, 1); push(b6, 106); push(b6, 173)
-    push(b6, 16); push(b6, 3); push(b6, 167); push(b6, 33); push(b6, 4)
+    push(b6, 16); push(b6, 3 + imp_shift); push(b6, 167); push(b6, 33); push(b6, 4)
     push(b6, 32); push(b6, 0); push(b6, 167); push(b6, 33); push(b6, 6) // pa
     push(b6, 32); push(b6, 1); push(b6, 167); push(b6, 33); push(b6, 7) // pb
     // copy a
@@ -8120,15 +8883,15 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     var b8: [i64] = []
     push(b8, 0)
     push(b8, 32); push(b8, 0); push(b8, 167)
-    push(b8, 32); push(b8, 0); push(b8, 16); push(b8, 4); push(b8, 167)
+    push(b8, 32); push(b8, 0); push(b8, 16); push(b8, 4 + imp_shift); push(b8, 167)
     push(b8, 16); push(b8, 1); push(b8, 11)
     cs = wasm_push_body(cs, b8)
 
     // 9: __w_vec_new() -> hdr: i64  (hdr: data@0, len@8, cap@16; init cap=16)
     var b9: [i64] = []
     push(b9, 1); push(b9, 2); push(b9, 127) // h, data
-    push(b9, 66); push(b9, 24); push(b9, 16); push(b9, 3); push(b9, 167); push(b9, 33); push(b9, 0)
-    push(b9, 66); push(b9, 128); push(b9, 1); push(b9, 16); push(b9, 3); push(b9, 167); push(b9, 33); push(b9, 1) // 128 bytes
+    push(b9, 66); push(b9, 24); push(b9, 16); push(b9, 3 + imp_shift); push(b9, 167); push(b9, 33); push(b9, 0)
+    push(b9, 66); push(b9, 128); push(b9, 1); push(b9, 16); push(b9, 3 + imp_shift); push(b9, 167); push(b9, 33); push(b9, 1) // 128 bytes
     push(b9, 32); push(b9, 0); push(b9, 32); push(b9, 1); push(b9, 173); push(b9, 55); push(b9, 3); push(b9, 0)
     push(b9, 32); push(b9, 0); push(b9, 66); push(b9, 0); push(b9, 55); push(b9, 3); push(b9, 8)
     push(b9, 32); push(b9, 0); push(b9, 66); push(b9, 16); push(b9, 55); push(b9, 3); push(b9, 16)
@@ -8180,7 +8943,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // if ln >= cp { grow cp*2 }
     push(b13, 32); push(b13, 3); push(b13, 32); push(b13, 4); push(b13, 79); push(b13, 4); push(b13, 64)
     push(b13, 32); push(b13, 4); push(b13, 65); push(b13, 2); push(b13, 108); push(b13, 33); push(b13, 4) // cp *= 2
-    push(b13, 32); push(b13, 4); push(b13, 65); push(b13, 8); push(b13, 108); push(b13, 173); push(b13, 16); push(b13, 3); push(b13, 167); push(b13, 33); push(b13, 6) // nd
+    push(b13, 32); push(b13, 4); push(b13, 65); push(b13, 8); push(b13, 108); push(b13, 173); push(b13, 16); push(b13, 3 + imp_shift); push(b13, 167); push(b13, 33); push(b13, 6) // nd
     push(b13, 65); push(b13, 0); push(b13, 33); push(b13, 7) // i = 0
     push(b13, 2); push(b13, 64); push(b13, 3); push(b13, 64)
     push(b13, 32); push(b13, 7); push(b13, 32); push(b13, 3); push(b13, 79); push(b13, 13); push(b13, 1)
@@ -8204,7 +8967,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     var b14: [i64] = []
     push(b14, 2); push(b14, 1); push(b14, 126); push(b14, 4); push(b14, 127)
     // buf = __w_alloc(32)
-    push(b14, 66); push(b14, 32); push(b14, 16); push(b14, 3); push(b14, 167); push(b14, 33); push(b14, 2)
+    push(b14, 66); push(b14, 32); push(b14, 16); push(b14, 3 + imp_shift); push(b14, 167); push(b14, 33); push(b14, 2)
     // pos = 31; buf[31] = 0
     push(b14, 65); push(b14, 31); push(b14, 33); push(b14, 3)
     push(b14, 32); push(b14, 2); push(b14, 65); push(b14, 31); push(b14, 106); push(b14, 65); push(b14, 0); push(b14, 58); push(b14, 0); push(b14, 0)
@@ -8238,7 +9001,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // locals: 0=s, 1=start, 2=end, 3=n(i64), 4=ps(i32), 5=lo(i32), 6=hi(i32), 7=ln(i32), 8=dst(i32), 9=i(i32)
     var b15: [i64] = []
     push(b15, 2); push(b15, 1); push(b15, 126); push(b15, 6); push(b15, 127)
-    push(b15, 32); push(b15, 0); push(b15, 16); push(b15, 4); push(b15, 33); push(b15, 3) // n = strlen(s)
+    push(b15, 32); push(b15, 0); push(b15, 16); push(b15, 4 + imp_shift); push(b15, 33); push(b15, 3) // n = strlen(s)
     // clamp start -> lo
     push(b15, 32); push(b15, 1); push(b15, 66); push(b15, 0); push(b15, 83); push(b15, 4); push(b15, 64)
     push(b15, 66); push(b15, 0); push(b15, 33); push(b15, 1); push(b15, 11)
@@ -8256,7 +9019,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b15, 32); push(b15, 6); push(b15, 32); push(b15, 5); push(b15, 74); push(b15, 4); push(b15, 64)
     push(b15, 32); push(b15, 6); push(b15, 32); push(b15, 5); push(b15, 107); push(b15, 33); push(b15, 7); push(b15, 11)
     // dst = __w_alloc(ln + 1)
-    push(b15, 32); push(b15, 7); push(b15, 65); push(b15, 1); push(b15, 106); push(b15, 173); push(b15, 16); push(b15, 3); push(b15, 167); push(b15, 33); push(b15, 8)
+    push(b15, 32); push(b15, 7); push(b15, 65); push(b15, 1); push(b15, 106); push(b15, 173); push(b15, 16); push(b15, 3 + imp_shift); push(b15, 167); push(b15, 33); push(b15, 8)
     // copy loop
     push(b15, 2); push(b15, 64); push(b15, 3); push(b15, 64)
     push(b15, 32); push(b15, 9); push(b15, 32); push(b15, 7); push(b15, 79); push(b15, 13); push(b15, 1) // ge_u
@@ -8274,7 +9037,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     var b16: [i64] = []
     push(b16, 1); push(b16, 4); push(b16, 127)
     push(b16, 32); push(b16, 0); push(b16, 167); push(b16, 33); push(b16, 1) // ps
-    push(b16, 32); push(b16, 0); push(b16, 16); push(b16, 4); push(b16, 167); push(b16, 33); push(b16, 3) // hi = strlen
+    push(b16, 32); push(b16, 0); push(b16, 16); push(b16, 4 + imp_shift); push(b16, 167); push(b16, 33); push(b16, 3) // hi = strlen
     // trim left
     push(b16, 2); push(b16, 64); push(b16, 3); push(b16, 64)
     push(b16, 32); push(b16, 2); push(b16, 32); push(b16, 3); push(b16, 79); push(b16, 13); push(b16, 1)
@@ -8299,13 +9062,13 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b16, 12); push(b16, 0); push(b16, 11); push(b16, 11)
     // call __w_strslice(s, lo, hi)
     push(b16, 32); push(b16, 0); push(b16, 32); push(b16, 2); push(b16, 173); push(b16, 32); push(b16, 3); push(b16, 173)
-    push(b16, 16); push(b16, 15); push(b16, 11)
+    push(b16, 16); push(b16, 15 + imp_shift); push(b16, 11)
     cs = wasm_push_body(cs, b16)
 
     // 17: __w_str_slice_len(s: i64, start: i64, end: i64) -> i64
     var b17: [i64] = []
     push(b17, 1); push(b17, 1); push(b17, 126) // n
-    push(b17, 32); push(b17, 0); push(b17, 16); push(b17, 4); push(b17, 33); push(b17, 3)
+    push(b17, 32); push(b17, 0); push(b17, 16); push(b17, 4 + imp_shift); push(b17, 33); push(b17, 3)
     push(b17, 32); push(b17, 1); push(b17, 66); push(b17, 0); push(b17, 83); push(b17, 4); push(b17, 64)
     push(b17, 66); push(b17, 0); push(b17, 33); push(b17, 1); push(b17, 11)
     push(b17, 32); push(b17, 1); push(b17, 32); push(b17, 3); push(b17, 85); push(b17, 4); push(b17, 64)
@@ -8323,7 +9086,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     var b18: [i64] = []
     push(b18, 1); push(b18, 4); push(b18, 127)
     push(b18, 32); push(b18, 0); push(b18, 167); push(b18, 33); push(b18, 1)
-    push(b18, 32); push(b18, 0); push(b18, 16); push(b18, 4); push(b18, 167); push(b18, 33); push(b18, 3)
+    push(b18, 32); push(b18, 0); push(b18, 16); push(b18, 4 + imp_shift); push(b18, 167); push(b18, 33); push(b18, 3)
     push(b18, 2); push(b18, 64); push(b18, 3); push(b18, 64)
     push(b18, 32); push(b18, 2); push(b18, 32); push(b18, 3); push(b18, 79); push(b18, 13); push(b18, 1)
     push(b18, 32); push(b18, 1); push(b18, 32); push(b18, 2); push(b18, 106); push(b18, 45); push(b18, 0); push(b18, 0); push(b18, 33); push(b18, 4)
@@ -8351,7 +9114,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // locals: 0=s, 1=start, 2=end, 3=n(i64), 4=ps(i32), 5=lo(i32), 6=hi(i32), 7=c(i32)
     var b19: [i64] = []
     push(b19, 2); push(b19, 1); push(b19, 126); push(b19, 4); push(b19, 127)
-    push(b19, 32); push(b19, 0); push(b19, 16); push(b19, 4); push(b19, 33); push(b19, 3)
+    push(b19, 32); push(b19, 0); push(b19, 16); push(b19, 4 + imp_shift); push(b19, 33); push(b19, 3)
     push(b19, 32); push(b19, 1); push(b19, 66); push(b19, 0); push(b19, 83); push(b19, 4); push(b19, 64)
     push(b19, 66); push(b19, 0); push(b19, 33); push(b19, 1); push(b19, 11)
     push(b19, 32); push(b19, 1); push(b19, 32); push(b19, 3); push(b19, 85); push(b19, 4); push(b19, 64)
@@ -8408,9 +9171,9 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // locals: 0=h(i32), 1=ent(i32), 2=i(i32)
     var b21: [i64] = []
     push(b21, 1); push(b21, 3); push(b21, 127)
-    push(b21, 66); push(b21, 24); push(b21, 16); push(b21, 3); push(b21, 167); push(b21, 33); push(b21, 0)
+    push(b21, 66); push(b21, 24); push(b21, 16); push(b21, 3 + imp_shift); push(b21, 167); push(b21, 33); push(b21, 0)
     // cap=32, entry=16B -> 512 bytes
-    push(b21, 66); b21 = emit_sleb(b21, 512); push(b21, 16); push(b21, 3); push(b21, 167); push(b21, 33); push(b21, 1)
+    push(b21, 66); b21 = emit_sleb(b21, 512); push(b21, 16); push(b21, 3 + imp_shift); push(b21, 167); push(b21, 33); push(b21, 1)
     // zero-fill 64 i64 slots
     push(b21, 65); push(b21, 0); push(b21, 33); push(b21, 2)
     push(b21, 2); push(b21, 64); push(b21, 3); push(b21, 64)
@@ -8442,7 +9205,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // ncap = cap * 2
     push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 2); push(b22, 108); push(b22, 33); push(b22, 9)
     // nent = __w_alloc(i64(ncap * 16))
-    push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 173); push(b22, 16); push(b22, 3); push(b22, 167); push(b22, 33); push(b22, 10)
+    push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 173); push(b22, 16); push(b22, 3 + imp_shift); push(b22, 167); push(b22, 33); push(b22, 10)
     // zero-fill nent[0..ncap*16)
     push(b22, 65); push(b22, 0); push(b22, 33); push(b22, 11)
     push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
@@ -8459,7 +9222,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b22, 66); push(b22, 0); push(b22, 82)
     push(b22, 4); push(b22, 64)
     push(b22, 32); push(b22, 8); push(b22, 41); push(b22, 3); push(b22, 8); push(b22, 33); push(b22, 14) // eval
-    push(b22, 32); push(b22, 13); push(b22, 16); push(b22, 20); push(b22, 167); push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7) // idx = hash & (ncap-1)
+    push(b22, 32); push(b22, 13); push(b22, 16); push(b22, 20 + imp_shift); push(b22, 167); push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7) // idx = hash & (ncap-1)
     push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
     push(b22, 32); push(b22, 10); push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 106); push(b22, 34); push(b22, 12) // nep
     push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 80); push(b22, 13); push(b22, 1) // empty -> break
@@ -8478,7 +9241,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b22, 11); push(b22, 11) // end rehash ifs
 
     // probe for key
-    push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 20); push(b22, 167); push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
+    push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 20 + imp_shift); push(b22, 167); push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
     push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
     push(b22, 32); push(b22, 4); push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 106); push(b22, 34); push(b22, 8)
     push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 34); push(b22, 13) // ekey
@@ -8493,7 +9256,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b22, 32); push(b22, 8); push(b22, 173); push(b22, 15)
     push(b22, 11)
     // if streq(ekey, key) return ep
-    push(b22, 32); push(b22, 13); push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 5)
+    push(b22, 32); push(b22, 13); push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 5 + imp_shift)
     push(b22, 66); push(b22, 0); push(b22, 82)
     push(b22, 4); push(b22, 64); push(b22, 32); push(b22, 8); push(b22, 173); push(b22, 15); push(b22, 11)
     push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
@@ -8504,7 +9267,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 23: __w_map_set_i64(m, key, val) -> i64
     var b23: [i64] = []
     push(b23, 0)
-    push(b23, 32); push(b23, 0); push(b23, 32); push(b23, 1); push(b23, 66); push(b23, 1); push(b23, 16); push(b23, 22); push(b23, 167)
+    push(b23, 32); push(b23, 0); push(b23, 32); push(b23, 1); push(b23, 66); push(b23, 1); push(b23, 16); push(b23, 22 + imp_shift); push(b23, 167)
     push(b23, 32); push(b23, 2); push(b23, 55); push(b23, 3); push(b23, 8)
     push(b23, 66); push(b23, 0); push(b23, 11)
     cs = wasm_push_body(cs, b23)
@@ -8512,7 +9275,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 24: __w_map_get_i64(m, key) -> i64
     var b24: [i64] = []
     push(b24, 1); push(b24, 1); push(b24, 127)
-    push(b24, 32); push(b24, 0); push(b24, 32); push(b24, 1); push(b24, 66); push(b24, 0); push(b24, 16); push(b24, 22); push(b24, 167); push(b24, 34); push(b24, 2)
+    push(b24, 32); push(b24, 0); push(b24, 32); push(b24, 1); push(b24, 66); push(b24, 0); push(b24, 16); push(b24, 22 + imp_shift); push(b24, 167); push(b24, 34); push(b24, 2)
     push(b24, 4); push(b24, 64); push(b24, 32); push(b24, 2); push(b24, 41); push(b24, 3); push(b24, 8); push(b24, 15); push(b24, 11)
     push(b24, 66); push(b24, 0); push(b24, 11)
     cs = wasm_push_body(cs, b24)
@@ -8520,7 +9283,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 25: __w_map_get_or(m, key, def) -> i64
     var b25: [i64] = []
     push(b25, 1); push(b25, 1); push(b25, 127)
-    push(b25, 32); push(b25, 0); push(b25, 32); push(b25, 1); push(b25, 66); push(b25, 0); push(b25, 16); push(b25, 22); push(b25, 167); push(b25, 34); push(b25, 3)
+    push(b25, 32); push(b25, 0); push(b25, 32); push(b25, 1); push(b25, 66); push(b25, 0); push(b25, 16); push(b25, 22 + imp_shift); push(b25, 167); push(b25, 34); push(b25, 3)
     push(b25, 4); push(b25, 64); push(b25, 32); push(b25, 3); push(b25, 41); push(b25, 3); push(b25, 8); push(b25, 15); push(b25, 11)
     push(b25, 32); push(b25, 2); push(b25, 11)
     cs = wasm_push_body(cs, b25)
@@ -8528,7 +9291,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 26: __w_map_inc(m, key) -> new_val: i64
     var b26: [i64] = []
     push(b26, 2); push(b26, 1); push(b26, 127); push(b26, 1); push(b26, 126)
-    push(b26, 32); push(b26, 0); push(b26, 32); push(b26, 1); push(b26, 66); push(b26, 1); push(b26, 16); push(b26, 22); push(b26, 167); push(b26, 33); push(b26, 2)
+    push(b26, 32); push(b26, 0); push(b26, 32); push(b26, 1); push(b26, 66); push(b26, 1); push(b26, 16); push(b26, 22 + imp_shift); push(b26, 167); push(b26, 33); push(b26, 2)
     push(b26, 32); push(b26, 2); push(b26, 41); push(b26, 3); push(b26, 8); push(b26, 66); push(b26, 1); push(b26, 124); push(b26, 33); push(b26, 3)
     push(b26, 32); push(b26, 2); push(b26, 32); push(b26, 3); push(b26, 55); push(b26, 3); push(b26, 8)
     push(b26, 32); push(b26, 3); push(b26, 11)
@@ -8537,7 +9300,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 27: __w_map_has(m, key) -> i64
     var b27: [i64] = []
     push(b27, 0)
-    push(b27, 32); push(b27, 0); push(b27, 32); push(b27, 1); push(b27, 66); push(b27, 0); push(b27, 16); push(b27, 22)
+    push(b27, 32); push(b27, 0); push(b27, 32); push(b27, 1); push(b27, 66); push(b27, 0); push(b27, 16); push(b27, 22 + imp_shift)
     push(b27, 66); push(b27, 0); push(b27, 82); push(b27, 173); push(b27, 11)
     cs = wasm_push_body(cs, b27)
 
@@ -8553,7 +9316,7 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // 30: __w_map_get_str(m, key) -> ptr: i64 (returns 4 = "" on miss)
     var b30: [i64] = []
     push(b30, 1); push(b30, 1); push(b30, 127)
-    push(b30, 32); push(b30, 0); push(b30, 32); push(b30, 1); push(b30, 66); push(b30, 0); push(b30, 16); push(b30, 22); push(b30, 167); push(b30, 34); push(b30, 2)
+    push(b30, 32); push(b30, 0); push(b30, 32); push(b30, 1); push(b30, 66); push(b30, 0); push(b30, 16); push(b30, 22 + imp_shift); push(b30, 167); push(b30, 34); push(b30, 2)
     push(b30, 4); push(b30, 64); push(b30, 32); push(b30, 2); push(b30, 41); push(b30, 3); push(b30, 8); push(b30, 15); push(b30, 11)
     push(b30, 66); push(b30, 4); push(b30, 11)
     cs = wasm_push_body(cs, b30)
@@ -8565,12 +9328,12 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b31, 32); push(b31, 0); push(b31, 167); push(b31, 33); push(b31, 1)
     push(b31, 32); push(b31, 1); push(b31, 41); push(b31, 3); push(b31, 0); push(b31, 167); push(b31, 33); push(b31, 2)
     push(b31, 32); push(b31, 1); push(b31, 41); push(b31, 3); push(b31, 8); push(b31, 167); push(b31, 33); push(b31, 3)
-    push(b31, 16); push(b31, 9); push(b31, 33); push(b31, 5) // v = vec_new()
+    push(b31, 16); push(b31, 9 + imp_shift); push(b31, 33); push(b31, 5) // v = vec_new()
     push(b31, 2); push(b31, 64); push(b31, 3); push(b31, 64)
     push(b31, 32); push(b31, 4); push(b31, 32); push(b31, 3); push(b31, 79); push(b31, 13); push(b31, 1)
     push(b31, 32); push(b31, 2); push(b31, 32); push(b31, 4); push(b31, 65); push(b31, 16); push(b31, 108); push(b31, 106); push(b31, 41); push(b31, 3); push(b31, 0); push(b31, 34); push(b31, 6)
     push(b31, 66); push(b31, 0); push(b31, 82); push(b31, 4); push(b31, 64)
-    push(b31, 32); push(b31, 5); push(b31, 32); push(b31, 6); push(b31, 16); push(b31, 13); push(b31, 26)
+    push(b31, 32); push(b31, 5); push(b31, 32); push(b31, 6); push(b31, 16); push(b31, 13 + imp_shift); push(b31, 26)
     push(b31, 11)
     push(b31, 32); push(b31, 4); push(b31, 65); push(b31, 1); push(b31, 106); push(b31, 33); push(b31, 4)
     push(b31, 12); push(b31, 0); push(b31, 11); push(b31, 11)
@@ -8581,14 +9344,14 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     // locals: 0=s, 1=delim, 2=v(i64), 3=ls(i32), 4=ld(i32), 5=ps(i32), 6=pd(i32), 7=i(i32), 8=start(i32), 9=j(i32), 10=ok(i32)
     var b32: [i64] = []
     push(b32, 2); push(b32, 1); push(b32, 126); push(b32, 8); push(b32, 127)
-    push(b32, 16); push(b32, 9); push(b32, 33); push(b32, 2) // v
-    push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 4); push(b32, 167); push(b32, 33); push(b32, 3) // ls
-    push(b32, 32); push(b32, 1); push(b32, 16); push(b32, 4); push(b32, 167); push(b32, 33); push(b32, 4) // ld
+    push(b32, 16); push(b32, 9 + imp_shift); push(b32, 33); push(b32, 2) // v
+    push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 4 + imp_shift); push(b32, 167); push(b32, 33); push(b32, 3) // ls
+    push(b32, 32); push(b32, 1); push(b32, 16); push(b32, 4 + imp_shift); push(b32, 167); push(b32, 33); push(b32, 4) // ld
     push(b32, 32); push(b32, 0); push(b32, 167); push(b32, 33); push(b32, 5) // ps
     push(b32, 32); push(b32, 1); push(b32, 167); push(b32, 33); push(b32, 6) // pd
     // if ld == 0 { push(v, s); return v }
     push(b32, 32); push(b32, 4); push(b32, 69); push(b32, 4); push(b32, 64)
-    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 13 + imp_shift); push(b32, 26)
     push(b32, 32); push(b32, 2); push(b32, 15); push(b32, 11)
     // loop while i + ld <= ls
     push(b32, 2); push(b32, 64); push(b32, 3); push(b32, 64)
@@ -8605,14 +9368,14 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b32, 12); push(b32, 0); push(b32, 11); push(b32, 11)
     // if ok { push(v, strslice(s, start, i)); i += ld; start = i } else { i++ }
     push(b32, 32); push(b32, 10); push(b32, 4); push(b32, 64)
-    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 7); push(b32, 173); push(b32, 16); push(b32, 15); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 7); push(b32, 173); push(b32, 16); push(b32, 15 + imp_shift); push(b32, 16); push(b32, 13 + imp_shift); push(b32, 26)
     push(b32, 32); push(b32, 7); push(b32, 32); push(b32, 4); push(b32, 106); push(b32, 34); push(b32, 7); push(b32, 33); push(b32, 8)
     push(b32, 5)
     push(b32, 32); push(b32, 7); push(b32, 65); push(b32, 1); push(b32, 106); push(b32, 33); push(b32, 7)
     push(b32, 11)
     push(b32, 12); push(b32, 0); push(b32, 11); push(b32, 11)
     // push trailing slice(s, start, ls)
-    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 3); push(b32, 173); push(b32, 16); push(b32, 15); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 3); push(b32, 173); push(b32, 16); push(b32, 15 + imp_shift); push(b32, 16); push(b32, 13 + imp_shift); push(b32, 26)
     push(b32, 32); push(b32, 2); push(b32, 11)
     cs = wasm_push_body(cs, b32)
 
@@ -8698,31 +9461,33 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
         use_rt = 1
     }
-    // Check that all called __rt_* builtins have WASM runtime equivalents
-    if use_rt == 1 {
-        var cfi: i64 = 0
-        while cfi < fc {
-            let cf = map_get_i64(ir, "fn_" + i64_to_str(cfi))
-            let cic = map_get_i64(cf, "icnt")
-            var ck: i64 = 0
-            while ck < cic {
-                let cp = "i" + i64_to_str(ck)
-                if map_get_str(cf, cp + "_op") == "CALL" {
-                    let cn = map_get_str(cf, cp + "_s")
-                    if str_starts_with(cn, "__rt_") {
-                        if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" {
-                            fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
-                        }
+    var imp_shift: i64 = 0
+    // Check that all called __rt_* builtins have WASM runtime/host equivalents
+    var cfi: i64 = 0
+    while cfi < fc {
+        let cf = map_get_i64(ir, "fn_" + i64_to_str(cfi))
+        let cic = map_get_i64(cf, "icnt")
+        var ck: i64 = 0
+        while ck < cic {
+            let cp = "i" + i64_to_str(ck)
+            if map_get_str(cf, cp + "_op") == "CALL" {
+                let cn = map_get_str(cf, cp + "_s")
+                if cn == "__rt_fs_append" || cn == "__rt_time_ms" || cn == "__rt_env_get" {
+                    imp_shift = 3
+                    use_rt = 1
+                } else if str_starts_with(cn, "__rt_") {
+                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" {
+                        fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                     }
                 }
-                ck = ck + 1
             }
-            cfi = cfi + 1
+            ck = ck + 1
         }
+        cfi = cfi + 1
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 35 }
+    if use_rt == 1 { fn_base = 35 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64)
     var types_sec: [i64] = []
@@ -8739,12 +9504,17 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         ar = ar + 1
     }
 
-    // Imports: env.print_i64, env.print_str, env.exit
+    // Imports: env.print_i64, env.print_str, env.exit (+ optional OS host imports)
     var imp_sec: [i64] = []
-    imp_sec = emit_uleb(imp_sec, 3)
+    imp_sec = emit_uleb(imp_sec, 3 + imp_shift)
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_i64"); push(imp_sec, 0); push(imp_sec, 0)
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_str"); push(imp_sec, 0); push(imp_sec, 1)
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "exit"); push(imp_sec, 0); push(imp_sec, 0)
+    if imp_shift == 3 {
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_append"); push(imp_sec, 0); push(imp_sec, 4)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "time_ms"); push(imp_sec, 0); push(imp_sec, 2)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "env_get"); push(imp_sec, 0); push(imp_sec, 3)
+    }
 
     // Function section
     var fn_sec: [i64] = []
@@ -8836,8 +9606,13 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     mem_sec = emit_uleb(mem_sec, pages)
 
     var exp_sec: [i64] = []
-    exp_sec = emit_uleb(exp_sec, 1 + fc)
+    var n_exp = 1 + fc
+    if imp_shift == 3 { n_exp = n_exp + 1 }
+    exp_sec = emit_uleb(exp_sec, n_exp)
     exp_sec = wasm_name(exp_sec, "memory"); push(exp_sec, 2); push(exp_sec, 0)
+    if imp_shift == 3 {
+        exp_sec = wasm_name(exp_sec, "__w_alloc"); push(exp_sec, 0); exp_sec = emit_uleb(exp_sec, 3 + imp_shift)
+    }
     fi = 0
     while fi < fc {
         let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
@@ -8850,7 +9625,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     var code_sec: [i64] = []
     code_sec = emit_uleb(code_sec, total_fns)
     if use_rt == 1 {
-        code_sec = wasm_emit_rt_funcs(code_sec)
+        code_sec = wasm_emit_rt_funcs(code_sec, imp_shift)
     }
     fi = 0
     while fi < fc {
@@ -8897,7 +9672,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         if need_pc == 0 {
             k = 0
             while k < icnt {
-                body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, 0, 1, pc_local, use_rt, fn_base)
+                body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, 0, 1, pc_local, use_rt, fn_base, imp_shift)
                 k = k + 1
             }
         } else {
@@ -8918,7 +9693,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                 if bi + 1 < nblks { eidx = bs[bi + 1] }
                 k = sidx
                 while k < eidx {
-                    body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, bi, nblks, pc_local, use_rt, fn_base)
+                    body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, bi, nblks, pc_local, use_rt, fn_base, imp_shift)
                     k = k + 1
                 }
                 bi = bi + 1
@@ -9149,10 +9924,195 @@ fn x64_emit_print_i64(buf: [i64]) -> [i64] {
     return out
 }
 
+fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
+    var code = code_in
+    // __x64_alloc(rdi = size) -> rax = 8B-aligned ptr (16MB anonymous mmap arena, cursor @ 0x420000)
+    map_set_i64(fn_off, "__x64_alloc", len(code))
+    push(code, 72); push(code, 131); push(code, 199); push(code, 7)      // add rdi, 7
+    push(code, 72); push(code, 131); push(code, 231); push(code, 248)    // and rdi, -8
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, 4325376) // mov rax, 0x420000
+    push(code, 72); push(code, 139); push(code, 8)                       // mov rcx, [rax]
+    push(code, 72); push(code, 139); push(code, 80); push(code, 8)       // mov rdx, [rax+8]
+    push(code, 72); push(code, 133); push(code, 201)                     // test rcx, rcx
+    push(code, 116); push(code, 16)                                      // je need_mmap (+16)
+    push(code, 76); push(code, 141); push(code, 4); push(code, 57)       // lea r8, [rcx+rdi]
+    push(code, 73); push(code, 57); push(code, 208)                      // cmp r8, rdx
+    push(code, 119); push(code, 7)                                       // ja need_mmap (+7)
+    push(code, 76); push(code, 137); push(code, 0)                       // mov [rax], r8
+    push(code, 72); push(code, 137); push(code, 200)                     // mov rax, rcx
+    push(code, 195)                                                      // ret
+    // need_mmap:
+    push(code, 87)                                                       // push rdi
+    push(code, 72); push(code, 49); push(code, 255)                      // xor rdi, rdi
+    push(code, 190); code = x64_u32_le(code, 16777216)                   // mov esi, 16MB
+    push(code, 186); code = x64_u32_le(code, 3)                          // mov edx, PROT_RW
+    push(code, 65); push(code, 186); code = x64_u32_le(code, 34)         // mov r10d, MAP_PRIV|ANON
+    push(code, 73); push(code, 199); push(code, 192); code = x64_u32_le(code, -1) // mov r8, -1
+    push(code, 69); push(code, 49); push(code, 201)                      // xor r9d, r9d
+    push(code, 184); code = x64_u32_le(code, 9)                          // mov eax, SYS_mmap
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 95)                                                       // pop rdi
+    push(code, 72); push(code, 199); push(code, 193); code = x64_u32_le(code, 4325376) // mov rcx, 0x420000
+    push(code, 72); push(code, 141); push(code, 144); code = x64_u32_le(code, 16777216) // lea rdx, [rax+16MB]
+    push(code, 72); push(code, 137); push(code, 81); push(code, 8)       // mov [rcx+8], rdx
+    push(code, 76); push(code, 141); push(code, 4); push(code, 56)       // lea r8, [rax+rdi]
+    push(code, 76); push(code, 137); push(code, 1)                       // mov [rcx], r8
+    push(code, 195)                                                      // ret
+
+    // __rt_strlen(rdi = s) -> rax
+    map_set_i64(fn_off, "__rt_strlen", len(code))
+    push(code, 49); push(code, 192)                                      // xor eax, eax
+    push(code, 128); push(code, 60); push(code, 7); push(code, 0)        // cmp byte [rdi+rax], 0
+    push(code, 116); push(code, 5)                                       // je +5
+    push(code, 72); push(code, 255); push(code, 192)                     // inc rax
+    push(code, 235); push(code, 245)                                     // jmp -11
+    push(code, 195)                                                      // ret
+
+    // __rt_streq(rdi = a, rsi = b) -> rax (0/1)
+    map_set_i64(fn_off, "__rt_streq", len(code))
+    push(code, 15); push(code, 182); push(code, 7)                       // movzx eax, byte [rdi]
+    push(code, 15); push(code, 182); push(code, 14)                      // movzx ecx, byte [rsi]
+    push(code, 56); push(code, 200)                                      // cmp al, cl
+    push(code, 117); push(code, 18)                                      // jne no (+18)
+    push(code, 132); push(code, 192)                                     // test al, al
+    push(code, 116); push(code, 8)                                       // je yes (+8)
+    push(code, 72); push(code, 255); push(code, 199)                     // inc rdi
+    push(code, 72); push(code, 255); push(code, 198)                     // inc rsi
+    push(code, 235); push(code, 234)                                     // jmp -22
+    push(code, 184); code = x64_u32_le(code, 1)                          // mov eax, 1
+    push(code, 195)                                                      // ret
+    push(code, 49); push(code, 192)                                      // xor eax, eax
+    push(code, 195)                                                      // ret
+
+    // __rt_strcat(rdi = a, rsi = b) -> rax (heap-allocated NUL-terminated string)
+    map_set_i64(fn_off, "__rt_strcat", len(code))
+    push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push rbx,r12,r13,r14
+    push(code, 73); push(code, 137); push(code, 252)                     // mov r12, rdi
+    push(code, 73); push(code, 137); push(code, 245)                     // mov r13, rsi
+    push(code, 232); let c_sl1 = len(code); code = x64_u32_le(code, 0)   // call __rt_strlen(a)
+    code = x64_patch_rel32(code, c_sl1, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 73); push(code, 137); push(code, 198)                     // mov r14, rax (la)
+    push(code, 76); push(code, 137); push(code, 239)                     // mov rdi, r13
+    push(code, 232); let c_sl2 = len(code); code = x64_u32_le(code, 0)   // call __rt_strlen(b)
+    code = x64_patch_rel32(code, c_sl2, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 72); push(code, 137); push(code, 195)                     // mov rbx, rax (lb)
+    push(code, 76); push(code, 137); push(code, 247)                     // mov rdi, r14
+    push(code, 72); push(code, 1); push(code, 223)                       // add rdi, rbx
+    push(code, 72); push(code, 255); push(code, 199)                     // inc rdi
+    push(code, 232); let c_al = len(code); code = x64_u32_le(code, 0)    // call __x64_alloc
+    code = x64_patch_rel32(code, c_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 72); push(code, 137); push(code, 194)                     // mov rdx, rax
+    push(code, 76); push(code, 137); push(code, 230)                     // mov rsi, r12
+    push(code, 77); push(code, 137); push(code, 240)                     // mov r8, r14
+    // copy a
+    push(code, 77); push(code, 133); push(code, 192)                     // test r8, r8
+    push(code, 116); push(code, 15)                                      // je +15
+    push(code, 138); push(code, 14)                                      // mov cl, [rsi]
+    push(code, 136); push(code, 10)                                      // mov [rdx], cl
+    push(code, 72); push(code, 255); push(code, 198)                     // inc rsi
+    push(code, 72); push(code, 255); push(code, 194)                     // inc rdx
+    push(code, 73); push(code, 255); push(code, 200)                     // dec r8
+    push(code, 117); push(code, 241)                                     // jnz -15
+    // copy b + NUL
+    push(code, 76); push(code, 137); push(code, 238)                     // mov rsi, r13
+    push(code, 73); push(code, 137); push(code, 216)                     // mov r8, rbx
+    push(code, 77); push(code, 133); push(code, 192)                     // test r8, r8
+    push(code, 116); push(code, 15)                                      // je +15
+    push(code, 138); push(code, 14)                                      // mov cl, [rsi]
+    push(code, 136); push(code, 10)                                      // mov [rdx], cl
+    push(code, 72); push(code, 255); push(code, 198)                     // inc rsi
+    push(code, 72); push(code, 255); push(code, 194)                     // inc rdx
+    push(code, 73); push(code, 255); push(code, 200)                     // dec r8
+    push(code, 117); push(code, 241)                                     // jnz -15
+    push(code, 198); push(code, 2); push(code, 0)                        // mov byte [rdx], 0
+    push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91) // pop r14,r13,r12,rbx
+    push(code, 195)                                                      // ret
+
+    // __rt_str_contains(rdi = hay, rsi = ndl) -> rax (0/1)
+    map_set_i64(fn_off, "__rt_str_contains", len(code))
+    push(code, 128); push(code, 62); push(code, 0)                       // cmp byte [rsi], 0
+    push(code, 116); push(code, 34)                                      // je found (+34)
+    // outer:
+    let sc_outer = len(code)
+    push(code, 128); push(code, 63); push(code, 0)                       // cmp byte [rdi], 0
+    push(code, 116); push(code, 34)                                      // je not_found
+    push(code, 72); push(code, 137); push(code, 248)                     // mov rax, rdi
+    push(code, 72); push(code, 137); push(code, 241)                     // mov rcx, rsi
+    // inner:
+    let sc_inner = len(code)
+    push(code, 68); push(code, 15); push(code, 182); push(code, 1)       // movzx r8d, byte [rcx]
+    push(code, 69); push(code, 132); push(code, 192)                     // test r8b, r8b
+    push(code, 116); let sc_jf = len(code); push(code, 0)                // je found
+    push(code, 15); push(code, 182); push(code, 16)                      // movzx edx, byte [rax]
+    push(code, 68); push(code, 56); push(code, 194)                      // cmp dl, r8b
+    push(code, 117); let sc_jn = len(code); push(code, 0)                // jne next_outer
+    push(code, 72); push(code, 255); push(code, 192)                     // inc rax
+    push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+    push(code, 235); push(code, 256 - ((len(code) + 1) - sc_inner))      // jmp sc_inner
+    // next_outer:
+    code[sc_jn] = len(code) - (sc_jn + 1)
+    push(code, 72); push(code, 255); push(code, 199)                     // inc rdi
+    push(code, 235); push(code, 256 - ((len(code) + 1) - sc_outer))      // jmp sc_outer
+    // found:
+    code[sc_jf] = len(code) - (sc_jf + 1)
+    code[map_get_i64(fn_off, "__rt_str_contains") + 4] = (len(code)) - (map_get_i64(fn_off, "__rt_str_contains") + 5)
+    push(code, 184); code = x64_u32_le(code, 1)                          // mov eax, 1
+    push(code, 195)                                                      // ret
+    // not_found:
+    code[sc_outer + 4] = len(code) - (sc_outer + 5)
+    push(code, 49); push(code, 192)                                      // xor eax, eax
+    push(code, 195)                                                      // ret
+
+    // __x64_print_cstr(rdi = ptr, rsi = fd)
+    map_set_i64(fn_off, "__x64_print_cstr", len(code))
+    push(code, 87); push(code, 86)                                       // push rdi, rsi
+    push(code, 232); let c_pc = len(code); code = x64_u32_le(code, 0)    // call __rt_strlen
+    code = x64_patch_rel32(code, c_pc, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 72); push(code, 137); push(code, 194)                     // mov rdx, rax
+    push(code, 94)                                                       // pop rsi (fd)
+    push(code, 95)                                                       // pop rdi (ptr)
+    push(code, 86)                                                       // push rsi (save fd)
+    push(code, 72); push(code, 137); push(code, 248)                     // mov rax, rdi
+    push(code, 72); push(code, 137); push(code, 247)                     // mov rdi, rsi (fd)
+    push(code, 72); push(code, 137); push(code, 198)                     // mov rsi, rax (ptr)
+    push(code, 184); code = x64_u32_le(code, 1)                          // mov eax, 1 (write)
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 95)                                                       // pop rdi (fd)
+    push(code, 72); push(code, 131); push(code, 236); push(code, 16)     // sub rsp, 16
+    push(code, 198); push(code, 4); push(code, 36); push(code, 10)       // mov byte [rsp], '\n'
+    push(code, 72); push(code, 137); push(code, 230)                     // mov rsi, rsp
+    push(code, 186); code = x64_u32_le(code, 1)                          // mov edx, 1
+    push(code, 184); code = x64_u32_le(code, 1)                          // mov eax, 1
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 72); push(code, 131); push(code, 196); push(code, 16)     // add rsp, 16
+    push(code, 195)                                                      // ret
+    return code
+}
+
 fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
-    if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
-        fail_msg("linux-x86_64 backend: string heap ops (str_len/str_cat/str_eq/str_contains) are not yet ported; use macos-arm64, --jit, or --target=c")
+    let use_str_rt = map_get_or(ir, "needs_str_rt", 0)
+    if map_get_or(ir, "needs_rt", 0) == 1 {
+        let fc_chk = map_get_i64(ir, "fn_cnt")
+        var cf_i: i64 = 0
+        while cf_i < fc_chk {
+            let cf = map_get_i64(ir, "fn_" + i64_to_str(cf_i))
+            let cic = map_get_i64(cf, "icnt")
+            var ck: i64 = 0
+            while ck < cic {
+                let cp = "i" + i64_to_str(ck)
+                if map_get_str(cf, cp + "_op") == "CALL" {
+                    let cn = map_get_str(cf, cp + "_s")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" {
+                        fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string ops supported); use macos-arm64, --jit, or --target=c")
+                    }
+                }
+                ck = ck + 1
+            }
+            cf_i = cf_i + 1
+        }
     }
+    var use_rt: i64 = 0
+    if use_str_rt == 1 || map_get_or(ir, "needs_rt", 0) == 1 { use_rt = 1 }
     var code: [i64] = []
     let fx_pos: [i64] = []
     var fxp: [i64] = fx_pos
@@ -9177,10 +10137,24 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     map_set_i64(fn_off, "__x64_print_i64", len(code))
     code = x64_emit_print_i64(code)
 
-    // Helper: __x64_print_str(rdi = str_id)
+    if use_rt == 1 {
+        code = x64_emit_rt_helpers(code, fn_off)
+    }
+
+    // Helper: __x64_print_str(rdi = str_id) or __x64_get_str(rdi = str_id) -> rax
     let sc = map_get_i64(ir, "str_cnt")
     var str_lea_disp_pos: i64 = -1
-    if sc > 0 {
+    if use_rt == 1 && sc > 0 {
+        map_set_i64(fn_off, "__x64_get_str", len(code))
+        push(code, 76); push(code, 141); push(code, 5)
+        str_lea_disp_pos = len(code)
+        code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 193); push(code, 231); push(code, 4) // shl rdi, 4
+        push(code, 76); push(code, 1); push(code, 199)                   // add rdi, r8
+        push(code, 72); push(code, 139); push(code, 7)                   // mov rax, [rdi]
+        push(code, 76); push(code, 1); push(code, 192)                   // add rax, r8
+        push(code, 195)                                                  // ret
+    } else if sc > 0 {
         map_set_i64(fn_off, "__x64_print_str", len(code))
         // lea r8, [rip + disp32] -> table base (4C 8D 05 disp32)
         push(code, 76)
@@ -9275,10 +10249,38 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             let b = map_get_i64(f, p + "_b")
             if op == "LABEL" {
                 map_set_i64(loff, i64_to_str(d), len(code))
-            } else if op == "CONST_I64" || op == "CONST_STR" {
+            } else if op == "CONST_I64" {
                 push(code, 72)
                 push(code, 184)
                 code = x64_i64_le(code, a)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "CONST_STR" {
+                if use_rt == 1 {
+                    push(code, 72); push(code, 184); code = x64_i64_le(code, a)
+                    push(code, 72); push(code, 137); push(code, 199) // mov rdi, rax
+                    push(code, 232); push(fxp, len(code)); push(fxt, "__x64_get_str"); code = x64_u32_le(code, 0)
+                    code = x64_store_rax_vreg(code, d)
+                } else {
+                    push(code, 72)
+                    push(code, 184)
+                    code = x64_i64_le(code, a)
+                    code = x64_store_rax_vreg(code, d)
+                }
+            } else if op == "STR_LEN" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 137); push(code, 199)
+                push(code, 232); push(fxp, len(code)); push(fxt, "__rt_strlen"); code = x64_u32_le(code, 0)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 137); push(code, 199)
+                code = x64_load_vreg_rax(code, b)
+                push(code, 72); push(code, 137); push(code, 198)
+                push(code, 232); push(fxp, len(code))
+                if op == "STR_EQ" { push(fxt, "__rt_streq") }
+                else if op == "STR_CAT" { push(fxt, "__rt_strcat") }
+                else { push(fxt, "__rt_str_contains") }
+                code = x64_u32_le(code, 0)
                 code = x64_store_rax_vreg(code, d)
             } else if op == "COPY" {
                 code = x64_load_vreg_rax(code, a)
@@ -9431,10 +10433,17 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
                 push(code, 72)
                 push(code, 137)
                 push(code, 199)
-                push(code, 232)
-                push(fxp, len(code))
-                push(fxt, "__x64_print_str")
-                code = x64_u32_le(code, 0)
+                if use_rt == 1 {
+                    var fd_x: i64 = 1
+                    if b == 2 { fd_x = 2 }
+                    push(code, 190); code = x64_u32_le(code, fd_x)
+                    push(code, 232); push(fxp, len(code)); push(fxt, "__x64_print_cstr"); code = x64_u32_le(code, 0)
+                } else {
+                    push(code, 232)
+                    push(fxp, len(code))
+                    push(fxt, "__x64_print_str")
+                    code = x64_u32_le(code, 0)
+                }
             } else if op == "EXIT" {
                 code = x64_load_vreg_rax(code, a)
                 push(code, 72)
@@ -9500,16 +10509,20 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
         si = 0
         while si < sc {
             data_buf = emit_ascii(data_buf, map_get_str(ir, "str_" + i64_to_str(si)))
-            push(data_buf, 10)
+            if use_rt == 1 { push(data_buf, 0) }
+            else { push(data_buf, 10) }
             si = si + 1
         }
     }
 
     let code_bytes = len(code)
     let data_bytes = len(data_buf)
-    let total_sz = 120 + code_bytes + data_bytes
+    var phnum: i64 = 1
+    if use_rt == 1 { phnum = 2 }
+    let hdr_sz = 64 + phnum * 56
+    let total_sz = hdr_sz + code_bytes + data_bytes
 
-    // ELF64 header (64B) + 1 PT_LOAD RX program header (56B)
+    // ELF64 header (64B) + PT_LOAD RX (+ optional PT_LOAD RW BSS @ 0x420000 for string heap)
     var eb: [i64] = []
     push(eb, 127)
     push(eb, 69)
@@ -9522,13 +10535,13 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     eb = emit_u16_le(eb, 2)          // ET_EXEC
     eb = emit_u16_le(eb, 62)         // EM_X86_64
     eb = emit_u32_le(eb, 1)          // e_version
-    eb = emit_u64_le(eb, 4194424, 0) // e_entry = 0x400078 (0x400000 + 120)
+    eb = emit_u64_le(eb, 4194304 + hdr_sz, 0) // e_entry = 0x400000 + hdr_sz
     eb = emit_u64_le(eb, 64, 0)      // e_phoff
     eb = emit_u64_le(eb, 0, 0)       // e_shoff
     eb = emit_u32_le(eb, 0)          // e_flags
     eb = emit_u16_le(eb, 64)         // e_ehsize
     eb = emit_u16_le(eb, 56)         // e_phentsize
-    eb = emit_u16_le(eb, 1)          // e_phnum
+    eb = emit_u16_le(eb, phnum)      // e_phnum
     eb = emit_u16_le(eb, 0)
     eb = emit_u16_le(eb, 0)
     eb = emit_u16_le(eb, 0)
@@ -9541,6 +10554,17 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     eb = emit_u64_le(eb, total_sz, 0)
     eb = emit_u64_le(eb, total_sz, 0)
     eb = emit_u64_le(eb, 65536, 0)   // p_align
+    if use_rt == 1 {
+        // PT_LOAD RW zero-initialized BSS @ 0x420000 (heap_cur, heap_end)
+        eb = emit_u32_le(eb, 1)
+        eb = emit_u32_le(eb, 6)
+        eb = emit_u64_le(eb, 0, 0)
+        eb = emit_u64_le(eb, 4325376, 0)
+        eb = emit_u64_le(eb, 4325376, 0)
+        eb = emit_u64_le(eb, 0, 0)
+        eb = emit_u64_le(eb, 4096, 0)
+        eb = emit_u64_le(eb, 65536, 0)
+    }
     eb = emit_bytes_append(eb, code)
     eb = emit_bytes_append(eb, data_buf)
 
@@ -9549,6 +10573,374 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     }
     let _ch = proc_run("chmod +x " + out_path)
     print("Built Linux x86_64 ELF64 from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(data_bytes) + "B data)")
+}
+
+// ── Backend 3b: Zero-toolchain Windows x86_64 PE32+ (.exe) ──────────────────
+fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
+    if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
+        fail_msg("windows-x86_64 backend: heap/string runtime ops are not yet ported; supports i64, control flow, calls, print(), print_num()")
+    }
+    if !map_has(ir, "fidx_main") {
+        fail_msg("windows-x86_64 backend: missing fn main()")
+    }
+    var code: [i64] = []
+    var fxp: [i64] = []
+    var fxt: [str] = []
+    var iat_pos: [i64] = []
+    var iat_off: [i64] = [] // offset inside .idata (0x48=ExitProcess, 0x50=GetStdHandle, 0x58=WriteFile)
+    let fn_off = map_new()
+
+    // _start: sub rsp, 40; call main; mov rcx, rax; call [ExitProcess]
+    push(code, 72); push(code, 131); push(code, 236); push(code, 40)
+    push(code, 232); push(fxp, len(code)); push(fxt, "main"); code = x64_u32_le(code, 0)
+    push(code, 72); push(code, 137); push(code, 193) // mov rcx, rax
+    push(code, 255); push(code, 21)                  // call qword [rip + disp32]
+    push(iat_pos, len(code)); push(iat_off, 72); code = x64_u32_le(code, 0)
+
+    // __win_write(rcx = ptr, rdx = len)
+    map_set_i64(fn_off, "__win_write", len(code))
+    push(code, 85)                                                       // push rbp
+    push(code, 72); push(code, 137); push(code, 229)                     // mov rbp, rsp
+    push(code, 72); push(code, 131); push(code, 236); push(code, 64)     // sub rsp, 64
+    push(code, 72); push(code, 137); push(code, 77); push(code, 248)     // mov [rbp-8], rcx
+    push(code, 72); push(code, 137); push(code, 85); push(code, 240)     // mov [rbp-16], rdx
+    push(code, 185); code = x64_u32_le(code, -11)                        // mov ecx, STD_OUTPUT_HANDLE (-11)
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 80); code = x64_u32_le(code, 0) // GetStdHandle
+    push(code, 72); push(code, 137); push(code, 193)                     // mov rcx, rax
+    push(code, 72); push(code, 139); push(code, 85); push(code, 248)     // mov rdx, [rbp-8]
+    push(code, 76); push(code, 139); push(code, 69); push(code, 240)     // mov r8, [rbp-16]
+    push(code, 76); push(code, 141); push(code, 77); push(code, 232)     // lea r9, [rbp-24]
+    push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0) // mov qword [rsp+32], 0
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 88); code = x64_u32_le(code, 0) // WriteFile
+    push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195) // leave; ret
+
+    // __win_print_i64(rcx = value)
+    map_set_i64(fn_off, "__win_print_i64", len(code))
+    push(code, 85)                                                       // push rbp
+    push(code, 72); push(code, 137); push(code, 229)                     // mov rbp, rsp
+    push(code, 72); push(code, 131); push(code, 236); push(code, 96)     // sub rsp, 96 (32B shadow + 64B buf)
+    push(code, 72); push(code, 137); push(code, 200)                     // mov rax, rcx
+    push(code, 72); push(code, 141); push(code, 117); push(code, 255)    // lea rsi, [rbp-1]
+    push(code, 198); push(code, 6); push(code, 10)                       // mov byte [rsi], '\n'
+    push(code, 77); push(code, 49); push(code, 192)                      // xor r8, r8 (neg=0)
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 121); push(code, 9)                                       // jns +9
+    push(code, 65); push(code, 184); code = x64_u32_le(code, 1)          // mov r8d, 1
+    push(code, 72); push(code, 247); push(code, 216)                     // neg rax
+    push(code, 185); code = x64_u32_le(code, 10)                         // mov ecx, 10
+    // div loop
+    push(code, 72); push(code, 49); push(code, 210)                      // xor rdx, rdx
+    push(code, 72); push(code, 247); push(code, 241)                     // div rcx
+    push(code, 128); push(code, 194); push(code, 48)                     // add dl, '0'
+    push(code, 72); push(code, 255); push(code, 206)                     // dec rsi
+    push(code, 136); push(code, 22)                                      // mov [rsi], dl
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 117); push(code, 237)                                     // jnz -19 (xor rdx, rdx)
+    push(code, 77); push(code, 133); push(code, 192)                     // test r8, r8
+    push(code, 116); push(code, 6)                                       // je +6
+    push(code, 72); push(code, 255); push(code, 206)                     // dec rsi
+    push(code, 198); push(code, 6); push(code, 45)                       // mov byte [rsi], '-'
+    // len = rbp - rsi
+    push(code, 72); push(code, 137); push(code, 234)                     // mov rdx, rbp
+    push(code, 72); push(code, 41); push(code, 242)                      // sub rdx, rsi
+    push(code, 72); push(code, 137); push(code, 241)                     // mov rcx, rsi
+    push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
+    push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195)
+
+    // __win_print_str(rcx = str_id)
+    let sc = map_get_i64(ir, "str_cnt")
+    var str_lea_disp_pos: i64 = -1
+    if sc > 0 {
+        map_set_i64(fn_off, "__win_print_str", len(code))
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40) // sub rsp, 40
+        push(code, 76); push(code, 141); push(code, 5)
+        str_lea_disp_pos = len(code); code = x64_u32_le(code, 0)         // lea r8, [rip+disp32]
+        push(code, 72); push(code, 193); push(code, 225); push(code, 4)  // shl rcx, 4
+        push(code, 76); push(code, 1); push(code, 193)                   // add rcx, r8
+        push(code, 72); push(code, 139); push(code, 81); push(code, 8)   // mov rdx, [rcx+8] (len)
+        push(code, 72); push(code, 139); push(code, 9)                   // mov rcx, [rcx] (rel_off)
+        push(code, 76); push(code, 1); push(code, 193)                   // add rcx, r8 (ptr)
+        push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40) // add rsp, 40
+        push(code, 195)
+    }
+
+    // Compile each IR function with Microsoft x64 ABI (rcx, rdx, r8, r9, 32B shadow space)
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let fname = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        let nregs = map_get_i64(f, "nregs")
+        let frame = align_up((nregs + 2) * 8 + 48, 16)
+        map_set_i64(fn_off, fname, len(code))
+
+        push(code, 85); push(code, 72); push(code, 137); push(code, 229)
+        push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, frame)
+
+        // Spill MS x64 params (rcx, rdx, r8, r9, [rbp+48], ...)
+        var pi: i64 = 0
+        while pi < np {
+            let disp = -(pi + 1) * 8
+            if pi == 0 { push(code, 72); push(code, 137); push(code, 141); code = x64_u32_le(code, disp) }
+            else if pi == 1 { push(code, 72); push(code, 137); push(code, 149); code = x64_u32_le(code, disp) }
+            else if pi == 2 { push(code, 76); push(code, 137); push(code, 133); code = x64_u32_le(code, disp) }
+            else if pi == 3 { push(code, 76); push(code, 137); push(code, 141); code = x64_u32_le(code, disp) }
+            else {
+                push(code, 72); push(code, 139); push(code, 133); code = x64_u32_le(code, 48 + (pi - 4) * 8)
+                code = x64_store_rax_vreg(code, pi)
+            }
+            pi = pi + 1
+        }
+
+        let loff = map_new()
+        var lfp: [i64] = []
+        var lfl: [i64] = []
+        let icnt = map_get_i64(f, "icnt")
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            let op = map_get_str(f, p + "_op")
+            let d = map_get_i64(f, p + "_d")
+            let a = map_get_i64(f, p + "_a")
+            let b = map_get_i64(f, p + "_b")
+            if op == "LABEL" {
+                map_set_i64(loff, i64_to_str(d), len(code))
+            } else if op == "CONST_I64" || op == "CONST_STR" {
+                push(code, 72); push(code, 184); code = x64_i64_le(code, a)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "COPY" {
+                code = x64_load_vreg_rax(code, a)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "NEG" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 247); push(code, 216)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "NOT" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 133); push(code, 192)
+                push(code, 15); push(code, 148); push(code, 192)
+                push(code, 72); push(code, 15); push(code, 182); push(code, 192)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "ADD" {
+                code = x64_load_vreg_rax(code, a); code = x64_load_vreg_rcx(code, b)
+                push(code, 72); push(code, 1); push(code, 200)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "SUB" {
+                code = x64_load_vreg_rax(code, a); code = x64_load_vreg_rcx(code, b)
+                push(code, 72); push(code, 41); push(code, 200)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "MUL" {
+                code = x64_load_vreg_rax(code, a); code = x64_load_vreg_rcx(code, b)
+                push(code, 72); push(code, 15); push(code, 175); push(code, 193)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "DIV" || op == "MOD" {
+                code = x64_load_vreg_rax(code, a); code = x64_load_vreg_rcx(code, b)
+                push(code, 72); push(code, 153); push(code, 72); push(code, 247); push(code, 249)
+                if op == "MOD" { push(code, 72); push(code, 137); push(code, 208) }
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
+                code = x64_load_vreg_rax(code, a); code = x64_load_vreg_rcx(code, b)
+                push(code, 72); push(code, 57); push(code, 200)
+                var cc: i64 = 148
+                if op == "CMP_NE" { cc = 149 }
+                else if op == "CMP_LT" { cc = 156 }
+                else if op == "CMP_GE" { cc = 157 }
+                else if op == "CMP_LE" { cc = 158 }
+                else if op == "CMP_GT" { cc = 159 }
+                push(code, 15); push(code, cc); push(code, 192)
+                push(code, 72); push(code, 15); push(code, 182); push(code, 192)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "JMP" {
+                push(code, 233); push(lfp, len(code)); push(lfl, d); code = x64_u32_le(code, 0)
+            } else if op == "JMP_Z" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 133); push(code, 192)
+                push(code, 15); push(code, 132); push(lfp, len(code)); push(lfl, b); code = x64_u32_le(code, 0)
+            } else if op == "CALL" {
+                let callee = map_get_str(f, p + "_s")
+                let argc = map_get_i64(f, p + "_argc")
+                // Load extra args 4..7 into [rsp+32..] (already reserved in frame)
+                var ej: i64 = 4
+                while ej < argc {
+                    code = x64_load_vreg_rax(code, map_get_i64(f, p + "_arg" + i64_to_str(ej)))
+                    push(code, 72); push(code, 137); push(code, 132); push(code, 36); code = x64_u32_le(code, 32 + (ej - 4) * 8)
+                    ej = ej + 1
+                }
+                var j: i64 = 0
+                while j < argc && j < 4 {
+                    code = x64_load_vreg_rax(code, map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                    if j == 0 { push(code, 72); push(code, 137); push(code, 193) }
+                    else if j == 1 { push(code, 72); push(code, 137); push(code, 194) }
+                    else if j == 2 { push(code, 73); push(code, 137); push(code, 192) }
+                    else { push(code, 73); push(code, 137); push(code, 193) }
+                    j = j + 1
+                }
+                push(code, 232); push(fxp, len(code)); push(fxt, callee); code = x64_u32_le(code, 0)
+                code = x64_store_rax_vreg(code, d)
+            } else if op == "PRINT_I64" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 137); push(code, 193)
+                push(code, 232); push(fxp, len(code)); push(fxt, "__win_print_i64"); code = x64_u32_le(code, 0)
+            } else if op == "PRINT_STR" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 137); push(code, 193)
+                push(code, 232); push(fxp, len(code)); push(fxt, "__win_print_str"); code = x64_u32_le(code, 0)
+            } else if op == "EXIT" {
+                code = x64_load_vreg_rax(code, a)
+                push(code, 72); push(code, 137); push(code, 193)
+                push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 72); code = x64_u32_le(code, 0)
+            } else if op == "RET" {
+                code = x64_load_vreg_rax(code, d)
+                push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195)
+            }
+            k = k + 1
+        }
+        var li: i64 = 0
+        while li < len(lfp) {
+            code = x64_patch_rel32(code, lfp[li], map_get_i64(loff, i64_to_str(lfl[li])))
+            li = li + 1
+        }
+        fi = fi + 1
+    }
+
+    var gi: i64 = 0
+    while gi < len(fxp) {
+        let tgt = fxt[gi]
+        if !map_has(fn_off, tgt) {
+            fail_msg("windows-x86_64 backend: undefined function '" + tgt + "'")
+        }
+        code = x64_patch_rel32(code, fxp[gi], map_get_i64(fn_off, tgt))
+        gi = gi + 1
+    }
+
+    while sc > 0 && len(code) % 8 != 0 { push(code, 144) }
+    if str_lea_disp_pos >= 0 {
+        code = x64_patch_rel32(code, str_lea_disp_pos, len(code))
+    }
+    var data_buf: [i64] = []
+    if sc > 0 {
+        var rel_off = sc * 16
+        var si: i64 = 0
+        while si < sc {
+            let s = map_get_str(ir, "str_" + i64_to_str(si))
+            let slen = str_len(s) + 1
+            data_buf = emit_u64_le(data_buf, rel_off, 0)
+            data_buf = emit_u64_le(data_buf, slen, 0)
+            rel_off = rel_off + slen
+            si = si + 1
+        }
+        si = 0
+        while si < sc {
+            data_buf = emit_ascii(data_buf, map_get_str(ir, "str_" + i64_to_str(si)))
+            push(data_buf, 10)
+            si = si + 1
+        }
+    }
+
+    let code_bytes = len(code)
+    let text_used = code_bytes + len(data_buf)
+    let text_raw_sz = pe_align_up(text_used, 512)
+    let text_vsz = pe_align_up(text_used, 4096)
+    let idata_rva = 4096 + text_vsz
+    let idata_raw_off = 512 + text_raw_sz
+    let size_of_image = idata_rva + 4096
+
+    // Patch RIP-relative IAT calls: target = idata_rva + slot_off, next_rip = 4096 + pos + 4
+    var ii: i64 = 0
+    while ii < len(iat_pos) {
+        let pos = iat_pos[ii]
+        let disp = (idata_rva + iat_off[ii]) - (4096 + pos + 4)
+        var d_u = disp
+        if d_u < 0 { d_u = d_u + 4294967296 }
+        code[pos] = d_u % 256
+        code[pos + 1] = (d_u / 256) % 256
+        code[pos + 2] = (d_u / 65536) % 256
+        code[pos + 3] = (d_u / 16777216) % 256
+        ii = ii + 1
+    }
+
+    var wb: [i64] = []
+    push(wb, 77); push(wb, 90)
+    wb = emit_zeros(wb, 58)
+    wb = emit_u32_le(wb, 64)
+    push(wb, 80); push(wb, 69); push(wb, 0); push(wb, 0)
+    wb = emit_u16_le(wb, 34404) // IMAGE_FILE_MACHINE_AMD64 (0x8664)
+    wb = emit_u16_le(wb, 2)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 240)
+    wb = emit_u16_le(wb, 34)
+    // Optional Header PE32+ (0x020B)
+    wb = emit_u16_le(wb, 523)
+    push(wb, 14); push(wb, 0)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
+    wb = emit_u32_le(wb, 4096)          // BaseOfCode
+    wb = emit_u64_le(wb, 1073741824, 1) // ImageBase = 0x140000000
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, size_of_image)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
+    wb = emit_u16_le(wb, 33120)
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
+    wb = emit_zeros(wb, 8)
+    wb = emit_u32_le(wb, idata_rva)
+    wb = emit_u32_le(wb, 40)
+    wb = emit_zeros(wb, 8 * 14)
+    // Section 1: .text
+    wb = emit_ascii_pad(wb, ".text", 8)
+    wb = emit_u32_le(wb, text_vsz)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 1610612768)
+    // Section 2: .idata
+    wb = emit_ascii_pad(wb, ".idata", 8)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, idata_rva)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, idata_raw_off)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 3221225536)
+    wb = emit_zeros(wb, 512 - len(wb))
+    wb = emit_bytes_append(wb, code)
+    wb = emit_bytes_append(wb, data_buf)
+    wb = emit_zeros(wb, text_raw_sz - text_used)
+    // .idata
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 104)
+    wb = emit_u32_le(wb, idata_rva + 72)
+    wb = emit_zeros(wb, 20)
+    wb = emit_u64_le(wb, idata_rva + 120, 0)
+    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    wb = emit_u64_le(wb, idata_rva + 152, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_u64_le(wb, idata_rva + 120, 0)
+    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    wb = emit_u64_le(wb, idata_rva + 152, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_ascii_pad(wb, "kernel32.dll", 16)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)
+    wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
+    if !fs_write_bytes(out_path, wb) {
+        fail_msg("failed to write " + out_path)
+    }
+    print("Built Windows x86_64 PE32+ (.exe) from Wang IR: " + out_path + " (" + i64_to_str(len(wb)) + "B total, " + i64_to_str(code_bytes) + "B code, " + i64_to_str(len(data_buf)) + "B data)")
 }
 
 // ── Backend 4: Clean C99 emitter (--target=c) ────────────────────────────────
@@ -9741,7 +11133,7 @@ fn main() -> i64 {
     }
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
+        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|windows-x86_64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
         os_exit(1)
     }
     let in_path = pos[0]
@@ -9802,6 +11194,11 @@ fn main() -> i64 {
         emit_windows_arm64_pe(ir, out_path)
         return 0
     }
+    if target == "windows-x86_64" {
+        let out_path = arg_val("-o", "a.exe")
+        emit_windows_x86_64_pe(ir, out_path)
+        return 0
+    }
     if target == "linux-x86_64" {
         let out_path = arg_val("-o", "a.elf")
         emit_linux_x86_64_elf(ir, out_path)
@@ -9817,6 +11214,6 @@ fn main() -> i64 {
         emit_arm64_macho(ir, out_path)
         return 0
     }
-    fail_msg("unknown target: " + target + " (expected macos-arm64, linux-arm64, windows-arm64, wasm, linux-x86_64, or c)")
+    fail_msg("unknown target: " + target + " (expected macos-arm64, linux-arm64, windows-arm64, windows-x86_64, wasm, linux-x86_64, or c)")
     return 1
 }
