@@ -4,6 +4,7 @@
   "description": "Syntax highlighting and language support for the Wang (.wg) programming language by KarawangDev.",
   "version": "1.2.0",
   "publisher": "karawangdev",
+  "icon": "icon.png",
   "license": "AGPL-3.0",
   "homepage": "https://github.com/karawangdev/wang",
   "repository": {
