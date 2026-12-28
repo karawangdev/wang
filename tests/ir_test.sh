@@ -766,4 +766,66 @@ test "$(cat /tmp/wang_ir_wasm_append.txt)" = "wasm_ok" || fail "wasm_os file mis
 rm -f /tmp/wang_ir_wasm_append.txt
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (multi-inline/DFE/LICM/unroll/MADD/CSEL + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 27. TST pow2-mod-zero fusion + CSEL arm hoisting + dead-write diamond kill
+cat << 'EOF' > "$TMPD/tst_csel.wg"
+fn run_tst(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        var v: i64 = 0
+        if i % 2 == 0 { v = 11 } else { v = 5 }
+        acc = acc + v
+        i = i + 1
+    }
+    var j: i64 = 0
+    while j < n {
+        var w: i64 = 0
+        if j % 8 != 0 { w = 3 } else { w = 0 }
+        acc = acc + w
+        j = j + 1
+    }
+    return acc
+}
+fn main() -> i64 {
+    print_num(run_tst(1000))
+    return 0
+}
+EOF
+check_parity tst_csel "$TMPD/tst_csel.wg" "10625,"
+objdump -d "$TMPD/tst_csel.arm64" | grep -q "	tst	x" || fail "ARM64 TST pow2-mod-zero fusion did not trigger"
+objdump -d "$TMPD/tst_csel.arm64" | grep -q "	csel	x" || fail "ARM64 CSEL fusion did not trigger"
+ok
+
+# 28. Associative SCEV affine sum (acc = acc + i * 7 + 3) + 4x MADD unroll (all 4 madds)
+cat << 'EOF' > "$TMPD/scev_madd4.wg"
+fn madd_affine(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        acc = acc + i * 7 + 3
+        i = i + 1
+    }
+    return acc
+}
+fn madd_u4(n: i64, p: i64, q: i64) -> i64 {
+    var s: i64 = 0
+    var x: i64 = 1
+    for i in 0..n {
+        s = s + x * p
+        x = x + q
+    }
+    return s
+}
+fn main() -> i64 {
+    print_num(madd_affine(50000000))
+    print_num(madd_u4(1000, 31, 7))
+    return 0
+}
+EOF
+check_parity scev_madd4 "$TMPD/scev_madd4.wg" "8749999975000000,108422500,"
+"$WANG_IR" "$TMPD/scev_madd4.wg" --dump-ir | grep -q "8749999975000000" || fail "Associative SCEV did not collapse madd_affine(50M)"
+MADD_CNT=$(objdump -d "$TMPD/scev_madd4.arm64" | grep -c "	madd	" || true)
+test "$MADD_CNT" -ge 4 || fail "Expected >=4 madd instructions from 4x unroll, got $MADD_CNT"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
