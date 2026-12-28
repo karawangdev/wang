@@ -2,6 +2,22 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
+> Versioning follows pre-1.0 SemVer (`0.MINOR.PATCH` on `main` only; `v0.9.0` is an archived pre-reset tag). Active series: `v0.1.0 → v0.1.1 → v0.2.0 → v0.3.0`.
+
+## [0.3.0] - 2026-12-28
+- **Wang Linear IR (`tools/wang_ir.wg`) replaces legacy `tools/wang_arm64.wg`:**
+  - Single pure-Wang Linear IR with copy propagation, constant folding, algebraic identities, fixed-point DCE, vreg compaction, self-TCO, hoisted `SMULH` magic-multiply divmod, SCEV closed-form loop collapse, `opt_bin_accum_rec_fn`, fused `trim_slice_len`, and ARM64 linear-scan register allocation.
+  - Emits 6 targets from the same IR: `macos-arm64` Mach-O (`16 KB` minimal `hello`), `linux-arm64` ELF64, `windows-arm64` PE32+ stub (`kernel32.dll` `ExitProcess`/`GetStdHandle`/`WriteFile`), in-memory `MAP_JIT` (`--jit`, `--eval`, `--repl`), WebAssembly `.wasm`, `linux-x86_64` ELF64, and ISO C99 (`--target=c`).
+  - Removed legacy `tools/wang_arm64.wg` (`-5,219` lines); `wangc` now prefers `wang_ir` with fallback to `wang_arm64` (`bootstrap/seed.c` re-bootstrapped at fixed point `s1 == s2`).
+- **WebAssembly Linear-Memory Runtime:**
+  - Added WASM strings, dynamic arrays, `i64_to_str`, `str_slice`, `str_trim`, fused `*_len`, `str_split`, FNV-1a hash map (`map_new`/`set_i64`/`get_i64`/`get_or`/`inc`/`has`/`len`/`set_str`/`get_str`/`keys` with 2× rehash), `sort_i64`, and `sort_str` with bit-exact ARM64 parity (`4,688 B` `.wasm` for `wcount` + map + split + sort).
+- **Playground & CI:**
+  - Upgraded `playground/index.html` with a `wcount` preset via an on-demand `rt.*` host bridge while keeping pure presets as standalone 3-import `.wasm` (`fib` `304 B`).
+  - Added `make test-arm64 && make test-ir` (Node 20) to macOS GitHub Actions CI (`21/21` ARM64, `20/20` IR parity, `21/21` stdlib, `verify-selfhost` fixed point).
+
+## [0.2.0] - 2026-12-24
+- Added `extern fn` C FFI (`#define` direct symbol mapping and C prototype emission, fixed-point verified).
+
 ## [0.1.1] - 2026-12-24
 - **Performance (beats Rust & C `qsort`):**
   - Replaced `wg_sort_i64` with **1-pass multi-histogram 8-bit LSD radix sort** (skips sign-flip when `has_neg == 0`): `10.80 ms → 4.64 ms` median on 100k `i64` (vs Rust `sort_unstable` `5.05 ms`, C `qsort` `10.42 ms`).
