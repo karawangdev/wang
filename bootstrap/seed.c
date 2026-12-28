@@ -1402,6 +1402,24 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         if (!wg_fs_exists(wg_v_src_p)) {
         wg_fn_diag_fail(wg_v_src_p,wg_v_json_mode,"W0001",0LL,0LL,wg_str_cat("file not found: ", wg_v_src_p));
     }
+        if (wg_str_eq(wg_v_cmd, "run")&&wg_arg_has("--jit")) {
+        const char * wg_v_tool="";
+        const char * wg_v_home=wg_env_get("HOME");
+            if (wg_fs_exists("./tools/wang_arm64")) {
+            wg_v_tool="./tools/wang_arm64";
+            }else if ((!wg_str_eq(wg_v_home, ""))&&wg_fs_exists(wg_str_cat(wg_v_home, "/.local/bin/wang_arm64"))) {
+            wg_v_tool=wg_str_cat(wg_v_home, "/.local/bin/wang_arm64");
+            }else  {
+            wg_eprint("wangc: --jit requires wang_arm64 (run: make install-arm64)");
+            wg_exit(1LL);
+        }
+        const char * wg_v__jo=wg_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(wg_shell_quote(wg_v_tool), " "), wg_shell_quote(wg_v_src_p)), " --jit"));
+        long long wg_v_jrc=wg_proc_last_code();
+            if (wg_v_jrc!=0LL) {
+            wg_exit(wg_v_jrc);
+        }
+        return;
+    }
         if (wg_str_eq(wg_v_cmd, "build")&&wg_str_eq(wg_arg_val("--backend",""), "arm64")) {
         const char * wg_v_bin="a.out";
             if ((!wg_str_eq(wg_v_out_p, ""))) {wg_v_bin=wg_v_out_p;
@@ -3920,6 +3938,20 @@ int main(int argc, char **argv) {
         bool wg_v__m=wg_fs_write(wg_str_cat(wg_v_dir, "/src/main.wg"),"fn main() {\n    print(\"Hello from Wang!\")\n}\n");
         bool wg_v__ts=wg_fs_write(wg_str_cat(wg_v_dir, "/tests/main_test.wg"),"fn test_ok() {\n    assert(1 + 1 == 2, \"basic math\")\n}\n");
         wg_print_str(wg_str_cat("Initialized Wang project in ", wg_v_dir));
+        return 0;
+    }
+        if (wg_str_eq(wg_v_src_p, "repl")) {
+        const char * wg_v_tool="";
+        const char * wg_v_home=wg_env_get("HOME");
+            if (wg_fs_exists("./tools/wang_arm64")) {
+            wg_v_tool="./tools/wang_arm64";
+            }else if ((!wg_str_eq(wg_v_home, ""))&&wg_fs_exists(wg_str_cat(wg_v_home, "/.local/bin/wang_arm64"))) {
+            wg_v_tool=wg_str_cat(wg_v_home, "/.local/bin/wang_arm64");
+            }else  {
+            wg_eprint("wangc: repl requires wang_arm64 (run: make install-arm64)");
+            wg_exit(1LL);
+        }
+        const char * wg_v__ro=wg_proc_run(wg_str_cat(wg_shell_quote(wg_v_tool), " --repl"));
         return 0;
     }
         if (wg_str_eq(wg_v_src_p, "lsp")) {

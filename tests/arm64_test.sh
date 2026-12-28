@@ -489,4 +489,12 @@ JOUT=$("$WANG_ARM64" "$TMPD/map.wg" --jit | tr '\n' '|')
 test "$JOUT" = "$EXP_MAP" || fail "map --jit got: $JOUT want: $EXP_MAP"
 ok
 
+# 17. One-shot --eval and live interactive MAP_JIT --repl
+test "$("$WANG_ARM64" --eval "6 * 7 + 100")" = "142" || fail "eval math"
+test "$("$WANG_ARM64" --eval 'print("eval_ok")')" = "eval_ok" || fail "eval print"
+ROUT=$(printf 'fn sq(x: i64) -> i64 {\nreturn x * x\n}\nsq(12)\nsq(9) + 19\n:q\n' | "$WANG_ARM64" --repl)
+echo "$ROUT" | grep -q "144" || fail "repl sq(12): $ROUT"
+echo "$ROUT" | grep -q "100" || fail "repl sq(9)+19: $ROUT"
+ok
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"

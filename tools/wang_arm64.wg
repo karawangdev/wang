@@ -816,9 +816,11 @@ fn emit_runtime_init_stub(st: i64) -> void {
     c_emit_imm64(st, 9, 16777216)
     let _i2 = c_emit(st, arm_add_reg(9, 28, 9))
     let _i3 = c_emit(st, arm_str_slot(9, 28, 1))
-    // [x28+16] = argc, [x28+24] = argv
+    // [x28+16] = argc, [x28+24] = argv, [x28+32] = last_cat_ptr (0), [x28+40] = last_cat_len (0)
     let _i4 = c_emit(st, arm_str_slot(19, 28, 2))
     let _i5 = c_emit(st, arm_str_slot(20, 28, 3))
+    let _i6 = c_emit(st, arm_str_slot(31, 28, 4))
+    let _i7 = c_emit(st, arm_str_slot(31, 28, 5))
     c_patch(st, bad, arm_cbz(28, c_pc(st) - bad))
 }
 
@@ -870,11 +872,20 @@ fn emit_runtime_routines(st: i64) -> void {
     let _gg = c_emit(st, arm_ldp_fp_lr_post())
     let _gh = c_emit(st, arm_ret())
 
-    // __rt_strlen(s: x0) -> len: x0
+    // __rt_strlen(s: x0) -> len: x0  (O(1) fast-path via [x28+32]/[x28+40] last_cat cache!)
     rt_reg_fn(st, "__rt_strlen")
     let _sl0 = c_emit(st, arm_mov_reg(9, 0))
     let _sl1 = c_emit(st, arm_movz(0, 0))
     let sl_null = c_emit(st, arm_cbz(9, 0))
+    let sl_noar = c_emit(st, arm_cbz(28, 0))
+    let _slc0 = c_emit(st, arm_ldr_slot(10, 28, 4))
+    let _slc1 = c_emit(st, arm_cmp_reg(9, 10))
+    let sl_miss = c_emit(st, arm_b_cond(1, 0))
+    let _slc2 = c_emit(st, arm_ldr_slot(0, 28, 5))
+    let _slc3 = c_emit(st, arm_ret())
+    let sl_scan = c_pc(st)
+    c_patch(st, sl_noar, arm_cbz(28, sl_scan - sl_noar))
+    c_patch(st, sl_miss, arm_b_cond(1, sl_scan - sl_miss))
     let sl_loop = c_pc(st)
     let _sl2 = c_emit(st, arm_ldrb_idx(10, 9, 0))
     let sl_done = c_emit(st, arm_cbz(10, 0))
@@ -950,6 +961,11 @@ fn emit_runtime_routines(st: i64) -> void {
     c_patch(st, cb_done, arm_b_cond(10, c_pc(st) - cb_done))
     let _cz = c_emit(st, arm_strb_idx(31, 14, 10)) // '\0'
     let _cr = c_emit(st, arm_ldr_slot(0, 31, 4))
+    // Cache (dst, la + lb) in [x28+32] / [x28+40] for O(1) str_len / chained str_cat!
+    let _ccl0 = c_emit(st, arm_ldr_slot(11, 31, 2))
+    let _ccl1 = c_emit(st, arm_add_reg(11, 11, 10))
+    let _ccl2 = c_emit(st, arm_str_slot(0, 28, 4))
+    let _ccl3 = c_emit(st, arm_str_slot(11, 28, 5))
     let _cx0 = c_emit(st, arm_add_sp(48))
     let _cx1 = c_emit(st, arm_ldp_fp_lr_post())
     let _cx2 = c_emit(st, arm_ret())
@@ -3741,10 +3757,100 @@ fn append_str_pool(buf: [i64], st: i64) -> [i64] {
     return b
 }
 
+fn make_jit_state() -> i64 {
+    let st = map_new()
+    map_set_i64(st, "clen", 0)
+    map_set_i64(st, "scnt", 0)
+    map_set_i64(st, "spool_len", 0)
+    map_set_i64(st, "fx_cnt", 0)
+    map_set_i64(st, "bl_cnt", 0)
+    map_set_i64(st, "fn_gen", 0)
+    map_set_i64(st, "is_jit", 1)
+    map_set_i64(st, "is_win", 0)
+    map_set_i64(st, "is_linux", 0)
+    map_set_i64(st, "sys_reg", 16)
+    map_set_i64(st, "sys_read", 3)
+    map_set_i64(st, "sys_write", 4)
+    map_set_i64(st, "sys_close", 6)
+    map_set_i64(st, "sys_lseek", 199)
+    map_set_i64(st, "sys_mmap", 197)
+    map_set_i64(st, "map_flags", 4098)
+    map_set_i64(st, "o_wcreat", 1537)
+    map_set_i64(st, "sys_exit", 1)
+    map_set_i64(st, "svc_insn", 3556773889)
+    return st
+}
+
+fn jit_run_src(src: str) -> i64 {
+    let st = make_jit_state()
+    compile_program_arm64(src, st)
+    let code = build_code_vec(st)
+    var jb: [i64] = []
+    for insn in code {
+        jb = emit_u32_le(jb, insn)
+    }
+    jb = append_str_pool(jb, st)
+    return jit_exec_arm64(jb)
+}
+
+fn run_repl() -> void {
+    print("Wang ARM64 MAP_JIT REPL (nekat) — raw machine code straight in RAM!")
+    print("  Type an expression, statement, or `fn ... { ... }`  (:q quit, :clear reset, :fns list)")
+    var defs = ""
+    while true {
+        let raw = input("wang> ")
+        let ln = str_trim(raw)
+        if ln == "" { continue }
+        if ln == ":q" || ln == ":quit" || ln == "quit" || ln == "exit" { break }
+        if ln == ":clear" {
+            defs = ""
+            print("(session cleared)")
+            continue
+        }
+        if ln == ":fns" {
+            if defs == "" { print("(no functions defined)") } else { print(defs) }
+            continue
+        }
+        if str_starts_with(ln, "fn ") {
+            var block = ln
+            while !str_contains(block, "}") {
+                let cont = input("  ... ")
+                block = block + "\n" + cont
+            }
+            defs = defs + block + "\n"
+            print("(defined)")
+            continue
+        }
+        var prog = defs + "fn main() -> i64 {\n"
+        if str_starts_with(ln, "print(") || str_starts_with(ln, "print_num(") || str_starts_with(ln, "eprint(") {
+            prog = prog + "    " + ln + "\n    return 0\n}\n"
+        } else {
+            prog = prog + "    print_num(" + ln + ")\n    return 0\n}\n"
+        }
+        let _r = jit_run_src(prog)
+    }
+}
+
 fn main() {
+    if arg_has("--repl") {
+        run_repl()
+        return
+    }
+    let eval_expr = arg_val("--eval", "")
+    if eval_expr != "" {
+        var esrc = "fn main() -> i64 {\n"
+        if str_starts_with(eval_expr, "print(") || str_starts_with(eval_expr, "print_num(") {
+            esrc = esrc + "    " + eval_expr + "\n    return 0\n}\n"
+        } else {
+            esrc = esrc + "    print_num(" + eval_expr + ")\n    return 0\n}\n"
+        }
+        let erc = jit_run_src(esrc)
+        os_exit(erc)
+        return
+    }
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_arm64 <file.wg> -o <out> [--target=macos-arm64|linux-arm64|windows-arm64|linux-x86_64]")
+        eprint("usage: wang_arm64 <file.wg> -o <out> [--jit | --repl | --eval EXPR | --target=...]")
         os_exit(1)
     }
     let in_path = pos[0]
