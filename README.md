@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/karawangdev/wang/actions/workflows/ci.yml/badge.svg)](https://github.com/karawangdev/wang/actions/workflows/ci.yml)
 
-A fast, offline-first, **100% self-hosted** programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~33–34 KB** native binaries (or **16 KB** zero-`cc` raw ARM64 Mach-O on macOS Apple Silicon via `tools/wang_arm64.wg`).
+A fast, offline-first, **100% self-hosted** programming language built for **CLI tools, automation scripts, and tiny single-binary utilities** — compiling to **~33–34 KB** native binaries (or **16 KB** zero-`cc` raw ARM64 Mach-O on macOS Apple Silicon via `tools/wang_ir.wg`).
 
 > **AI-Friendly & Token-Efficient:** Compact references in [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md), structured JSON diagnostics, signature-only `outline --json`, AI property fuzzer/shrinker `fuzz --json`, and `lsp`. See [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
@@ -116,7 +116,9 @@ bootstrap/
 ├── seed.c          # Reproducible C99 bootstrap artifact (bit-identical: seed.c == s2.c == s3.c)
 └── verify.sh       # End-to-end fixed-point, fuzz, wgrep, and ARM64 verification
 tools/
-└── wang_arm64.wg   # Zero-cc raw ARM64 emitter (macos-arm64 Mach-O, linux-arm64 ELF64, windows-arm64 PE32+)
+└── wang_ir.wg      # Zero-cc Linear IR multi-target compiler (macos-arm64 Mach-O, linux-arm64 ELF64, MAP_JIT, wasm, linux-x86_64 ELF64, c)
+playground/
+└── index.html      # Single-file in-browser Wang Linear IR -> WebAssembly playground
 ```
 
 ## Diagnostics

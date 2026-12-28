@@ -153,9 +153,10 @@ fn fuzz_limit(x: i64) -> void {
 EOF
 "$TMPD/wangc_s2" fuzz --json --runs=50 "$TMPD/fuzz_bad.wg" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["shrunk"] == 7' || true
 
-# 10. Zero-cc raw ARM64 Mach-O v2 test: multi-print + registers + ALU (macOS arm64 only)
-if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && [ -f tools/wang_arm64.wg ]; then
-    "$TMPD/wangc_s2" build --strip tools/wang_arm64.wg -o "$TMPD/wang_arm64"
+# 10. Zero-cc Wang Linear IR ARM64 Mach-O test: multi-print + registers + ALU (macOS arm64 only)
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && [ -f tools/wang_ir.wg ]; then
+    "$TMPD/wangc_s2" build --strip tools/wang_ir.wg -o "$TMPD/wang_ir"
+    command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/wang_ir" >/dev/null 2>&1 || true
     cat << 'EOF' > "$TMPD/raw.wg"
 fn main() {
     print("raw_arm64_line1")
@@ -168,7 +169,8 @@ fn main() {
     return c
 }
 EOF
-    "$TMPD/wang_arm64" "$TMPD/raw.wg" -o "$TMPD/raw_bin" > /dev/null
+    "$TMPD/wang_ir" "$TMPD/raw.wg" -o "$TMPD/raw_bin" > /dev/null
+    command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/raw_bin" >/dev/null 2>&1 || true
     rc=0
     "$TMPD/raw_bin" > "$TMPD/raw.out" || rc=$?
     test "$rc" -eq 49

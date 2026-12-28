@@ -411,4 +411,71 @@ fn main() -> i64 {
 EOF
 check_parity wasm_str_ext "$TMPD/wasm_str_ext.wg" "0,-42,9223372036854775807,-9223372036854775808,[wang],[short],[hello wasm],[],33,-5,15,"
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec/itoa/slice/trim + x86_64 ELF64 + C99 + bin-accum + SCEV)."
+# 17. WASM FNV-1a map (rehash, overwrite, str vals, keys), str_split, sort_i64, sort_str, wcount parity
+cat << 'EOF' > "$TMPD/wasm_wcount.wg"
+fn main() -> i64 {
+    let p1 = str_split("a,b,,c,", ",")
+    print_num(len(p1))
+    print(p1[0] + "|" + p1[1] + "|" + p1[2] + "|" + p1[3] + "|" + p1[4])
+    let p2 = str_split("foo::bar::::baz", "::")
+    print_num(len(p2))
+    print(p2[0] + "|" + p2[1] + "|" + p2[2] + "|" + p2[3])
+    let p3 = str_split("abc", "")
+    print_num(len(p3))
+    print(p3[0])
+
+    let m = map_new()
+    print_num(len(map_keys(m)))
+    for i in 0..80 {
+        let k = "k" + i64_to_str(i)
+        map_set_i64(m, k, i * 10)
+    }
+    map_set_i64(m, "k0", 777)
+    print_num(map_len(m))
+    print_num(map_get_i64(m, "k0"))
+    print_num(map_get_i64(m, "k79"))
+    print_num(map_has(m, "k25"))
+    print_num(map_has(m, "nope"))
+    print_num(map_get_or(m, "nope", -99))
+    print_num(map_get_or(m, "k12", -99))
+    map_inc(m, "k12")
+    map_inc(m, "fresh")
+    map_inc(m, "fresh")
+    print_num(map_get_i64(m, "k12"))
+    print_num(map_get_i64(m, "fresh"))
+    print_num(map_len(m))
+
+    let sm = map_new()
+    map_set_str(sm, "lang", "wang")
+    map_set_str(sm, "sis", "kara")
+    map_set_str(sm, "sis", "karawang")
+    print(map_get_str(sm, "lang") + "-" + map_get_str(sm, "sis") + "-[" + map_get_str(sm, "miss") + "]")
+
+    let words = str_split("wang kara wang wasm ir wang kara arm64 ir wang", " ")
+    let wc = map_new()
+    for w in words { map_inc(wc, w) }
+    let ks = map_keys(wc)
+    sort_str(ks)
+    print_num(len(ks))
+    for k in ks { print(k + "=" + i64_to_str(map_get_i64(wc, k))) }
+
+    var empty_n: [i64] = []
+    sort_i64(empty_n)
+    var single_n: [i64] = [9]
+    sort_i64(single_n)
+    var empty_s: [str] = []
+    sort_str(empty_s)
+    print_num(len(empty_n))
+    print_num(single_n[0])
+    print_num(len(empty_s))
+
+    var nums: [i64] = [42, -7, 0, 9223372036854775807, -9223372036854775807 - 1, -7, 13, 1, -100]
+    sort_i64(nums)
+    for n in nums { print_num(n) }
+    return 0
+}
+EOF
+WANT_WC="5,a|b||c|,4,foo|bar||baz,1,abc,0,80,777,790,1,0,-99,120,121,2,81,wang-karawang-[],5,arm64=1,ir=2,kara=2,wang=4,wasm=1,0,9,0,-9223372036854775808,-100,-7,-7,0,1,13,42,9223372036854775807,"
+check_parity wasm_wcount "$TMPD/wasm_wcount.wg" "$WANT_WC"
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + Linux ARM64 ELF64 + MAP_JIT + WASM str/vec/itoa/slice/trim/split/map/sort + x86_64 ELF64 + C99 + bin-accum + SCEV)."

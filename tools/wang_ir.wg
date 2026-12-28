@@ -6693,6 +6693,19 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx
             else if callee == "__rt_str_slice_len" { cidx = 17 }
             else if callee == "__rt_str_trim_len" { cidx = 18 }
             else if callee == "__rt_str_trim_slice_len" { cidx = 19 }
+            else if callee == "__rt_map_new" { cidx = 21 }
+            else if callee == "__rt_map_set_i64" { cidx = 23 }
+            else if callee == "__rt_map_get_i64" { cidx = 24 }
+            else if callee == "__rt_map_get_or" { cidx = 25 }
+            else if callee == "__rt_map_inc" { cidx = 26 }
+            else if callee == "__rt_map_has" { cidx = 27 }
+            else if callee == "__rt_map_len" { cidx = 28 }
+            else if callee == "__rt_map_set_str" { cidx = 29 }
+            else if callee == "__rt_map_get_str" { cidx = 30 }
+            else if callee == "__rt_map_keys" { cidx = 31 }
+            else if callee == "__rt_str_split" { cidx = 32 }
+            else if callee == "__rt_sort_i64" { cidx = 33 }
+            else if callee == "__rt_sort_str" { cidx = 34 }
         }
         if cidx < 0 {
             if !map_has(ir, "fidx_" + callee) {
@@ -7215,6 +7228,307 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64]) -> [i64] {
     push(b19, 32); push(b19, 6); push(b19, 32); push(b19, 5); push(b19, 107); push(b19, 173); push(b19, 15); push(b19, 11)
     push(b19, 66); push(b19, 0); push(b19, 11)
     cs = wasm_push_body(cs, b19)
+
+    // 20: __w_hash_str(s: i64) -> i64  (FNV-1a 64-bit)
+    // locals: 0=s(i64), 1=h(i64), 2=p(i32), 3=c(i32)
+    var b20: [i64] = []
+    push(b20, 2); push(b20, 1); push(b20, 126); push(b20, 2); push(b20, 127)
+    push(b20, 66); b20 = emit_sleb(b20, -3750763034362895579); push(b20, 33); push(b20, 1)
+    push(b20, 32); push(b20, 0); push(b20, 167); push(b20, 33); push(b20, 2)
+    push(b20, 2); push(b20, 64); push(b20, 3); push(b20, 64)
+    push(b20, 32); push(b20, 2); push(b20, 45); push(b20, 0); push(b20, 0); push(b20, 34); push(b20, 3)
+    push(b20, 69); push(b20, 13); push(b20, 1)
+    push(b20, 32); push(b20, 1); push(b20, 32); push(b20, 3); push(b20, 173); push(b20, 133)
+    push(b20, 66); b20 = emit_sleb(b20, 1099511628211); push(b20, 126); push(b20, 33); push(b20, 1)
+    push(b20, 32); push(b20, 2); push(b20, 65); push(b20, 1); push(b20, 106); push(b20, 33); push(b20, 2)
+    push(b20, 12); push(b20, 0); push(b20, 11); push(b20, 11)
+    push(b20, 32); push(b20, 1); push(b20, 11)
+    cs = wasm_push_body(cs, b20)
+
+    // 21: __w_map_new() -> hdr: i64  (hdr 24B: entries@0, cap@8=32, len@16=0; entry 16B: key@0, val@8)
+    // locals: 0=h(i32), 1=ent(i32), 2=i(i32)
+    var b21: [i64] = []
+    push(b21, 1); push(b21, 3); push(b21, 127)
+    push(b21, 66); push(b21, 24); push(b21, 16); push(b21, 3); push(b21, 167); push(b21, 33); push(b21, 0)
+    // cap=32, entry=16B -> 512 bytes
+    push(b21, 66); b21 = emit_sleb(b21, 512); push(b21, 16); push(b21, 3); push(b21, 167); push(b21, 33); push(b21, 1)
+    // zero-fill 64 i64 slots
+    push(b21, 65); push(b21, 0); push(b21, 33); push(b21, 2)
+    push(b21, 2); push(b21, 64); push(b21, 3); push(b21, 64)
+    push(b21, 32); push(b21, 2); push(b21, 65); b21 = emit_sleb(b21, 512); push(b21, 79); push(b21, 13); push(b21, 1)
+    push(b21, 32); push(b21, 1); push(b21, 32); push(b21, 2); push(b21, 106); push(b21, 66); push(b21, 0); push(b21, 55); push(b21, 3); push(b21, 0)
+    push(b21, 32); push(b21, 2); push(b21, 65); push(b21, 8); push(b21, 106); push(b21, 33); push(b21, 2)
+    push(b21, 12); push(b21, 0); push(b21, 11); push(b21, 11)
+    push(b21, 32); push(b21, 0); push(b21, 32); push(b21, 1); push(b21, 173); push(b21, 55); push(b21, 3); push(b21, 0)
+    push(b21, 32); push(b21, 0); push(b21, 66); push(b21, 32); push(b21, 55); push(b21, 3); push(b21, 8)
+    push(b21, 32); push(b21, 0); push(b21, 66); push(b21, 0); push(b21, 55); push(b21, 3); push(b21, 16)
+    push(b21, 32); push(b21, 0); push(b21, 173); push(b21, 11)
+    cs = wasm_push_body(cs, b21)
+
+    // 22: __w_map_slot(m: i64, key: i64, create: i64) -> entry_ptr: i64 (0 if absent & !create)
+    // locals: 0=m, 1=key, 2=create, 3=h(i32), 4=ent(i32), 5=cap(i32), 6=ln(i32), 7=idx(i32), 8=ep(i32),
+    //         9=nkey(i64), 10=ncap(i32), 11=nent(i32), 12=i(i32), 13=ok(i64), 14=ov(i64), 15=j(i32), 16=nep(i32)
+    var b22: [i64] = []
+    // 0=m,1=key,2=create | i32:3=h,4=ent,5=cap,6=ln,7=idx,8=ep,9=ncap,10=nent,11=i,12=nep | i64:13=ekey,14=eval,15=tmp
+    push(b22, 2); push(b22, 10); push(b22, 127); push(b22, 3); push(b22, 126)
+    push(b22, 32); push(b22, 0); push(b22, 167); push(b22, 33); push(b22, 3) // h
+    push(b22, 32); push(b22, 3); push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 167); push(b22, 33); push(b22, 4) // ent
+    push(b22, 32); push(b22, 3); push(b22, 41); push(b22, 3); push(b22, 8); push(b22, 167); push(b22, 33); push(b22, 5) // cap
+    push(b22, 32); push(b22, 3); push(b22, 41); push(b22, 3); push(b22, 16); push(b22, 167); push(b22, 33); push(b22, 6) // ln
+    // if create != 0 && (ln + 1) * 2 > cap { rehash }
+    push(b22, 32); push(b22, 2); push(b22, 66); push(b22, 0); push(b22, 82)
+    push(b22, 4); push(b22, 64)
+    push(b22, 32); push(b22, 6); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 65); push(b22, 2); push(b22, 108); push(b22, 32); push(b22, 5); push(b22, 74)
+    push(b22, 4); push(b22, 64)
+    // ncap = cap * 2
+    push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 2); push(b22, 108); push(b22, 33); push(b22, 9)
+    // nent = __w_alloc(i64(ncap * 16))
+    push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 173); push(b22, 16); push(b22, 3); push(b22, 167); push(b22, 33); push(b22, 10)
+    // zero-fill nent[0..ncap*16)
+    push(b22, 65); push(b22, 0); push(b22, 33); push(b22, 11)
+    push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
+    push(b22, 32); push(b22, 11); push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 79); push(b22, 13); push(b22, 1)
+    push(b22, 32); push(b22, 10); push(b22, 32); push(b22, 11); push(b22, 106); push(b22, 66); push(b22, 0); push(b22, 55); push(b22, 3); push(b22, 0)
+    push(b22, 32); push(b22, 11); push(b22, 65); push(b22, 8); push(b22, 106); push(b22, 33); push(b22, 11)
+    push(b22, 12); push(b22, 0); push(b22, 11); push(b22, 11)
+    // rehash old entries i = 0..cap-1
+    push(b22, 65); push(b22, 0); push(b22, 33); push(b22, 11)
+    push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
+    push(b22, 32); push(b22, 11); push(b22, 32); push(b22, 5); push(b22, 79); push(b22, 13); push(b22, 1)
+    push(b22, 32); push(b22, 4); push(b22, 32); push(b22, 11); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 106); push(b22, 33); push(b22, 8) // ep
+    push(b22, 32); push(b22, 8); push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 34); push(b22, 13) // ekey
+    push(b22, 66); push(b22, 0); push(b22, 82)
+    push(b22, 4); push(b22, 64)
+    push(b22, 32); push(b22, 8); push(b22, 41); push(b22, 3); push(b22, 8); push(b22, 33); push(b22, 14) // eval
+    push(b22, 32); push(b22, 13); push(b22, 16); push(b22, 20); push(b22, 167); push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7) // idx = hash & (ncap-1)
+    push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
+    push(b22, 32); push(b22, 10); push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 106); push(b22, 34); push(b22, 12) // nep
+    push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 80); push(b22, 13); push(b22, 1) // empty -> break
+    push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 32); push(b22, 9); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
+    push(b22, 12); push(b22, 0); push(b22, 11); push(b22, 11)
+    push(b22, 32); push(b22, 12); push(b22, 32); push(b22, 13); push(b22, 55); push(b22, 3); push(b22, 0)
+    push(b22, 32); push(b22, 12); push(b22, 32); push(b22, 14); push(b22, 55); push(b22, 3); push(b22, 8)
+    push(b22, 11) // end if ekey != 0
+    push(b22, 32); push(b22, 11); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 33); push(b22, 11)
+    push(b22, 12); push(b22, 0); push(b22, 11); push(b22, 11)
+    // update header
+    push(b22, 32); push(b22, 3); push(b22, 32); push(b22, 10); push(b22, 173); push(b22, 55); push(b22, 3); push(b22, 0)
+    push(b22, 32); push(b22, 3); push(b22, 32); push(b22, 9); push(b22, 173); push(b22, 55); push(b22, 3); push(b22, 8)
+    push(b22, 32); push(b22, 10); push(b22, 33); push(b22, 4) // ent = nent
+    push(b22, 32); push(b22, 9); push(b22, 33); push(b22, 5)  // cap = ncap
+    push(b22, 11); push(b22, 11) // end rehash ifs
+
+    // probe for key
+    push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 20); push(b22, 167); push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
+    push(b22, 2); push(b22, 64); push(b22, 3); push(b22, 64)
+    push(b22, 32); push(b22, 4); push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 16); push(b22, 108); push(b22, 106); push(b22, 34); push(b22, 8)
+    push(b22, 41); push(b22, 3); push(b22, 0); push(b22, 34); push(b22, 13) // ekey
+    push(b22, 80) // if ekey == 0
+    push(b22, 4); push(b22, 64)
+    push(b22, 32); push(b22, 2); push(b22, 66); push(b22, 0); push(b22, 81) // if create == 0 return 0
+    push(b22, 4); push(b22, 64); push(b22, 66); push(b22, 0); push(b22, 15); push(b22, 11)
+    // insert: copy key string to arena? (caller key is already in linear memory/static pool)
+    push(b22, 32); push(b22, 8); push(b22, 32); push(b22, 1); push(b22, 55); push(b22, 3); push(b22, 0)
+    push(b22, 32); push(b22, 8); push(b22, 66); push(b22, 0); push(b22, 55); push(b22, 3); push(b22, 8)
+    push(b22, 32); push(b22, 3); push(b22, 32); push(b22, 6); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 173); push(b22, 55); push(b22, 3); push(b22, 16)
+    push(b22, 32); push(b22, 8); push(b22, 173); push(b22, 15)
+    push(b22, 11)
+    // if streq(ekey, key) return ep
+    push(b22, 32); push(b22, 13); push(b22, 32); push(b22, 1); push(b22, 16); push(b22, 5)
+    push(b22, 66); push(b22, 0); push(b22, 82)
+    push(b22, 4); push(b22, 64); push(b22, 32); push(b22, 8); push(b22, 173); push(b22, 15); push(b22, 11)
+    push(b22, 32); push(b22, 7); push(b22, 65); push(b22, 1); push(b22, 106); push(b22, 32); push(b22, 5); push(b22, 65); push(b22, 1); push(b22, 107); push(b22, 113); push(b22, 33); push(b22, 7)
+    push(b22, 12); push(b22, 0); push(b22, 11); push(b22, 11)
+    push(b22, 66); push(b22, 0); push(b22, 11)
+    cs = wasm_push_body(cs, b22)
+
+    // 23: __w_map_set_i64(m, key, val) -> i64
+    var b23: [i64] = []
+    push(b23, 0)
+    push(b23, 32); push(b23, 0); push(b23, 32); push(b23, 1); push(b23, 66); push(b23, 1); push(b23, 16); push(b23, 22); push(b23, 167)
+    push(b23, 32); push(b23, 2); push(b23, 55); push(b23, 3); push(b23, 8)
+    push(b23, 66); push(b23, 0); push(b23, 11)
+    cs = wasm_push_body(cs, b23)
+
+    // 24: __w_map_get_i64(m, key) -> i64
+    var b24: [i64] = []
+    push(b24, 1); push(b24, 1); push(b24, 127)
+    push(b24, 32); push(b24, 0); push(b24, 32); push(b24, 1); push(b24, 66); push(b24, 0); push(b24, 16); push(b24, 22); push(b24, 167); push(b24, 34); push(b24, 2)
+    push(b24, 4); push(b24, 64); push(b24, 32); push(b24, 2); push(b24, 41); push(b24, 3); push(b24, 8); push(b24, 15); push(b24, 11)
+    push(b24, 66); push(b24, 0); push(b24, 11)
+    cs = wasm_push_body(cs, b24)
+
+    // 25: __w_map_get_or(m, key, def) -> i64
+    var b25: [i64] = []
+    push(b25, 1); push(b25, 1); push(b25, 127)
+    push(b25, 32); push(b25, 0); push(b25, 32); push(b25, 1); push(b25, 66); push(b25, 0); push(b25, 16); push(b25, 22); push(b25, 167); push(b25, 34); push(b25, 3)
+    push(b25, 4); push(b25, 64); push(b25, 32); push(b25, 3); push(b25, 41); push(b25, 3); push(b25, 8); push(b25, 15); push(b25, 11)
+    push(b25, 32); push(b25, 2); push(b25, 11)
+    cs = wasm_push_body(cs, b25)
+
+    // 26: __w_map_inc(m, key) -> new_val: i64
+    var b26: [i64] = []
+    push(b26, 2); push(b26, 1); push(b26, 127); push(b26, 1); push(b26, 126)
+    push(b26, 32); push(b26, 0); push(b26, 32); push(b26, 1); push(b26, 66); push(b26, 1); push(b26, 16); push(b26, 22); push(b26, 167); push(b26, 33); push(b26, 2)
+    push(b26, 32); push(b26, 2); push(b26, 41); push(b26, 3); push(b26, 8); push(b26, 66); push(b26, 1); push(b26, 124); push(b26, 33); push(b26, 3)
+    push(b26, 32); push(b26, 2); push(b26, 32); push(b26, 3); push(b26, 55); push(b26, 3); push(b26, 8)
+    push(b26, 32); push(b26, 3); push(b26, 11)
+    cs = wasm_push_body(cs, b26)
+
+    // 27: __w_map_has(m, key) -> i64
+    var b27: [i64] = []
+    push(b27, 0)
+    push(b27, 32); push(b27, 0); push(b27, 32); push(b27, 1); push(b27, 66); push(b27, 0); push(b27, 16); push(b27, 22)
+    push(b27, 66); push(b27, 0); push(b27, 82); push(b27, 173); push(b27, 11)
+    cs = wasm_push_body(cs, b27)
+
+    // 28: __w_map_len(m) -> i64
+    var b28: [i64] = []
+    push(b28, 0)
+    push(b28, 32); push(b28, 0); push(b28, 167); push(b28, 41); push(b28, 3); push(b28, 16); push(b28, 11)
+    cs = wasm_push_body(cs, b28)
+
+    // 29: __w_map_set_str(m, key, val) -> i64 (same layout as set_i64)
+    cs = wasm_push_body(cs, b23)
+
+    // 30: __w_map_get_str(m, key) -> ptr: i64 (returns 4 = "" on miss)
+    var b30: [i64] = []
+    push(b30, 1); push(b30, 1); push(b30, 127)
+    push(b30, 32); push(b30, 0); push(b30, 32); push(b30, 1); push(b30, 66); push(b30, 0); push(b30, 16); push(b30, 22); push(b30, 167); push(b30, 34); push(b30, 2)
+    push(b30, 4); push(b30, 64); push(b30, 32); push(b30, 2); push(b30, 41); push(b30, 3); push(b30, 8); push(b30, 15); push(b30, 11)
+    push(b30, 66); push(b30, 4); push(b30, 11)
+    cs = wasm_push_body(cs, b30)
+
+    // 31: __w_map_keys(m) -> vec: i64
+    // locals: 0=m, 1=h(i32), 2=ent(i32), 3=cap(i32), 4=i(i32), 5=v(i64), 6=k(i64)
+    var b31: [i64] = []
+    push(b31, 2); push(b31, 4); push(b31, 127); push(b31, 2); push(b31, 126)
+    push(b31, 32); push(b31, 0); push(b31, 167); push(b31, 33); push(b31, 1)
+    push(b31, 32); push(b31, 1); push(b31, 41); push(b31, 3); push(b31, 0); push(b31, 167); push(b31, 33); push(b31, 2)
+    push(b31, 32); push(b31, 1); push(b31, 41); push(b31, 3); push(b31, 8); push(b31, 167); push(b31, 33); push(b31, 3)
+    push(b31, 16); push(b31, 9); push(b31, 33); push(b31, 5) // v = vec_new()
+    push(b31, 2); push(b31, 64); push(b31, 3); push(b31, 64)
+    push(b31, 32); push(b31, 4); push(b31, 32); push(b31, 3); push(b31, 79); push(b31, 13); push(b31, 1)
+    push(b31, 32); push(b31, 2); push(b31, 32); push(b31, 4); push(b31, 65); push(b31, 16); push(b31, 108); push(b31, 106); push(b31, 41); push(b31, 3); push(b31, 0); push(b31, 34); push(b31, 6)
+    push(b31, 66); push(b31, 0); push(b31, 82); push(b31, 4); push(b31, 64)
+    push(b31, 32); push(b31, 5); push(b31, 32); push(b31, 6); push(b31, 16); push(b31, 13); push(b31, 26)
+    push(b31, 11)
+    push(b31, 32); push(b31, 4); push(b31, 65); push(b31, 1); push(b31, 106); push(b31, 33); push(b31, 4)
+    push(b31, 12); push(b31, 0); push(b31, 11); push(b31, 11)
+    push(b31, 32); push(b31, 5); push(b31, 11)
+    cs = wasm_push_body(cs, b31)
+
+    // 32: __w_str_split(s: i64, delim: i64) -> vec: i64
+    // locals: 0=s, 1=delim, 2=v(i64), 3=ls(i32), 4=ld(i32), 5=ps(i32), 6=pd(i32), 7=i(i32), 8=start(i32), 9=j(i32), 10=ok(i32)
+    var b32: [i64] = []
+    push(b32, 2); push(b32, 1); push(b32, 126); push(b32, 8); push(b32, 127)
+    push(b32, 16); push(b32, 9); push(b32, 33); push(b32, 2) // v
+    push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 4); push(b32, 167); push(b32, 33); push(b32, 3) // ls
+    push(b32, 32); push(b32, 1); push(b32, 16); push(b32, 4); push(b32, 167); push(b32, 33); push(b32, 4) // ld
+    push(b32, 32); push(b32, 0); push(b32, 167); push(b32, 33); push(b32, 5) // ps
+    push(b32, 32); push(b32, 1); push(b32, 167); push(b32, 33); push(b32, 6) // pd
+    // if ld == 0 { push(v, s); return v }
+    push(b32, 32); push(b32, 4); push(b32, 69); push(b32, 4); push(b32, 64)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 2); push(b32, 15); push(b32, 11)
+    // loop while i + ld <= ls
+    push(b32, 2); push(b32, 64); push(b32, 3); push(b32, 64)
+    push(b32, 32); push(b32, 7); push(b32, 32); push(b32, 4); push(b32, 106); push(b32, 32); push(b32, 3); push(b32, 74); push(b32, 13); push(b32, 1) // gt_s
+    // match delim at i
+    push(b32, 65); push(b32, 1); push(b32, 33); push(b32, 10) // ok = 1
+    push(b32, 65); push(b32, 0); push(b32, 33); push(b32, 9)  // j = 0
+    push(b32, 2); push(b32, 64); push(b32, 3); push(b32, 64)
+    push(b32, 32); push(b32, 9); push(b32, 32); push(b32, 4); push(b32, 79); push(b32, 13); push(b32, 1)
+    push(b32, 32); push(b32, 5); push(b32, 32); push(b32, 7); push(b32, 106); push(b32, 32); push(b32, 9); push(b32, 106); push(b32, 45); push(b32, 0); push(b32, 0)
+    push(b32, 32); push(b32, 6); push(b32, 32); push(b32, 9); push(b32, 106); push(b32, 45); push(b32, 0); push(b32, 0)
+    push(b32, 71); push(b32, 4); push(b32, 64); push(b32, 65); push(b32, 0); push(b32, 33); push(b32, 10); push(b32, 12); push(b32, 2); push(b32, 11)
+    push(b32, 32); push(b32, 9); push(b32, 65); push(b32, 1); push(b32, 106); push(b32, 33); push(b32, 9)
+    push(b32, 12); push(b32, 0); push(b32, 11); push(b32, 11)
+    // if ok { push(v, strslice(s, start, i)); i += ld; start = i } else { i++ }
+    push(b32, 32); push(b32, 10); push(b32, 4); push(b32, 64)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 7); push(b32, 173); push(b32, 16); push(b32, 15); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 7); push(b32, 32); push(b32, 4); push(b32, 106); push(b32, 34); push(b32, 7); push(b32, 33); push(b32, 8)
+    push(b32, 5)
+    push(b32, 32); push(b32, 7); push(b32, 65); push(b32, 1); push(b32, 106); push(b32, 33); push(b32, 7)
+    push(b32, 11)
+    push(b32, 12); push(b32, 0); push(b32, 11); push(b32, 11)
+    // push trailing slice(s, start, ls)
+    push(b32, 32); push(b32, 2); push(b32, 32); push(b32, 0); push(b32, 32); push(b32, 8); push(b32, 173); push(b32, 32); push(b32, 3); push(b32, 173); push(b32, 16); push(b32, 15); push(b32, 16); push(b32, 13); push(b32, 26)
+    push(b32, 32); push(b32, 2); push(b32, 11)
+    cs = wasm_push_body(cs, b32)
+
+    // 33: __w_sort_i64(v: i64) -> v: i64  (Knuth gap Shell sort, signed 64-bit exact)
+    // locals: 0=v, 1=data(i32), 2=n(i32), 3=gap(i32), 4=i(i32), 5=j(i32), 6=tmp(i64), 7=prev(i64)
+    var b33: [i64] = []
+    push(b33, 2); push(b33, 5); push(b33, 127); push(b33, 2); push(b33, 126)
+    push(b33, 32); push(b33, 0); push(b33, 167); push(b33, 41); push(b33, 3); push(b33, 0); push(b33, 167); push(b33, 33); push(b33, 1)
+    push(b33, 32); push(b33, 0); push(b33, 167); push(b33, 41); push(b33, 3); push(b33, 8); push(b33, 167); push(b33, 33); push(b33, 2)
+    // gap = n / 2; while gap > 0
+    push(b33, 32); push(b33, 2); push(b33, 65); push(b33, 1); push(b33, 118); push(b33, 33); push(b33, 3)
+    push(b33, 2); push(b33, 64); push(b33, 3); push(b33, 64)
+    push(b33, 32); push(b33, 3); push(b33, 69); push(b33, 13); push(b33, 1)
+    push(b33, 32); push(b33, 3); push(b33, 33); push(b33, 4) // i = gap
+    push(b33, 2); push(b33, 64); push(b33, 3); push(b33, 64)
+    push(b33, 32); push(b33, 4); push(b33, 32); push(b33, 2); push(b33, 78); push(b33, 13); push(b33, 1) // i >= n
+    push(b33, 32); push(b33, 1); push(b33, 32); push(b33, 4); push(b33, 65); push(b33, 8); push(b33, 108); push(b33, 106); push(b33, 41); push(b33, 3); push(b33, 0); push(b33, 33); push(b33, 6) // tmp = data[i]
+    push(b33, 32); push(b33, 4); push(b33, 33); push(b33, 5) // j = i
+    push(b33, 2); push(b33, 64); push(b33, 3); push(b33, 64)
+    push(b33, 32); push(b33, 5); push(b33, 32); push(b33, 3); push(b33, 72); push(b33, 13); push(b33, 1) // j < gap
+    push(b33, 32); push(b33, 1); push(b33, 32); push(b33, 5); push(b33, 32); push(b33, 3); push(b33, 107); push(b33, 65); push(b33, 8); push(b33, 108); push(b33, 106); push(b33, 41); push(b33, 3); push(b33, 0); push(b33, 34); push(b33, 7) // prev = data[j-gap]
+    push(b33, 32); push(b33, 6); push(b33, 85); push(b33, 69); push(b33, 13); push(b33, 1) // if !(prev > tmp) break
+    push(b33, 32); push(b33, 1); push(b33, 32); push(b33, 5); push(b33, 65); push(b33, 8); push(b33, 108); push(b33, 106); push(b33, 32); push(b33, 7); push(b33, 55); push(b33, 3); push(b33, 0) // data[j] = prev
+    push(b33, 32); push(b33, 5); push(b33, 32); push(b33, 3); push(b33, 107); push(b33, 33); push(b33, 5)
+    push(b33, 12); push(b33, 0); push(b33, 11); push(b33, 11)
+    push(b33, 32); push(b33, 1); push(b33, 32); push(b33, 5); push(b33, 65); push(b33, 8); push(b33, 108); push(b33, 106); push(b33, 32); push(b33, 6); push(b33, 55); push(b33, 3); push(b33, 0)
+    push(b33, 32); push(b33, 4); push(b33, 65); push(b33, 1); push(b33, 106); push(b33, 33); push(b33, 4)
+    push(b33, 12); push(b33, 0); push(b33, 11); push(b33, 11)
+    push(b33, 32); push(b33, 3); push(b33, 65); push(b33, 1); push(b33, 118); push(b33, 33); push(b33, 3)
+    push(b33, 12); push(b33, 0); push(b33, 11); push(b33, 11)
+    push(b33, 32); push(b33, 0); push(b33, 11)
+    cs = wasm_push_body(cs, b33)
+
+    // 34: __w_sort_str(v: i64) -> v: i64  (Shell sort with inline byte-wise strcmp)
+    // locals: 0=v, 1=data, 2=n, 3=gap, 4=i, 5=j, 6=pa, 7=pb, 8=k, 9=ca, 10=cb, 11=cmp, 12=tmp(i64), 13=prev(i64)
+    var b34: [i64] = []
+    push(b34, 2); push(b34, 11); push(b34, 127); push(b34, 2); push(b34, 126)
+    push(b34, 32); push(b34, 0); push(b34, 167); push(b34, 41); push(b34, 3); push(b34, 0); push(b34, 167); push(b34, 33); push(b34, 1)
+    push(b34, 32); push(b34, 0); push(b34, 167); push(b34, 41); push(b34, 3); push(b34, 8); push(b34, 167); push(b34, 33); push(b34, 2)
+    push(b34, 32); push(b34, 2); push(b34, 65); push(b34, 1); push(b34, 118); push(b34, 33); push(b34, 3)
+    push(b34, 2); push(b34, 64); push(b34, 3); push(b34, 64)
+    push(b34, 32); push(b34, 3); push(b34, 69); push(b34, 13); push(b34, 1)
+    push(b34, 32); push(b34, 3); push(b34, 33); push(b34, 4)
+    push(b34, 2); push(b34, 64); push(b34, 3); push(b34, 64)
+    push(b34, 32); push(b34, 4); push(b34, 32); push(b34, 2); push(b34, 78); push(b34, 13); push(b34, 1)
+    push(b34, 32); push(b34, 1); push(b34, 32); push(b34, 4); push(b34, 65); push(b34, 8); push(b34, 108); push(b34, 106); push(b34, 41); push(b34, 3); push(b34, 0); push(b34, 33); push(b34, 12)
+    push(b34, 32); push(b34, 4); push(b34, 33); push(b34, 5)
+    push(b34, 2); push(b34, 64); push(b34, 3); push(b34, 64)
+    push(b34, 32); push(b34, 5); push(b34, 32); push(b34, 3); push(b34, 72); push(b34, 13); push(b34, 1)
+    push(b34, 32); push(b34, 1); push(b34, 32); push(b34, 5); push(b34, 32); push(b34, 3); push(b34, 107); push(b34, 65); push(b34, 8); push(b34, 108); push(b34, 106); push(b34, 41); push(b34, 3); push(b34, 0); push(b34, 33); push(b34, 13)
+    // inline strcmp(prev, tmp) -> cmp
+    push(b34, 32); push(b34, 13); push(b34, 167); push(b34, 33); push(b34, 6) // pa
+    push(b34, 32); push(b34, 12); push(b34, 167); push(b34, 33); push(b34, 7) // pb
+    push(b34, 65); push(b34, 0); push(b34, 33); push(b34, 8) // k=0
+    push(b34, 65); push(b34, 0); push(b34, 33); push(b34, 11) // cmp=0
+    push(b34, 2); push(b34, 64); push(b34, 3); push(b34, 64)
+    push(b34, 32); push(b34, 6); push(b34, 32); push(b34, 8); push(b34, 106); push(b34, 45); push(b34, 0); push(b34, 0); push(b34, 34); push(b34, 9)
+    push(b34, 32); push(b34, 7); push(b34, 32); push(b34, 8); push(b34, 106); push(b34, 45); push(b34, 0); push(b34, 0); push(b34, 34); push(b34, 10)
+    push(b34, 71); push(b34, 4); push(b34, 64)
+    push(b34, 32); push(b34, 9); push(b34, 32); push(b34, 10); push(b34, 107); push(b34, 33); push(b34, 11); push(b34, 12); push(b34, 2); push(b34, 11)
+    push(b34, 32); push(b34, 9); push(b34, 69); push(b34, 13); push(b34, 1)
+    push(b34, 32); push(b34, 8); push(b34, 65); push(b34, 1); push(b34, 106); push(b34, 33); push(b34, 8)
+    push(b34, 12); push(b34, 0); push(b34, 11); push(b34, 11)
+    // if cmp <= 0 break
+    push(b34, 32); push(b34, 11); push(b34, 65); push(b34, 0); push(b34, 76); push(b34, 13); push(b34, 1)
+    push(b34, 32); push(b34, 1); push(b34, 32); push(b34, 5); push(b34, 65); push(b34, 8); push(b34, 108); push(b34, 106); push(b34, 32); push(b34, 13); push(b34, 55); push(b34, 3); push(b34, 0)
+    push(b34, 32); push(b34, 5); push(b34, 32); push(b34, 3); push(b34, 107); push(b34, 33); push(b34, 5)
+    push(b34, 12); push(b34, 0); push(b34, 11); push(b34, 11)
+    push(b34, 32); push(b34, 1); push(b34, 32); push(b34, 5); push(b34, 65); push(b34, 8); push(b34, 108); push(b34, 106); push(b34, 32); push(b34, 12); push(b34, 55); push(b34, 3); push(b34, 0)
+    push(b34, 32); push(b34, 4); push(b34, 65); push(b34, 1); push(b34, 106); push(b34, 33); push(b34, 4)
+    push(b34, 12); push(b34, 0); push(b34, 11); push(b34, 11)
+    push(b34, 32); push(b34, 3); push(b34, 65); push(b34, 1); push(b34, 118); push(b34, 33); push(b34, 3)
+    push(b34, 12); push(b34, 0); push(b34, 11); push(b34, 11)
+    push(b34, 32); push(b34, 0); push(b34, 11)
+    cs = wasm_push_body(cs, b34)
     return cs
 }
 
@@ -7237,7 +7551,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                 if map_get_str(cf, cp + "_op") == "CALL" {
                     let cn = map_get_str(cf, cp + "_s")
                     if str_starts_with(cn, "__rt_") {
-                        if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" {
+                        if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" {
                             fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                         }
                     }
@@ -7249,7 +7563,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 20 }
+    if use_rt == 1 { fn_base = 35 }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64)
     var types_sec: [i64] = []
@@ -7276,7 +7590,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     // Function section
     var fn_sec: [i64] = []
     var total_fns = fc
-    if use_rt == 1 { total_fns = fc + 17 }
+    if use_rt == 1 { total_fns = fc + 32 }
     fn_sec = emit_uleb(fn_sec, total_fns)
     if use_rt == 1 {
         fn_sec = emit_uleb(fn_sec, 3) // 3: __w_alloc (i64)->i64
@@ -7296,6 +7610,21 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         fn_sec = emit_uleb(fn_sec, 5) // 17: __w_str_slice_len (i64,i64,i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 18: __w_str_trim_len (i64)->i64
         fn_sec = emit_uleb(fn_sec, 5) // 19: __w_str_trim_slice_len (i64,i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 20: __w_hash_str (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 2) // 21: __w_map_new ()->i64
+        fn_sec = emit_uleb(fn_sec, 5) // 22: __w_map_slot (i64,i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 5) // 23: __w_map_set_i64 (i64,i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 24: __w_map_get_i64 (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 5) // 25: __w_map_get_or (i64,i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 26: __w_map_inc (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 27: __w_map_has (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 28: __w_map_len (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 5) // 29: __w_map_set_str (i64,i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 30: __w_map_get_str (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 31: __w_map_keys (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 32: __w_str_split (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 33: __w_sort_i64 (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 34: __w_sort_str (i64)->i64
     }
     var fi: i64 = 0
     while fi < fc {
