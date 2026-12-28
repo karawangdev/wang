@@ -1,0 +1,23 @@
+{
+  "name": "tree-sitter-wang",
+  "version": "0.1.0",
+  "description": "Wang (.wg) grammar for tree-sitter (Neovim, Zed, Helix)",
+  "repository": "github:karawangdev/wang",
+  "license": "AGPL-3.0",
+  "main": "bindings/node",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "keywords": ["incremental", "parsing", "tree-sitter", "wang", "wg"],
+  "tree-sitter": [
+    {
+      "scope": "source.wang",
+      "file-types": ["wg"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "devDependencies": {
+    "tree-sitter-cli": "^0.24.0"
+  }
+}

@@ -1,9 +1,19 @@
 {
   "name": "wang-lang",
   "displayName": "Wang Language (.wg)",
-  "description": "Syntax highlighting for the Wang (.wg) programming language",
+  "description": "Syntax highlighting and language support for the Wang (.wg) programming language by KarawangDev.",
   "version": "1.2.0",
   "publisher": "karawangdev",
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/karawangdev/wang",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/karawangdev/wang.git"
+  },
+  "bugs": {
+    "url": "https://github.com/karawangdev/wang/issues"
+  },
+  "keywords": ["wang", "wg", "karawangdev", "compiler", "systems", "language"],
   "engines": {
     "vscode": "^1.75.0"
   },
@@ -12,7 +22,7 @@
     "languages": [
       {
         "id": "wang",
-        "aliases": ["Wang", "wang"],
+        "aliases": ["Wang", "wang", "wg"],
         "extensions": [".wg"],
         "configuration": "./language-configuration.json"
       }
