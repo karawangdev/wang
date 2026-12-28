@@ -344,6 +344,9 @@ static const char * wg_fn_op_2(long long wg_v_b, long long wg_v_b1);
 static const char * wg_fn_rewrite_str_expr(WgVecStr wg_v_raw_toks, WgVecStr wg_v_raw_tys);
 static const char * wg_fn_c_num_lit(const char * wg_v_s);
 static const char * wg_fn_c_fn_name(const char * wg_v_name);
+static bool wg_fn_is_safe_loop_builtin(const char * wg_v_nm);
+static bool wg_fn_is_alloc_str_builtin(const char * wg_v_nm);
+static bool wg_fn_loop_arena_safe(WgVecStr wg_v_tk_text, WgVecI64 wg_v_tk_kind, long long wg_v_brace_pos, long long wg_v_nt, WgVecStr wg_v_outer_names, WgVecStr wg_v_outer_tys);
 static const char * wg_fn_find_out_path(void);
 static const char * wg_fn_dir_of(const char * wg_v_path);
 static const char * wg_fn_load_with_imports(const char * wg_v_entry);
@@ -1075,6 +1078,74 @@ static const char * wg_fn_c_fn_name(const char * wg_v_name) {
     return wg_str_cat("wg_fn_", wg_v_name);
 }
 
+static bool wg_fn_is_safe_loop_builtin(const char * wg_v_nm) {
+    return wg_str_eq(wg_v_nm, "str_len")||wg_str_eq(wg_v_nm, "str_byte")||wg_str_eq(wg_v_nm, "str_eq")||wg_str_eq(wg_v_nm, "str_contains")||wg_str_eq(wg_v_nm, "str_starts_with")||wg_str_eq(wg_v_nm, "str_ends_with")||wg_str_eq(wg_v_nm, "str_index_of")||wg_str_eq(wg_v_nm, "str_is_i64")||wg_str_eq(wg_v_nm, "str_cat")||wg_str_eq(wg_v_nm, "str_sub")||wg_str_eq(wg_v_nm, "str_slice")||wg_str_eq(wg_v_nm, "str_trim")||wg_str_eq(wg_v_nm, "str_replace")||wg_str_eq(wg_v_nm, "str_upper")||wg_str_eq(wg_v_nm, "str_lower")||wg_str_eq(wg_v_nm, "str_repeat")||wg_str_eq(wg_v_nm, "i64_to_str")||wg_str_eq(wg_v_nm, "f64_to_str")||wg_str_eq(wg_v_nm, "print")||wg_str_eq(wg_v_nm, "print_num")||wg_str_eq(wg_v_nm, "eprint")||wg_str_eq(wg_v_nm, "assert");
+}
+
+static bool wg_fn_is_alloc_str_builtin(const char * wg_v_nm) {
+    return wg_str_eq(wg_v_nm, "str_cat")||wg_str_eq(wg_v_nm, "str_sub")||wg_str_eq(wg_v_nm, "str_slice")||wg_str_eq(wg_v_nm, "str_trim")||wg_str_eq(wg_v_nm, "str_replace")||wg_str_eq(wg_v_nm, "str_upper")||wg_str_eq(wg_v_nm, "str_lower")||wg_str_eq(wg_v_nm, "str_repeat")||wg_str_eq(wg_v_nm, "i64_to_str")||wg_str_eq(wg_v_nm, "f64_to_str");
+}
+
+static bool wg_fn_loop_arena_safe(WgVecStr wg_v_tk_text, WgVecI64 wg_v_tk_kind, long long wg_v_brace_pos, long long wg_v_nt, WgVecStr wg_v_outer_names, WgVecStr wg_v_outer_tys) {
+        if (wg_v_brace_pos>=wg_v_nt||(!wg_str_eq(wg_v_tk_text.data[wg_v_brace_pos], "{"))) {return false;
+    }
+    long long wg_v_d=1LL;
+    long long wg_v_i=wg_v_brace_pos+1LL;
+    bool wg_v_has_alloc=false;
+    WgVecStr wg_v_local_decls={0};
+        while (wg_v_i<wg_v_nt&&wg_v_d>0LL) {
+        const char * wg_v_tx=wg_v_tk_text.data[wg_v_i];
+        long long wg_v_k=wg_v_tk_kind.data[wg_v_i];
+            if (wg_str_eq(wg_v_tx, "{")) {
+            wg_v_d=wg_v_d+1LL;
+            wg_v_i=wg_v_i+1LL;
+            continue;
+        }
+            if (wg_str_eq(wg_v_tx, "}")) {
+            wg_v_d=wg_v_d-1LL;
+            wg_v_i=wg_v_i+1LL;
+            continue;
+        }
+            if (wg_str_eq(wg_v_tx, "for")||wg_str_eq(wg_v_tx, "while")||wg_str_eq(wg_v_tx, "return")||wg_str_eq(wg_v_tx, "break")||wg_str_eq(wg_v_tx, "continue")||wg_str_eq(wg_v_tx, "defer")||wg_str_eq(wg_v_tx, "match")||wg_v_k==23LL) {
+            return false;
+        }
+            if (wg_v_k==5LL||wg_v_k==6LL) {
+                if (wg_v_i+1LL<wg_v_nt&&wg_v_tk_kind.data[wg_v_i+1LL]==15LL) {
+                wg_vec_str_push(&wg_v_local_decls,wg_v_tk_text.data[wg_v_i+1LL]);
+            }
+            wg_v_i=wg_v_i+1LL;
+            continue;
+        }
+            if (wg_v_k==17LL) {
+                if (wg_v_i+1LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_i+1LL], "+")) {wg_v_has_alloc=true;
+            }
+                if (wg_v_i>wg_v_brace_pos&&wg_str_eq(wg_v_tk_text.data[wg_v_i-1LL], "+")) {wg_v_has_alloc=true;
+            }
+        }
+            if (wg_v_k==15LL&&wg_v_i+1LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_i+1LL], "(")) {
+                if (!wg_fn_is_safe_loop_builtin(wg_v_tx)) {return false;
+            }
+                if (wg_fn_is_alloc_str_builtin(wg_v_tx)) {wg_v_has_alloc=true;
+            }
+            wg_v_i=wg_v_i+1LL;
+            continue;
+        }
+            if (wg_v_k==15LL&&wg_v_i+1LL<wg_v_nt) {
+            const char * wg_v_nxt=wg_v_tk_text.data[wg_v_i+1LL];
+                if (wg_str_eq(wg_v_nxt, "=")||wg_str_eq(wg_v_nxt, "+=")||wg_str_eq(wg_v_nxt, "-=")||wg_str_eq(wg_v_nxt, "*=")||wg_str_eq(wg_v_nxt, "/=")||wg_str_eq(wg_v_nxt, "%=")) {
+                    if (!wg_fn_has_str(wg_v_local_decls,wg_v_tx)) {
+                    const char * wg_v_oty=wg_fn_lookup_str_map(wg_v_outer_names,wg_v_outer_tys,wg_v_tx,"");
+                        if ((!wg_str_eq(wg_v_oty, "i64"))&&(!wg_str_eq(wg_v_oty, "f64"))&&(!wg_str_eq(wg_v_oty, "bool"))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        wg_v_i=wg_v_i+1LL;
+    }
+    return wg_v_has_alloc&&wg_v_d==0LL;
+}
+
 static const char * wg_fn_find_out_path(void) {
     long long wg_v_n=wg_args_count();
     long long wg_v_i=1LL;
@@ -1647,6 +1718,7 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
     bool wg_v_u_args=false;
     bool wg_v_u_proc=false;
     bool wg_v_u_pty=false;
+    bool wg_v_u_arena_mark=false;
     bool wg_v_u_str_extra=false;
     bool wg_v_u_map=false;
     bool wg_v_u_fs_lines=false;
@@ -2127,6 +2199,7 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         bool wg_v_stmt_is_decl=false;
         const char * wg_v_stmt_lhs="";
         const char * wg_v_stmt_ty="";
+        WgVecI64 wg_v_arena_reset_depths={0};
             while (wg_v_p<wg_v_nt&&wg_v_depth>0LL) {
             long long wg_v_tk=wg_v_tk_kind.data[wg_v_p];
             const char * wg_v_tt=wg_v_tk_text.data[wg_v_p];
@@ -2176,6 +2249,17 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
                     wg_v_buf=wg_v_empty_buf;
                     wg_v_buf_ty=wg_v_empty_ty;
                     wg_v_need_semi=false;
+                }
+                long long wg_v_ard_n=wg_v_arena_reset_depths.len;
+                    if (wg_v_ard_n>0LL&&wg_v_arena_reset_depths.data[wg_v_ard_n-1LL]==wg_v_depth+1LL) {
+                    wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_fn_ind_str(wg_v_depth+1LL), "wg_arena_reset(_wg_am);"));
+                    WgVecI64 wg_v_new_ard={0};
+                    long long wg_v_ai_r=0LL;
+                        while (wg_v_ai_r<wg_v_ard_n-1LL) {
+                        wg_vec_i64_push(&wg_v_new_ard,wg_v_arena_reset_depths.data[wg_v_ai_r]);
+                        wg_v_ai_r=wg_v_ai_r+1LL;
+                    }
+                    wg_v_arena_reset_depths=wg_v_new_ard;
                 }
                 wg_vec_str_push(&wg_v_buf,"}");
                 wg_vec_str_push(&wg_v_buf_ty,"p");
@@ -2436,6 +2520,17 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
                         if (wg_v_is_incl) {wg_v_cmp_op=" <= ";
                     }
                     wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat("for (long long wg_v_", wg_v_it_name), " = "), wg_v_lo_s), "; wg_v_"), wg_v_it_name), wg_v_cmp_op), wg_v_hi_s), "; wg_v_"), wg_v_it_name), "++)"));
+                        if (wg_v_p<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p], "{")&&wg_fn_loop_arena_safe(wg_v_tk_text,wg_v_tk_kind,wg_v_p,wg_v_nt,wg_v_sym_names,wg_v_sym_tys)) {
+                        wg_v_u_arena_mark=true;
+                        wg_v_depth=wg_v_depth+1LL;
+                        wg_vec_i64_push(&wg_v_arena_reset_depths,wg_v_depth);
+                        wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_str_cat(wg_fn_ind_str(wg_v_depth-1LL), wg_str_join(wg_v_buf,"")), " {"));
+                        wg_vec_str_push(&wg_v_body_out,wg_str_cat(wg_fn_ind_str(wg_v_depth), "WgMark _wg_am = wg_arena_mark();"));
+                        wg_v_buf=wg_v_empty_buf;
+                        wg_v_buf_ty=wg_v_empty_ty;
+                        wg_v_need_semi=false;
+                        wg_v_p=wg_v_p+1LL;
+                    }
                     }else  {
                     const char * wg_v_arr_s=wg_str_join(wg_v_tgt_a,"");
                     const char * wg_v_arr_raw="";
@@ -2965,6 +3060,15 @@ static void wg_fn_run_compiler(const char * wg_v_src_p, const char * wg_v_cmd, b
         if (wg_v_u_str_sub) {
         wg_vec_str_push(&wg_v_out,"static const char *wg_sub_last_s = NULL; static long long wg_sub_last_l = 0;");
         wg_vec_str_push(&wg_v_out,"static const char *wg_str_sub(const char *s, long long st, long long en) { if (!s) return \"\"; long long l = (s == wg_sub_last_s) ? wg_sub_last_l : (wg_sub_last_s = s, wg_sub_last_l = (long long)strlen(s)); if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\"; size_t n = (size_t)(en - st); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + st, n); o[n] = '\\0'; return o; }");
+    }
+        if (wg_v_u_arena_mark) {
+        wg_vec_str_push(&wg_v_out,"typedef struct { WgChunk *c; unsigned char *cur; } WgMark;");
+        wg_vec_str_push(&wg_v_out,"WG_INLINE WgMark wg_arena_mark(void) { WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }");
+            if (wg_v_u_str_sub) {
+            wg_vec_str_push(&wg_v_out,"WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; wg_sub_last_s = NULL; } }");
+            }else  {
+            wg_vec_str_push(&wg_v_out,"WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; } }");
+        }
     }
         if (wg_v_u_str_join) {
         wg_vec_str_push(&wg_v_out,"static const char *wg_str_join(WgVecStr v, const char *sep) { if (!sep) sep = \"\"; if (v.len == 0) return \"\"; size_t sl = strlen(sep), tot = 0; for (long long i = 0; i < v.len; i++) { tot += v.data[i] ? strlen(v.data[i]) : 0; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep, sl); q += sl; } const char *s = v.data[i] ? v.data[i] : \"\"; size_t l = strlen(s); memcpy(q, s, l); q += l; } *q = '\\0'; return o; }");

@@ -558,6 +558,73 @@ fn c_fn_name(name: str) -> str {
     return "wg_fn_" + name
 }
 
+fn is_safe_loop_builtin(nm: str) -> bool {
+    return nm == "str_len" || nm == "str_byte" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
+}
+
+fn is_alloc_str_builtin(nm: str) -> bool {
+    return nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str"
+}
+
+// Conservative escape analysis for loop-scoped arena reset:
+// Returns true ONLY when every allocation inside the loop body is guaranteed dead at end of iteration.
+fn loop_arena_safe(tk_text: [str], tk_kind: [i64], brace_pos: i64, nt: i64, outer_names: [str], outer_tys: [str]) -> bool {
+    if brace_pos >= nt || tk_text[brace_pos] != "{" { return false }
+    var d: i64 = 1
+    var i = brace_pos + 1
+    var has_alloc = false
+    var local_decls: [str] = []
+    while i < nt && d > 0 {
+        let tx = tk_text[i]
+        let k = tk_kind[i]
+        if tx == "{" {
+            d = d + 1
+            i = i + 1
+            continue
+        }
+        if tx == "}" {
+            d = d - 1
+            i = i + 1
+            continue
+        }
+        // Disallow control-flow escapes, nested loops, f-strings, match, defer, indexing write
+        if tx == "for" || tx == "while" || tx == "return" || tx == "break" || tx == "continue" || tx == "defer" || tx == "match" || k == 23 {
+            return false
+        }
+        if k == 5 || k == 6 {
+            if i + 1 < nt && tk_kind[i + 1] == 15 {
+                push(local_decls, tk_text[i + 1])
+            }
+            i = i + 1
+            continue
+        }
+        if k == 17 {
+            if i + 1 < nt && tk_text[i + 1] == "+" { has_alloc = true }
+            if i > brace_pos && tk_text[i - 1] == "+" { has_alloc = true }
+        }
+        if k == 15 && i + 1 < nt && tk_text[i + 1] == "(" {
+            if !is_safe_loop_builtin(tx) { return false }
+            if is_alloc_str_builtin(tx) { has_alloc = true }
+            i = i + 1
+            continue
+        }
+        // Check assignment target (disallow mutating outer non-scalar variables!)
+        if k == 15 && i + 1 < nt {
+            let nxt = tk_text[i + 1]
+            if nxt == "=" || nxt == "+=" || nxt == "-=" || nxt == "*=" || nxt == "/=" || nxt == "%=" {
+                if !has_str(local_decls, tx) {
+                    let oty = lookup_str_map(outer_names, outer_tys, tx, "")
+                    if oty != "i64" && oty != "f64" && oty != "bool" {
+                        return false
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return has_alloc && d == 0
+}
+
 fn find_out_path() -> str {
     let n = args_count()
     var i: i64 = 1
@@ -1131,6 +1198,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_args = false
     var u_proc = false
     var u_pty = false
+    var u_arena_mark = false
     var u_str_extra = false
     var u_map = false
     var u_fs_lines = false
@@ -1581,6 +1649,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         var stmt_is_decl = false
         var stmt_lhs = ""
         var stmt_ty = ""
+        var arena_reset_depths: [i64] = []
 
         while p < nt && depth > 0 {
             let tk = tk_kind[p]
@@ -1633,6 +1702,17 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     buf = empty_buf
                     buf_ty = empty_ty
                     need_semi = false
+                }
+                let ard_n = len(arena_reset_depths)
+                if ard_n > 0 && arena_reset_depths[ard_n - 1] == depth + 1 {
+                    push(body_out, ind_str(depth + 1) + "wg_arena_reset(_wg_am);")
+                    var new_ard: [i64] = []
+                    var ai_r: i64 = 0
+                    while ai_r < ard_n - 1 {
+                        push(new_ard, arena_reset_depths[ai_r])
+                        ai_r = ai_r + 1
+                    }
+                    arena_reset_depths = new_ard
                 }
                 push(buf, "}")
                 push(buf_ty, "p")
@@ -1873,6 +1953,17 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     var cmp_op = " < "
                     if is_incl { cmp_op = " <= " }
                     push(buf, "for (long long wg_v_" + it_name + " = " + lo_s + "; wg_v_" + it_name + cmp_op + hi_s + "; wg_v_" + it_name + "++)")
+                    if p < nt && tk_text[p] == "{" && loop_arena_safe(tk_text, tk_kind, p, nt, sym_names, sym_tys) {
+                        u_arena_mark = true
+                        depth = depth + 1
+                        push(arena_reset_depths, depth)
+                        push(body_out, ind_str(depth - 1) + str_join(buf, "") + " {")
+                        push(body_out, ind_str(depth) + "WgMark _wg_am = wg_arena_mark();")
+                        buf = empty_buf
+                        buf_ty = empty_ty
+                        need_semi = false
+                        p = p + 1
+                    }
                 } else {
                     let arr_s = str_join(tgt_a, "")
                     var arr_raw = ""
@@ -2383,6 +2474,15 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if u_str_sub {
         push(out, "static const char *wg_sub_last_s = NULL; static long long wg_sub_last_l = 0;")
         push(out, "static const char *wg_str_sub(const char *s, long long st, long long en) { if (!s) return \"\"; long long l = (s == wg_sub_last_s) ? wg_sub_last_l : (wg_sub_last_s = s, wg_sub_last_l = (long long)strlen(s)); if (st < 0) st = 0; if (en > l) en = l; if (en <= st) return \"\"; size_t n = (size_t)(en - st); char *o = (char *)wg_alloc(n + 1); memcpy(o, s + st, n); o[n] = '\\0'; return o; }")
+    }
+    if u_arena_mark {
+        push(out, "typedef struct { WgChunk *c; unsigned char *cur; } WgMark;")
+        push(out, "WG_INLINE WgMark wg_arena_mark(void) { WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }")
+        if u_str_sub {
+            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; wg_sub_last_s = NULL; } }")
+        } else {
+            push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; } }")
+        }
     }
     if u_str_join {
         push(out, "static const char *wg_str_join(WgVecStr v, const char *sep) { if (!sep) sep = \"\"; if (v.len == 0) return \"\"; size_t sl = strlen(sep), tot = 0; for (long long i = 0; i < v.len; i++) { tot += v.data[i] ? strlen(v.data[i]) : 0; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep, sl); q += sl; } const char *s = v.data[i] ? v.data[i] : \"\"; size_t l = strlen(s); memcpy(q, s, l); q += l; } *q = '\\0'; return o; }")
