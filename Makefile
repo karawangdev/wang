@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 clean
+.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -25,6 +25,17 @@ bootstrap: wangc
 
 verify-selfhost: wangc
 	sh bootstrap/verify.sh
+
+# True native zero-C/zero-LLVM self-hosting fixed point (wang_ir -> s1 -> s2, 0 differing bytes before LC_CODE_SIGNATURE)
+verify-native-selfhost: wangc
+	./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_s0
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wang_ir_s0 >/dev/null 2>&1 || true
+	/tmp/wang_ir_s0 tools/wang_ir.wg -o /tmp/wang_ir_ns1
+	/tmp/wang_ir_ns1 tools/wang_ir.wg -o /tmp/wang_ir_ns2
+	/tmp/wang_ir_ns2 examples/fib.wg -o /tmp/wang_ir_ns_fib
+	test "$$(/tmp/wang_ir_ns_fib)" = "102334155"
+	python3 -c 'import struct; b1=open("/tmp/wang_ir_ns1","rb").read(); b2=open("/tmp/wang_ir_ns2","rb").read(); assert len(b1)==len(b2); n=struct.unpack_from("<I",b1,16)[0]; o=32; s=len(b1); exec("for _ in range(n):\n c,cs=struct.unpack_from(\"<II\",b1,o)\n if c==0x1D: s=struct.unpack_from(\"<I\",b1,o+8)[0]; break\n o+=cs"); d=[i for i in range(s) if b1[i]!=b2[i]]; assert not d, f"diff at {d[:8]}"; print(f"TRUE NATIVE SELF-HOSTING FIXED POINT PASS ({s} bytes before LC_CODE_SIGNATURE, 0 diffs!)")'
+	rm -f /tmp/wang_ir_s0 /tmp/wang_ir_ns1 /tmp/wang_ir_ns2 /tmp/wang_ir_ns_fib
 
 test-stdlib: wangc
 	./wangc build tests/stdlib.wg -o /tmp/wg_stdlib --strip

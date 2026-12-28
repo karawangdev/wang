@@ -695,6 +695,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_size" { return "__rt_fs_size" }
     if name == "fs_read" { return "__rt_fs_read" }
     if name == "fs_write" { return "__rt_fs_write" }
+    if name == "fs_write_bytes" { return "__rt_fs_write_bytes" }
+    if name == "proc_run" { return "__rt_proc_run" }
+    if name == "input" { return "__rt_input" }
+    if name == "jit_exec_arm64" { return "__rt_jit_exec_arm64" }
     if name == "fs_append" { return "__rt_fs_append" }
     if name == "fs_cat" { return "__rt_fs_cat" }
     if name == "time_ms" { return "__rt_time_ms" }
@@ -723,7 +727,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" {
+    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" || name == "proc_run" || name == "input" {
         return 1
     }
     return 0
@@ -6751,6 +6755,134 @@ fn emit_runtime_routines(st: i64) -> void {
     let _fwx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _fwx2 = ac_emit(st, arm_ret())
 
+    // __rt_fs_write_bytes(path: x0, vec_i64: x1) -> bool: x0 (writes raw bytes with mode 0755)
+    ac_reg_fn(st, "__rt_fs_write_bytes")
+    let _fwb0 = ac_emit(st, arm_stp_pre_off(29, 30, 31, -48))
+    let _fwb1 = ac_emit(st, arm_stp_pair_off(19, 20, 31, 16))
+    let _fwb2 = ac_emit(st, arm_stp_pair_off(21, 22, 31, 32))
+    let _fwb3 = ac_emit(st, arm_sub_sp(16))
+    let _fwb4 = ac_emit(st, arm_str_slot(0, 31, 0))   // path
+    let _fwb5 = ac_emit(st, arm_ldr_slot(19, 1, 1))   // len
+    let _fwb6 = ac_emit(st, arm_ldr_slot(20, 1, 0))   // data ([i64])
+    // Allocate len bytes (at least 1 byte so ptr is valid)
+    let _fwb7 = ac_emit(st, arm_add_imm(0, 19, 1))
+    let bl_fwba = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_fwba, "__rt_alloc", 0)
+    let _fwb8 = ac_emit(st, arm_mov_reg(21, 0))       // byte buf
+    // Copy low byte of each i64 element into byte buf
+    let _fwb9 = ac_emit(st, arm_movz(12, 0))
+    let fwb_cloop = ac_pc(st)
+    let _fwba = ac_emit(st, arm_cmp_reg(12, 19))
+    let fwb_cdone = ac_emit(st, arm_b_cond(10, 0))
+    let _fwbb = ac_emit(st, arm_ldr_idx8(11, 20, 12))
+    let _fwbc = ac_emit(st, arm_strb_idx(11, 21, 12))
+    let _fwbd = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _fwbe = ac_emit(st, arm_b(fwb_cloop - ac_pc(st)))
+    ac_patch(st, fwb_cdone, arm_b_cond(10, ac_pc(st) - fwb_cdone))
+    // Open path with O_WRONLY|O_CREAT|O_TRUNC, mode 0755 (493)
+    let _fwbf = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    ac_imm64(st, 1, o_wcreat)
+    ac_imm64(st, 2, 493)
+    emit_open_call(st)
+    let _fwbg = ac_emit(st, arm_cmp_reg(0, 31))
+    let fwb_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _fwbh = ac_emit(st, arm_mov_reg(22, 0))       // fd
+    // Write loop handling short writes
+    let _fwbi = ac_emit(st, arm_movz(12, 0))
+    let _fwbj = ac_emit(st, arm_str_slot(12, 31, 1))  // off
+    let fwb_wloop = ac_pc(st)
+    let _fwbk = ac_emit(st, arm_ldr_slot(12, 31, 1))
+    let _fwbl = ac_emit(st, arm_cmp_reg(12, 19))
+    let fwb_wdone = ac_emit(st, arm_b_cond(10, 0))
+    let _fwbm = ac_emit(st, arm_mov_reg(0, 22))
+    let _fwbn = ac_emit(st, arm_add_reg(1, 21, 12))
+    let _fwbo = ac_emit(st, arm_sub_reg(2, 19, 12))
+    let _fwbp = ac_emit(st, arm_movz(sys_reg, sys_write))
+    let _fwbq = ac_emit(st, svc_insn)
+    let _fwbr = ac_emit(st, arm_cmp_reg(0, 31))
+    let fwb_werr = ac_emit(st, arm_b_cond(13, 0))
+    let _fwbs = ac_emit(st, arm_ldr_slot(12, 31, 1))
+    let _fwbt = ac_emit(st, arm_add_reg(12, 12, 0))
+    let _fwbu = ac_emit(st, arm_str_slot(12, 31, 1))
+    let _fwbv = ac_emit(st, arm_b(fwb_wloop - ac_pc(st)))
+    ac_patch(st, fwb_wdone, arm_b_cond(10, ac_pc(st) - fwb_wdone))
+    ac_patch(st, fwb_werr, arm_b_cond(13, ac_pc(st) - fwb_werr))
+    let _fwbw = ac_emit(st, arm_mov_reg(0, 22))
+    let _fwbx = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _fwby = ac_emit(st, svc_insn)
+    let _fwbz = ac_emit(st, arm_movz(0, 1))
+    let fwb_ok = ac_emit(st, arm_b(0))
+    ac_patch(st, fwb_bad, arm_b_cond(11, ac_pc(st) - fwb_bad))
+    let _fwbz0 = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, fwb_ok, arm_b(ac_pc(st) - fwb_ok))
+    let _fwbx0 = ac_emit(st, arm_add_sp(16))
+    let _fwbx1 = ac_emit(st, arm_ldp_pair_off(19, 20, 31, 16))
+    let _fwbx2 = ac_emit(st, arm_ldp_pair_off(21, 22, 31, 32))
+    let _fwbx3 = ac_emit(st, arm_ldp_post_off(29, 30, 31, 48))
+    let _fwbx4 = ac_emit(st, arm_ret())
+
+    // __rt_proc_run(cmd: x0) -> str: x0 (runs /bin/sh -c cmd on macOS ARM64 via fork/execve/wait4)
+    ac_reg_fn(st, "__rt_proc_run")
+    if is_linux == 0 {
+        let _pr0 = ac_emit(st, arm_stp_pre_off(29, 30, 31, -32))
+        let _pr1 = ac_emit(st, arm_stp_pair_off(19, 20, 31, 16))
+        let _pr2 = ac_emit(st, arm_mov_reg(19, 0))          // cmd
+        // fork() on Darwin ARM64: x16=2, svc #0x80; carry set=err, x1!=0=child, x1==0=parent(x0=pid)
+        let _pr3 = ac_emit(st, arm_movz(16, 2))
+        let _pr4 = ac_emit(st, svc_insn)
+        let pr_err = ac_emit(st, arm_b_cond(2, 0))          // b.cs err
+        let pr_child = ac_emit(st, arm_cbnz(1, 0))          // cbnz x1, child
+        // Parent: wait4(pid, &status, 0, NULL)
+        let _pr5 = ac_emit(st, arm_sub_sp(16))
+        let _pr6 = ac_emit(st, arm_add_imm(1, 31, 0))
+        let _pr7 = ac_emit(st, arm_movz(2, 0))
+        let _pr8 = ac_emit(st, arm_movz(3, 0))
+        let _pr9 = ac_emit(st, arm_movz(16, 7))
+        let _pra = ac_emit(st, svc_insn)
+        let _prb = ac_emit(st, arm_add_sp(16))
+        let pr_done = ac_emit(st, arm_b(0))
+        // Child: execve("/bin/sh", ["/bin/sh", "-c", cmd, NULL], NULL)
+        ac_patch(st, pr_child, arm_cbnz(1, ac_pc(st) - pr_child))
+        let _prc0 = ac_emit(st, arm_sub_sp(64))
+        ac_imm64(st, 9, 29400045130965551)                  // "/bin/sh\0"
+        let _prc1 = ac_emit(st, arm_str_slot(9, 31, 4))     // [sp+32]
+        let _prc2 = ac_emit(st, arm_movz(10, 25389))        // "-c\0"
+        let _prc3 = ac_emit(st, arm_str_slot(10, 31, 5))    // [sp+40]
+        let _prc4 = ac_emit(st, arm_add_imm(9, 31, 32))
+        let _prc5 = ac_emit(st, arm_add_imm(10, 31, 40))
+        let _prc6 = ac_emit(st, arm_str_slot(9, 31, 0))     // argv[0]
+        let _prc7 = ac_emit(st, arm_str_slot(10, 31, 1))    // argv[1]
+        let _prc8 = ac_emit(st, arm_str_slot(19, 31, 2))    // argv[2]
+        let _prc9 = ac_emit(st, arm_str_slot(31, 31, 3))    // argv[3]=NULL
+        let _prca = ac_emit(st, arm_mov_reg(0, 9))
+        let _prcb = ac_emit(st, arm_add_imm(1, 31, 0))
+        let _prcc = ac_emit(st, arm_movz(2, 0))
+        let _prcd = ac_emit(st, arm_movz(16, 59))           // SYS_execve
+        let _prce = ac_emit(st, svc_insn)
+        let _prcf = ac_emit(st, arm_movz(0, 127))
+        let _prcg = ac_emit(st, arm_movz(16, 1))            // SYS_exit
+        let _prch = ac_emit(st, svc_insn)
+        ac_patch(st, pr_err, arm_b_cond(2, ac_pc(st) - pr_err))
+        ac_patch(st, pr_done, arm_b(ac_pc(st) - pr_done))
+        ac_emit_adr_empty(st, 0)
+        let _prx0 = ac_emit(st, arm_ldp_pair_off(19, 20, 31, 16))
+        let _prx1 = ac_emit(st, arm_ldp_post_off(29, 30, 31, 32))
+        let _prx2 = ac_emit(st, arm_ret())
+    } else {
+        ac_emit_adr_empty(st, 0)
+        let _prl = ac_emit(st, arm_ret())
+    }
+
+    // __rt_input(prompt: x0) -> str: x0 (minimal stub returning "")
+    ac_reg_fn(st, "__rt_input")
+    ac_emit_adr_empty(st, 0)
+    let _inp_r = ac_emit(st, arm_ret())
+
+    // __rt_jit_exec_arm64(bytes: x0) -> i64: x0 (stub in native self-host Stage 1)
+    ac_reg_fn(st, "__rt_jit_exec_arm64")
+    let _jit_0 = ac_emit(st, arm_movz(0, 1))
+    let _jit_r = ac_emit(st, arm_ret())
+
     // __rt_fs_append(path: x0, content: x1) -> bool: x0
     let o_wappend = map_get_i64(st, "o_wappend")
     ac_reg_fn(st, "__rt_fs_append")
@@ -9617,7 +9749,14 @@ fn wasm_name(out: [i64], s: str) -> [i64] {
     return b
 }
 
-fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, lbl_to_blk: i64, blk_idx: i64, num_blks: i64, pc_local: i64, use_rt: i64, fn_base: i64, imp_shift: i64) -> [i64] {
+fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
+    let lbl_to_blk = map_get_i64(wctx, "lbl_to_blk")
+    let blk_idx = map_get_i64(wctx, "blk_idx")
+    let num_blks = map_get_i64(wctx, "num_blks")
+    let pc_local = map_get_i64(wctx, "pc_local")
+    let use_rt = map_get_i64(wctx, "use_rt")
+    let fn_base = map_get_i64(wctx, "fn_base")
+    let imp_shift = map_get_i64(wctx, "imp_shift")
     var out = body
     let p = "i" + i64_to_str(k)
     let op = map_get_str(f, p + "_op")
@@ -11059,13 +11198,22 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
             push(body, 1); push(body, 127)
         }
 
+        let wctx = map_new()
+        map_set_i64(wctx, "lbl_to_blk", lbl_to_blk)
+        map_set_i64(wctx, "blk_idx", 0)
+        map_set_i64(wctx, "num_blks", 1)
+        map_set_i64(wctx, "pc_local", pc_local)
+        map_set_i64(wctx, "use_rt", use_rt)
+        map_set_i64(wctx, "fn_base", fn_base)
+        map_set_i64(wctx, "imp_shift", imp_shift)
         if need_pc == 0 {
             k = 0
             while k < icnt {
-                body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, 0, 1, pc_local, use_rt, fn_base, imp_shift)
+                body = wasm_emit_inst(body, ir, f, k, wctx)
                 k = k + 1
             }
         } else {
+            map_set_i64(wctx, "num_blks", nblks)
             push(body, 2); push(body, 64)
             push(body, 3); push(body, 64)
             var bi: i64 = 0
@@ -11081,9 +11229,10 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                 let sidx = bs[bi]
                 var eidx = icnt
                 if bi + 1 < nblks { eidx = bs[bi + 1] }
+                map_set_i64(wctx, "blk_idx", bi)
                 k = sidx
                 while k < eidx {
-                    body = wasm_emit_inst(body, ir, f, k, lbl_to_blk, bi, nblks, pc_local, use_rt, fn_base, imp_shift)
+                    body = wasm_emit_inst(body, ir, f, k, wctx)
                     k = k + 1
                 }
                 bi = bi + 1
@@ -12706,16 +12855,64 @@ fn emit_c99(ir: i64, out_path: str) -> void {
     print("Emitted C99 from Wang IR: " + out_path + " (" + i64_to_str(str_len(out)) + "B)")
 }
 
+// ── Pure-Wang CLI Arg Helpers (for native self-hosting without stdlib) ───────
+fn ir_arg_has(flag: str) -> bool {
+    let n = args_count()
+    var i: i64 = 1
+    while i < n {
+        if arg(i) == flag { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn ir_arg_val(flag: str, def_val: str) -> str {
+    let n = args_count()
+    let pfx = flag + "="
+    var i: i64 = 1
+    while i < n {
+        let s = arg(i)
+        if str_starts_with(s, pfx) {
+            return str_sub(s, str_len(pfx), str_len(s))
+        }
+        if s == flag && i + 1 < n {
+            return arg(i + 1)
+        }
+        i = i + 1
+    }
+    return def_val
+}
+
+fn ir_args_pos() -> [str] {
+    var out: [str] = []
+    let n = args_count()
+    var i: i64 = 1
+    while i < n {
+        let s = arg(i)
+        if s == "-o" {
+            i = i + 2
+            continue
+        }
+        if str_starts_with(s, "-") {
+            i = i + 1
+            continue
+        }
+        push(out, s)
+        i = i + 1
+    }
+    return out
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 fn main() -> i64 {
     var do_opt: i64 = 1
-    if arg_has("--no-opt") { do_opt = 0 }
-    if arg_has("--repl") {
+    if ir_arg_has("--no-opt") { do_opt = 0 }
+    if ir_arg_has("--repl") {
         run_repl_ir(do_opt)
         return 0
     }
-    let eval_expr = arg_val("--eval", "")
+    let eval_expr = ir_arg_val("--eval", "")
     if eval_expr != "" {
         var esrc = "fn main() -> i64 {\n"
         if str_starts_with(eval_expr, "print(") || str_starts_with(eval_expr, "print_num(") {
@@ -12729,7 +12926,7 @@ fn main() -> i64 {
         os_exit(erc)
         return 0
     }
-    let pos = args_pos()
+    let pos = ir_args_pos()
     if len(pos) < 1 {
         eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|windows-x86_64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
         os_exit(1)
@@ -12741,29 +12938,29 @@ fn main() -> i64 {
     let src = fs_read(in_path)
     let ir = parse_program(src)
     let raw_ops = count_ir_ops(ir)
-    if arg_val("--target", "macos-arm64") == "wasm" {
+    if ir_arg_val("--target", "macos-arm64") == "wasm" {
         map_set_i64(ir, "skip_bin_acc", 1)
     }
-    if arg_has("--no-self-inline") {
+    if ir_arg_has("--no-self-inline") {
         map_set_i64(ir, "skip_self_inline", 1)
     }
-    if arg_has("--no-ctfe") {
+    if ir_arg_has("--no-ctfe") {
         map_set_i64(ir, "skip_ctfe", 1)
     }
-    if arg_has("--no-auto-memo") {
+    if ir_arg_has("--no-auto-memo") {
         map_set_i64(ir, "skip_auto_memo", 1)
     }
-    if arg_has("--no-sroa") {
+    if ir_arg_has("--no-sroa") {
         map_set_i64(ir, "skip_sroa", 1)
     }
-    if arg_has("--no-neon") {
+    if ir_arg_has("--no-neon") {
         map_set_i64(ir, "skip_neon", 1)
     }
     if do_opt == 1 {
         opt_program(ir)
     }
     let opt_ops = count_ir_ops(ir)
-    if arg_has("--stats") {
+    if ir_arg_has("--stats") {
         let fc = map_get_i64(ir, "fn_cnt")
         let sc = map_get_i64(ir, "str_cnt")
         var pct: i64 = 0
@@ -12778,52 +12975,52 @@ fn main() -> i64 {
         }
         return 0
     }
-    if arg_has("--dump-ir") {
+    if ir_arg_has("--dump-ir") {
         dump_ir(ir)
         return 0
     }
-    if arg_has("--dump-regalloc") {
+    if ir_arg_has("--dump-regalloc") {
         dump_regalloc(ir)
         return 0
     }
-    if arg_has("--jit") {
+    if ir_arg_has("--jit") {
         let jrc = jit_run_ir(ir)
         os_exit(jrc)
         return 0
     }
-    let target = arg_val("--target", "macos-arm64")
+    let target = ir_arg_val("--target", "macos-arm64")
     if target == "wasm" {
-        let out_path = arg_val("-o", "a.wasm")
+        let out_path = ir_arg_val("-o", "a.wasm")
         emit_wasm(ir, out_path)
         return 0
     }
     if target == "linux-arm64" {
-        let out_path = arg_val("-o", "a.elf")
+        let out_path = ir_arg_val("-o", "a.elf")
         emit_arm64_linux_elf(ir, out_path)
         return 0
     }
     if target == "windows-arm64" {
-        let out_path = arg_val("-o", "a.exe")
+        let out_path = ir_arg_val("-o", "a.exe")
         emit_windows_arm64_pe(ir, out_path)
         return 0
     }
     if target == "windows-x86_64" {
-        let out_path = arg_val("-o", "a.exe")
+        let out_path = ir_arg_val("-o", "a.exe")
         emit_windows_x86_64_pe(ir, out_path)
         return 0
     }
     if target == "linux-x86_64" {
-        let out_path = arg_val("-o", "a.elf")
+        let out_path = ir_arg_val("-o", "a.elf")
         emit_linux_x86_64_elf(ir, out_path)
         return 0
     }
     if target == "c" {
-        let out_path = arg_val("-o", "a.c")
+        let out_path = ir_arg_val("-o", "a.c")
         emit_c99(ir, out_path)
         return 0
     }
     if target == "macos-arm64" {
-        let out_path = arg_val("-o", "a.out")
+        let out_path = ir_arg_val("-o", "a.out")
         emit_arm64_macho(ir, out_path)
         return 0
     }
