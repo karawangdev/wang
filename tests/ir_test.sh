@@ -274,4 +274,69 @@ test "$OUT_TM_C" = "$WANT_TM" || fail "tco_magic C99 got: [$OUT_TM_C]"
 "$WANG_IR" "$TMPD/tco_magic.wg" --dump-ir | grep -q "jmp L" || fail "TCO did not rewrite gcd to jmp"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + MAP_JIT + WASM + x86_64 ELF64 + C99 + TCO/magic-divmod)."
+# 12. SCEV closed-form loop collapse + --stats
+cat << 'EOF' > "$TMPD/scev.wg"
+fn main() -> i64 {
+    var s: i64 = 0
+    var i: i64 = 0
+    while i < 100000000 {
+        s = s + (i * 3 + 1)
+        i = i + 1
+    }
+    print_num(s)
+    var s2: i64 = 0
+    for j in 5..10 {
+        s2 = s2 + j
+    }
+    print_num(s2)
+    var s3: i64 = 0
+    for k in 1..=100 {
+        s3 = s3 + k
+    }
+    print_num(s3)
+    return 0
+}
+EOF
+WANT_SC="14999999950000000,35,5050,"
+check_parity scev "$TMPD/scev.wg" "$WANT_SC"
+"$WANG_IR" "$TMPD/scev.wg" --dump-ir | grep -q "14999999950000000" || fail "SCEV did not collapse loop_sum(100M)"
+"$WANG_IR" "$TMPD/scev.wg" --stats | grep -q "stats:" || fail "--stats failed"
+ok
+
+# 13. String runtime (x28 bump arena: str_len, +, ==, !=, str_eq, str_contains, str param/return)
+cat << 'EOF' > "$TMPD/str_rt.wg"
+fn greet(who: str) -> str {
+    return "Hello, " + who + "!"
+}
+fn main() -> i64 {
+    let a = "Karawang"
+    let b = "Wang"
+    let g = greet(a)
+    print(g)
+    print_num(str_len(g))
+    print_num(g == "Hello, Karawang!")
+    print_num(g != "Other")
+    print_num(str_eq(b, "Wang"))
+    print_num(str_eq(b, "Kara"))
+    print_num(str_contains(g, "raw"))
+    print_num(str_contains(g, "xyz"))
+    print_num(str_contains(g, ""))
+    let c = a + "-" + b
+    print(c)
+    print_num(str_len(c))
+    return 0
+}
+EOF
+WANT_SR="Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
+"$WANG_IR" "$TMPD/str_rt.wg" --target=macos-arm64 -o "$TMPD/str_rt.arm64" >/dev/null
+OUT_SR_A=$("$TMPD/str_rt.arm64" | tr '\n' ',')
+OUT_SR_J=$("$WANG_IR" "$TMPD/str_rt.wg" --jit | tr '\n' ',')
+"$WANG_IR" "$TMPD/str_rt.wg" --target=c -o "$TMPD/str_rt.c" >/dev/null
+cc -O3 "$TMPD/str_rt.c" -o "$TMPD/str_rt_c"
+OUT_SR_C=$("$TMPD/str_rt_c" | tr '\n' ',')
+test "$OUT_SR_A" = "$WANT_SR" || fail "str_rt ARM64 got: [$OUT_SR_A]"
+test "$OUT_SR_J" = "$WANT_SR" || fail "str_rt JIT got: [$OUT_SR_J]"
+test "$OUT_SR_C" = "$WANT_SR" || fail "str_rt C99 got: [$OUT_SR_C]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (ARM64 Mach-O + MAP_JIT + WASM + x86_64 ELF64 + C99 + SCEV + str_rt)."
