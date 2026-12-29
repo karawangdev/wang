@@ -88,7 +88,7 @@ jobs:
         run: |
           set -e
           for name in hello fib ra; do
-            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=win-x86_64 -o "/tmp/pe_out/${name}.exe"
+            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe"
           done
 
       - name: Upload PE32+ test binaries
