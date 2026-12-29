@@ -228,6 +228,51 @@ jobs:
           }
           EOF
 
+          cat <<'EOF' > /tmp/x64tests/bitwise.wg
+          fn rotl32(x: i64, r: i64) -> i64 {
+              let m: i64 = 4294967295
+              let v = x & m
+              return ((v << r) | (v >> (32 - r))) & m
+          }
+          fn check_ops(a: i64, b: i64) -> i64 {
+              var x: i64 = a & b
+              var y: i64 = a | b
+              var z: i64 = a ^ b
+              var w: i64 = ~a
+              var s1: i64 = a << 5
+              var s2: i64 = (-16) >> 2
+              var c: i64 = a
+              c &= 255
+              c |= 16
+              c ^= 3
+              c <<= 2
+              c >>= 1
+              var p: i64 = 0
+              if (2 & 1 == 0) { p = 99 } else { p = 7 }
+              var p2: i64 = 0
+              if ((2 & 1) == 0) { p2 = 1 } else { p2 = 0 }
+              print_num(x)
+              print_num(y)
+              print_num(z)
+              print_num(w)
+              print_num(s1)
+              print_num(s2)
+              print_num(c)
+              print_num(rotl32(305419896, 8))
+              print_num(p)
+              print_num(p2)
+              print_num(a << 0)
+              print_num(a >> 0)
+              print_num(a & 0)
+              print_num(a | 0)
+              print_num(a ^ 0)
+              return 0
+          }
+          fn main() -> i64 {
+              return check_ops(291, 85)
+          }
+          EOF
+
           cat <<'EOF' > /tmp/x64tests/ml_dfe.wg
           fn leaf_sq(x: i64) -> i64 { return x * x }
           fn mid_pick(x: i64) -> i64 {
@@ -372,6 +417,7 @@ jobs:
           check_elf ml_dfe /tmp/x64tests/ml_dfe.wg "-16,26,"
           check_elf nekat_opt /tmp/x64tests/nekat_opt.wg "292750,27086250,3502,"
           check_elf tst_csel /tmp/x64tests/tst_csel.wg "10625,"
+          check_elf bitwise /tmp/x64tests/bitwise.wg "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291,"
           check_elf str_rt /tmp/x64tests/str_rt.wg "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
           check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
           # Exit code test
@@ -383,12 +429,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 18/18 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 19/19 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -431,7 +477,8 @@ jobs:
             @("gvn_cse.exe", "46650", 0),
             @("ml_dfe.exe", "-16,26", 0),
             @("nekat_opt.exe", "292750,27086250,3502", 0),
-            @("tst_csel.exe", "10625", 0)
+            @("tst_csel.exe", "10625", 0),
+            @("bitwise.exe", "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291", 0)
           )
           $pass = 0
           foreach ($t in $cases) {

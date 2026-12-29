@@ -989,4 +989,53 @@ disasm_raw(wb[raw_ptr:raw_ptr + min(vsize, raw_sz)], "wx64_ra")
 PY
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 44. Native bitwise operators (&, |, ^, ~, <<, >>, &=, |=, ^=, <<=, >>=) + C precedence
+cat << 'EOF' > "$TMPD/bitwise.wg"
+fn rotl32(x: i64, r: i64) -> i64 {
+    let m: i64 = 4294967295
+    let v = x & m
+    return ((v << r) | (v >> (32 - r))) & m
+}
+
+fn check_ops(a: i64, b: i64) -> i64 {
+    var x: i64 = a & b
+    var y: i64 = a | b
+    var z: i64 = a ^ b
+    var w: i64 = ~a
+    var s1: i64 = a << 5
+    var s2: i64 = (-16) >> 2
+    var c: i64 = a
+    c &= 255
+    c |= 16
+    c ^= 3
+    c <<= 2
+    c >>= 1
+    var p: i64 = 0
+    if (2 & 1 == 0) { p = 99 } else { p = 7 }
+    var p2: i64 = 0
+    if ((2 & 1) == 0) { p2 = 1 } else { p2 = 0 }
+    print_num(x)
+    print_num(y)
+    print_num(z)
+    print_num(w)
+    print_num(s1)
+    print_num(s2)
+    print_num(c)
+    print_num(rotl32(305419896, 8))
+    print_num(p)
+    print_num(p2)
+    print_num(a << 0)
+    print_num(a >> 0)
+    print_num(a & 0)
+    print_num(a | 0)
+    print_num(a ^ 0)
+    return 0
+}
+
+fn main() -> i64 {
+    return check_ops(291, 85)
+}
+EOF
+check_parity bitwise "$TMPD/bitwise.wg" "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291,"
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

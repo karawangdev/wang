@@ -289,21 +289,39 @@ fn lex_source(src: str) -> i64 {
             tcnt = tcnt + 1
             continue
         }
-        // 3-char operator ..= (byte-checked, zero allocation on miss!)
-        if c == 46 && i + 2 < n && str_byte(src, i + 1) == 46 && str_byte(src, i + 2) == 61 {
-            map_set_i64(lx, "k" + pfx, 4)
-            map_set_str(lx, "s" + pfx, "..=")
-            map_set_i64(lx, "l" + pfx, line)
-            tcnt = tcnt + 1
-            i = i + 3
-            continue
+        // 3-char operators ..= <<= >>= (byte-checked, zero allocation on miss!)
+        if i + 2 < n {
+            if c == 46 && str_byte(src, i + 1) == 46 && str_byte(src, i + 2) == 61 {
+                map_set_i64(lx, "k" + pfx, 4)
+                map_set_str(lx, "s" + pfx, "..=")
+                map_set_i64(lx, "l" + pfx, line)
+                tcnt = tcnt + 1
+                i = i + 3
+                continue
+            }
+            if c == 60 && str_byte(src, i + 1) == 60 && str_byte(src, i + 2) == 61 {
+                map_set_i64(lx, "k" + pfx, 4)
+                map_set_str(lx, "s" + pfx, "<<=")
+                map_set_i64(lx, "l" + pfx, line)
+                tcnt = tcnt + 1
+                i = i + 3
+                continue
+            }
+            if c == 62 && str_byte(src, i + 1) == 62 && str_byte(src, i + 2) == 61 {
+                map_set_i64(lx, "k" + pfx, 4)
+                map_set_str(lx, "s" + pfx, ">>=")
+                map_set_i64(lx, "l" + pfx, line)
+                tcnt = tcnt + 1
+                i = i + 3
+                continue
+            }
         }
         // 2-char operators (byte-checked first to avoid 150k+ throwaway str_sub allocs!)
         if i + 1 < n {
             let c2 = str_byte(src, i + 1)
-            if c2 == 61 || c2 == 38 || c2 == 124 || c2 == 62 || c2 == 46 || c2 == 58 {
+            if c2 == 61 || c2 == 38 || c2 == 124 || c2 == 62 || c2 == 60 || c2 == 46 || c2 == 58 {
                 let two = str_sub(src, i, i + 2)
-                if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "::" || two == "=>" {
+                if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "&=" || two == "|=" || two == "^=" || two == "<<" || two == ">>" || two == "::" || two == "=>" {
                     map_set_i64(lx, "k" + pfx, 4)
                     map_set_str(lx, "s" + pfx, two)
                     map_set_i64(lx, "l" + pfx, line)
@@ -664,14 +682,14 @@ fn parse_or(lx: i64, ps: i64) -> i64 {
 
 fn parse_and(lx: i64, ps: i64) -> i64 {
     let f = map_get_i64(ps, "f")
-    var lhs = parse_eq(lx, ps)
+    var lhs = parse_bitor(lx, ps)
     while tk_is_op(lx, "&&") {
         tk_adv(lx)
         let res = fn_new_reg(f)
         let l_false = fn_new_lbl(f)
         let l_end = fn_new_lbl(f)
         let _j = fn_emit(f, "JMP_Z", 0, lhs, l_false)
-        let rhs = parse_eq(lx, ps)
+        let rhs = parse_bitor(lx, ps)
         let _j2 = fn_emit(f, "JMP_Z", 0, rhs, l_false)
         let _t = fn_emit(f, "CONST_I64", res, 1, 0)
         let _je = fn_emit(f, "JMP", l_end, 0, 0)
@@ -679,6 +697,45 @@ fn parse_and(lx: i64, ps: i64) -> i64 {
         let _z = fn_emit(f, "CONST_I64", res, 0, 0)
         let _le = fn_emit(f, "LABEL", l_end, 0, 0)
         lhs = res
+    }
+    return lhs
+}
+
+fn parse_bitor(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    var lhs = parse_bitxor(lx, ps)
+    while tk_is_op(lx, "|") {
+        tk_adv(lx)
+        let rhs = parse_bitxor(lx, ps)
+        let dst = fn_new_reg(f)
+        let _e = fn_emit(f, "BOR", dst, lhs, rhs)
+        lhs = dst
+    }
+    return lhs
+}
+
+fn parse_bitxor(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    var lhs = parse_bitand(lx, ps)
+    while tk_is_op(lx, "^") {
+        tk_adv(lx)
+        let rhs = parse_bitand(lx, ps)
+        let dst = fn_new_reg(f)
+        let _e = fn_emit(f, "BXOR", dst, lhs, rhs)
+        lhs = dst
+    }
+    return lhs
+}
+
+fn parse_bitand(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    var lhs = parse_eq(lx, ps)
+    while tk_is_op(lx, "&") {
+        tk_adv(lx)
+        let rhs = parse_eq(lx, ps)
+        let dst = fn_new_reg(f)
+        let _e = fn_emit(f, "BAND", dst, lhs, rhs)
+        lhs = dst
     }
     return lhs
 }
@@ -995,16 +1052,31 @@ fn parse_eq(lx: i64, ps: i64) -> i64 {
 
 fn parse_rel(lx: i64, ps: i64) -> i64 {
     let f = map_get_i64(ps, "f")
-    var lhs = parse_add(lx, ps)
+    var lhs = parse_shift(lx, ps)
     while tk_is_op(lx, "<") || tk_is_op(lx, "<=") || tk_is_op(lx, ">") || tk_is_op(lx, ">=") {
         let op = tk_str(lx)
         tk_adv(lx)
-        let rhs = parse_add(lx, ps)
+        let rhs = parse_shift(lx, ps)
         let dst = fn_new_reg(f)
         if op == "<" { let _e = fn_emit(f, "CMP_LT", dst, lhs, rhs) }
         else if op == "<=" { let _e = fn_emit(f, "CMP_LE", dst, lhs, rhs) }
         else if op == ">" { let _e = fn_emit(f, "CMP_GT", dst, lhs, rhs) }
         else { let _e = fn_emit(f, "CMP_GE", dst, lhs, rhs) }
+        lhs = dst
+    }
+    return lhs
+}
+
+fn parse_shift(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    var lhs = parse_add(lx, ps)
+    while tk_is_op(lx, "<<") || tk_is_op(lx, ">>") {
+        let op = tk_str(lx)
+        tk_adv(lx)
+        let rhs = parse_add(lx, ps)
+        let dst = fn_new_reg(f)
+        if op == "<<" { let _e = fn_emit(f, "SHL", dst, lhs, rhs) }
+        else { let _e = fn_emit(f, "SHR", dst, lhs, rhs) }
         lhs = dst
     }
     return lhs
@@ -1064,6 +1136,13 @@ fn parse_unary(lx: i64, ps: i64) -> i64 {
         let r = parse_unary(lx, ps)
         let dst = fn_new_reg(f)
         let _e = fn_emit(f, "NOT", dst, r, 0)
+        return dst
+    }
+    if tk_is_op(lx, "~") {
+        tk_adv(lx)
+        let r = parse_unary(lx, ps)
+        let dst = fn_new_reg(f)
+        let _e = fn_emit(f, "BNOT", dst, r, 0)
         return dst
     }
     return parse_primary(lx, ps)
@@ -1683,7 +1762,7 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
             if slot >= 0 && sn != "" && tk_peek_kind(lx, 2) == 3 {
                 let pk3 = tk_peek_kind(lx, 3)
                 let ps3 = tk_peek_str(lx, 3)
-                if pk3 == 4 && (ps3 == "=" || ps3 == "+=" || ps3 == "-=" || ps3 == "*=" || ps3 == "/=" || ps3 == "%=") {
+                if pk3 == 4 && (ps3 == "=" || ps3 == "+=" || ps3 == "-=" || ps3 == "*=" || ps3 == "/=" || ps3 == "%=" || ps3 == "&=" || ps3 == "|=" || ps3 == "^=" || ps3 == "<<=" || ps3 == ">>=") {
                     let fld = tk_peek_str(lx, 2)
                     let ir = map_get_i64(ps, "ir")
                     if !map_has(ir, "struct_fidx_" + sn + "_" + fld) {
@@ -1705,6 +1784,11 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
                         else if ps3 == "*=" { let _e = fn_emit(f, "MUL", nv, cur_v, rhs) }
                         else if ps3 == "/=" { let _e = fn_emit(f, "DIV", nv, cur_v, rhs) }
                         else if ps3 == "%=" { let _e = fn_emit(f, "MOD", nv, cur_v, rhs) }
+                        else if ps3 == "&=" { let _e = fn_emit(f, "BAND", nv, cur_v, rhs) }
+                        else if ps3 == "|=" { let _e = fn_emit(f, "BOR", nv, cur_v, rhs) }
+                        else if ps3 == "^=" { let _e = fn_emit(f, "BXOR", nv, cur_v, rhs) }
+                        else if ps3 == "<<=" { let _e = fn_emit(f, "SHL", nv, cur_v, rhs) }
+                        else if ps3 == ">>=" { let _e = fn_emit(f, "SHR", nv, cur_v, rhs) }
                         rhs = nv
                     }
                     map_set_i64(ir, "needs_rt", 1)
@@ -1717,7 +1801,7 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
                 }
             }
         }
-        if pk1 == 4 && (ps1 == "=" || ps1 == "+=" || ps1 == "-=" || ps1 == "*=" || ps1 == "/=" || ps1 == "%=") {
+        if pk1 == 4 && (ps1 == "=" || ps1 == "+=" || ps1 == "-=" || ps1 == "*=" || ps1 == "/=" || ps1 == "%=" || ps1 == "&=" || ps1 == "|=" || ps1 == "^=" || ps1 == "<<=" || ps1 == ">>=") {
             let name = tk_str(lx)
             tk_adv(lx)
             tk_adv(lx)
@@ -1757,6 +1841,11 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
             else if ps1 == "*=" { let _e = fn_emit(f, "MUL", slot, slot, rhs) }
             else if ps1 == "/=" { let _e = fn_emit(f, "DIV", slot, slot, rhs) }
             else if ps1 == "%=" { let _e = fn_emit(f, "MOD", slot, slot, rhs) }
+            else if ps1 == "&=" { let _e = fn_emit(f, "BAND", slot, slot, rhs) }
+            else if ps1 == "|=" { let _e = fn_emit(f, "BOR", slot, slot, rhs) }
+            else if ps1 == "^=" { let _e = fn_emit(f, "BXOR", slot, slot, rhs) }
+            else if ps1 == "<<=" { let _e = fn_emit(f, "SHL", slot, slot, rhs) }
+            else if ps1 == ">>=" { let _e = fn_emit(f, "SHR", slot, slot, rhs) }
             return
         }
     }
@@ -1972,16 +2061,20 @@ fn parse_program(src: str) -> i64 {
 
 // ── IR Optimizer (copy prop + constant fold + algebra + DCE + vreg compact) ─
 
+fn opt_is_bitop(op: str) -> bool {
+    return op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR"
+}
+
 fn opt_is_binop(op: str) -> bool {
-    return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
+    return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
 }
 
 fn opt_is_pure_def(op: str) -> bool {
-    return op == "CONST_I64" || op == "CONST_STR" || op == "COPY" || op == "NEG" || op == "NOT" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op)
+    return op == "CONST_I64" || op == "CONST_STR" || op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op)
 }
 
 fn opt_uses_a(op: str) -> bool {
-    return op == "COPY" || op == "NEG" || op == "NOT" || op == "JMP_Z" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_RESET" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op)
+    return op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "JMP_Z" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_RESET" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op)
 }
 
 fn opt_uses_b(op: str) -> bool {
@@ -2312,7 +2405,7 @@ fn opt_fn(f: i64) -> void {
                 var hc_b: i64 = 0
                 if a >= 0 && a < nr { hc_a = has_const[a] }
                 if b >= 0 && b < nr { hc_b = has_const[b] }
-                if hc_a == 1 && hc_b == 1 {
+                if hc_a == 1 && hc_b == 1 && !opt_is_bitop(op) {
                     let av = const_val[a]
                     let bv = const_val[b]
                     if !((op == "DIV" || op == "MOD") && bv == 0) {
@@ -2325,6 +2418,25 @@ fn opt_fn(f: i64) -> void {
                         const_val[d] = v
                         changed = 1
                     }
+                } else if (op == "BAND" && ((hc_b == 1 && const_val[b] == 0) || (hc_a == 1 && const_val[a] == 0))) || ((op == "SHL" || op == "SHR") && hc_a == 1 && const_val[a] == 0) {
+                    map_set_str(f, p + "_op", "CONST_I64")
+                    map_set_i64(f, p + "_a", 0)
+                    map_set_i64(f, p + "_b", 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 0
+                    changed = 1
+                } else if (op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR") && hc_b == 1 && const_val[b] == 0 {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if (op == "BOR" || op == "BXOR") && hc_a == 1 && const_val[a] == 0 {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_a", b)
+                    map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
+                    changed = 1
                 } else if op == "ADD" && hc_b == 1 && const_val[b] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
@@ -3650,7 +3762,7 @@ fn opt_inline_program(ir: i64) -> void {
                                         let _rc = fn_emit(nf, "JMP_Z", 0, base_r + ia, lbl_base + ib)
                                     } else if iop == "CONST_I64" || iop == "CONST_STR" {
                                         let _rc = fn_emit(nf, iop, base_r + id, ia, 0)
-                                    } else if iop == "COPY" || iop == "NEG" || iop == "NOT" || iop == "STR_LEN" {
+                                    } else if iop == "COPY" || iop == "NEG" || iop == "NOT" || iop == "BNOT" || iop == "STR_LEN" {
                                         let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, 0)
                                     } else {
                                         let _rc = fn_emit(nf, iop, base_r + id, base_r + ia, base_r + ib)
@@ -3776,7 +3888,7 @@ fn opt_dfe_program(ir: i64) -> void {
 
 // ── Loop-Invariant Code Motion (LICM) ───────────────────────────────────────
 fn opt_is_licm_pure(op: str) -> bool {
-    return op == "CONST_I64" || op == "ADD" || op == "SUB" || op == "MUL" || op == "NEG" || op == "NOT" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
+    return op == "CONST_I64" || op == "ADD" || op == "SUB" || op == "MUL" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
 }
 
 fn opt_copy_inst_into(dst: i64, src: i64, sk: i64) -> void {
@@ -4619,7 +4731,7 @@ fn opt_cse_fn(f: i64) -> void {
 
 // ── Copy Coalescing, Dead-Write Elimination, & 1-Level Self-Inlining ─────────
 fn opt_is_coalesce_op(op: str) -> bool {
-    return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "NEG" || op == "NOT"
+    return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" || op == "NEG" || op == "NOT" || op == "BNOT"
 }
 
 fn opt_coalesce_copies_fn(f: i64) -> void {
@@ -5675,7 +5787,7 @@ fn dump_ir(ir: i64) -> void {
                 print("    %t" + i64_to_str(d) + " = const.str s" + i64_to_str(a))
             } else if op == "COPY" {
                 print("    %t" + i64_to_str(d) + " = copy %t" + i64_to_str(a))
-            } else if op == "NEG" || op == "NOT" || op == "STR_LEN" {
+            } else if op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" {
                 print("    %t" + i64_to_str(d) + " = " + str_lower(op) + " %t" + i64_to_str(a))
             } else if op == "JMP" {
                 print("    jmp L" + i64_to_str(d))
@@ -5730,6 +5842,9 @@ fn arm_movz(rd: i64, imm16: i64) -> i64 { return arm_movz_hw(rd, imm16, 0) }
 fn arm_mov_reg(rd: i64, rm: i64) -> i64 { return 2852127712 + rm * 65536 + rd }
 fn arm_add_reg(rd: i64, rn: i64, rm: i64) -> i64 { return 2332033024 + rm * 65536 + rn * 32 + rd }
 fn arm_sub_reg(rd: i64, rn: i64, rm: i64) -> i64 { return 3405774848 + rm * 65536 + rn * 32 + rd }
+fn arm_mvn_reg(rd: i64, rm: i64) -> i64 { return 2854224864 + rm * 65536 + rd }
+fn arm_lslv(rd: i64, rn: i64, rm: i64) -> i64 { return 2596282368 + rm * 65536 + rn * 32 + rd }
+fn arm_asrv(rd: i64, rn: i64, rm: i64) -> i64 { return 2596284416 + rm * 65536 + rn * 32 + rd }
 fn arm_mul_reg(rd: i64, rn: i64, rm: i64) -> i64 { return 2600500224 + rm * 65536 + rn * 32 + rd }
 fn arm_sdiv(rd: i64, rn: i64, rm: i64) -> i64 { return 2596277248 + rm * 65536 + rn * 32 + rd }
 fn arm_udiv(rd: i64, rn: i64, rm: i64) -> i64 { return 2596276224 + rm * 65536 + rn * 32 + rd }
@@ -10032,6 +10147,53 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 let _c = ac_emit(st, arm_cmp_reg(ar, 31))
                 let _e = ac_emit(st, arm_cset(dr, 0))
                 ra_store_if_spill(st, ra, d, dr)
+            } else if op == "BNOT" {
+                var ar = 9
+                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
+                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                } else {
+                    ar = ra_load(st, ra, a, 9)
+                }
+                let dr = ra_dst_reg(ra, d, 9)
+                let _e = ac_emit(st, arm_mvn_reg(dr, ar))
+                ra_store_if_spill(st, ra, d, dr)
+            } else if op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" {
+                let dr = ra_dst_reg(ra, d, 9)
+                var ar = 9
+                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
+                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                } else {
+                    ar = ra_load(st, ra, a, 9)
+                }
+                var done_sh: i64 = 0
+                if (op == "SHL" || op == "SHR") && map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
+                    var shc = map_get_i64(ra, "cval_" + i64_to_str(b)) % 64
+                    if shc < 0 { shc = shc + 64 }
+                    if shc == 0 {
+                        if dr != ar { let _mv = ac_emit(st, arm_mov_reg(dr, ar)) }
+                        done_sh = 1
+                    } else if op == "SHL" {
+                        let _e = ac_emit(st, arm_lsl_imm(dr, ar, shc))
+                        done_sh = 1
+                    } else {
+                        let _e = ac_emit(st, arm_asr_imm(dr, ar, shc))
+                        done_sh = 1
+                    }
+                }
+                if done_sh == 0 {
+                    var br = 10
+                    if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
+                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
+                    } else {
+                        br = ra_load(st, ra, b, 10)
+                    }
+                    if op == "BAND" { let _e = ac_emit(st, arm_and_reg(dr, ar, br)) }
+                    else if op == "BOR" { let _e = ac_emit(st, arm_orr_reg(dr, ar, br)) }
+                    else if op == "BXOR" { let _e = ac_emit(st, arm_eor_reg(dr, ar, br)) }
+                    else if op == "SHL" { let _e = ac_emit(st, arm_lslv(dr, ar, br)) }
+                    else { let _e = ac_emit(st, arm_asrv(dr, ar, br)) }
+                }
+                ra_store_if_spill(st, ra, d, dr)
             } else if op == "ADD" {
                 // Fuse ADD + single-use RET into add x0, a, b; epilogue
                 var fused_ret: i64 = 0
@@ -11123,7 +11285,16 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         out = emit_uleb(out, d)
         return out
     }
-    if op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" {
+    if op == "BNOT" {
+        push(out, 32)
+        out = emit_uleb(out, a)
+        push(out, 66); push(out, 127) // i64.const -1
+        push(out, 133) // i64.xor
+        push(out, 33)
+        out = emit_uleb(out, d)
+        return out
+    }
+    if op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" {
         push(out, 32)
         out = emit_uleb(out, a)
         push(out, 32)
@@ -11132,7 +11303,12 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         else if op == "SUB" { push(out, 125) }
         else if op == "MUL" { push(out, 126) }
         else if op == "DIV" { push(out, 127) }
-        else { push(out, 129) } // i64.rem_s
+        else if op == "MOD" { push(out, 129) } // i64.rem_s
+        else if op == "BAND" { push(out, 131) } // i64.and
+        else if op == "BOR" { push(out, 132) } // i64.or
+        else if op == "BXOR" { push(out, 133) } // i64.xor
+        else if op == "SHL" { push(out, 134) } // i64.shl
+        else { push(out, 135) } // i64.shr_s
         push(out, 33)
         out = emit_uleb(out, d)
         return out
@@ -13399,6 +13575,35 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
                     push(code, 208) // mov rax, rdx
                 }
                 code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BNOT" {
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 72); push(code, 247); push(code, 208) // not rax
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BAND" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 33); push(code, 200) // and rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BOR" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 9); push(code, 200) // or rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BXOR" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 49); push(code, 200) // xor rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "SHL" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 211); push(code, 224) // shl rax, cl
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "SHR" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 211); push(code, 248) // sar rax, cl
+                code = x64_ra_store_rax(code, xra, d)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
                 code = x64_ra_load_rax(code, xra, a)
                 code = x64_ra_load_rcx(code, xra, b)
@@ -13800,6 +14005,30 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
                 push(code, 72); push(code, 153); push(code, 72); push(code, 247); push(code, 249)
                 if op == "MOD" { push(code, 72); push(code, 137); push(code, 208) }
                 code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BNOT" {
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 72); push(code, 247); push(code, 208) // not rax
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BAND" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 33); push(code, 200) // and rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BOR" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 9); push(code, 200) // or rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "BXOR" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 49); push(code, 200) // xor rax, rcx
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "SHL" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 211); push(code, 224) // shl rax, cl
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "SHR" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                push(code, 72); push(code, 211); push(code, 248) // sar rax, cl
+                code = x64_ra_store_rax(code, xra, d)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
                 code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
                 push(code, 72); push(code, 57); push(code, 200)
@@ -14122,11 +14351,17 @@ fn emit_c99(ir: i64, out_path: str) -> void {
             else if op == "COPY" { out = out + "    " + ds + " = " + as_ + ";\n" }
             else if op == "NEG" { out = out + "    " + ds + " = -" + as_ + ";\n" }
             else if op == "NOT" { out = out + "    " + ds + " = !" + as_ + ";\n" }
+            else if op == "BNOT" { out = out + "    " + ds + " = ~" + as_ + ";\n" }
             else if op == "ADD" { out = out + "    " + ds + " = " + as_ + " + " + bs + ";\n" }
             else if op == "SUB" { out = out + "    " + ds + " = " + as_ + " - " + bs + ";\n" }
             else if op == "MUL" { out = out + "    " + ds + " = " + as_ + " * " + bs + ";\n" }
             else if op == "DIV" { out = out + "    " + ds + " = " + as_ + " / " + bs + ";\n" }
             else if op == "MOD" { out = out + "    " + ds + " = " + as_ + " % " + bs + ";\n" }
+            else if op == "BAND" { out = out + "    " + ds + " = " + as_ + " & " + bs + ";\n" }
+            else if op == "BOR" { out = out + "    " + ds + " = " + as_ + " | " + bs + ";\n" }
+            else if op == "BXOR" { out = out + "    " + ds + " = " + as_ + " ^ " + bs + ";\n" }
+            else if op == "SHL" { out = out + "    " + ds + " = " + as_ + " << " + bs + ";\n" }
+            else if op == "SHR" { out = out + "    " + ds + " = " + as_ + " >> " + bs + ";\n" }
             else if op == "CMP_EQ" { out = out + "    " + ds + " = (" + as_ + " == " + bs + ");\n" }
             else if op == "CMP_NE" { out = out + "    " + ds + " = (" + as_ + " != " + bs + ");\n" }
             else if op == "CMP_LT" { out = out + "    " + ds + " = (" + as_ + " < " + bs + ");\n" }

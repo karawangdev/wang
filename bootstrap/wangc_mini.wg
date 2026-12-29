@@ -389,6 +389,10 @@ fn op_1(b: i64) -> str {
     if b == 60 { return "<" }
     if b == 62 { return ">" }
     if b == 33 { return "!" }
+    if b == 38 { return "&" }
+    if b == 124 { return "|" }
+    if b == 94 { return "^" }
+    if b == 126 { return "~" }
     return ""
 }
 
@@ -399,6 +403,8 @@ fn op_2(b: i64, b1: i64) -> str {
     if b == 62 && b1 == 61 { return ">=" }
     if b == 38 && b1 == 38 { return "&&" }
     if b == 124 && b1 == 124 { return "||" }
+    if b == 60 && b1 == 60 { return "<<" }
+    if b == 62 && b1 == 62 { return ">>" }
     if b == 45 && b1 == 62 { return "->" }
     if b == 61 && b1 == 62 { return "=>" }
     if b == 43 && b1 == 61 { return "+=" }
@@ -406,6 +412,9 @@ fn op_2(b: i64, b1: i64) -> str {
     if b == 42 && b1 == 61 { return "*=" }
     if b == 47 && b1 == 61 { return "/=" }
     if b == 37 && b1 == 61 { return "%=" }
+    if b == 38 && b1 == 61 { return "&=" }
+    if b == 124 && b1 == 61 { return "|=" }
+    if b == 94 && b1 == 61 { return "^=" }
     if b == 58 && b1 == 58 { return "::" }
     if b == 46 && b1 == 46 { return ".." }
     if b == 124 && b1 == 62 { return "|>" }
@@ -1079,6 +1088,21 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             push(tk_line, sl)
             push(tk_col, sc)
             continue
+        }
+        if si + 2 < n_src {
+            let b1_3 = str_byte(src, si + 1)
+            let b2_3 = str_byte(src, si + 2)
+            if (b == 60 && b1_3 == 60 && b2_3 == 61) || (b == 62 && b1_3 == 62 && b2_3 == 61) {
+                var s3 = "<<="
+                if b == 62 { s3 = ">>=" }
+                push(tk_kind, 18)
+                push(tk_text, s3)
+                push(tk_line, sl)
+                push(tk_col, sc)
+                si = si + 3
+                col = col + 3
+                continue
+            }
         }
         if si + 1 < n_src {
             let b1 = str_byte(src, si + 1)
@@ -1796,7 +1820,20 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     if nk == 17 || nk == 23 { vty = "str" }
                     if nk == 13 || nk == 14 { vty = "bool" }
                     if nk == 16 { vty = "i64" }
-                    if nt_ == "[" { vty = "[str]" }
+                    if nt_ == "[" {
+                        vty = "[str]"
+                        if p + 2 < nt && tk_text[p + 2] != "]" {
+                            let fk = tk_kind[p + 2]
+                            let ft = tk_text[p + 2]
+                            if fk == 16 || fk == 13 || fk == 14 || ft == "-" || ft == "~" {
+                                vty = "[i64]"
+                            } else if fk == 15 {
+                                let fsym = lookup_str_map(sym_names, sym_tys, ft, "")
+                                if fsym == "i64" || fsym == "bool" { vty = "[i64]" }
+                                else if fsym == "[i64]" && p + 3 < nt && tk_text[p + 3] == "[" { vty = "[i64]" }
+                            }
+                        }
+                    }
                     if nk == 15 && p + 2 < nt && tk_text[p + 2] == "(" {
                         if is_str_builtin(nt_) {
                             vty = "str"
@@ -1981,6 +2018,18 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     let tx_ = tk_text[p]
                     var piece = tx_
                     if tk_ == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                        if tx_ == "len" && p + 3 < nt && tk_text[p + 3] == ")" {
+                            let an_f = tk_text[p + 2]
+                            let at_f = lookup_str_map(sym_names, sym_tys, an_f, "i64")
+                            if at_f == "str" {
+                                piece = "wg_str_len(wg_v_" + an_f + ")"
+                            } else {
+                                piece = "wg_v_" + an_f + ".len"
+                            }
+                            if is_range { push(tgt_b, piece) } else { push(tgt_a, piece) }
+                            p = p + 4
+                            continue
+                        }
                         if tx_ == "str_split" { u_str_extra = true; u_vec_str = true }
                         if tx_ == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                         if tx_ == "fs_find_files" || tx_ == "sort_str" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
@@ -2205,6 +2254,87 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 push(buf, "{0}")
                 push(buf_ty, "n")
                 p = p + 2
+                continue
+            }
+
+            // Non-empty array literal [e1, e2, ...] in let/var declaration
+            if tt == "[" && p > 0 && tk_text[p - 1] == "=" && stmt_is_decl && stmt_lhs != "" && (stmt_ty == "[i64]" || stmt_ty == "[bool]" || stmt_ty == "[str]") {
+                let arr_lhs = stmt_lhs
+                let arr_ty_l = stmt_ty
+                stmt_is_decl = false
+                stmt_lhs = ""
+                stmt_ty = ""
+                var push_fn = "wg_vec_i64_push"
+                if arr_ty_l == "[str]" { push_fn = "wg_vec_str_push"; u_vec_str = true }
+                else { u_vec_i64 = true }
+                push(buf, "{0}")
+                push(buf_ty, "n")
+                push(body_out, ind_str(depth) + str_join(buf, "") + ";")
+                buf = empty_buf
+                buf_ty = empty_ty
+                need_semi = false
+                p = p + 1
+                var e_buf: [str] = []
+                var e_ty: [str] = []
+                var e_pd: i64 = 0
+                var e_bd: i64 = 0
+                while p < nt {
+                    let et = tk_text[p]
+                    let ek = tk_kind[p]
+                    if et == "]" && e_pd == 0 && e_bd == 0 {
+                        if len(e_buf) > 0 {
+                            let el_s = str_trim(rewrite_str_expr(e_buf, e_ty))
+                            push(body_out, ind_str(depth) + push_fn + "(&wg_v_" + arr_lhs + ", " + el_s + ");")
+                        }
+                        p = p + 1
+                        break
+                    }
+                    if et == "," && e_pd == 0 && e_bd == 0 {
+                        if len(e_buf) > 0 {
+                            let el_s = str_trim(rewrite_str_expr(e_buf, e_ty))
+                            push(body_out, ind_str(depth) + push_fn + "(&wg_v_" + arr_lhs + ", " + el_s + ");")
+                        }
+                        e_buf = empty_buf
+                        e_ty = empty_ty
+                        p = p + 1
+                        continue
+                    }
+                    if et == "(" { e_pd = e_pd + 1 }
+                    else if et == ")" { e_pd = e_pd - 1 }
+                    else if et == "[" { e_bd = e_bd + 1 }
+                    else if et == "]" { e_bd = e_bd - 1 }
+                    var etag = "n"
+                    if ek == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                        if et == "len" && p + 3 < nt && tk_text[p + 3] == ")" {
+                            let lan = tk_text[p + 2]
+                            let lat = lookup_str_map(sym_names, sym_tys, lan, "i64")
+                            if lat == "str" { push(e_buf, "wg_str_len(wg_v_" + lan + ")") }
+                            else { push(e_buf, "wg_v_" + lan + ".len") }
+                            push(e_ty, "n")
+                            p = p + 4
+                            continue
+                        }
+                        if is_str_builtin(et) { etag = "s" }
+                        push(e_buf, c_fn_name(et))
+                    } else if ek == 15 && p + 1 < nt && tk_text[p + 1] == "[" {
+                        let eat = lookup_str_map(sym_names, sym_tys, et, "")
+                        if eat == "[str]" { etag = "s"; push(e_buf, "wg_v_" + et + ".data") }
+                        else if eat == "[i64]" || eat == "[bool]" { push(e_buf, "wg_v_" + et + ".data") }
+                        else { push(e_buf, "wg_v_" + et) }
+                    } else if ek == 15 {
+                        if lookup_str_map(sym_names, sym_tys, et, "") == "str" { etag = "s" }
+                        push(e_buf, "wg_v_" + et)
+                    } else if ek == 16 {
+                        push(e_buf, c_num_lit(et))
+                    } else if ek == 17 {
+                        etag = "s"
+                        push(e_buf, "WG_S(" + et + ")")
+                    } else {
+                        push(e_buf, et)
+                    }
+                    push(e_ty, etag)
+                    p = p + 1
+                }
                 continue
             }
 
