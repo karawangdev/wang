@@ -1412,4 +1412,76 @@ for tag in arm64 wasm wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 53. Session 3: WinX64 heap/string RT + FN_ADDR/CALL_IND on x86_64 + expanded WinARM64 PE32+ (multi-fn, loops, fn_ptr, >4KB .text)
+cat << 'EOF' > "$TMPD/s3_fnptr.wg"
+fn dbl(x: i64) -> i64 { return x * 2 }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x) }
+fn fib(n: i64) -> i64 {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn main() -> i64 {
+    let fp = dbl
+    print_num(apply(dbl, 5))
+    print_num(fp(21))
+    print_num(apply(|x| x + 7, 5))
+    print_num(fib(10))
+    return 0
+}
+EOF
+cat << 'EOF' > "$TMPD/s3_win_str.wg"
+fn main() -> i64 {
+    let a = "Karawang"
+    let b = "Wang"
+    let c = a + " " + b
+    print(c)
+    print_num(str_len(c))
+    print_num(str_eq(a, "Karawang"))
+    print_num(str_contains(c, "Wang"))
+    return 0
+}
+EOF
+cat << 'EOF' > "$TMPD/s3_wa64_big.wg"
+fn step(x: i64, y: i64) -> i64 { return (x ^ y) + (x & 255) }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x) }
+fn main() -> i64 {
+    var acc: i64 = 0
+    for i in 0..10 { acc = acc + step(i, i + 3) }
+    print_num(acc)
+    print_num(apply(|x| x * 3 + 1, 7))
+    print("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/s3_fnptr.wg" --target=linux-x86_64 -o "$TMPD/s3_lx64.elf" >/dev/null
+"$WANG_IR" "$TMPD/s3_fnptr.wg" --target=windows-x86_64 -o "$TMPD/s3_wx64_fp.exe" >/dev/null
+"$WANG_IR" "$TMPD/s3_win_str.wg" --target=windows-x86_64 -o "$TMPD/s3_wx64_str.exe" >/dev/null
+"$WANG_IR" "$TMPD/s3_fnptr.wg" --target=windows-arm64 -o "$TMPD/s3_wa64_fp.exe" >/dev/null
+"$WANG_IR" "$TMPD/s3_wa64_big.wg" --target=windows-arm64 -o "$TMPD/s3_wa64_big.exe" >/dev/null
+python3 - "$TMPD/s3_lx64.elf" "$TMPD/s3_wx64_fp.exe" "$TMPD/s3_wx64_str.exe" "$TMPD/s3_wa64_fp.exe" "$TMPD/s3_wa64_big.exe" << 'PY' || fail "Session 3 backend PE32+/ELF64 checks"
+import struct, sys
+elf = open(sys.argv[1], "rb").read()
+assert elf[:4] == b"\x7fELF" and struct.unpack_from("<H", elf, 18)[0] == 62
+def chk_pe(path, machine, req):
+    b = open(path, "rb").read()
+    assert b[:2] == b"MZ" and len(b) % 512 == 0, path
+    pe = struct.unpack_from("<I", b, 60)[0]
+    assert b[pe:pe+4] == b"PE\x00\x00", path
+    m, nsec = struct.unpack_from("<HH", b, pe+4)
+    assert m == machine and nsec == 2, (path, hex(m), nsec)
+    opt = pe + 24
+    assert struct.unpack_from("<H", b, opt)[0] == 0x020B, path
+    size_img = struct.unpack_from("<I", b, opt+56)[0]
+    idata_rva = struct.unpack_from("<I", b, opt+112+8)[0]
+    iat_rva = struct.unpack_from("<I", b, opt+112+12*8)[0]
+    assert idata_rva >= 0x2000 and iat_rva > idata_rva and size_img == idata_rva + 4096, (path, hex(idata_rva), hex(iat_rva), hex(size_img))
+    for s in req:
+        assert s in b, (path, s)
+chk_pe(sys.argv[2], 0x8664, [b"kernel32.dll", b"ExitProcess", b"GetProcessHeap", b"HeapAlloc"])
+chk_pe(sys.argv[3], 0x8664, [b"kernel32.dll", b"GetProcessHeap", b"HeapAlloc", b"Karawang\x00", b"Wang\x00"])
+chk_pe(sys.argv[4], 0xAA64, [b"kernel32.dll", b"ExitProcess", b"GetStdHandle", b"WriteFile"])
+chk_pe(sys.argv[5], 0xAA64, [b"kernel32.dll", b"0123456789abcdef"])
+PY
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

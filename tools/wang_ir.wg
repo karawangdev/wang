@@ -12748,109 +12748,386 @@ fn pe_align_up(v: i64, a: i64) -> i64 {
     return v + (a - r)
 }
 
+fn wa64_emit_i64(code_in: [i64], rd: i64, v: i64) -> [i64] {
+    var code = code_in
+    let c0 = v & 65535
+    let c1 = (v >> 16) & 65535
+    let c2 = (v >> 32) & 65535
+    let c3 = (v >> 48) & 65535
+    push(code, arm_movz_hw(rd, c0, 0))
+    if c1 != 0 { push(code, arm_movk_hw(rd, c1, 1)) }
+    if c2 != 0 { push(code, arm_movk_hw(rd, c2, 2)) }
+    if c3 != 0 { push(code, arm_movk_hw(rd, c3, 3)) }
+    return code
+}
+
+fn wa64_emit_sub_sp(code_in: [i64], bytes: i64) -> [i64] {
+    var code = code_in
+    var rem = bytes
+    while rem > 4080 {
+        push(code, arm_sub_sp(4080))
+        rem = rem - 4080
+    }
+    if rem > 0 { push(code, arm_sub_sp(rem)) }
+    return code
+}
+
+fn wa64_emit_add_sp(code_in: [i64], bytes: i64) -> [i64] {
+    var code = code_in
+    var rem = bytes
+    while rem > 4080 {
+        push(code, arm_add_sp(4080))
+        rem = rem - 4080
+    }
+    if rem > 0 { push(code, arm_add_sp(rem)) }
+    return code
+}
+
 fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     if !map_has(ir, "fidx_main") {
         fail_msg("windows-arm64 backend: missing fn main()")
     }
-    let f = map_get_i64(ir, "fn_" + i64_to_str(map_get_i64(ir, "fidx_main")))
-    let icnt = map_get_i64(f, "icnt")
-    var msgs: [str] = []
-    var r_str = map_new()
-    var r_i64 = map_new()
-    var exit_code: i64 = 0
-    var k: i64 = 0
-    while k < icnt {
-        let p = "i" + i64_to_str(k)
-        let op = map_get_str(f, p + "_op")
-        let d = map_get_i64(f, p + "_d")
-        let a = map_get_i64(f, p + "_a")
-        if op == "CONST_STR" {
-            map_set_str(r_str, "r" + i64_to_str(d), map_get_str(ir, "str_" + i64_to_str(a)))
-        } else if op == "CONST_I64" {
-            map_set_i64(r_i64, "r" + i64_to_str(d), a)
-        } else if op == "COPY" {
-            let ka = "r" + i64_to_str(a)
-            let kd = "r" + i64_to_str(d)
-            if map_has(r_str, ka) { map_set_str(r_str, kd, map_get_str(r_str, ka)) }
-            if map_has(r_i64, ka) { map_set_i64(r_i64, kd, map_get_i64(r_i64, ka)) }
-        } else if op == "PRINT_STR" {
-            let ka = "r" + i64_to_str(a)
-            if !map_has(r_str, ka) {
-                fail_msg("windows-arm64 backend: dynamic print() is not yet ported; only string constants are supported in PE32+ stub")
-            }
-            push(msgs, map_get_str(r_str, ka) + "\n")
-        } else if op == "RET" {
-            let kd = "r" + i64_to_str(d)
-            if map_has(r_i64, kd) {
-                exit_code = map_get_i64(r_i64, kd)
-            }
-        } else if op == "LABEL" {
-            // ignore label
-        } else {
-            fail_msg("windows-arm64 backend: IR op '" + op + "' is not yet ported to PE32+ stub (supports constant print() + return N)")
-        }
-        k = k + 1
+    if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
+        fail_msg("windows-arm64 backend: dynamic heap/string runtime ops are not yet ported; supports i64, bitwise, control flow, multi-fn calls, FN_ADDR/CALL_IND, print(), print_num()")
     }
-    // Emit ARM64 instructions: 13 insns per print + 4 insns for ExitProcess
     var code: [i64] = []
-    var fix_pc: [i64] = []
-    var fix_off: [i64] = []
+    var fxp: [i64] = []        // BL instruction indices
+    var fxt: [str] = []        // target function names
+    var iat_pc: [i64] = []     // ADRP instruction indices for IAT
+    var iat_off: [i64] = []    // offset inside .idata (72=ExitProcess, 80=GetStdHandle, 88=WriteFile)
+    var fa_pc: [i64] = []      // ADRP instruction indices for FN_ADDR
+    var fa_tgt: [str] = []     // target function names for FN_ADDR
+    var fa_rd: [i64] = []      // dest reg (x9)
+    var str_adr_pc: i64 = -1
+    let fn_pc = map_new()
+
+    // _start: bl main; adrp x16, .idata; ldr x16, [x16, #0x48]; br x16 (ExitProcess(x0))
+    push(fxp, len(code)); push(fxt, "main"); push(code, arm_bl(0))
+    push(iat_pc, len(code)); push(iat_off, 72); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3592356352) // br x16
+
+    // __win_a64_write(x0 = ptr, x1 = len) — never touches x18 (Windows TEB)
+    map_set_i64(fn_pc, "__win_a64_write", len(code))
+    push(code, arm_stp_fp_lr_pre())
+    push(code, arm_mov_fp_sp())
+    push(code, arm_sub_sp(32))
+    push(code, arm_str_slot(0, 31, 0))
+    push(code, arm_str_slot(1, 31, 1))
+    push(code, 310378816) // mov w0, #-11 (STD_OUTPUT_HANDLE)
+    push(iat_pc, len(code)); push(iat_off, 80); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3594453504) // blr x16 (GetStdHandle)
+    push(code, arm_ldr_slot(1, 31, 0))
+    push(code, arm_ldr_slot(2, 31, 1))
+    push(code, arm_add_imm(3, 31, 16))
+    push(code, arm_movz(4, 0))
+    push(iat_pc, len(code)); push(iat_off, 88); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3594453504) // blr x16 (WriteFile)
+    push(code, arm_add_sp(32))
+    push(code, arm_ldp_fp_lr_post())
+    push(code, arm_ret())
+
+    // __win_a64_print_i64(x0 = val)
+    map_set_i64(fn_pc, "__win_a64_print_i64", len(code))
+    push(code, arm_stp_fp_lr_pre())
+    push(code, arm_mov_fp_sp())
+    push(code, arm_sub_sp(64))
+    push(code, arm_add_imm(10, 31, 63))
+    push(code, arm_movz(11, 10))
+    push(code, 956301312 + 10 * 32 + 11) // strb w11, [x10, #0] ('\n')
+    push(code, arm_mov_reg(9, 0))
+    push(code, arm_movz(13, 0))
+    push(code, arm_cmp_imm(9, 0))
+    push(code, arm_b_cond(10, 3)) // b.ge +3
+    push(code, arm_movz(13, 1))
+    push(code, arm_sub_reg(9, 31, 9))
+    push(code, arm_movz(14, 10))
+    let p_loop = len(code)
+    push(code, arm_udiv(11, 9, 14))
+    push(code, arm_msub(12, 11, 14, 9))
+    push(code, arm_add_imm(12, 12, 48))
+    push(code, arm_sub_imm(10, 10, 1))
+    push(code, 956301312 + 10 * 32 + 12) // strb w12, [x10, #0]
+    push(code, arm_mov_reg(9, 11))
+    push(code, arm_cbnz(9, p_loop - len(code)))
+    let p_cbz_neg = len(code)
+    push(code, arm_cbz(13, 0))
+    push(code, arm_sub_imm(10, 10, 1))
+    push(code, arm_movz(12, 45))
+    push(code, 956301312 + 10 * 32 + 12) // strb w12, [x10, #0]
+    code[p_cbz_neg] = arm_cbz(13, len(code) - p_cbz_neg)
+    push(code, arm_add_imm(11, 31, 64))
+    push(code, arm_sub_reg(1, 11, 10))
+    push(code, arm_mov_reg(0, 10))
+    push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+    push(code, arm_add_sp(64))
+    push(code, arm_ldp_fp_lr_post())
+    push(code, arm_ret())
+
+    // __win_a64_print_str(x0 = str_id)
+    let sc = map_get_i64(ir, "str_cnt")
+    if sc > 0 {
+        map_set_i64(fn_pc, "__win_a64_print_str", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        str_adr_pc = len(code)
+        push(code, 2415919113) // adrp x9, str_table_page (patched below)
+        push(code, arm_add_imm(9, 9, 0)) // add x9, x9, #page_off (patched below)
+        push(code, arm_lsl_imm(10, 0, 4))
+        push(code, arm_add_reg(10, 9, 10))
+        push(code, arm_ldr_slot(11, 10, 0)) // rel_off
+        push(code, arm_ldr_slot(1, 10, 1))  // len
+        push(code, arm_add_reg(0, 9, 11))   // ptr
+        push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+    }
+
+    // Compile each IR function (full multi-page PE32+, AAPCS64/WinARM64 ABI, x18 untouched)
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let fname = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        let nregs = map_get_i64(f, "nregs")
+        let icnt = map_get_i64(f, "icnt")
+        var max_call_argc: i64 = 0
+        var ka: i64 = 0
+        while ka < icnt {
+            let pa = "i" + i64_to_str(ka)
+            let opa = map_get_str(f, pa + "_op")
+            if opa == "CALL" || opa == "CALL_IND" {
+                let ac = map_get_i64(f, pa + "_argc")
+                if ac > max_call_argc { max_call_argc = ac }
+            }
+            ka = ka + 1
+        }
+        var extra_stk: i64 = 0
+        if max_call_argc > 8 { extra_stk = align_up((max_call_argc - 8) * 8, 16) }
+        var slots_n = nregs
+        if np > slots_n { slots_n = np }
+        if slots_n < 1 { slots_n = 1 }
+        let frame = align_up(extra_stk + slots_n * 8, 16)
+        let base_slot = extra_stk / 8
+
+        map_set_i64(fn_pc, fname, len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        code = wa64_emit_sub_sp(code, frame)
+
+        // Spill incoming params into [sp + (base_slot + pi) * 8]
+        var pi: i64 = 0
+        while pi < np {
+            if pi < 8 {
+                push(code, arm_str_slot(pi, 31, base_slot + pi))
+            } else {
+                push(code, arm_ldr_slot(9, 29, 2 + (pi - 8)))
+                push(code, arm_str_slot(9, 31, base_slot + pi))
+            }
+            pi = pi + 1
+        }
+
+        let lbl_pc = map_new()
+        var j_pc: [i64] = []
+        var j_lbl: [i64] = []
+        var j_kind: [i64] = [] // 0 = B, 1 = CBZ x9
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            let op = map_get_str(f, p + "_op")
+            let d = map_get_i64(f, p + "_d")
+            let a = map_get_i64(f, p + "_a")
+            let b = map_get_i64(f, p + "_b")
+            if op == "LABEL" {
+                map_set_i64(lbl_pc, i64_to_str(d), len(code))
+            } else if op == "CONST_I64" || op == "CONST_STR" {
+                code = wa64_emit_i64(code, 9, a)
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "COPY" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "NEG" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_sub_reg(9, 31, 9))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "NOT" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_cmp_imm(9, 0))
+                push(code, arm_cset(9, 0)) // eq
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "BNOT" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_mvn_reg(9, 9))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                if op == "ADD" { push(code, arm_add_reg(9, 9, 10)) }
+                else if op == "SUB" { push(code, arm_sub_reg(9, 9, 10)) }
+                else if op == "MUL" { push(code, arm_mul_reg(9, 9, 10)) }
+                else if op == "DIV" { push(code, arm_sdiv(9, 9, 10)) }
+                else if op == "MOD" {
+                    push(code, arm_sdiv(11, 9, 10))
+                    push(code, arm_msub(9, 11, 10, 9))
+                } else if op == "BAND" { push(code, arm_and_reg(9, 9, 10)) }
+                else if op == "BOR" { push(code, 2852126720 + 10 * 65536 + 9 * 32 + 9) }
+                else if op == "BXOR" { push(code, arm_eor_reg(9, 9, 10)) }
+                else if op == "SHL" { push(code, arm_lslv(9, 9, 10)) }
+                else { push(code, arm_asrv(9, 9, 10)) }
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_cmp_reg(9, 10))
+                push(code, arm_cset(9, arm_cmp_op_cond(op)))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "JMP" {
+                push(j_pc, len(code)); push(j_lbl, d); push(j_kind, 0)
+                push(code, arm_b(0))
+            } else if op == "JMP_Z" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(j_pc, len(code)); push(j_lbl, b); push(j_kind, 1)
+                push(code, arm_cbz(9, 0))
+            } else if op == "FN_ADDR" {
+                let target_fn = map_get_str(f, p + "_s")
+                push(fa_pc, len(code)); push(fa_tgt, target_fn); push(fa_rd, 9)
+                push(code, 2415919113) // adrp x9, fn_page (patched below)
+                push(code, arm_add_imm(9, 9, 0)) // add x9, x9, #fn_page_off (patched below)
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "CALL" || op == "CALL_IND" {
+                let argc = map_get_i64(f, p + "_argc")
+                if op == "CALL_IND" {
+                    push(code, arm_ldr_slot(16, 31, base_slot + a))
+                }
+                var ej: i64 = 8
+                while ej < argc {
+                    push(code, arm_ldr_slot(9, 31, base_slot + map_get_i64(f, p + "_arg" + i64_to_str(ej))))
+                    push(code, arm_str_slot(9, 31, ej - 8))
+                    ej = ej + 1
+                }
+                var j: i64 = 0
+                while j < argc && j < 8 {
+                    push(code, arm_ldr_slot(j, 31, base_slot + map_get_i64(f, p + "_arg" + i64_to_str(j))))
+                    j = j + 1
+                }
+                if op == "CALL_IND" {
+                    push(code, 3594453504) // blr x16
+                } else {
+                    let callee = map_get_str(f, p + "_s")
+                    push(fxp, len(code)); push(fxt, callee); push(code, arm_bl(0))
+                }
+                push(code, arm_str_slot(0, 31, base_slot + d))
+            } else if op == "PRINT_I64" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(fxp, len(code)); push(fxt, "__win_a64_print_i64"); push(code, arm_bl(0))
+            } else if op == "PRINT_STR" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(fxp, len(code)); push(fxt, "__win_a64_print_str"); push(code, arm_bl(0))
+            } else if op == "EXIT" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(iat_pc, len(code)); push(iat_off, 72); push(code, 2415919120); push(code, 4181721104)
+                push(code, 3592356352) // br x16
+            } else if op == "RET" {
+                push(code, arm_ldr_slot(0, 31, base_slot + d))
+                code = wa64_emit_add_sp(code, frame)
+                push(code, arm_ldp_fp_lr_post())
+                push(code, arm_ret())
+            } else {
+                fail_msg("windows-arm64 backend: unsupported IR op '" + op + "'")
+            }
+            k = k + 1
+        }
+        var ji: i64 = 0
+        while ji < len(j_pc) {
+            let pc_j = j_pc[ji]
+            let target_j = map_get_i64(lbl_pc, i64_to_str(j_lbl[ji]))
+            if j_kind[ji] == 0 { code[pc_j] = arm_b(target_j - pc_j) }
+            else { code[pc_j] = arm_cbz(9, target_j - pc_j) }
+            ji = ji + 1
+        }
+        fi = fi + 1
+    }
+
+    // Patch BL targets
+    var gi: i64 = 0
+    while gi < len(fxp) {
+        let pc_c = fxp[gi]
+        let tgt = fxt[gi]
+        if !map_has(fn_pc, tgt) {
+            fail_msg("windows-arm64 backend: undefined function '" + tgt + "'")
+        }
+        code[pc_c] = arm_bl(map_get_i64(fn_pc, tgt) - pc_c)
+        gi = gi + 1
+    }
+
+    // Patch FN_ADDR (ADRP + ADD)
+    var fai: i64 = 0
+    while fai < len(fa_pc) {
+        let pc_f = fa_pc[fai]
+        let tgt_f = fa_tgt[fai]
+        let rd_f = fa_rd[fai]
+        if !map_has(fn_pc, tgt_f) {
+            fail_msg("windows-arm64 backend: undefined function '" + tgt_f + "' in FN_ADDR")
+        }
+        let tgt_rva = 4096 + map_get_i64(fn_pc, tgt_f) * 4
+        let cur_rva = 4096 + pc_f * 4
+        var pd = (tgt_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[pc_f] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + rd_f
+        code[pc_f + 1] = arm_add_imm(rd_f, rd_f, tgt_rva % 4096)
+        fai = fai + 1
+    }
+
+    // Build string table + bytes right after code (8-byte aligned)
+    while sc > 0 && (len(code) * 4) % 8 != 0 { push(code, 3573751839) } // nop
     var sdata: [i64] = []
-    var mi: i64 = 0
-    while mi < len(msgs) {
-        let msg = msgs[mi]
-        let mlen = str_len(msg)
-        let soff = len(sdata)
+    if sc > 0 {
+        var rel_off = sc * 16
         var si: i64 = 0
-        while si < mlen {
-            push(sdata, str_byte(msg, si))
+        while si < sc {
+            let s = map_get_str(ir, "str_" + i64_to_str(si))
+            let slen = str_len(s) + 1
+            sdata = emit_u64_le(sdata, rel_off, 0)
+            sdata = emit_u64_le(sdata, slen, 0)
+            rel_off = rel_off + slen
             si = si + 1
         }
-        // sub sp, sp, #32; mov w0, #-11; adrp x16, .idata; ldr x16, [x16,#0x50]; blr x16
-        push(code, 3506471935)
-        push(code, 310378816)
-        push(code, 2952790032)
-        push(code, 4181731856)
-        push(code, 3594453504)
-        // adr x1, msg (patched below)
-        push(fix_pc, len(code))
-        push(fix_off, soff)
-        push(code, 268435457)
-        // mov x2, mlen (lower 16 bits, safe for literal messages < 64 KB)
-        push(code, arm_movz(2, mlen % 65536))
-        // add x3, sp, #0; mov x4, #0; adrp x16, .idata; ldr x16, [x16,#0x58]; blr x16; add sp, sp, #32
-        push(code, 2432697315)
-        push(code, 3531603972)
-        push(code, 2952790032)
-        push(code, 4181732880)
-        push(code, 3594453504)
-        push(code, 2432730111)
-        mi = mi + 1
+        si = 0
+        while si < sc {
+            sdata = emit_ascii(sdata, map_get_str(ir, "str_" + i64_to_str(si)))
+            push(sdata, 10)
+            si = si + 1
+        }
     }
-    // ExitProcess(exit_code): movz x0, exit_code&0xffff; adrp x16, .idata; ldr x16, [x16,#0x48]; br x16
-    var ec = exit_code % 65536
-    if ec < 0 { ec = ec + 65536 }
-    push(code, arm_movz(0, ec))
-    push(code, 2952790032)
-    push(code, 4181730832)
-    push(code, 3592356352)
 
     let code_bytes = len(code) * 4
     let text_used = code_bytes + len(sdata)
-    if text_used > 4096 {
-        fail_msg("windows-arm64 backend: .text exceeds 4096B single-page stub limit")
-    }
     let text_raw_sz = pe_align_up(text_used, 512)
+    let text_vsz = pe_align_up(text_used, 4096)
+    let idata_rva = 4096 + text_vsz
     let idata_raw_off = 512 + text_raw_sz
-    // Patch ADR x1, msg instructions
-    var fi: i64 = 0
-    while fi < len(fix_pc) {
-        let p_i = fix_pc[fi]
-        let delta = (code_bytes + fix_off[fi]) - (p_i * 4)
-        let imm_lo = delta % 4
-        let imm_hi = delta / 4
-        code[p_i] = imm_lo * 536870912 + 268435456 + imm_hi * 32 + 1
-        fi = fi + 1
+    let size_of_image = idata_rva + 4096
+
+    // Patch string table ADRP + ADD
+    if str_adr_pc >= 0 {
+        let tbl_rva = 4096 + code_bytes
+        let cur_rva = 4096 + str_adr_pc * 4
+        var pd = (tbl_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[str_adr_pc] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + 9
+        code[str_adr_pc + 1] = arm_add_imm(9, 9, tbl_rva % 4096)
+    }
+
+    // Patch IAT ADRP + LDR
+    var ii: i64 = 0
+    while ii < len(iat_pc) {
+        let pc_i = iat_pc[ii]
+        let cur_rva = 4096 + pc_i * 4
+        var pd = (idata_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[pc_i] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + 16
+        code[pc_i + 1] = arm_ldr_slot(16, 16, iat_off[ii] / 8)
+        ii = ii + 1
     }
 
     var wb: [i64] = []
@@ -12861,76 +13138,73 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     push(wb, 80); push(wb, 69); push(wb, 0); push(wb, 0)
     wb = emit_u16_le(wb, 43620) // IMAGE_FILE_MACHINE_ARM64
     wb = emit_u16_le(wb, 2)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u16_le(wb, 240)   // OptionalHeader size
-    wb = emit_u16_le(wb, 34)    // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 240)
+    wb = emit_u16_le(wb, 34)
     // Optional header PE32+ (0x020B)
     wb = emit_u16_le(wb, 523)
     push(wb, 14); push(wb, 0)
     wb = emit_u32_le(wb, text_raw_sz)
     wb = emit_u32_le(wb, 512)
     wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 4096)  // AddressOfEntryPoint
-    wb = emit_u32_le(wb, 4096)  // BaseOfCode
-    wb = emit_u64_le(wb, 0, 1)  // ImageBase = 0x100000000
-    wb = emit_u32_le(wb, 4096)  // SectionAlignment
-    wb = emit_u32_le(wb, 512)   // FileAlignment
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u64_le(wb, 0, 1) // ImageBase = 0x100000000
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 512)
     wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
     wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 12288) // SizeOfImage = 0x3000
-    wb = emit_u32_le(wb, 512)   // SizeOfHeaders
+    wb = emit_u32_le(wb, size_of_image)
+    wb = emit_u32_le(wb, 512)
     wb = emit_u32_le(wb, 0)
     wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
-    wb = emit_u16_le(wb, 33120) // DllCharacteristics
-    wb = emit_u64_le(wb, 1048576, 0)
-    wb = emit_u64_le(wb, 4096, 0)
-    wb = emit_u64_le(wb, 1048576, 0)
-    wb = emit_u64_le(wb, 4096, 0)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 16)
-    wb = emit_zeros(wb, 8)
-    wb = emit_u32_le(wb, 8192)  // Import Directory RVA (.idata = 0x2000)
+    wb = emit_u16_le(wb, 33024) // NX_COMPAT | TERMINAL_SERVER_AWARE
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
+    wb = emit_zeros(wb, 8)              // Dir 0: Export
+    wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
     wb = emit_u32_le(wb, 40)
-    wb = emit_zeros(wb, 8 * 14)
+    wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
+    wb = emit_u32_le(wb, idata_rva + 72) // Dir 12: IAT
+    wb = emit_u32_le(wb, 32)
+    wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
     // Section 1: .text
     wb = emit_ascii_pad(wb, ".text", 8)
-    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, text_vsz)
     wb = emit_u32_le(wb, 4096)
     wb = emit_u32_le(wb, text_raw_sz)
     wb = emit_u32_le(wb, 512)
     wb = emit_zeros(wb, 12)
-    wb = emit_u32_le(wb, 1610612768) // CODE | EXECUTE | READ
+    wb = emit_u32_le(wb, 1610612768)
     // Section 2: .idata
     wb = emit_ascii_pad(wb, ".idata", 8)
     wb = emit_u32_le(wb, 512)
-    wb = emit_u32_le(wb, 8192)
+    wb = emit_u32_le(wb, idata_rva)
     wb = emit_u32_le(wb, 512)
     wb = emit_u32_le(wb, idata_raw_off)
     wb = emit_zeros(wb, 12)
-    wb = emit_u32_le(wb, 3221225536) // INITIALIZED_DATA | READ | WRITE
+    wb = emit_u32_le(wb, 3221225536)
     wb = emit_zeros(wb, 512 - len(wb))
     // .text payload
     for insn in code { wb = emit_u32_le(wb, insn) }
     for b in sdata { push(wb, b) }
     wb = emit_zeros(wb, text_raw_sz - text_used)
-    // .idata payload (RVA 8192: IDT@0, ILT@40, IAT@72, kernel32.dll@104, hints@120/136/152)
-    wb = emit_u32_le(wb, 8232) // OriginalFirstThunk (8192+40)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, 8296) // Name RVA (8192+104)
-    wb = emit_u32_le(wb, 8264) // FirstThunk IAT (8192+72)
+    // .idata payload
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 104)
+    wb = emit_u32_le(wb, idata_rva + 72)
     wb = emit_zeros(wb, 20)
-    wb = emit_u64_le(wb, 8312, 0)
-    wb = emit_u64_le(wb, 8328, 0)
-    wb = emit_u64_le(wb, 8344, 0)
+    wb = emit_u64_le(wb, idata_rva + 120, 0)
+    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    wb = emit_u64_le(wb, idata_rva + 152, 0)
     wb = emit_u64_le(wb, 0, 0)
-    wb = emit_u64_le(wb, 8312, 0)
-    wb = emit_u64_le(wb, 8328, 0)
-    wb = emit_u64_le(wb, 8344, 0)
+    wb = emit_u64_le(wb, idata_rva + 120, 0)
+    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    wb = emit_u64_le(wb, idata_rva + 152, 0)
     wb = emit_u64_le(wb, 0, 0)
     wb = emit_ascii_pad(wb, "kernel32.dll", 16)
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)
@@ -12940,7 +13214,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     if !fs_write_bytes(out_path, wb) {
         fail_msg("failed to write " + out_path)
     }
-    print("Built Windows ARM64 PE32+ (.exe) stub from Wang IR: " + out_path + " (" + i64_to_str(len(wb)) + "B total, " + i64_to_str(code_bytes) + "B code, " + i64_to_str(len(sdata)) + "B data)")
+    print("Built Windows ARM64 PE32+ (.exe) from Wang IR: " + out_path + " (" + i64_to_str(len(wb)) + "B total, " + i64_to_str(code_bytes) + "B code, " + i64_to_str(len(sdata)) + "B data)")
 }
 
 fn wasm_push_body(code_sec: [i64], body: [i64]) -> [i64] {
@@ -14173,7 +14447,7 @@ fn x64_regalloc(f: i64) -> i64 {
         if opt_uses_a(op) { ra_extend(ra, a, k) }
         if opt_uses_b(op) { ra_extend(ra, b, k) }
         if op == "RET" { ra_extend(ra, d, k) }
-        if op == "CALL" {
+        if op == "CALL" || op == "CALL_IND" {
             let argc = map_get_i64(f, p + "_argc")
             var j: i64 = 0
             while j < argc {
@@ -14944,8 +15218,44 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
                 push(lfp, len(code))
                 push(lfl, b)
                 code = x64_u32_le(code, 0)
-            } else if op == "FN_ADDR" || op == "CALL_IND" {
-                fail_msg("linux-x86_64 backend: function pointers (FN_ADDR/CALL_IND) are not yet ported; use macos-arm64, wasm, or c")
+            } else if op == "FN_ADDR" {
+                let target_fn = map_get_str(f, p + "_s")
+                push(code, 72); push(code, 141); push(code, 5) // lea rax, [rip+disp32]
+                push(fxp, len(code))
+                push(fxt, target_fn)
+                code = x64_u32_le(code, 0)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "CALL_IND" {
+                let argc = map_get_i64(f, p + "_argc")
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 73); push(code, 137); push(code, 194) // mov r10, rax
+                var extra_stk: i64 = 0
+                if argc > 6 {
+                    extra_stk = align_up((argc - 6) * 8, 16)
+                    push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, extra_stk)
+                    var ej: i64 = 6
+                    while ej < argc {
+                        code = x64_ra_load_rax(code, xra, map_get_i64(f, p + "_arg" + i64_to_str(ej)))
+                        push(code, 72); push(code, 137); push(code, 132); push(code, 36); code = x64_u32_le(code, (ej - 6) * 8)
+                        ej = ej + 1
+                    }
+                }
+                var j: i64 = 0
+                while j < argc && j < 6 {
+                    code = x64_ra_load_rax(code, xra, map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                    if j == 0 { push(code, 72); push(code, 137); push(code, 199) }
+                    else if j == 1 { push(code, 72); push(code, 137); push(code, 198) }
+                    else if j == 2 { push(code, 72); push(code, 137); push(code, 194) }
+                    else if j == 3 { push(code, 72); push(code, 137); push(code, 193) }
+                    else if j == 4 { push(code, 73); push(code, 137); push(code, 192) }
+                    else { push(code, 73); push(code, 137); push(code, 193) }
+                    j = j + 1
+                }
+                push(code, 65); push(code, 255); push(code, 210) // call r10
+                if extra_stk > 0 {
+                    push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, extra_stk)
+                }
+                code = x64_ra_store_rax(code, xra, d)
             } else if op == "CALL" {
                 let callee = map_get_str(f, p + "_s")
                 let argc = map_get_i64(f, p + "_argc")
@@ -15144,9 +15454,29 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
 
 // ── Backend 3b: Zero-toolchain Windows x86_64 PE32+ (.exe) ──────────────────
 fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
-    if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
-        fail_msg("windows-x86_64 backend: heap/string runtime ops are not yet ported; supports i64, control flow, calls, print(), print_num()")
+    let use_str_rt = map_get_or(ir, "needs_str_rt", 0)
+    if map_get_or(ir, "needs_rt", 0) == 1 {
+        let fc_chk = map_get_i64(ir, "fn_cnt")
+        var cf_i: i64 = 0
+        while cf_i < fc_chk {
+            let cf = map_get_i64(ir, "fn_" + i64_to_str(cf_i))
+            let cic = map_get_i64(cf, "icnt")
+            var ck: i64 = 0
+            while ck < cic {
+                let cp = "i" + i64_to_str(ck)
+                if map_get_str(cf, cp + "_op") == "CALL" {
+                    let cn = map_get_str(cf, cp + "_s")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" {
+                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/heap ops supported); use macos-arm64, --jit, or --target=c")
+                    }
+                }
+                ck = ck + 1
+            }
+            cf_i = cf_i + 1
+        }
     }
+    var use_rt: i64 = 0
+    if use_str_rt == 1 || map_get_or(ir, "needs_rt", 0) == 1 { use_rt = 1 }
     if !map_has(ir, "fidx_main") {
         fail_msg("windows-x86_64 backend: missing fn main()")
     }
@@ -15154,7 +15484,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     var fxp: [i64] = []
     var fxt: [str] = []
     var iat_pos: [i64] = []
-    var iat_off: [i64] = [] // offset inside .idata (0x48=ExitProcess, 0x50=GetStdHandle, 0x58=WriteFile)
+    var iat_off: [i64] = [] // offset inside .idata (0x58=ExitProcess, 0x60=GetStdHandle, 0x68=WriteFile, 0x70=GetProcessHeap, 0x78=HeapAlloc)
     let fn_off = map_new()
 
     // _start: sub rsp, 40; call main; mov rcx, rax; call [ExitProcess]
@@ -15162,7 +15492,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     push(code, 232); push(fxp, len(code)); push(fxt, "main"); code = x64_u32_le(code, 0)
     push(code, 72); push(code, 137); push(code, 193) // mov rcx, rax
     push(code, 255); push(code, 21)                  // call qword [rip + disp32]
-    push(iat_pos, len(code)); push(iat_off, 72); code = x64_u32_le(code, 0)
+    push(iat_pos, len(code)); push(iat_off, 88); code = x64_u32_le(code, 0)
 
     // __win_write(rcx = ptr, rdx = len)
     map_set_i64(fn_off, "__win_write", len(code))
@@ -15172,13 +15502,13 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     push(code, 72); push(code, 137); push(code, 77); push(code, 248)     // mov [rbp-8], rcx
     push(code, 72); push(code, 137); push(code, 85); push(code, 240)     // mov [rbp-16], rdx
     push(code, 185); code = x64_u32_le(code, -11)                        // mov ecx, STD_OUTPUT_HANDLE (-11)
-    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 80); code = x64_u32_le(code, 0) // GetStdHandle
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 96); code = x64_u32_le(code, 0) // GetStdHandle
     push(code, 72); push(code, 137); push(code, 193)                     // mov rcx, rax
     push(code, 72); push(code, 139); push(code, 85); push(code, 248)     // mov rdx, [rbp-8]
     push(code, 76); push(code, 139); push(code, 69); push(code, 240)     // mov r8, [rbp-16]
     push(code, 76); push(code, 141); push(code, 77); push(code, 232)     // lea r9, [rbp-24]
     push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0) // mov qword [rsp+32], 0
-    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 88); code = x64_u32_le(code, 0) // WriteFile
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 104); code = x64_u32_le(code, 0) // WriteFile
     push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195) // leave; ret
 
     // __win_print_i64(rcx = value)
@@ -15214,10 +15544,156 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
     push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195)
 
-    // __win_print_str(rcx = str_id)
+    // Windows heap + string runtime helpers (MS x64 ABI: rcx, rdx, r8, r9; 32B shadow space)
+    if use_rt == 1 {
+        // __win_alloc(rcx = size) -> rax (HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size))
+        map_set_i64(fn_off, "__win_alloc", len(code))
+        push(code, 85); push(code, 72); push(code, 137); push(code, 229)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 48)
+        push(code, 72); push(code, 137); push(code, 77); push(code, 248)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 112); code = x64_u32_le(code, 0) // GetProcessHeap
+        push(code, 72); push(code, 137); push(code, 193)
+        push(code, 186); code = x64_u32_le(code, 8) // HEAP_ZERO_MEMORY
+        push(code, 76); push(code, 139); push(code, 69); push(code, 248)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 120); code = x64_u32_le(code, 0) // HeapAlloc
+        push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195)
+
+        // __rt_strlen(rcx = s) -> rax
+        map_set_i64(fn_off, "__rt_strlen", len(code))
+        push(code, 49); push(code, 192)
+        let wsl_loop = len(code)
+        push(code, 128); push(code, 60); push(code, 1); push(code, 0)
+        push(code, 116); let wsl_je = len(code); push(code, 0)
+        push(code, 72); push(code, 255); push(code, 192)
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wsl_loop))
+        code[wsl_je] = len(code) - (wsl_je + 1)
+        push(code, 195)
+
+        // __rt_streq(rcx = a, rdx = b) -> rax (0/1)
+        map_set_i64(fn_off, "__rt_streq", len(code))
+        let wse_loop = len(code)
+        push(code, 15); push(code, 182); push(code, 1)
+        push(code, 68); push(code, 15); push(code, 182); push(code, 2)
+        push(code, 68); push(code, 56); push(code, 192)
+        push(code, 117); let wse_no = len(code); push(code, 0)
+        push(code, 132); push(code, 192)
+        push(code, 116); let wse_yes = len(code); push(code, 0)
+        push(code, 72); push(code, 255); push(code, 193)
+        push(code, 72); push(code, 255); push(code, 194)
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wse_loop))
+        code[wse_yes] = len(code) - (wse_yes + 1)
+        push(code, 184); code = x64_u32_le(code, 1); push(code, 195)
+        code[wse_no] = len(code) - (wse_no + 1)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_strcat(rcx = a, rdx = b) -> rax (uses volatile r9 instead of callee-saved rsi!)
+        map_set_i64(fn_off, "__rt_strcat", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40)
+        push(code, 73); push(code, 137); push(code, 204) // mov r12, rcx
+        push(code, 73); push(code, 137); push(code, 213) // mov r13, rdx
+        push(code, 232); let wcat1 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wcat1, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 73); push(code, 137); push(code, 198) // mov r14, rax (la)
+        push(code, 76); push(code, 137); push(code, 233) // mov rcx, r13
+        push(code, 232); let wcat2 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wcat2, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 72); push(code, 137); push(code, 195) // mov rbx, rax (lb)
+        push(code, 76); push(code, 137); push(code, 241) // mov rcx, r14
+        push(code, 72); push(code, 1); push(code, 217)   // add rcx, rbx
+        push(code, 72); push(code, 255); push(code, 193) // inc rcx
+        push(code, 232); let wcat_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wcat_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 72); push(code, 137); push(code, 194) // mov rdx, rax
+        push(code, 77); push(code, 137); push(code, 225) // mov r9, r12
+        push(code, 77); push(code, 137); push(code, 240) // mov r8, r14
+        push(code, 77); push(code, 133); push(code, 192)
+        push(code, 116); let wcat_sa = len(code); push(code, 0)
+        let wcat_ca = len(code)
+        push(code, 65); push(code, 138); push(code, 9)   // mov cl, [r9]
+        push(code, 136); push(code, 10)                  // mov [rdx], cl
+        push(code, 73); push(code, 255); push(code, 193) // inc r9
+        push(code, 72); push(code, 255); push(code, 194) // inc rdx
+        push(code, 73); push(code, 255); push(code, 200) // dec r8
+        push(code, 117); push(code, 256 - ((len(code) + 1) - wcat_ca))
+        code[wcat_sa] = len(code) - (wcat_sa + 1)
+        push(code, 77); push(code, 137); push(code, 233) // mov r9, r13
+        push(code, 73); push(code, 137); push(code, 216) // mov r8, rbx
+        push(code, 77); push(code, 133); push(code, 192)
+        push(code, 116); let wcat_sb = len(code); push(code, 0)
+        let wcat_cb = len(code)
+        push(code, 65); push(code, 138); push(code, 9)   // mov cl, [r9]
+        push(code, 136); push(code, 10)                  // mov [rdx], cl
+        push(code, 73); push(code, 255); push(code, 193) // inc r9
+        push(code, 72); push(code, 255); push(code, 194) // inc rdx
+        push(code, 73); push(code, 255); push(code, 200) // dec r8
+        push(code, 117); push(code, 256 - ((len(code) + 1) - wcat_cb))
+        code[wcat_sb] = len(code) - (wcat_sb + 1)
+        push(code, 198); push(code, 2); push(code, 0)    // mov byte [rdx], 0
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91)
+        push(code, 195)
+
+        // __rt_str_contains(rcx = hay, rdx = ndl) -> rax (0/1)
+        map_set_i64(fn_off, "__rt_str_contains", len(code))
+        push(code, 128); push(code, 58); push(code, 0)
+        push(code, 116); let wsc_f0 = len(code); push(code, 0)
+        let wsc_outer = len(code)
+        push(code, 128); push(code, 57); push(code, 0)
+        push(code, 116); let wsc_nf = len(code); push(code, 0)
+        push(code, 72); push(code, 137); push(code, 200) // mov rax, rcx
+        push(code, 73); push(code, 137); push(code, 209) // mov r9, rdx
+        let wsc_inner = len(code)
+        push(code, 69); push(code, 15); push(code, 182); push(code, 1)  // movzx r8d, byte [r9]
+        push(code, 69); push(code, 132); push(code, 192)                // test r8b, r8b
+        push(code, 116); let wsc_f1 = len(code); push(code, 0)
+        push(code, 68); push(code, 15); push(code, 182); push(code, 16) // movzx r10d, byte [rax]
+        push(code, 69); push(code, 56); push(code, 194)                 // cmp r10b, r8b
+        push(code, 117); let wsc_jn = len(code); push(code, 0)
+        push(code, 72); push(code, 255); push(code, 192)                // inc rax
+        push(code, 73); push(code, 255); push(code, 193)                // inc r9
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wsc_inner))
+        code[wsc_jn] = len(code) - (wsc_jn + 1)
+        push(code, 72); push(code, 255); push(code, 193)                // inc rcx
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wsc_outer))
+        let wsc_found_at = len(code)
+        code[wsc_f0] = wsc_found_at - (wsc_f0 + 1)
+        code[wsc_f1] = wsc_found_at - (wsc_f1 + 1)
+        push(code, 184); code = x64_u32_le(code, 1); push(code, 195)
+        code[wsc_nf] = len(code) - (wsc_nf + 1)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __win_print_cstr(rcx = ptr)
+        map_set_i64(fn_off, "__win_print_cstr", len(code))
+        push(code, 83)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 48)
+        push(code, 72); push(code, 137); push(code, 203) // mov rbx, rcx
+        push(code, 232); let wpc_sl = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wpc_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 72); push(code, 137); push(code, 217) // mov rcx, rbx
+        push(code, 72); push(code, 137); push(code, 194) // mov rdx, rax
+        push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
+        push(code, 198); push(code, 68); push(code, 36); push(code, 32); push(code, 10)
+        push(code, 72); push(code, 141); push(code, 76); push(code, 36); push(code, 32)
+        push(code, 186); code = x64_u32_le(code, 1)
+        push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 48)
+        push(code, 91); push(code, 195)
+    }
+
+    // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)
     let sc = map_get_i64(ir, "str_cnt")
     var str_lea_disp_pos: i64 = -1
-    if sc > 0 {
+    if use_rt == 1 && sc > 0 {
+        map_set_i64(fn_off, "__win_get_str", len(code))
+        push(code, 76); push(code, 141); push(code, 5)
+        str_lea_disp_pos = len(code); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 193); push(code, 225); push(code, 4)
+        push(code, 76); push(code, 1); push(code, 193)
+        push(code, 72); push(code, 139); push(code, 1)
+        push(code, 76); push(code, 1); push(code, 192)
+        push(code, 195)
+    } else if sc > 0 {
         map_set_i64(fn_off, "__win_print_str", len(code))
         push(code, 72); push(code, 131); push(code, 236); push(code, 40) // sub rsp, 40
         push(code, 76); push(code, 141); push(code, 5)
@@ -15247,7 +15723,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         var kw_a: i64 = 0
         while kw_a < icnt_w {
             let pw_a = "i" + i64_to_str(kw_a)
-            if map_get_str(f, pw_a + "_op") == "CALL" {
+            let wop_a = map_get_str(f, pw_a + "_op")
+            if wop_a == "CALL" || wop_a == "CALL_IND" {
                 let aw_c = map_get_i64(f, pw_a + "_argc")
                 if aw_c > max_call_argc_w { max_call_argc_w = aw_c }
             }
@@ -15292,8 +15769,31 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             let b = map_get_i64(f, p + "_b")
             if op == "LABEL" {
                 map_set_i64(loff, i64_to_str(d), len(code))
-            } else if op == "CONST_I64" || op == "CONST_STR" {
+            } else if op == "CONST_I64" {
                 push(code, 72); push(code, 184); code = x64_i64_le(code, a)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "CONST_STR" {
+                push(code, 72); push(code, 184); code = x64_i64_le(code, a)
+                if use_rt == 1 {
+                    push(code, 72); push(code, 137); push(code, 193) // mov rcx, rax
+                    push(code, 232); push(fxp, len(code)); push(fxt, "__win_get_str"); code = x64_u32_le(code, 0)
+                }
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "STR_LEN" {
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 72); push(code, 137); push(code, 193)
+                push(code, 232); push(fxp, len(code)); push(fxt, "__rt_strlen"); code = x64_u32_le(code, 0)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" {
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 72); push(code, 137); push(code, 193)
+                code = x64_ra_load_rax(code, xra, b)
+                push(code, 72); push(code, 137); push(code, 194)
+                push(code, 232); push(fxp, len(code))
+                if op == "STR_EQ" { push(fxt, "__rt_streq") }
+                else if op == "STR_CAT" { push(fxt, "__rt_strcat") }
+                else { push(fxt, "__rt_str_contains") }
+                code = x64_u32_le(code, 0)
                 code = x64_ra_store_rax(code, xra, d)
             } else if op == "COPY" {
                 code = x64_ra_load_rax(code, xra, a)
@@ -15367,8 +15867,32 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
                 code = x64_ra_load_rax(code, xra, a)
                 push(code, 72); push(code, 133); push(code, 192)
                 push(code, 15); push(code, 132); push(lfp, len(code)); push(lfl, b); code = x64_u32_le(code, 0)
-            } else if op == "FN_ADDR" || op == "CALL_IND" {
-                fail_msg("windows-x86_64 backend: function pointers (FN_ADDR/CALL_IND) are not yet ported; use macos-arm64, wasm, or c")
+            } else if op == "FN_ADDR" {
+                let target_fn = map_get_str(f, p + "_s")
+                push(code, 72); push(code, 141); push(code, 5) // lea rax, [rip+disp32]
+                push(fxp, len(code)); push(fxt, target_fn); code = x64_u32_le(code, 0)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "CALL_IND" {
+                let argc = map_get_i64(f, p + "_argc")
+                code = x64_ra_load_rax(code, xra, a)
+                push(code, 73); push(code, 137); push(code, 194) // mov r10, rax
+                var ej: i64 = 4
+                while ej < argc {
+                    code = x64_ra_load_rax(code, xra, map_get_i64(f, p + "_arg" + i64_to_str(ej)))
+                    push(code, 72); push(code, 137); push(code, 132); push(code, 36); code = x64_u32_le(code, 32 + (ej - 4) * 8)
+                    ej = ej + 1
+                }
+                var j: i64 = 0
+                while j < argc && j < 4 {
+                    code = x64_ra_load_rax(code, xra, map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                    if j == 0 { push(code, 72); push(code, 137); push(code, 193) }
+                    else if j == 1 { push(code, 72); push(code, 137); push(code, 194) }
+                    else if j == 2 { push(code, 73); push(code, 137); push(code, 192) }
+                    else { push(code, 73); push(code, 137); push(code, 193) }
+                    j = j + 1
+                }
+                push(code, 65); push(code, 255); push(code, 210) // call r10
+                code = x64_ra_store_rax(code, xra, d)
             } else if op == "CALL" {
                 let callee = map_get_str(f, p + "_s")
                 let argc = map_get_i64(f, p + "_argc")
@@ -15397,11 +15921,15 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             } else if op == "PRINT_STR" {
                 code = x64_ra_load_rax(code, xra, a)
                 push(code, 72); push(code, 137); push(code, 193)
-                push(code, 232); push(fxp, len(code)); push(fxt, "__win_print_str"); code = x64_u32_le(code, 0)
+                if use_rt == 1 {
+                    push(code, 232); push(fxp, len(code)); push(fxt, "__win_print_cstr"); code = x64_u32_le(code, 0)
+                } else {
+                    push(code, 232); push(fxp, len(code)); push(fxt, "__win_print_str"); code = x64_u32_le(code, 0)
+                }
             } else if op == "EXIT" {
                 code = x64_ra_load_rax(code, xra, a)
                 push(code, 72); push(code, 137); push(code, 193)
-                push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 72); code = x64_u32_le(code, 0)
+                push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 88); code = x64_u32_le(code, 0)
             } else if op == "RET" {
                 code = x64_ra_load_rax(code, xra, d)
                 code = x64_emit_epilogue(code, x_nc)
@@ -15445,7 +15973,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         si = 0
         while si < sc {
             data_buf = emit_ascii(data_buf, map_get_str(ir, "str_" + i64_to_str(si)))
-            push(data_buf, 10)
+            if use_rt == 1 { push(data_buf, 0) }
+            else { push(data_buf, 10) }
             si = si + 1
         }
     }
@@ -15509,8 +16038,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
     wb = emit_u32_le(wb, 40)
     wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
-    wb = emit_u32_le(wb, idata_rva + 72) // Dir 12: IAT
-    wb = emit_u32_le(wb, 32)
+    wb = emit_u32_le(wb, idata_rva + 88) // Dir 12: IAT
+    wb = emit_u32_le(wb, 48)
     wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
     // Section 1: .text
     wb = emit_ascii_pad(wb, ".text", 8)
@@ -15532,24 +16061,32 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_bytes_append(wb, code)
     wb = emit_bytes_append(wb, data_buf)
     wb = emit_zeros(wb, text_raw_sz - text_used)
-    // .idata
-    wb = emit_u32_le(wb, idata_rva + 40)
+    // .idata (5 imports: ExitProcess, GetStdHandle, WriteFile, GetProcessHeap, HeapAlloc)
+    wb = emit_u32_le(wb, idata_rva + 40)  // OriginalFirstThunk (ILT @ +40)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, idata_rva + 104)
-    wb = emit_u32_le(wb, idata_rva + 72)
+    wb = emit_u32_le(wb, idata_rva + 136) // Name RVA ("kernel32.dll" @ +136)
+    wb = emit_u32_le(wb, idata_rva + 88)  // FirstThunk (IAT @ +88)
     wb = emit_zeros(wb, 20)
-    wb = emit_u64_le(wb, idata_rva + 120, 0)
-    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    // ILT (6 x 8B = 48B @ +40..+87)
     wb = emit_u64_le(wb, idata_rva + 152, 0)
+    wb = emit_u64_le(wb, idata_rva + 168, 0)
+    wb = emit_u64_le(wb, idata_rva + 184, 0)
+    wb = emit_u64_le(wb, idata_rva + 200, 0)
+    wb = emit_u64_le(wb, idata_rva + 220, 0)
     wb = emit_u64_le(wb, 0, 0)
-    wb = emit_u64_le(wb, idata_rva + 120, 0)
-    wb = emit_u64_le(wb, idata_rva + 136, 0)
+    // IAT (6 x 8B = 48B @ +88..+135)
     wb = emit_u64_le(wb, idata_rva + 152, 0)
+    wb = emit_u64_le(wb, idata_rva + 168, 0)
+    wb = emit_u64_le(wb, idata_rva + 184, 0)
+    wb = emit_u64_le(wb, idata_rva + 200, 0)
+    wb = emit_u64_le(wb, idata_rva + 220, 0)
     wb = emit_u64_le(wb, 0, 0)
-    wb = emit_ascii_pad(wb, "kernel32.dll", 16)
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)
+    wb = emit_ascii_pad(wb, "kernel32.dll", 16)                          // +136..+151
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)   // +152..+167
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)  // +168..+183
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)     // +184..+199
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 18) // +200..+219
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 14)     // +220..+235
     wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
     if !fs_write_bytes(out_path, wb) {
         fail_msg("failed to write " + out_path)
