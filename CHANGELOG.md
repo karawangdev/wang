@@ -2,7 +2,14 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15`).
+
+## [0.1.15] - 2026-12-29
+- **Optimizer peepholes & constant-branch folding in `opt_fn` (`61/61` IR parity tests):**
+  - Added `BNOT` constant folding (`~x = -x - 1`), single-def double-unary elimination (`NEG(NEG(x))` and `BNOT(BNOT(x))` → `COPY x` via flat `unary_kind`/`unary_src` arrays).
+  - Added self-identity binop folding: `SUB/BXOR/CMP_NE/CMP_LT/CMP_GT x, x → 0`, `CMP_EQ/CMP_LE/CMP_GE x, x → 1`, `BAND/BOR x, x → x`.
+  - Added `JMP_Z` constant-branch folding (`0 → JMP tgt`, non-zero → `NOP` stripped by DCE).
+  - Added test #61 (`opt_peephole`) verifying IR dump elimination and runtime parity across ARM64, WASM (Node), and `wangc` (`61/61`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `573,440 B / 0 diffs`).
 
 ## [0.1.14] - 2026-12-29
 - **Unlock 100% of non-`f64` examples natively on `wang_ir` (`30/36` examples, `60/60` IR parity tests):**

@@ -3743,6 +3743,8 @@ fn opt_fn(f: i64) -> void {
         var has_const: [i64] = []
         var const_val: [i64] = []
         var live: [i64] = []
+        var unary_kind: [i64] = []
+        var unary_src: [i64] = []
         var zi: i64 = 0
         while zi < nregs {
             push(def_cnt, 0)
@@ -3750,6 +3752,8 @@ fn opt_fn(f: i64) -> void {
             push(has_const, 0)
             push(const_val, 0)
             push(live, 0)
+            push(unary_kind, 0)
+            push(unary_src, -1)
             zi = zi + 1
         }
         var keep: [i64] = []
@@ -3782,6 +3786,8 @@ fn opt_fn(f: i64) -> void {
                     push(has_const, 0)
                     push(const_val, 0)
                     push(live, 0)
+                    push(unary_kind, 0)
+                    push(unary_src, -1)
                 }
                 def_cnt[d] = def_cnt[d] + 1
             }
@@ -3908,6 +3914,55 @@ fn opt_fn(f: i64) -> void {
                 has_const[d] = 1
                 const_val[d] = v
                 changed = 1
+            } else if op == "NEG" && a >= 0 && a < nr && dc_d == 1 && def_cnt[a] == 1 {
+                if unary_kind[a] == 1 {
+                    let src_u = unary_src[a]
+                    if src_u >= 0 && src_u < nr && def_cnt[src_u] == 1 {
+                        f_set_op(f, i, "COPY")
+                        f_set_a(f, i, src_u)
+                        f_set_b(f, i, 0)
+                        ops[i] = "COPY"; as_[i] = src_u; bs_[i] = 0
+                        changed = 1
+                    }
+                } else {
+                    unary_kind[d] = 1
+                    unary_src[d] = a
+                }
+            } else if op == "BNOT" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
+                let v = -const_val[a] - 1
+                f_set_op(f, i, "CONST_I64")
+                f_set_a(f, i, v)
+                f_set_b(f, i, 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
+                has_const[d] = 1
+                const_val[d] = v
+                changed = 1
+            } else if op == "BNOT" && a >= 0 && a < nr && dc_d == 1 && def_cnt[a] == 1 {
+                if unary_kind[a] == 2 {
+                    let src_u = unary_src[a]
+                    if src_u >= 0 && src_u < nr && def_cnt[src_u] == 1 {
+                        f_set_op(f, i, "COPY")
+                        f_set_a(f, i, src_u)
+                        f_set_b(f, i, 0)
+                        ops[i] = "COPY"; as_[i] = src_u; bs_[i] = 0
+                        changed = 1
+                    }
+                } else {
+                    unary_kind[d] = 2
+                    unary_src[d] = a
+                }
+            } else if op == "JMP_Z" && a >= 0 && a < nr && has_const[a] == 1 {
+                if const_val[a] == 0 {
+                    f_set_op(f, i, "JMP")
+                    f_set_d(f, i, b)
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "JMP"; ds[i] = b; as_[i] = 0; bs_[i] = 0
+                } else {
+                    f_set_op(f, i, "NOP")
+                    ops[i] = "NOP"
+                }
+                changed = 1
             } else if op == "NOT" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
                 var v: i64 = 0
                 if const_val[a] == 0 { v = 1 }
@@ -3991,6 +4046,27 @@ fn opt_fn(f: i64) -> void {
                     const_val[d] = 0
                     changed = 1
                 } else if op == "DIV" && hc_b == 1 && const_val[b] == 1 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if a == b && (op == "SUB" || op == "BXOR" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_GT") {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 0
+                    changed = 1
+                } else if a == b && (op == "CMP_EQ" || op == "CMP_LE" || op == "CMP_GE") {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 1)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 1; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 1
+                    changed = 1
+                } else if a == b && (op == "BAND" || op == "BOR") {
                     f_set_op(f, i, "COPY")
                     f_set_b(f, i, 0)
                     ops[i] = "COPY"; bs_[i] = 0

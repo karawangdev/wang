@@ -1691,4 +1691,50 @@ for tf in v14_test v17_test v18_test; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 61. v0.1.15: optimizer peepholes (BNOT fold, NEG(NEG)/BNOT(BNOT), SUB/BXOR/CMP self-identities, JMP_Z const branch fold)
+cat << 'EOF' > "$TMPD/opt_peephole.wg"
+fn dbl_neg(x: i64) -> i64 { return -(-x) }
+fn dbl_bnot(x: i64) -> i64 { return ~~x }
+fn self_ops(x: i64) -> i64 {
+    return (x - x) + (x ^ x) + (x == x) + (x <= x) + (x >= x) + (x != x) + (x < x) + (x > x)
+}
+fn fold_branch(x: i64) -> i64 {
+    let k = 10
+    if k > 5 { return x + 1 }
+    return x + 999
+}
+fn fold_branch_false(x: i64) -> i64 {
+    let k = 2
+    if k > 5 { return x + 999 }
+    return x + 2
+}
+fn main() -> i64 {
+    print_num(dbl_neg(42))
+    print_num(dbl_bnot(77))
+    print_num(~0)
+    print_num(~5)
+    print_num(self_ops(123))
+    print_num(fold_branch(10))
+    print_num(fold_branch_false(10))
+    return 0
+}
+EOF
+DUMP_P=$("$WANG_IR" --dump-ir "$TMPD/opt_peephole.wg")
+! echo "$DUMP_P" | grep -q 'jmp_z' || fail "opt_peephole did not fold constant JMP_Z"
+! echo "$DUMP_P" | grep -q 'bnot' || fail "opt_peephole did not fold BNOT"
+"$WANG_IR" "$TMPD/opt_peephole.wg" --target=macos-arm64 -o "$TMPD/opt_peephole.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/opt_peephole.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/opt_peephole.wg" --target=wasm -o "$TMPD/opt_peephole.wasm" >/dev/null
+"$WANGC_BIN" build "$TMPD/opt_peephole.wg" -o "$TMPD/opt_peephole.wc" >/dev/null
+WANT_P="42,77,-1,-6,3,11,12,"
+for tag in arm64 wc; do
+    GOT_P=$("$TMPD/opt_peephole.$tag" | tr '\n' ',')
+    test "$GOT_P" = "$WANT_P" || fail "opt_peephole ($tag) got [$GOT_P] want [$WANT_P]"
+done
+if command -v node >/dev/null 2>&1; then
+    GOT_PW=$(run_wasm "$TMPD/opt_peephole.wasm" | tr '\n' ',')
+    test "$GOT_PW" = "$WANT_P" || fail "opt_peephole (wasm) got [$GOT_PW] want [$WANT_P]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
