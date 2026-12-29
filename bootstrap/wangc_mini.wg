@@ -1593,6 +1593,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var tagged_enum_names: [str] = []
     var tagged_var_keys: [str] = []
     var tagged_var_tys: [str] = []
+    var enum_ok_names: [str] = []
+    var enum_ok_vars: [str] = []
+    var enum_ok_tys: [str] = []
     var type_out: [str] = []
     var proto_out: [str] = []
     var outline_items: [str] = []
@@ -1720,6 +1723,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             var ovars: [str] = []
             var uflds: [str] = []
             var is_tagged = false
+            var first_vn = ""
+            var first_vty = ""
+            var vi_cnt: i64 = 0
             while p < nt && tk_text[p] != "}" {
                 let vn = tk_text[p]
                 p = p + 1
@@ -1736,6 +1742,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         p = p + 1
                     }
                     if tk_text[p] == ")" { p = p + 1 }
+                    if vi_cnt == 0 { first_vn = vn; first_vty = vty }
                     push(cvars, "WG_TAG_" + ename + "_" + vn)
                     push(uflds, c_ty(vty) + " v_" + vn + ";")
                     push(ovars, vn + "(" + vty + ")")
@@ -1745,11 +1752,17 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     push(cvars, "WG_E_" + ename + "_" + vn)
                     push(ovars, vn)
                 }
+                vi_cnt = vi_cnt + 1
                 if tk_text[p] == "," { p = p + 1 }
             }
             if tk_text[p] == "}" { p = p + 1 }
             if is_tagged {
                 push(tagged_enum_names, ename)
+                if first_vn != "" {
+                    push(enum_ok_names, ename)
+                    push(enum_ok_vars, first_vn)
+                    push(enum_ok_tys, first_vty)
+                }
                 push(type_out, "typedef enum { " + str_join(cvars, ", ") + " } wg_tag_" + ename + ";")
                 push(type_out, "typedef struct { int tag; union { " + str_join(uflds, " ") + " } d; } wg_t_" + ename + ";")
             } else {
@@ -2419,6 +2432,56 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                 }
                 if vty == "" { vty = "i64" }
+                // Handle `let x = expr?` (postfix try on tagged enum)
+                if tk_text[p] == "=" && p + 1 < nt && has_str(tagged_enum_names, vty) {
+                    var q_scan: i64 = p + 1
+                    var q_pd: i64 = 0
+                    var q_pos: i64 = -1
+                    while q_scan < nt && tk_line[q_scan] == tl && tk_text[q_scan] != ";" {
+                        let qt_s = tk_text[q_scan]
+                        if qt_s == "(" { q_pd = q_pd + 1 }
+                        else if qt_s == ")" { q_pd = q_pd - 1 }
+                        else if qt_s == "?" && q_pd == 0 { q_pos = q_scan; break }
+                        q_scan = q_scan + 1
+                    }
+                    if q_pos > p + 1 {
+                        let ok_vn = lookup_str_map(enum_ok_names, enum_ok_vars, vty, "")
+                        let ok_vt = lookup_str_map(enum_ok_names, enum_ok_tys, vty, "i64")
+                        if ok_vn != "" {
+                            p = p + 1
+                            var rhs_buf: [str] = []
+                            var rhs_ty: [str] = []
+                            while p < q_pos {
+                                let rk_q = tk_kind[p]
+                                let rt_q = tk_text[p]
+                                if rk_q == 15 && p + 1 < q_pos && tk_text[p + 1] == "(" {
+                                    push(rhs_buf, c_fn_name(rt_q)); push(rhs_ty, "n")
+                                } else if rk_q == 15 {
+                                    var qtag = "n"
+                                    if lookup_str_map(sym_names, sym_tys, rt_q, "") == "str" { qtag = "s" }
+                                    push(rhs_buf, "wg_v_" + rt_q); push(rhs_ty, qtag)
+                                } else if rk_q == 16 {
+                                    push(rhs_buf, c_num_lit(rt_q)); push(rhs_ty, "n")
+                                } else if rk_q == 17 {
+                                    push(rhs_buf, "WG_S(" + rt_q + ")"); push(rhs_ty, "s")
+                                } else {
+                                    push(rhs_buf, rt_q); push(rhs_ty, "n")
+                                }
+                                p = p + 1
+                            }
+                            p = q_pos + 1
+                            if p < nt && tk_text[p] == ";" { p = p + 1 }
+                            tup_tmp_id = tup_tmp_id + 1
+                            let try_tmp = "_wg_try_" + i64_to_str(tup_tmp_id)
+                            push(body_out, ind_str(depth) + c_ty(vty) + " " + try_tmp + " = " + rewrite_str_expr(rhs_buf, rhs_ty) + ";")
+                            push(body_out, ind_str(depth) + "if (" + try_tmp + ".tag != 0) return " + try_tmp + ";")
+                            push(sym_names, vn)
+                            push(sym_tys, ok_vt)
+                            push(body_out, ind_str(depth) + c_ty(ok_vt) + " wg_v_" + vn + " = " + try_tmp + ".d.v_" + ok_vn + ";")
+                            continue
+                        }
+                    }
+                }
                 if vty == "[i64]" || vty == "[bool]" { u_vec_i64 = true }
                 if vty == "[str]" { u_vec_str = true }
                 push(sym_names, vn)
@@ -2461,32 +2524,98 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
-            // match scrutinee { .A => stmt, Enum::B => stmt, _ => stmt }
+            // match scrutinee { .A => stmt, Enum::B(v) => stmt, _ => stmt }
             if tk == 4 && p + 1 < nt {
                 p = p + 1
-                let subj = tk_text[p]
-                let sty = lookup_str_map(sym_names, sym_tys, subj, "")
-                p = p + 1
+                var subj_expr = ""
+                var sty = ""
+                if p + 1 < nt && tk_text[p + 1] == "(" {
+                    // Call scrutinee: match fn(args...) { ... }
+                    let mfn = tk_text[p]
+                    sty = lookup_str_map(fn_names, fn_rets, mfn, "")
+                    p = p + 1
+                    var mbuf: [str] = []
+                    push(mbuf, c_fn_name(mfn))
+                    var mpd: i64 = 0
+                    while p < nt {
+                        let mk = tk_kind[p]
+                        let mt = tk_text[p]
+                        if mt == "(" { mpd = mpd + 1 }
+                        else if mt == ")" { mpd = mpd - 1 }
+                        if mk == 17 { push(mbuf, "WG_S(" + mt + ")") }
+                        else if mk == 16 { push(mbuf, c_num_lit(mt)) }
+                        else if mk == 15 { push(mbuf, "wg_v_" + mt) }
+                        else { push(mbuf, mt) }
+                        p = p + 1
+                        if mpd == 0 { break }
+                    }
+                    tup_tmp_id = tup_tmp_id + 1
+                    let mtmp = "_wg_m_" + i64_to_str(tup_tmp_id)
+                    push(body_out, ind_str(depth) + c_ty(sty) + " " + mtmp + " = " + str_join(mbuf, "") + ";")
+                    subj_expr = mtmp
+                } else {
+                    let subj = tk_text[p]
+                    sty = lookup_str_map(sym_names, sym_tys, subj, "")
+                    subj_expr = "wg_v_" + subj
+                    p = p + 1
+                }
+                let is_m_tagged = has_str(tagged_enum_names, sty)
                 if tk_text[p] == "{" { p = p + 1 }
-                push(body_out, ind_str(depth) + "switch (wg_v_" + subj + ") {")
+                if is_m_tagged {
+                    push(body_out, ind_str(depth) + "switch (" + subj_expr + ".tag) {")
+                } else {
+                    push(body_out, ind_str(depth) + "switch (" + subj_expr + ") {")
+                }
                 while p < nt && tk_text[p] != "}" {
                     if tk_text[p] == "," { p = p + 1; continue }
                     var case_hdr = ""
+                    var bind_vn = ""
+                    var bind_var = ""
                     if tk_text[p] == "_" {
                         case_hdr = "default:"
                         p = p + 1
                     } else if tk_text[p] == "." {
                         p = p + 1
-                        case_hdr = "case WG_E_" + sty + "_" + tk_text[p] + ":"
+                        let v_n = tk_text[p]
                         p = p + 1
+                        if is_m_tagged {
+                            case_hdr = "case WG_TAG_" + sty + "_" + v_n + ":"
+                        } else {
+                            case_hdr = "case WG_E_" + sty + "_" + v_n + ":"
+                        }
+                        if p < nt && tk_text[p] == "(" {
+                            p = p + 1
+                            bind_var = tk_text[p]
+                            bind_vn = v_n
+                            p = p + 1
+                            if tk_text[p] == ")" { p = p + 1 }
+                        }
                     } else if p + 2 < nt && tk_text[p + 1] == "::" {
-                        case_hdr = "case WG_E_" + tk_text[p] + "_" + tk_text[p + 2] + ":"
+                        let e_n = tk_text[p]
+                        let v_n = tk_text[p + 2]
                         p = p + 3
+                        if has_str(tagged_enum_names, e_n) {
+                            case_hdr = "case WG_TAG_" + e_n + "_" + v_n + ":"
+                        } else {
+                            case_hdr = "case WG_E_" + e_n + "_" + v_n + ":"
+                        }
+                        if p < nt && tk_text[p] == "(" {
+                            p = p + 1
+                            bind_var = tk_text[p]
+                            bind_vn = v_n
+                            p = p + 1
+                            if tk_text[p] == ")" { p = p + 1 }
+                        }
                     } else {
                         case_hdr = "case " + tk_text[p] + ":"
                         p = p + 1
                     }
                     if tk_text[p] == "=>" { p = p + 1 }
+                    var bind_decl = ""
+                    if bind_var != "" && bind_var != "_" {
+                        let bty_m = lookup_str_map(tagged_var_keys, tagged_var_tys, sty + "::" + bind_vn, "i64")
+                        bind_decl = c_ty(bty_m) + " wg_v_" + bind_var + " = " + subj_expr + ".d.v_" + bind_vn + "; "
+                    }
                     var abuf: [str] = []
                     var abuf_ty: [str] = []
                     if tk_text[p] == "{" {
@@ -2541,7 +2670,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         }
                     }
                     let arm_c = str_trim(rewrite_str_expr(abuf, abuf_ty))
-                    push(body_out, ind_str(depth + 1) + case_hdr + " " + arm_c + "; break;")
+                    push(body_out, ind_str(depth + 1) + case_hdr + " { " + bind_decl + arm_c + "; break; }")
                 }
                 if tk_text[p] == "}" { p = p + 1 }
                 push(body_out, ind_str(depth) + "}")

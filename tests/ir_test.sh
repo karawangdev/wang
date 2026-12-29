@@ -1263,4 +1263,49 @@ for tag in arm64 wasm wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 50. Phase 3A & 4A: native import modules + tagged enum Result/Option + `?` try propagation
+cat << 'EOF' > "$TMPD/math_mod.wg"
+const OFFSET: i64 = 10
+enum Res { Ok(i64), Err(str) }
+fn div_pos(a: i64, b: i64) -> Res {
+    if b == 0 { return Res::Err("div0") }
+    return Res::Ok(a / b)
+}
+EOF
+cat << 'EOF' > "$TMPD/phase3_try_import.wg"
+import "./math_mod.wg"
+
+fn run_calc(a: i64, b: i64) -> Res {
+    let q = div_pos(a, b)?
+    return Res::Ok(q + OFFSET)
+}
+fn main() -> i64 {
+    match run_calc(40, 4) {
+        Res::Ok(v) => print_num(v),
+        Res::Err(e) => print(e)
+    }
+    match run_calc(40, 0) {
+        Res::Ok(v) => print_num(v),
+        Res::Err(e) => print(e)
+    }
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/phase3_try_import.wg" --target=macos-arm64 -o "$TMPD/phase3_try_import.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/phase3_try_import.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/phase3_try_import.wg" --target=wasm -o "$TMPD/phase3_try_import.wasm" >/dev/null
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/phase3_try_import.wg" -o "$TMPD/phase3_try_import.wc" >/dev/null
+WANT_P3="20,div0,"
+for tag in arm64 wasm wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_P3=$(run_wasm "$TMPD/phase3_try_import.wasm" | tr '\n' ',')
+    else
+        GOT_P3=$("$TMPD/phase3_try_import.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_P3" = "$WANT_P3" || fail "phase3_try_import ($tag) got [$GOT_P3] want [$WANT_P3]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

@@ -41,3 +41,69 @@ jobs:
           sh tests/arm64_test.sh /tmp/wang_ir_test
           sh tests/ir_test.sh /tmp/wang_ir_test
           rm -f /tmp/wang_ir_test
+
+  wasm-parity:
+    name: Fast WASM Parity Smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install gcc
+        run: sudo apt-get update && sudo apt-get install -y gcc
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build wangc & wang_ir and verify core WASM parity
+        run: |
+          set -euo pipefail
+          make
+          ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir
+          run_wasm() {
+            node -e '
+              const fs = require("fs");
+              const bytes = fs.readFileSync(process.argv[1]);
+              let mem;
+              WebAssembly.instantiate(bytes, { env: {
+                print_i64: v => console.log(v.toString()),
+                print_str: (p, l) => console.log(new TextDecoder().decode(new Uint8Array(mem.buffer, p, l))),
+                exit: c => process.exit(Number(c)),
+              }}).then(({ instance }) => {
+                mem = instance.exports.memory;
+                const rc = instance.exports.main();
+                if (rc !== 0n) process.exit(Number(rc));
+              });
+            ' "$1"
+          }
+          /tmp/wang_ir examples/fib.wg --target=wasm -o /tmp/fib.wasm >/dev/null
+          test "$(run_wasm /tmp/fib.wasm | tr '\n' ',')" = "102334155,"
+          /tmp/wang_ir examples/hello.wg --target=wasm -o /tmp/hello.wasm >/dev/null
+          test "$(run_wasm /tmp/hello.wasm | tr '\n' ',')" = "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.,"
+          cat <<'EOF' > /tmp/wasm_smoke.wg
+          const K: i64 = 5
+          enum Res { Ok(i64), Err(str) }
+          fn dpos(a: i64, b: i64) -> Res {
+              if b == 0 { return Res::Err("z") }
+              return Res::Ok(a / b)
+          }
+          fn run_try(a: i64, b: i64) -> Res {
+              let q = dpos(a, b)?
+              return Res::Ok(q + K)
+          }
+          fn dbl(x: i64) -> i64 { return x * 2 }
+          fn main() -> i64 {
+              print_num(2 ** 3 ** 2)
+              print_num(3 |> dbl)
+              match run_try(20, 4) { Res::Ok(v) => print_num(v), Res::Err(e) => print(e) }
+              match run_try(20, 0) { Res::Ok(v) => print_num(v), Res::Err(e) => print(e) }
+              let (n, s) = (7, "ok")
+              print_num(n)
+              print(s)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/wasm_smoke.wg --target=wasm -o /tmp/wasm_smoke.wasm >/dev/null
+          GOT=$(run_wasm /tmp/wasm_smoke.wasm | tr '\n' ',')
+          test "$GOT" = "512,6,10,z,7,ok," || { echo "FAIL wasm_smoke: $GOT" >&2; exit 1; }
+          echo "Fast WASM parity smoke: PASS"

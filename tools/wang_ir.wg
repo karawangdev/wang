@@ -1595,8 +1595,37 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 res_reg = reg
             }
         }
-        // Postfix array indexing expr[idx] and struct field access expr.field
-        while tk_is_op(lx, "[") || tk_is_op(lx, ".") {
+        // Postfix array indexing expr[idx], struct field access expr.field, and try operator expr?
+        while tk_is_op(lx, "[") || tk_is_op(lx, ".") || (tk_is_op(lx, "?") && ps_get_etype(ps, res_reg) != "" && map_get_or(ps, "epay_" + i64_to_str(res_reg), 0) == 1) {
+            if tk_is_op(lx, "?") {
+                tk_adv(lx)
+                let ename_q = ps_get_etype(ps, res_reg)
+                map_set_i64(ir, "needs_rt", 1)
+                map_set_i64(ir, "needs_str_rt", 1)
+                let z0_q = fn_new_reg(f)
+                let _cz_q = fn_emit(f, "CONST_I64", z0_q, 0, 0)
+                var ta_q: [i64] = []
+                push(ta_q, res_reg)
+                push(ta_q, z0_q)
+                let tag_q = fn_new_reg(f)
+                let _tg_q = fn_emit_call(f, tag_q, "__rt_vec_get", ta_q)
+                let l_ok_q = fn_new_lbl(f)
+                let _jz_q = fn_emit(f, "JMP_Z", 0, tag_q, l_ok_q)
+                let _rt_q = fn_emit(f, "RET", res_reg, 0, 0)
+                let _lo_q = fn_emit(f, "LABEL", l_ok_q, 0, 0)
+                let one_q = fn_new_reg(f)
+                let _co_q = fn_emit(f, "CONST_I64", one_q, 1, 0)
+                var pa_q: [i64] = []
+                push(pa_q, res_reg)
+                push(pa_q, one_q)
+                let pay_q = fn_new_reg(f)
+                let _pg_q = fn_emit_call(f, pay_q, "__rt_vec_get", pa_q)
+                if map_get_or(ir, "enum_ok_pk_" + ename_q, 0) == 3 {
+                    ps_mark_str(ps, pay_q)
+                }
+                res_reg = pay_q
+                continue
+            }
             if tk_is_op(lx, ".") {
                 tk_adv(lx)
                 let fld = tk_expect_ident(lx)
@@ -2225,6 +2254,9 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
                     map_set_i64(ir, "enum_vhp_" + ename + "_" + vname, 1)
                     map_set_i64(ir, "enum_vpk_" + ename + "_" + vname, pk)
                     map_set_i64(ir, "enum_has_payload_" + ename, 1)
+                    if tag == 0 {
+                        map_set_i64(ir, "enum_ok_pk_" + ename, pk)
+                    }
                 } else {
                     map_set_i64(ir, "enum_vhp_" + ename + "_" + vname, 0)
                 }
@@ -2312,6 +2344,90 @@ fn ir_append_needed_shims(src: str) -> str {
     }
     if extra == "" { return src }
     return src + extra
+}
+
+fn ir_dir_of(p: str) -> str {
+    var last: i64 = -1
+    var i: i64 = 0
+    let n = str_len(p)
+    while i < n {
+        if str_byte(p, i) == 47 { last = i }
+        i = i + 1
+    }
+    if last <= 0 { return "." }
+    return str_sub(p, 0, last)
+}
+
+fn ir_str_vec_has(v: [str], s: str) -> bool {
+    var i: i64 = 0
+    let n = len(v)
+    while i < n {
+        if v[i] == s { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn ir_load_with_imports(entry: str) -> str {
+    var chunks: [str] = []
+    var seen: [str] = []
+    var queue: [str] = []
+    push(queue, entry)
+    var qi: i64 = 0
+    while qi < len(queue) {
+        let cur_p = queue[qi]
+        qi = qi + 1
+        if ir_str_vec_has(seen, cur_p) { continue }
+        push(seen, cur_p)
+        if !fs_exists(cur_p) { continue }
+        let base_d = ir_dir_of(cur_p)
+        let txt = fs_read(cur_p)
+        if !str_starts_with(txt, "import ") && !str_contains(txt, "\nimport ") {
+            push(chunks, txt)
+            continue
+        }
+        let tn = str_len(txt)
+        var li: i64 = 0
+        var kept: [str] = []
+        while li < tn {
+            let ls = li
+            while li < tn && str_byte(txt, li) != 10 { li = li + 1 }
+            let le = li
+            if li < tn && str_byte(txt, li) == 10 { li = li + 1 }
+            let ln = str_trim(str_sub(txt, ls, le))
+            var is_imp = 0
+            if str_starts_with(ln, "import ") {
+                let q1 = str_index_of(ln, "\"")
+                if q1 >= 0 {
+                    let rest = str_sub(ln, q1 + 1, str_len(ln))
+                    let q2 = str_index_of(rest, "\"")
+                    if q2 >= 0 {
+                        let rel = str_sub(rest, 0, q2)
+                        var full = rel
+                        if str_starts_with(rel, "./") {
+                            full = base_d + "/" + str_sub(rel, 2, str_len(rel))
+                        } else if !str_starts_with(rel, "/") {
+                            full = base_d + "/" + rel
+                        }
+                        if !ir_str_vec_has(seen, full) { push(queue, full) }
+                        is_imp = 1
+                    }
+                }
+            }
+            if is_imp == 0 {
+                push(kept, str_sub(txt, ls, le))
+            }
+        }
+        push(chunks, str_join(kept, "\n"))
+    }
+    if len(chunks) == 1 { return chunks[0] }
+    var rev: [str] = []
+    var ri = len(chunks) - 1
+    while ri >= 0 {
+        push(rev, chunks[ri])
+        ri = ri - 1
+    }
+    return str_join(rev, "\n")
 }
 
 fn parse_program(src: str) -> i64 {
@@ -15143,7 +15259,7 @@ fn main() -> i64 {
     if !fs_exists(in_path) {
         fail_msg("file not found: " + in_path)
     }
-    let src = fs_read(in_path)
+    let src = ir_load_with_imports(in_path)
     let ir = parse_program(src)
     let raw_ops = count_ir_ops(ir)
     if ir_arg_val("--target", "macos-arm64") == "wasm" {
