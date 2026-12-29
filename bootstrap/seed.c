@@ -600,6 +600,8 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
     }
         if (wg_str_eq(wg_v_name, WG_S("str_byte"))) {return WG_S("wg_str_byte");
     }
+        if (wg_str_eq(wg_v_name, WG_S("str_eq"))) {return WG_S("wg_str_eq");
+    }
         if (wg_str_eq(wg_v_name, WG_S("str_sub"))) {return WG_S("wg_str_sub");
     }
         if (wg_str_eq(wg_v_name, WG_S("str_join"))) {return WG_S("wg_str_join");

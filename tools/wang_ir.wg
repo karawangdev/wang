@@ -2195,20 +2195,37 @@ fn opt_fn(f: i64) -> void {
     let np = map_get_i64(f, "nparams")
     let nlbls = map_get_i64(f, "nlbls")
     var icnt = map_get_i64(f, "icnt")
-    // Load instruction fields ONCE across all opt_fn passes (zero re-read from hash map!)
+    // Load instruction fields + CALL args ONCE across all opt_fn passes (zero re-read from hash map!)
     var pfx: [str] = []
     var ops: [str] = []
     var ds: [i64] = []
     var as_: [i64] = []
     var bs_: [i64] = []
+    var call_off: [i64] = []
+    var call_len: [i64] = []
+    var call_args: [i64] = []
     var li0: i64 = 0
     while li0 < icnt {
         let p = "i" + i64_to_str(li0)
+        let lop = map_get_str(f, p + "_op")
         push(pfx, p)
-        push(ops, map_get_str(f, p + "_op"))
+        push(ops, lop)
         push(ds, map_get_i64(f, p + "_d"))
         push(as_, map_get_i64(f, p + "_a"))
         push(bs_, map_get_i64(f, p + "_b"))
+        if lop == "CALL" {
+            let ac = map_get_i64(f, p + "_argc")
+            push(call_off, len(call_args))
+            push(call_len, ac)
+            var aj: i64 = 0
+            while aj < ac {
+                push(call_args, map_get_i64(f, p + "_arg" + i64_to_str(aj)))
+                aj = aj + 1
+            }
+        } else {
+            push(call_off, -1)
+            push(call_len, 0)
+        }
         li0 = li0 + 1
     }
     var any_changed: i64 = 0
@@ -2345,11 +2362,11 @@ fn opt_fn(f: i64) -> void {
                 }
             }
             if op == "CALL" {
-                let argc = map_get_i64(f, p + "_argc")
+                let coff = call_off[i]
+                let argc = call_len[i]
                 var j: i64 = 0
                 while j < argc {
-                    let ak_j = p + "_arg" + i64_to_str(j)
-                    let av = map_get_i64(f, ak_j)
+                    let av = call_args[coff + j]
                     var rav = av
                     var cs: i64 = 0
                     while cs < 32 && rav >= 0 && rav < nr && copy_of[rav] >= 0 {
@@ -2359,7 +2376,8 @@ fn opt_fn(f: i64) -> void {
                         cs = cs + 1
                     }
                     if rav != av {
-                        map_set_i64(f, ak_j, rav)
+                        call_args[coff + j] = rav
+                        map_set_i64(f, p + "_arg" + i64_to_str(j), rav)
                         changed = 1
                     }
                     j = j + 1
@@ -2516,11 +2534,11 @@ fn opt_fn(f: i64) -> void {
                         dce_changed = 1
                     }
                     if op == "CALL" {
-                        let p = pfx[i]
-                        let argc = map_get_i64(f, p + "_argc")
+                        let coff = call_off[i]
+                        let argc = call_len[i]
                         var j: i64 = 0
                         while j < argc {
-                            let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                            let av = call_args[coff + j]
                             if av >= 0 && av < nr && live[av] == 0 {
                                 live[av] = 1
                                 dce_changed = 1
@@ -2603,6 +2621,8 @@ fn opt_fn(f: i64) -> void {
                 ds[w] = ds[i]
                 as_[w] = as_[i]
                 bs_[w] = bs_[i]
+                call_off[w] = call_off[i]
+                call_len[w] = call_len[i]
             }
             w = w + 1
             i = i + 1
@@ -2621,7 +2641,54 @@ fn opt_fn(f: i64) -> void {
         any_changed = 1
         pass = pass + 1
     }
-    if any_changed == 1 { opt_compact_vregs(f) }
+    if any_changed == 1 {
+        // Inline vreg compaction directly over flat arrays (zero hash-map re-reads!)
+        var nr_c = map_get_i64(f, "nregs")
+        if np > nr_c { nr_c = np }
+        var rmap: [i64] = []
+        var zc: i64 = 0
+        while zc < nr_c { push(rmap, -1); zc = zc + 1 }
+        var next_r = np
+        var p0: i64 = 0
+        while p0 < np { rmap[p0] = p0; p0 = p0 + 1 }
+        var ci: i64 = 0
+        while ci < icnt {
+            let op = ops[ci]
+            let p = pfx[ci]
+            if opt_writes_d(op) {
+                let d = ds[ci]
+                while d >= len(rmap) { push(rmap, -1) }
+                if rmap[d] < 0 { rmap[d] = next_r; next_r = next_r + 1 }
+                if rmap[d] != d { map_set_i64(f, p + "_d", rmap[d]) }
+            }
+            if opt_uses_a(op) {
+                let a = as_[ci]
+                if a >= 0 && a < len(rmap) && rmap[a] >= 0 && rmap[a] != a { map_set_i64(f, p + "_a", rmap[a]) }
+            }
+            if opt_uses_b(op) {
+                let b = bs_[ci]
+                if b >= 0 && b < len(rmap) && rmap[b] >= 0 && rmap[b] != b { map_set_i64(f, p + "_b", rmap[b]) }
+            }
+            if op == "RET" {
+                let d = ds[ci]
+                if d >= 0 && d < len(rmap) && rmap[d] >= 0 && rmap[d] != d { map_set_i64(f, p + "_d", rmap[d]) }
+            }
+            if op == "CALL" {
+                let coff = call_off[ci]
+                let argc = call_len[ci]
+                var cj: i64 = 0
+                while cj < argc {
+                    let av = call_args[coff + cj]
+                    if av >= 0 && av < len(rmap) && rmap[av] >= 0 && rmap[av] != av {
+                        map_set_i64(f, p + "_arg" + i64_to_str(cj), rmap[av])
+                    }
+                    cj = cj + 1
+                }
+            }
+            ci = ci + 1
+        }
+        map_set_i64(f, "nregs", next_r)
+    }
 }
 
 // Self-Tail-Call Optimization (TCO) at IR level:
@@ -3946,66 +4013,67 @@ fn opt_write_back_fn(f: i64, nf: i64) -> void {
 }
 
 fn opt_licm_fn(f: i64) -> void {
-    let icnt0 = map_get_i64(f, "icnt")
-    if icnt0 < 6 { return }
+    let icnt = map_get_i64(f, "icnt")
+    if icnt < 6 { return }
     let np = map_get_i64(f, "nparams")
     let nlbls = map_get_i64(f, "nlbls")
+    var ops: [str] = []
+    var ds: [i64] = []
+    var as_: [i64] = []
+    var bs_: [i64] = []
+    var lbl_pos: [i64] = []
+    var lbl_tot: [i64] = []
+    var zi: i64 = 0
+    while zi < nlbls { push(lbl_pos, -1); push(lbl_tot, 0); zi = zi + 1 }
+    var has_lbl: i64 = 0
+    var max_r = np
+    var k: i64 = 0
+    while k < icnt {
+        let p = "i" + i64_to_str(k)
+        let op = map_get_str(f, p + "_op")
+        let d = map_get_i64(f, p + "_d")
+        let a = map_get_i64(f, p + "_a")
+        let b = map_get_i64(f, p + "_b")
+        push(ops, op)
+        push(ds, d)
+        push(as_, a)
+        push(bs_, b)
+        if op == "LABEL" {
+            has_lbl = 1
+            while d >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
+            lbl_pos[d] = k
+        } else if op == "JMP" {
+            while d >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
+            lbl_tot[d] = lbl_tot[d] + 1
+        } else if op == "JMP_Z" {
+            while b >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
+            lbl_tot[b] = lbl_tot[b] + 1
+        }
+        if opt_writes_d(op) && d >= max_r { max_r = d + 1 }
+        k = k + 1
+    }
+    if has_lbl == 0 { return }
+    let lpl = len(lbl_pos)
+    // Allocate stamp arrays ONCE across all passes (O(icnt + max_r), zero reloads!)
+    var inner_lbls: [i64] = []
+    var inner_cnt: [i64] = []
+    zi = 0
+    while zi < lpl { push(inner_lbls, 0); push(inner_cnt, 0); zi = zi + 1 }
+    var pre_def: [i64] = []
+    var ldef_gen: [i64] = []
+    var ldef_cnt: [i64] = []
+    zi = 0
+    while zi < max_r { push(pre_def, 0); push(ldef_gen, 0); push(ldef_cnt, 0); zi = zi + 1 }
+    var hoisted: [i64] = []
+    zi = 0
+    while zi < icnt { push(hoisted, 0); zi = zi + 1 }
+    var gen: i64 = 0
     var pass: i64 = 0
     while pass < 4 {
-        let icnt = map_get_i64(f, "icnt")
         var did_hoist: i64 = 0
-        var ops: [str] = []
-        var ds: [i64] = []
-        var as_: [i64] = []
-        var bs_: [i64] = []
-        var lbl_pos: [i64] = []
-        var lbl_tot: [i64] = []
-        var zi: i64 = 0
-        while zi < nlbls { push(lbl_pos, -1); push(lbl_tot, 0); zi = zi + 1 }
-        var has_lbl: i64 = 0
-        var max_r = np
-        var k: i64 = 0
-        while k < icnt {
-            let p = "i" + i64_to_str(k)
-            let op = map_get_str(f, p + "_op")
-            let d = map_get_i64(f, p + "_d")
-            let a = map_get_i64(f, p + "_a")
-            let b = map_get_i64(f, p + "_b")
-            push(ops, op)
-            push(ds, d)
-            push(as_, a)
-            push(bs_, b)
-            if op == "LABEL" {
-                has_lbl = 1
-                while d >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
-                lbl_pos[d] = k
-            } else if op == "JMP" {
-                while d >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
-                lbl_tot[d] = lbl_tot[d] + 1
-            } else if op == "JMP_Z" {
-                while b >= len(lbl_pos) { push(lbl_pos, -1); push(lbl_tot, 0) }
-                lbl_tot[b] = lbl_tot[b] + 1
-            }
-            if opt_writes_d(op) && d >= max_r { max_r = d + 1 }
-            k = k + 1
-        }
-        if has_lbl == 0 { return }
-        let lpl = len(lbl_pos)
-        // Allocate stamp arrays ONCE per pass (O(icnt + max_r), NOT O(loops * (icnt + max_r))!)
-        var inner_lbls: [i64] = []
-        var inner_cnt: [i64] = []
-        zi = 0
-        while zi < lpl { push(inner_lbls, 0); push(inner_cnt, 0); zi = zi + 1 }
-        var pre_def: [i64] = []
-        var ldef_gen: [i64] = []
-        var ldef_cnt: [i64] = []
-        zi = 0
-        while zi < max_r { push(pre_def, 0); push(ldef_gen, 0); push(ldef_cnt, 0); zi = zi + 1 }
-        var hoisted: [i64] = []
-        zi = 0
-        while zi < icnt { push(hoisted, 0); zi = zi + 1 }
-        var gen: i64 = 0
         var pre_pos: i64 = 0
+        var pz: i64 = 0
+        while pz < max_r { pre_def[pz] = 0; pz = pz + 1 }
         k = 0
         while k < icnt {
             if ops[k] == "JMP" {
@@ -4735,37 +4803,54 @@ fn opt_is_coalesce_op(op: str) -> bool {
 }
 
 fn opt_coalesce_copies_fn(f: i64) -> void {
+    var icnt = map_get_i64(f, "icnt")
+    if icnt < 2 { return }
+    let np = map_get_i64(f, "nparams")
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    var ops_co: [str] = []
+    var ds_co: [i64] = []
+    var as_co: [i64] = []
+    var bs_co: [i64] = []
+    var call_off: [i64] = []
+    var call_len: [i64] = []
+    var call_args: [i64] = []
+    var lk: i64 = 0
+    while lk < icnt {
+        let p = "i" + i64_to_str(lk)
+        let op = map_get_str(f, p + "_op")
+        push(ops_co, op)
+        push(ds_co, map_get_i64(f, p + "_d"))
+        push(as_co, map_get_i64(f, p + "_a"))
+        push(bs_co, map_get_i64(f, p + "_b"))
+        if op == "CALL" {
+            let argc = map_get_i64(f, p + "_argc")
+            push(call_off, len(call_args))
+            push(call_len, argc)
+            var j: i64 = 0
+            while j < argc {
+                push(call_args, map_get_i64(f, p + "_arg" + i64_to_str(j)))
+                j = j + 1
+            }
+        } else {
+            push(call_off, -1)
+            push(call_len, 0)
+        }
+        lk = lk + 1
+    }
     var pass: i64 = 0
     while pass < 2 {
-        let icnt = map_get_i64(f, "icnt")
-        var nr = map_get_i64(f, "nregs")
-        let np = map_get_i64(f, "nparams")
-        if np > nr { nr = np }
         var def_cnt: [i64] = []
         var use_cnt: [i64] = []
         var zi: i64 = 0
-        while zi < nr {
-            push(def_cnt, 0)
-            push(use_cnt, 0)
-            zi = zi + 1
-        }
+        while zi < nr { push(def_cnt, 0); push(use_cnt, 0); zi = zi + 1 }
         var pi: i64 = 0
-        while pi < np {
-            def_cnt[pi] = 1
-            pi = pi + 1
-        }
-        var ops_co: [str] = []
-        var ds_co: [i64] = []
-        var as_co: [i64] = []
+        while pi < np { def_cnt[pi] = 1; pi = pi + 1 }
         var k: i64 = 0
         while k < icnt {
-            let p = "i" + i64_to_str(k)
-            let op = map_get_str(f, p + "_op")
-            let d = map_get_i64(f, p + "_d")
-            let a = map_get_i64(f, p + "_a")
-            push(ops_co, op)
-            push(ds_co, d)
-            push(as_co, a)
+            let op = ops_co[k]
+            let d = ds_co[k]
+            let a = as_co[k]
             if opt_writes_d(op) {
                 while d >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                 def_cnt[d] = def_cnt[d] + 1
@@ -4775,7 +4860,7 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
                 use_cnt[a] = use_cnt[a] + 1
             }
             if opt_uses_b(op) {
-                let b = map_get_i64(f, p + "_b")
+                let b = bs_co[k]
                 while b >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                 use_cnt[b] = use_cnt[b] + 1
             }
@@ -4783,10 +4868,11 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
                 while d >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                 use_cnt[d] = use_cnt[d] + 1
             } else if op == "CALL" {
-                let argc = map_get_i64(f, p + "_argc")
+                let coff = call_off[k]
+                let argc = call_len[k]
                 var j: i64 = 0
                 while j < argc {
-                    let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                    let av = call_args[coff + j]
                     while av >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                     use_cnt[av] = use_cnt[av] + 1
                     j = j + 1
@@ -4807,17 +4893,32 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
                 if ca == tmp_r && dst_r != tmp_r && tmp_r >= 0 && tmp_r < fnr && def_cnt[tmp_r] == 1 && use_cnt[tmp_r] == 1 {
                     if w != k { opt_copy_inst(f, w, k) }
                     map_set_i64(f, "i" + i64_to_str(w) + "_d", dst_r)
+                    ops_co[w] = op
+                    ds_co[w] = dst_r
+                    as_co[w] = as_co[k]
+                    bs_co[w] = bs_co[k]
+                    call_off[w] = call_off[k]
+                    call_len[w] = call_len[k]
                     w = w + 1
                     k = k + 2
                     changed = 1
                     continue
                 }
             }
-            if w != k { opt_copy_inst(f, w, k) }
+            if w != k {
+                opt_copy_inst(f, w, k)
+                ops_co[w] = op
+                ds_co[w] = ds_co[k]
+                as_co[w] = as_co[k]
+                bs_co[w] = bs_co[k]
+                call_off[w] = call_off[k]
+                call_len[w] = call_len[k]
+            }
             w = w + 1
             k = k + 1
         }
         map_set_i64(f, "icnt", w)
+        icnt = w
         if changed == 0 { break }
         pass = pass + 1
     }
@@ -11445,6 +11546,8 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
                 else if callee == "__rt_arg" { cidx = 37 + imp_shift }
                 else if callee == "__rt_input" { cidx = 38 + imp_shift }
                 else if callee == "__rt_vec_clone" { cidx = 39 + imp_shift }
+                else if callee == "__rt_str_starts" { cidx = 40 + imp_shift }
+                else if callee == "__rt_str_ends" { cidx = 41 + imp_shift }
             }
         }
         if cidx < 0 {
@@ -12525,6 +12628,45 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     push(b39, 12); push(b39, 0); push(b39, 11); push(b39, 11) // br loop; end; end
     push(b39, 32); push(b39, 1); push(b39, 11) // return nv
     cs = wasm_push_body(cs, b39)
+
+    // 40: __w_str_starts(s: i64, pfx: i64) -> i64
+    // locals: 0=s(i64), 1=pfx(i64), 2=ls(i32), 3=lp(i32), 4=i(i32)
+    var b40: [i64] = []
+    push(b40, 1); push(b40, 3); push(b40, 127)
+    push(b40, 32); push(b40, 0); push(b40, 16); b40 = emit_uleb(b40, 4 + imp_shift); push(b40, 167); push(b40, 33); push(b40, 2) // ls
+    push(b40, 32); push(b40, 1); push(b40, 16); b40 = emit_uleb(b40, 4 + imp_shift); push(b40, 167); push(b40, 33); push(b40, 3) // lp
+    push(b40, 32); push(b40, 2); push(b40, 32); push(b40, 3); push(b40, 72) // if ls < lp -> return 0
+    push(b40, 4); push(b40, 64); push(b40, 66); push(b40, 0); push(b40, 15); push(b40, 11)
+    push(b40, 65); push(b40, 0); push(b40, 33); push(b40, 4) // i = 0
+    push(b40, 2); push(b40, 64); push(b40, 3); push(b40, 64) // block; loop
+    push(b40, 32); push(b40, 4); push(b40, 32); push(b40, 3); push(b40, 78); push(b40, 13); push(b40, 1) // if i >= lp break
+    push(b40, 32); push(b40, 0); push(b40, 167); push(b40, 32); push(b40, 4); push(b40, 106); push(b40, 45); push(b40, 0); push(b40, 0) // s[i]
+    push(b40, 32); push(b40, 1); push(b40, 167); push(b40, 32); push(b40, 4); push(b40, 106); push(b40, 45); push(b40, 0); push(b40, 0) // pfx[i]
+    push(b40, 71); push(b40, 4); push(b40, 64); push(b40, 66); push(b40, 0); push(b40, 15); push(b40, 11) // if != return 0
+    push(b40, 32); push(b40, 4); push(b40, 65); push(b40, 1); push(b40, 106); push(b40, 33); push(b40, 4) // i++
+    push(b40, 12); push(b40, 0); push(b40, 11); push(b40, 11)
+    push(b40, 66); push(b40, 1); push(b40, 11) // return 1
+    cs = wasm_push_body(cs, b40)
+
+    // 41: __w_str_ends(s: i64, sfx: i64) -> i64
+    // locals: 0=s(i64), 1=sfx(i64), 2=ls(i32), 3=lx(i32), 4=off(i32), 5=i(i32)
+    var b41: [i64] = []
+    push(b41, 1); push(b41, 4); push(b41, 127)
+    push(b41, 32); push(b41, 0); push(b41, 16); b41 = emit_uleb(b41, 4 + imp_shift); push(b41, 167); push(b41, 33); push(b41, 2) // ls
+    push(b41, 32); push(b41, 1); push(b41, 16); b41 = emit_uleb(b41, 4 + imp_shift); push(b41, 167); push(b41, 33); push(b41, 3) // lx
+    push(b41, 32); push(b41, 2); push(b41, 32); push(b41, 3); push(b41, 72) // if ls < lx -> return 0
+    push(b41, 4); push(b41, 64); push(b41, 66); push(b41, 0); push(b41, 15); push(b41, 11)
+    push(b41, 32); push(b41, 2); push(b41, 32); push(b41, 3); push(b41, 107); push(b41, 33); push(b41, 4) // off = ls - lx
+    push(b41, 65); push(b41, 0); push(b41, 33); push(b41, 5) // i = 0
+    push(b41, 2); push(b41, 64); push(b41, 3); push(b41, 64) // block; loop
+    push(b41, 32); push(b41, 5); push(b41, 32); push(b41, 3); push(b41, 78); push(b41, 13); push(b41, 1) // if i >= lx break
+    push(b41, 32); push(b41, 0); push(b41, 167); push(b41, 32); push(b41, 4); push(b41, 106); push(b41, 32); push(b41, 5); push(b41, 106); push(b41, 45); push(b41, 0); push(b41, 0) // s[off+i]
+    push(b41, 32); push(b41, 1); push(b41, 167); push(b41, 32); push(b41, 5); push(b41, 106); push(b41, 45); push(b41, 0); push(b41, 0) // sfx[i]
+    push(b41, 71); push(b41, 4); push(b41, 64); push(b41, 66); push(b41, 0); push(b41, 15); push(b41, 11) // if != return 0
+    push(b41, 32); push(b41, 5); push(b41, 65); push(b41, 1); push(b41, 106); push(b41, 33); push(b41, 5) // i++
+    push(b41, 12); push(b41, 0); push(b41, 11); push(b41, 11)
+    push(b41, 66); push(b41, 1); push(b41, 11) // return 1
+    cs = wasm_push_body(cs, b41)
     return cs
 }
 
@@ -12550,7 +12692,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                     imp_shift = 3
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
-                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" {
+                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
                         fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                     }
                 }
@@ -12561,7 +12703,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 40 + imp_shift }
+    if use_rt == 1 { fn_base = 42 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64)
     var types_sec: [i64] = []
@@ -12593,7 +12735,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     // Function section
     var fn_sec: [i64] = []
     var total_fns = fc
-    if use_rt == 1 { total_fns = fc + 37 }
+    if use_rt == 1 { total_fns = fc + 39 }
     fn_sec = emit_uleb(fn_sec, total_fns)
     if use_rt == 1 {
         fn_sec = emit_uleb(fn_sec, 3) // 3: __w_alloc (i64)->i64
@@ -12633,6 +12775,8 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         fn_sec = emit_uleb(fn_sec, 3) // 37: __w_arg (i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 38: __w_input (i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 39: __w_vec_clone (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 40: __w_str_starts (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 41: __w_str_ends (i64,i64)->i64
     }
     var fi: i64 = 0
     while fi < fc {
@@ -14335,6 +14479,8 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_str_slice_len(long long s, long long lo, long long hi) { long long n = (long long)strlen((const char *)s); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; return hi > lo ? hi - lo : 0; }\n"
         out = out + "static long long wg_fn___rt_str_trim_len(long long s) { const char *p = (const char *)s; if (!p) return 0; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
         out = out + "static long long wg_fn___rt_str_trim_slice_len(long long s, long long lo, long long hi) { const char *p = (const char *)s; if (!p) return 0; long long n = (long long)strlen(p); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
+        out = out + "static long long wg_fn___rt_str_starts(long long s, long long pfx) { const char *a = (const char *)s, *b = (const char *)pfx; if (!a || !b) return 0; size_t lb = strlen(b); return strncmp(a, b, lb) == 0 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_ends(long long s, long long sfx) { const char *a = (const char *)s, *b = (const char *)sfx; if (!a || !b) return 0; size_t la = strlen(a), lb = strlen(b); return (la >= lb && memcmp(a + la - lb, b, lb) == 0) ? 1LL : 0LL; }\n"
         out = out + "static long long wg_s_cat(long long a, long long b) {\n"
         out = out + "    const char *sa = (const char *)a, *sb = (const char *)b;\n"
         out = out + "    size_t la = strlen(sa), lb = strlen(sb);\n"

@@ -175,6 +175,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "os_exit" { return "wg_exit" }
     if name == "str_len" { return "wg_str_len" }
     if name == "str_byte" { return "wg_str_byte" }
+    if name == "str_eq" { return "wg_str_eq" }
     if name == "str_sub" { return "wg_str_sub" }
     if name == "str_join" { return "wg_str_join" }
     if name == "str_trim" { return "wg_str_trim" }

@@ -385,6 +385,87 @@ jobs:
           }
           EOF
 
+          cat <<'EOF' > /tmp/x64tests/ctfe.wg
+          fn fact(n: i64) -> i64 {
+              if n <= 1 { return 1 }
+              return n * fact(n - 1)
+          }
+          fn powi(b: i64, e: i64) -> i64 {
+              var r: i64 = 1
+              var i: i64 = 0
+              while i < e { r = r * b; i = i + 1 }
+              return r
+          }
+          fn main() -> i64 {
+              print_num(fact(12))
+              print_num(powi(3, 15))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/sroa.wg
+          struct Point { x: i64, y: i64 }
+          fn dist2(a: i64, b: i64) -> i64 {
+              var p = Point { x: a, y: b }
+              p.x = p.x + 3
+              p.y = p.y * 2
+              return p.x * p.x + p.y * p.y
+          }
+          fn main() -> i64 {
+              print_num(dist2(4, 5))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/scev_madd4.wg
+          fn madd_affine(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc + i * 7 + 3; i = i + 1 }
+              return acc
+          }
+          fn madd_u4(n: i64, p: i64, q: i64) -> i64 {
+              var s: i64 = 0
+              var x: i64 = 1
+              for i in 0..n { s = s + x * p; x = x + q }
+              return s
+          }
+          fn main() -> i64 {
+              print_num(madd_affine(50000000))
+              print_num(madd_u4(1000, 31, 7))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/dead_write.wg
+          fn pick(flag: i64, a: i64, b: i64) -> i64 {
+              var x: i64 = 999
+              if flag != 0 { x = a + 10 } else { x = b * 3 }
+              return x
+          }
+          fn main() -> i64 {
+              print_num(pick(1, 5, 7))
+              print_num(pick(0, 5, 7))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/bin_accum.wg
+          fn sum_down(n: i64) -> i64 {
+              if n <= 0 { return 0 }
+              return n + sum_down(n - 1)
+          }
+          fn tri(n: i64) -> i64 {
+              if n <= 0 { return 0 }
+              return (n * 2 - 1) + tri(n - 1)
+          }
+          fn main() -> i64 {
+              print_num(sum_down(100))
+              print_num(tri(50))
+              return 0
+          }
+          EOF
+
       - name: Compile and execute linux-x86_64 ELF64 parity suite
         run: |
           set -euo pipefail
@@ -418,6 +499,11 @@ jobs:
           check_elf nekat_opt /tmp/x64tests/nekat_opt.wg "292750,27086250,3502,"
           check_elf tst_csel /tmp/x64tests/tst_csel.wg "10625,"
           check_elf bitwise /tmp/x64tests/bitwise.wg "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291,"
+          check_elf ctfe /tmp/x64tests/ctfe.wg "479001600,14348907,"
+          check_elf sroa /tmp/x64tests/sroa.wg "149,"
+          check_elf scev_madd4 /tmp/x64tests/scev_madd4.wg "8749999975000000,108422500,"
+          check_elf dead_write /tmp/x64tests/dead_write.wg "15,21,"
+          check_elf bin_accum /tmp/x64tests/bin_accum.wg "5050,2500,"
           check_elf str_rt /tmp/x64tests/str_rt.wg "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
           check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
           # Exit code test
@@ -429,12 +515,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 19/19 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 24/24 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -478,7 +564,12 @@ jobs:
             @("ml_dfe.exe", "-16,26", 0),
             @("nekat_opt.exe", "292750,27086250,3502", 0),
             @("tst_csel.exe", "10625", 0),
-            @("bitwise.exe", "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291", 0)
+            @("bitwise.exe", "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291", 0),
+            @("ctfe.exe", "479001600,14348907", 0),
+            @("sroa.exe", "149", 0),
+            @("scev_madd4.exe", "8749999975000000,108422500", 0),
+            @("dead_write.exe", "15,21", 0),
+            @("bin_accum.exe", "5050,2500", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
