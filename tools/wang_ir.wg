@@ -193,7 +193,7 @@ fn lex_source(src: str) -> i64 {
             i = i + 1
             continue
         }
-        if is_space(c) {
+        if c == 32 || c == 9 || c == 13 {
             i = i + 1
             continue
         }
@@ -245,7 +245,7 @@ fn lex_source(src: str) -> i64 {
             tcnt = tcnt + 1
             continue
         }
-        if is_digit(c) {
+        if c >= 48 && c <= 57 {
             var val: i64 = 0
             if c == 48 && i + 1 < n && (str_byte(src, i + 1) == 120 || str_byte(src, i + 1) == 88) {
                 i = i + 2
@@ -261,7 +261,7 @@ fn lex_source(src: str) -> i64 {
                 while i < n {
                     let dc = str_byte(src, i)
                     if dc == 95 { i = i + 1; continue }
-                    if !is_digit(dc) { break }
+                    if dc < 48 || dc > 57 { break }
                     val = val * 10 + (dc - 48)
                     i = i + 1
                 }
@@ -272,10 +272,15 @@ fn lex_source(src: str) -> i64 {
             tcnt = tcnt + 1
             continue
         }
-        if is_alpha(c) {
+        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 {
             let start = i
-            while i < n && (is_alpha(str_byte(src, i)) || is_digit(str_byte(src, i))) {
-                i = i + 1
+            while i < n {
+                let ic = str_byte(src, i)
+                if (ic >= 97 && ic <= 122) || (ic >= 65 && ic <= 90) || (ic >= 48 && ic <= 57) || ic == 95 {
+                    i = i + 1
+                } else {
+                    break
+                }
             }
             let ident = str_sub(src, start, i)
             map_set_i64(lx, "k" + pfx, 3)
@@ -6277,6 +6282,8 @@ fn arm64_set_os_consts(st: i64, is_linux: i64) -> void {
         map_set_i64(st, "sys_close", 57)
         map_set_i64(st, "sys_lseek", 62)
         map_set_i64(st, "sys_mmap", 222)
+        map_set_i64(st, "sys_munmap", 215)
+        map_set_i64(st, "sys_mprotect", 226)
         map_set_i64(st, "map_flags", 34)
         map_set_i64(st, "o_wcreat", 577)
         map_set_i64(st, "o_wappend", 1089)
@@ -6291,6 +6298,8 @@ fn arm64_set_os_consts(st: i64, is_linux: i64) -> void {
         map_set_i64(st, "sys_close", 6)
         map_set_i64(st, "sys_lseek", 199)
         map_set_i64(st, "sys_mmap", 197)
+        map_set_i64(st, "sys_munmap", 73)
+        map_set_i64(st, "sys_mprotect", 74)
         map_set_i64(st, "map_flags", 4098)
         map_set_i64(st, "o_wcreat", 1537)
         map_set_i64(st, "o_wappend", 521)
@@ -7412,15 +7421,143 @@ fn emit_runtime_routines(st: i64) -> void {
         let _prl = ac_emit(st, arm_ret())
     }
 
-    // __rt_input(prompt: x0) -> str: x0 (minimal stub returning "")
+    // __rt_input(prompt: x0) -> str: x0 (writes prompt, reads 1 line up to 4095B from stdin)
     ac_reg_fn(st, "__rt_input")
-    ac_emit_adr_empty(st, 0)
-    let _inp_r = ac_emit(st, arm_ret())
+    let _ip0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _ip1 = ac_emit(st, arm_sub_sp(32))
+    let _ip_np = ac_emit(st, arm_cbz(0, 0))
+    let _ip2 = ac_emit(st, arm_mov_reg(1, 0))
+    let _ip3 = ac_emit(st, arm_movz(0, 1))
+    let bl_ipw = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_ipw, "__rt_write_cstr", 0)
+    ac_patch(st, _ip_np, arm_cbz(0, ac_pc(st) - _ip_np))
+    ac_imm64(st, 0, 4096)
+    let bl_ipa = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_ipa, "__rt_alloc", 0)
+    let _ip4 = ac_emit(st, arm_str_slot(0, 31, 0)) // buf
+    let _ip5 = ac_emit(st, arm_str_slot(31, 31, 1)) // i = 0
+    let ip_loop = ac_pc(st)
+    let _ip6 = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    ac_imm64(st, 10, 4095)
+    let _ip7 = ac_emit(st, arm_cmp_reg(9, 10))
+    let ip_end1 = ac_emit(st, arm_b_cond(10, 0))
+    let _ip8 = ac_emit(st, arm_ldr_slot(1, 31, 0))
+    let _ip9 = ac_emit(st, arm_add_reg(1, 1, 9))
+    let _ipa = ac_emit(st, arm_movz(0, 0))
+    let _ipb = ac_emit(st, arm_movz(2, 1))
+    let _ipc = ac_emit(st, arm_movz(sys_reg, sys_read))
+    let _ipd = ac_emit(st, svc_insn)
+    let ip_err = emit_sys_err_branch(st)
+    let ip_eof = ac_emit(st, arm_cmp_reg(0, 31))
+    let ip_end2 = ac_emit(st, arm_b_cond(13, 0))
+    let _ipe = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    let _ipf = ac_emit(st, arm_ldr_slot(10, 31, 0))
+    let _ipg = ac_emit(st, arm_ldrb_idx(11, 10, 9))
+    let _iph = ac_emit(st, arm_cmp_imm(11, 10)) // '\n'
+    let ip_nl = ac_emit(st, arm_b_cond(0, 0))
+    let _ipi = ac_emit(st, arm_add_imm(9, 9, 1))
+    let _ipj = ac_emit(st, arm_str_slot(9, 31, 1))
+    let _ipk = ac_emit(st, arm_b(ip_loop - ac_pc(st)))
+    let ip_done = ac_pc(st)
+    ac_patch(st, ip_end1, arm_b_cond(10, ip_done - ip_end1))
+    patch_sys_err_branch(st, ip_err, ip_done)
+    ac_patch(st, ip_end2, arm_b_cond(13, ip_done - ip_end2))
+    ac_patch(st, ip_nl, arm_b_cond(0, ip_done - ip_nl))
+    let _ipz0 = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    let _ipz1 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _ipz2 = ac_emit(st, arm_strb_idx(31, 0, 9))
+    let _ipx0 = ac_emit(st, arm_add_sp(32))
+    let _ipx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _ipx2 = ac_emit(st, arm_ret())
 
-    // __rt_jit_exec_arm64(bytes: x0) -> i64: x0 (stub in native self-host Stage 1)
+    // __rt_jit_exec_arm64(bytes_vec: x0) -> i64: x0
+    // Pure zero-C/zero-LLVM W^X JIT: mmap(RW) -> copy -> mprotect(RX) -> ARMv8 cache flush -> blr -> munmap
+    let sys_munmap = map_get_i64(st, "sys_munmap")
+    let sys_mprotect = map_get_i64(st, "sys_mprotect")
     ac_reg_fn(st, "__rt_jit_exec_arm64")
-    let _jit_0 = ac_emit(st, arm_movz(0, 1))
-    let _jit_r = ac_emit(st, arm_ret())
+    let _jt0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _jt1 = ac_emit(st, arm_sub_sp(64))
+    let _jt_nil = ac_emit(st, arm_cbz(0, 0))
+    let _jt2 = ac_emit(st, arm_ldr_slot(12, 0, 1)) // len
+    let _jt3 = ac_emit(st, arm_cmp_reg(12, 31))
+    let _jt_emp = ac_emit(st, arm_b_cond(13, 0))   // b.le fail
+    let _jt4 = ac_emit(st, arm_ldr_slot(10, 0, 0)) // data_ptr
+    let _jt5 = ac_emit(st, arm_str_slot(12, 31, 1)) // [sp+8] = len
+    let _jt6 = ac_emit(st, arm_str_slot(10, 31, 6)) // [sp+48] = data_ptr
+    let _jt7 = ac_emit(st, arm_str_slot(28, 31, 4)) // [sp+32] = host x28
+    var jit_pg = 16384
+    if is_linux == 1 { jit_pg = 4096 }
+    ac_imm64(st, 13, jit_pg - 1)
+    let _jt8 = ac_emit(st, arm_add_reg(1, 12, 13))
+    let _jt9 = ac_emit(st, arm_bic_reg(1, 1, 13))  // sz = align_up(len, page_sz)
+    let _jta = ac_emit(st, arm_str_slot(1, 31, 2)) // [sp+16] = sz
+    emit_mmap_x1(st)                               // x0 = p (RW), or 0 on fail
+    let _jt_mmf = ac_emit(st, arm_cbz(0, 0))
+    let _jtb = ac_emit(st, arm_str_slot(0, 31, 3)) // [sp+24] = p
+    // Copy [i64] byte vector -> RW code page
+    let _jtc = ac_emit(st, arm_ldr_slot(10, 31, 6)) // data_ptr
+    let _jtd = ac_emit(st, arm_ldr_slot(12, 31, 1)) // len
+    let _jte = ac_emit(st, arm_movz(11, 0))         // i = 0
+    let jt_cpy = ac_pc(st)
+    let _jtf = ac_emit(st, arm_cmp_reg(11, 12))
+    let jt_cdone = ac_emit(st, arm_b_cond(10, 0))
+    let _jtg = ac_emit(st, arm_ldr_idx8(13, 10, 11))
+    let _jth = ac_emit(st, arm_strb_idx(13, 0, 11))
+    let _jti = ac_emit(st, arm_add_imm(11, 11, 1))
+    let _jtj = ac_emit(st, arm_b(jt_cpy - ac_pc(st)))
+    ac_patch(st, jt_cdone, arm_b_cond(10, ac_pc(st) - jt_cdone))
+    // mprotect(p, sz, PROT_READ|PROT_EXEC = 5)
+    let _jtk = ac_emit(st, arm_ldr_slot(0, 31, 3))
+    let _jtl = ac_emit(st, arm_ldr_slot(1, 31, 2))
+    let _jtm = ac_emit(st, arm_movz(2, 5))
+    let _jtn = ac_emit(st, arm_movz(sys_reg, sys_mprotect))
+    let _jto = ac_emit(st, svc_insn)
+    let jt_mpf = emit_sys_err_branch(st)
+    // ARMv8-A I-cache / D-cache coherency (64-byte line stride)
+    let _jtp = ac_emit(st, arm_ldr_slot(9, 31, 3))  // x9 = p
+    let _jtq = ac_emit(st, arm_ldr_slot(12, 31, 1)) // len
+    let _jtr = ac_emit(st, arm_add_reg(11, 9, 12))  // end = p + len
+    let jt_dc = ac_pc(st)
+    let _jtdc = ac_emit(st, 3574299433)             // dc cvau, x9
+    let _jtd1 = ac_emit(st, arm_add_imm(9, 9, 64))
+    let _jtd2 = ac_emit(st, arm_cmp_reg(9, 11))
+    let _jtd3 = ac_emit(st, arm_b_cond(3, jt_dc - ac_pc(st))) // b.lo
+    let _jtds1 = ac_emit(st, 3573758879)            // dsb ish
+    let _jts = ac_emit(st, arm_ldr_slot(9, 31, 3))  // x9 = p
+    let jt_ic = ac_pc(st)
+    let _jtic = ac_emit(st, 3574297897)             // ic ivau, x9
+    let _jti1 = ac_emit(st, arm_add_imm(9, 9, 64))
+    let _jti2 = ac_emit(st, arm_cmp_reg(9, 11))
+    let _jti3 = ac_emit(st, arm_b_cond(3, jt_ic - ac_pc(st))) // b.lo
+    let _jtds2 = ac_emit(st, 3573758879)            // dsb ish
+    let _jtisb = ac_emit(st, 3573759967)            // isb
+    // Execute JIT code directly from RAM!
+    let _jtx = ac_emit(st, arm_ldr_slot(10, 31, 3)) // x10 = p
+    let _jtbl = ac_emit(st, 3594453312)             // blr x10
+    let _jtrc = ac_emit(st, arm_str_slot(0, 31, 5)) // [sp+40] = rc
+    let _jtr28 = ac_emit(st, arm_ldr_slot(28, 31, 4)) // restore host x28
+    // munmap(p, sz)
+    let _jtu0 = ac_emit(st, arm_ldr_slot(0, 31, 3))
+    let _jtu1 = ac_emit(st, arm_ldr_slot(1, 31, 2))
+    let _jtu2 = ac_emit(st, arm_movz(sys_reg, sys_munmap))
+    let _jtu3 = ac_emit(st, svc_insn)
+    let _jtret = ac_emit(st, arm_ldr_slot(0, 31, 5))
+    let jt_done = ac_emit(st, arm_b(0))
+    // mprotect fail: munmap then return -1
+    patch_sys_err_branch(st, jt_mpf, ac_pc(st))
+    let _jtf0 = ac_emit(st, arm_ldr_slot(0, 31, 3))
+    let _jtf1 = ac_emit(st, arm_ldr_slot(1, 31, 2))
+    let _jtf2 = ac_emit(st, arm_movz(sys_reg, sys_munmap))
+    let _jtf3 = ac_emit(st, svc_insn)
+    let jt_fail_pc = ac_pc(st)
+    ac_patch(st, _jt_nil, arm_cbz(0, jt_fail_pc - _jt_nil))
+    ac_patch(st, _jt_emp, arm_b_cond(13, jt_fail_pc - _jt_emp))
+    ac_patch(st, _jt_mmf, arm_cbz(0, jt_fail_pc - _jt_mmf))
+    ac_imm64(st, 0, -1)
+    ac_patch(st, jt_done, arm_b(ac_pc(st) - jt_done))
+    let _jtx0 = ac_emit(st, arm_add_sp(64))
+    let _jtx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _jtx2 = ac_emit(st, arm_ret())
 
     // __rt_fs_append(path: x0, content: x1) -> bool: x0
     let o_wappend = map_get_i64(st, "o_wappend")
