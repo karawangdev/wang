@@ -5375,7 +5375,7 @@ fn opt_sroa_fn(f: i64) -> void {
 }
 
 fn opt_recompute_rt(ir: i64) -> void {
-    if map_get_or(ir, "needs_rt", 0) == 0 { return }
+    if map_get_or(ir, "needs_rt", 0) == 0 && map_get_or(ir, "needs_str_rt", 0) == 0 { return }
     let fc = map_get_i64(ir, "fn_cnt")
     var fi: i64 = 0
     while fi < fc {
@@ -5392,6 +5392,7 @@ fn opt_recompute_rt(ir: i64) -> void {
         fi = fi + 1
     }
     map_set_i64(ir, "needs_rt", 0)
+    map_set_i64(ir, "needs_str_rt", 0)
 }
 
 // ── Auto-Memoization / Sliding-Window O(N) DP Transform ──────────────────────
@@ -5829,8 +5830,8 @@ fn opt_program(ir: i64) -> void {
             i = i + 1
         }
     }
-    opt_recompute_rt(ir)
     opt_dfe_program(ir)
+    opt_recompute_rt(ir)
 }
 
 fn count_ir_ops(ir: i64) -> i64 {
