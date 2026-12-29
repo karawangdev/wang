@@ -2,7 +2,16 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14`).
+
+## [0.1.14] - 2026-12-29
+- **Unlock 100% of non-`f64` examples natively on `wang_ir` (`30/36` examples, `60/60` IR parity tests):**
+  - Added ARM64 zero-cc `__rt_vec_pop` (fixes `pop(xs)` for both `[i64]` and `[str]`, with `ps_arr_kind` propagation in `ir_map_rt` caller).
+  - Added tombstone `map_del(m, k)` (`__rt_map_del` with `key == 1` sentinel, tombstone reuse on insert, skip in rehash and `map_keys`). Also marked `map_keys` return as `[str]`.
+  - Added `rmdir` fallback to `__rt_fs_remove` on both macOS (`137`) and Linux (`unlinkat` `AT_REMOVEDIR=0x200`) so removing empty directories succeeds.
+  - Added pure-Wang shims for `fs_count_lines`, `fs_mkdir`, `str_is_f64`, and `proc_exec` (shell-safe single-quoting + stdout capture via temp file).
+  - Hardened `json_get` shim to track root brace depth (`depth == 1`) and unescape `\"`, `\\`, `\n`, `\t`, `\r`.
+  - Added test #60 (`v14_v17_v18_tests`) executing `examples/v14_test.wg`, `examples/v17_test.wg`, and `examples/v18_test.wg` natively via `wang_ir` (`60/60`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `557,056 B / 0 diffs`).
 
 ## [0.1.13] - 2026-12-29
 - **Hoisted flat IR handles & flat `in_loop`/`lpos_h` in `emit_arm64_code` & `arm64_regalloc`:**

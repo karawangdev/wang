@@ -889,8 +889,11 @@ fn emit_ir_call(lx: i64, ps: i64, name: str, args: [i64]) -> i64 {
         map_set_i64(ir, "needs_str_rt", 1)
         let dst = fn_new_reg(f)
         let _c = fn_emit_call(f, dst, rt_name, args)
-        if ir_builtin_ret_str(name) == 1 {
+        if ir_builtin_ret_str(name) == 1 || (name == "pop" && len(args) > 0 && ps_arr_kind(ps, args[0]) == 2) {
             ps_mark_str(ps, dst)
+        }
+        if name == "map_keys" {
+            ps_mark_arr(ps, dst, 2)
         }
         let ra_k = ir_builtin_ret_arr(name)
         if ra_k > 0 {
@@ -1128,7 +1131,9 @@ fn ir_map_rt(name: str) -> str {
     if name == "env_get" { return "__rt_env_get" }
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
+    if name == "pop" { return "__rt_vec_pop" }
     if name == "map_new" { return "__rt_map_new" }
+    if name == "map_del" { return "__rt_map_del" }
     if name == "map_set_i64" { return "__rt_map_set_i64" }
     if name == "map_get_i64" { return "__rt_map_get_i64" }
     if name == "map_get_or" { return "__rt_map_get_or" }
@@ -1164,7 +1169,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
+    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
         return 1
     }
     return 0
@@ -2671,7 +2676,7 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn json_quote(s: str) -> str {\n    return \"\\\"\" + json_escape(s) + \"\\\"\"\n}\n"
         }
         if str_contains(cur, "json_get(") && !str_contains(cur, "fn json_get(") {
-            extra = extra + "\nfn json_get(json: str, key: str) -> str {\n    let jn = str_len(json)\n    let kn = str_len(key)\n    if jn == 0 || kn == 0 { return \"\" }\n    let needle = \"\\\"\" + key + \"\\\"\"\n    let nl = kn + 2\n    var i: i64 = 0\n    while i + nl <= jn {\n        if str_sub(json, i, i + nl) == needle {\n            var q = i + nl\n            while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n            if q < jn && str_byte(json, q) == 58 {\n                q = q + 1\n                while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n                if q >= jn { return \"\" }\n                let fc = str_byte(json, q)\n                if fc == 34 {\n                    q = q + 1\n                    let vs = q\n                    while q < jn && str_byte(json, q) != 34 {\n                        if str_byte(json, q) == 92 && q + 1 < jn { q = q + 2 } else { q = q + 1 }\n                    }\n                    return str_sub(json, vs, q)\n                }\n                if fc == 123 || fc == 91 {\n                    var cl: i64 = 125\n                    if fc == 91 { cl = 93 }\n                    let vs = q\n                    var d: i64 = 1\n                    q = q + 1\n                    while q < jn && d > 0 {\n                        let ec = str_byte(json, q)\n                        if ec == 34 {\n                            q = q + 1\n                            while q < jn && str_byte(json, q) != 34 {\n                                if str_byte(json, q) == 92 && q + 1 < jn { q = q + 2 } else { q = q + 1 }\n                            }\n                            if q < jn { q = q + 1 }\n                            continue\n                        }\n                        if ec == fc { d = d + 1 }\n                        else if ec == cl { d = d - 1 }\n                        q = q + 1\n                    }\n                    return str_sub(json, vs, q)\n                }\n                let vs = q\n                while q < jn && str_byte(json, q) != 44 && str_byte(json, q) != 125 && str_byte(json, q) != 93 && str_byte(json, q) != 32 && str_byte(json, q) != 10 && str_byte(json, q) != 13 && str_byte(json, q) != 9 { q = q + 1 }\n                return str_sub(json, vs, q)\n            }\n        }\n        i = i + 1\n    }\n    return \"\"\n}\n"
+            extra = extra + "\nfn json_get(json: str, key: str) -> str {\n    let jn = str_len(json)\n    let kn = str_len(key)\n    if jn == 0 || kn == 0 { return \"\" }\n    var depth: i64 = 0\n    var i: i64 = 0\n    while i < jn {\n        let c = str_byte(json, i)\n        if c == 123 || c == 91 { depth = depth + 1; i = i + 1; continue }\n        if c == 125 || c == 93 { depth = depth - 1; i = i + 1; continue }\n        if c == 34 {\n            let ks = i + 1\n            i = ks\n            while i < jn && str_byte(json, i) != 34 {\n                if str_byte(json, i) == 92 && i + 1 < jn { i = i + 2 } else { i = i + 1 }\n            }\n            let ke = i\n            if i < jn { i = i + 1 }\n            if depth == 1 {\n                var q = i\n                while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n                if q < jn && str_byte(json, q) == 58 {\n                    q = q + 1\n                    while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n                    if str_sub(json, ks, ke) == key {\n                        if q >= jn { return \"\" }\n                        let fc = str_byte(json, q)\n                        if fc == 34 {\n                            q = q + 1\n                            var out = \"\"\n                            var rs = q\n                            while q < jn && str_byte(json, q) != 34 {\n                                if str_byte(json, q) == 92 && q + 1 < jn {\n                                    if q > rs { out = out + str_sub(json, rs, q) }\n                                    let e = str_byte(json, q + 1)\n                                    if e == 110 { out = out + \"\\n\" }\n                                    else if e == 116 { out = out + \"\\t\" }\n                                    else if e == 114 { out = out + \"\\r\" }\n                                    else if e == 34 { out = out + \"\\\"\" }\n                                    else if e == 92 { out = out + \"\\\\\" }\n                                    else { out = out + str_sub(json, q + 1, q + 2) }\n                                    q = q + 2\n                                    rs = q\n                                } else { q = q + 1 }\n                            }\n                            if q > rs { out = out + str_sub(json, rs, q) }\n                            return out\n                        }\n                        if fc == 123 || fc == 91 {\n                            var cl: i64 = 125\n                            if fc == 91 { cl = 93 }\n                            let vs = q\n                            var d: i64 = 1\n                            q = q + 1\n                            while q < jn && d > 0 {\n                                let ec = str_byte(json, q)\n                                if ec == 34 {\n                                    q = q + 1\n                                    while q < jn && str_byte(json, q) != 34 {\n                                        if str_byte(json, q) == 92 && q + 1 < jn { q = q + 2 } else { q = q + 1 }\n                                    }\n                                    if q < jn { q = q + 1 }\n                                    continue\n                                }\n                                if ec == fc { d = d + 1 }\n                                else if ec == cl { d = d - 1 }\n                                q = q + 1\n                            }\n                            return str_sub(json, vs, q)\n                        }\n                        let vs = q\n                        while q < jn && str_byte(json, q) != 44 && str_byte(json, q) != 125 && str_byte(json, q) != 93 && str_byte(json, q) != 32 && str_byte(json, q) != 10 && str_byte(json, q) != 13 && str_byte(json, q) != 9 { q = q + 1 }\n                        return str_sub(json, vs, q)\n                    }\n                    i = q\n                    continue\n                }\n            }\n            continue\n        }\n        i = i + 1\n    }\n    return \"\"\n}\n"
         }
         if str_contains(cur, "shell_quote(") && !str_contains(cur, "fn shell_quote(") {
             extra = extra + "\nfn shell_quote(s: str) -> str {\n    let sl = str_len(s)\n    var out = \"'\"\n    var i: i64 = 0\n    while i < sl {\n        if str_byte(s, i) == 39 { out = out + \"'\\\\''\" }\n        else { out = out + str_sub(s, i, i + 1) }\n        i = i + 1\n    }\n    return out + \"'\"\n}\n"
@@ -2762,6 +2767,18 @@ fn ir_append_needed_shims(src: str) -> str {
         }
         if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
+        }
+        if str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
+            extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
+        }
+        if str_contains(cur, "fs_mkdir(") && !str_contains(cur, "fn fs_mkdir(") {
+            extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let _o = proc_run(\"mkdir -p '\" + str_replace(p, \"'\", \"'\\\\''\") + \"'\")\n    return fs_is_dir(p)\n}\n"
+        }
+        if str_contains(cur, "str_is_f64(") && !str_contains(cur, "fn str_is_f64(") {
+            extra = extra + "\nfn str_is_f64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return false }\n    var saw_dot: i64 = 0\n    var saw_dig: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c >= 48 && c <= 57 { saw_dig = 1 }\n        else if c == 46 && saw_dot == 0 { saw_dot = 1 }\n        else if (c == 101 || c == 69) && saw_dig == 1 {\n            i = i + 1\n            if i < end && (str_byte(s, i) == 45 || str_byte(s, i) == 43) { i = i + 1 }\n            var edig: i64 = 0\n            while i < end {\n                let ec = str_byte(s, i)\n                if ec < 48 || ec > 57 { return false }\n                edig = 1\n                i = i + 1\n            }\n            return edig == 1\n        } else { return false }\n        i = i + 1\n    }\n    return saw_dig == 1\n}\n"
+        }
+        if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
+            extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
         if ir_arg_val("--target", "macos-arm64") == "wasm" {
             if str_contains(cur, "str_join(") && !str_contains(cur, "fn str_join(") {
@@ -9266,7 +9283,9 @@ fn emit_runtime_routines(st: i64) -> void {
     let _plcr = ac_emit(st, arm_ret())
 
     // __rt_fs_remove(path: x0) -> bool: x0 (Darwin SYS_unlink=10, Linux SYS_unlinkat=35)
+    // __rt_fs_remove(path: x0) -> bool (unlink, fallback to rmdir for empty dirs)
     ac_reg_fn(st, "__rt_fs_remove")
+    let _rm_s = ac_emit(st, arm_mov_reg(6, 0))
     if is_linux == 1 {
         let _rm0 = ac_emit(st, arm_mov_reg(1, 0))
         ac_imm64(st, 0, -100)
@@ -9281,8 +9300,25 @@ fn emit_runtime_routines(st: i64) -> void {
     let _rm_ok = ac_emit(st, arm_movz(0, 1))
     let rm_done = ac_emit(st, arm_b(0))
     patch_sys_err_branch(st, rm_err, ac_pc(st))
+    if is_linux == 1 {
+        let _rd0 = ac_emit(st, arm_mov_reg(1, 6))
+        ac_imm64(st, 0, -100)
+        let _rd1 = ac_emit(st, arm_movz(2, 512))
+        let _rd2 = ac_emit(st, arm_movz(sys_reg, 35))
+        let _rd3 = ac_emit(st, svc_insn)
+    } else {
+        let _rd0 = ac_emit(st, arm_mov_reg(0, 6))
+        let _rd1 = ac_emit(st, arm_movz(sys_reg, 137))
+        let _rd2 = ac_emit(st, svc_insn)
+    }
+    let rd_err = emit_sys_err_branch(st)
+    let _rd_ok = ac_emit(st, arm_movz(0, 1))
+    let rd_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, rd_err, ac_pc(st))
     let _rm_z = ac_emit(st, arm_movz(0, 0))
-    ac_patch(st, rm_done, arm_b(ac_pc(st) - rm_done))
+    let rm_end = ac_pc(st)
+    ac_patch(st, rm_done, arm_b(rm_end - rm_done))
+    ac_patch(st, rd_done, arm_b(rm_end - rd_done))
     let _rmr = ac_emit(st, arm_ret())
 
     // __rt_input(prompt: x0) -> str: x0 (writes prompt, reads 1 line up to 4095B from stdin)
@@ -9732,6 +9768,22 @@ fn emit_runtime_routines(st: i64) -> void {
     let _vl2 = ac_emit(st, arm_movz(0, 0))
     let _vl3 = ac_emit(st, arm_ret())
 
+    // __rt_vec_pop(hdr: x0) -> val: x0 (returns 0 if nil or empty)
+    ac_reg_fn(st, "__rt_vec_pop")
+    let vpp_nil = ac_emit(st, arm_cbz(0, 0))
+    let _vpp0 = ac_emit(st, arm_ldr_slot(9, 0, 1))
+    let vpp_emp = ac_emit(st, arm_cbz(9, 0))
+    let _vpp1 = ac_emit(st, arm_sub_imm(9, 9, 1))
+    let _vpp2 = ac_emit(st, arm_str_slot(9, 0, 1))
+    let _vpp3 = ac_emit(st, arm_ldr_slot(10, 0, 0))
+    let _vpp5 = ac_emit(st, arm_ldr_idx8(0, 10, 9))
+    let _vpp6 = ac_emit(st, arm_ret())
+    let vpp_z = ac_pc(st)
+    ac_patch(st, vpp_nil, arm_cbz(0, vpp_z - vpp_nil))
+    ac_patch(st, vpp_emp, arm_cbz(9, vpp_z - vpp_emp))
+    let _vpp7 = ac_emit(st, arm_movz(0, 0))
+    let _vpp8 = ac_emit(st, arm_ret())
+
     // __rt_vec_get(hdr: x0, idx: x1) -> val: x0 (returns 0 on OOB)
     ac_reg_fn(st, "__rt_vec_get")
     let vg_nil = ac_emit(st, arm_cbz(0, 0))
@@ -9896,7 +9948,8 @@ fn emit_runtime_routines(st: i64) -> void {
     let mhf_end = ac_pc(st)
     ac_patch(st, mhf_nil, arm_cbz(1, mhf_end - mhf_nil))
     ac_patch(st, mhf_done, arm_cbz(12, mhf_end - mhf_done))
-    // Leaf register probe loop: x9=slots, x10=mask, x11=idx, x16=hash
+    // Leaf register probe loop: x5=first_tomb, x9=slots, x10=mask, x11=idx, x16=hash
+    let _mft0 = ac_emit(st, arm_movz(5, 0))
     let _mfp0 = ac_emit(st, arm_ldr_slot(9, 0, 0))   // slots
     let _mfp1 = ac_emit(st, arm_ldr_slot(10, 0, 2))  // cap
     let _mfp2 = ac_emit(st, arm_sub_imm(10, 10, 1))  // mask = cap - 1
@@ -9906,6 +9959,9 @@ fn emit_runtime_routines(st: i64) -> void {
     let _mp1 = ac_emit(st, arm_add_reg(13, 9, 13))   // e = slots + idx*32
     let _mp2 = ac_emit(st, arm_ldr_slot(14, 13, 0))  // e->key
     let mp_empty = ac_emit(st, arm_cbz(14, 0))
+    // Tombstone check (key == 1): remember first tombstone in x5, keep probing
+    let _mpt0 = ac_emit(st, arm_cmp_imm(14, 1))
+    let mp_tomb = ac_emit(st, arm_b_cond(0, 0))
     // Fast ptr-eq check first!
     let _mp3 = ac_emit(st, arm_cmp_reg(14, 1))
     let mp_ptr_hit = ac_emit(st, arm_b_cond(0, 0))
@@ -9923,15 +9979,22 @@ fn emit_runtime_routines(st: i64) -> void {
     let mi_eq = ac_emit(st, arm_cbz(12, 0))
     let _mi4 = ac_emit(st, arm_add_imm(17, 17, 1))
     let _mi5 = ac_emit(st, arm_b(mi_loop - ac_pc(st)))
+    ac_patch(st, mp_tomb, arm_b_cond(0, ac_pc(st) - mp_tomb))
+    let mpt_keep = ac_emit(st, arm_cbnz(5, 0))
+    let _mpt1 = ac_emit(st, arm_mov_reg(5, 13))
+    ac_patch(st, mpt_keep, arm_cbnz(5, ac_pc(st) - mpt_keep))
     let mp_adv = ac_pc(st)
     ac_patch(st, mp_hmiss, arm_b_cond(1, mp_adv - mp_hmiss))
     ac_patch(st, mi_neq, arm_b_cond(1, mp_adv - mi_neq))
     let _mp6 = ac_emit(st, arm_add_imm(11, 11, 1))
     let _mp7 = ac_emit(st, arm_and_reg(11, 11, 10))
     let _mp8 = ac_emit(st, arm_b(mp_loop - ac_pc(st)))
-    // Empty slot
+    // Empty slot (reuse first tombstone x5 if inserting!)
     ac_patch(st, mp_empty, arm_cbz(14, ac_pc(st) - mp_empty))
     let me_miss = ac_emit(st, arm_cbz(2, 0))
+    let me_notomb = ac_emit(st, arm_cbz(5, 0))
+    let _met0 = ac_emit(st, arm_mov_reg(13, 5))
+    ac_patch(st, me_notomb, arm_cbz(5, ac_pc(st) - me_notomb))
     let _me0 = ac_emit(st, arm_str_slot(1, 13, 0))   // e->key = k
     let _me1 = ac_emit(st, arm_str_slot(16, 13, 1))  // e->hash = h
     let _me2 = ac_emit(st, arm_ldr_slot(12, 0, 1))   // len
@@ -9977,6 +10040,8 @@ fn emit_runtime_routines(st: i64) -> void {
     let _rh2 = ac_emit(st, arm_add_reg(14, 10, 14))
     let _rh3 = ac_emit(st, arm_ldr_slot(15, 14, 0))
     let rh_skip = ac_emit(st, arm_cbz(15, 0))
+    let _rht0 = ac_emit(st, arm_cmp_imm(15, 1))
+    let rh_skipt = ac_emit(st, arm_b_cond(0, 0))
     let _rh4 = ac_emit(st, arm_ldr_slot(16, 14, 1))
     let _rh5 = ac_emit(st, arm_and_reg(16, 16, 12))
     let rh_probe = ac_pc(st)
@@ -9995,7 +10060,9 @@ fn emit_runtime_routines(st: i64) -> void {
     let _rhg = ac_emit(st, arm_str_slot(9, 17, 2))
     let _rhh = ac_emit(st, arm_ldr_slot(9, 14, 3))
     let _rhi = ac_emit(st, arm_str_slot(9, 17, 3))
-    ac_patch(st, rh_skip, arm_cbz(15, ac_pc(st) - rh_skip))
+    let rh_sk_pc = ac_pc(st)
+    ac_patch(st, rh_skip, arm_cbz(15, rh_sk_pc - rh_skip))
+    ac_patch(st, rh_skipt, arm_b_cond(0, rh_sk_pc - rh_skipt))
     let _rhj = ac_emit(st, arm_add_imm(13, 13, 1))
     let _rhk = ac_emit(st, arm_b(rh_outer - ac_pc(st)))
     ac_patch(st, rh_done, arm_b_cond(10, ac_pc(st) - rh_done))
@@ -10075,6 +10142,24 @@ fn emit_runtime_routines(st: i64) -> void {
     let _mh_4 = ac_emit(st, arm_mov_reg(30, 7))
     let _mh_5 = ac_emit(st, arm_ret())
 
+    // __rt_map_del(m: x0, k: x1) -> bool: x0 (marks tombstone key == 1, decrements len)
+    ac_reg_fn(st, "__rt_map_del")
+    let _md0 = ac_emit(st, arm_mov_reg(6, 0))
+    let _md1 = ac_emit(st, arm_mov_reg(7, 30))
+    let _md2 = ac_emit(st, arm_movz(2, 0))
+    let bl_md = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_md, "__rt_map_slot", 0)
+    let md_miss = ac_emit(st, arm_cbz(0, 0))
+    let _md3 = ac_emit(st, arm_movz(9, 1))
+    let _md4 = ac_emit(st, arm_str_slot(9, 0, 0))
+    let _md5 = ac_emit(st, arm_ldr_slot(10, 6, 1))
+    let _md6 = ac_emit(st, arm_sub_imm(10, 10, 1))
+    let _md7 = ac_emit(st, arm_str_slot(10, 6, 1))
+    let _md8 = ac_emit(st, arm_movz(0, 1))
+    ac_patch(st, md_miss, arm_cbz(0, ac_pc(st) - md_miss))
+    let _md9 = ac_emit(st, arm_mov_reg(30, 7))
+    let _mda = ac_emit(st, arm_ret())
+
     // __rt_map_len(m: x0) -> i64: x0
     ac_reg_fn(st, "__rt_map_len")
     let ml_n = ac_emit(st, arm_cbz(0, 0))
@@ -10131,10 +10216,14 @@ fn emit_runtime_routines(st: i64) -> void {
     let _mkc = ac_emit(st, arm_add_reg(13, 12, 13)) // e
     let _mkd = ac_emit(st, arm_ldr_slot(1, 13, 0))  // e->key
     let mk_skip = ac_emit(st, arm_cbz(1, 0))
+    let _mkt0 = ac_emit(st, arm_cmp_imm(1, 1))
+    let mk_skipt = ac_emit(st, arm_b_cond(0, 0))
     let _mke = ac_emit(st, arm_ldr_slot(0, 31, 1))
     let bl_mkp = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_mkp, "__rt_vec_push", 0)
-    ac_patch(st, mk_skip, arm_cbz(1, ac_pc(st) - mk_skip))
+    let mk_sk_pc = ac_pc(st)
+    ac_patch(st, mk_skip, arm_cbz(1, mk_sk_pc - mk_skip))
+    ac_patch(st, mk_skipt, arm_b_cond(0, mk_sk_pc - mk_skipt))
     let _mkf = ac_emit(st, arm_ldr_slot(11, 31, 2))
     let _mkg = ac_emit(st, arm_add_imm(11, 11, 1))
     let _mkh = ac_emit(st, arm_str_slot(11, 31, 2))

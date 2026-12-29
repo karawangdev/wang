@@ -1681,4 +1681,14 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 60. v0.1.14: native ARM64 execution of examples/v14_test.wg, v17_test.wg, v18_test.wg (30/36 examples native!)
+for tf in v14_test v17_test v18_test; do
+    "$WANG_IR" "examples/${tf}.wg" --target=macos-arm64 -o "$TMPD/${tf}.arm64" >/dev/null
+    command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/${tf}.arm64" >/dev/null 2>&1 || true
+    GOT_TF=$("$TMPD/${tf}.arm64")
+    echo "$GOT_TF" | grep -q '^\[PASS\]' || fail "${tf} (arm64) got [$GOT_TF]"
+    ! echo "$GOT_TF" | grep -q 'ASSERT FAILED' || fail "${tf} (arm64) assertion failed: [$GOT_TF]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
