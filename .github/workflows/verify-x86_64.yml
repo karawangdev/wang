@@ -112,6 +112,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find "VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if ($vs) {
+            Write-Host "=== DUMPBIN hello.exe ==="
+            & $vs /headers /imports .\pe_out\hello.exe
+          }
           foreach ($t in @(@("hello.exe","hello_x86_64"), @("fib.exe","832040"), @("ra.exe","379"))) {
             $exe = ".\pe_out\" + $t[0]
             $out = (& $exe | Out-String).Trim()
