@@ -4402,7 +4402,6 @@ fn opt_scev_sum_fn(f: i64) -> void {
         var j = body_start
         var ok_body: i64 = 1
         while j < back {
-            let jp = "i" + i64_to_str(j)
             let jop = f_op(f, j)
             if jop == "JMP_Z" {
                 ok_body = 0
@@ -4449,7 +4448,6 @@ fn opt_scev_sum_fn(f: i64) -> void {
         var coeff_b: i64 = 0
         j = body_start
         while j < back {
-            let jp = "i" + i64_to_str(j)
             let jop = f_op(f, j)
             if jop == "COPY" {
                 let cd = f_d(f, j)
@@ -4468,7 +4466,6 @@ fn opt_scev_sum_fn(f: i64) -> void {
                         break
                     }
                 } else if j > body_start {
-                    let pp = "i" + i64_to_str(j - 1)
                     if f_op(f, j - 1) == "ADD" && f_d(f, j - 1) == ca {
                         let pa = f_a(f, j - 1)
                         let pb = f_b(f, j - 1)
@@ -5613,7 +5610,6 @@ fn opt_unroll_fn(f: i64) -> void {
             var bk: i64 = bstart
             let body_defs = map_new()
             while bk <= bend {
-                let bp = "i" + i64_to_str(bk)
                 let bop = f_op(f, bk)
                 if opt_writes_d(bop) {
                     let bd = f_d(f, bk)
@@ -5715,7 +5711,6 @@ fn opt_unroll_fn(f: i64) -> void {
             let local_temps = map_new()
             bk = bstart
             while bk <= bend {
-                let bp = "i" + i64_to_str(bk)
                 let bop = f_op(f, bk)
                 if opt_writes_d(bop) && bop != "COPY" {
                     let bd = f_d(f, bk)
@@ -5766,7 +5761,6 @@ fn opt_unroll_fn(f: i64) -> void {
                 }
                 bk = bstart
                 while bk <= bend {
-                    let bp = "i" + i64_to_str(bk)
                     let bop = f_op(f, bk)
                     let bd = f_d(f, bk)
                     let ba = f_a(f, bk)
@@ -7616,12 +7610,20 @@ fn arm64_regalloc(f: i64) -> i64 {
     var ds_ra: [i64] = []
     var as_ra: [i64] = []
     var bs_ra: [i64] = []
+    let _fop = map_get_i64(f, "v_op")
+    let _fd = map_get_i64(f, "v_d")
+    let _fa = map_get_i64(f, "v_a")
+    let _fb = map_get_i64(f, "v_b")
+    let _fs = map_get_i64(f, "v_s")
+    let _fac = map_get_i64(f, "v_ac")
+    let _faoff = map_get_i64(f, "v_aoff")
+    let _fargs = map_get_i64(f, "v_args")
     var k: i64 = 0
     while k < icnt {
-        let op = f_op(f, k)
-        let d = f_d(f, k)
-        let a = f_a(f, k)
-        let b = f_b(f, k)
+        let op = sbuf_get(_fop, k)
+        let d = buf_get(_fd, k)
+        let a = buf_get(_fa, k)
+        let b = buf_get(_fb, k)
         push(ops_ra, op)
         push(ds_ra, d)
         push(as_ra, a)
@@ -7631,8 +7633,8 @@ fn arm64_regalloc(f: i64) -> i64 {
             lbl_pos_arr[d] = k
         }
         if op == "CALL" {
-            let cn_ra = f_s(f, k)
-            let ac_ra = f_ac(f, k)
+            let cn_ra = sbuf_get(_fs, k)
+            let ac_ra = buf_get(_fac, k)
             if !(((cn_ra == "__rt_vec_len" || cn_ra == "__rt_map_len") && ac_ra == 1) || (cn_ra == "__rt_vec_get" && ac_ra == 2) || (cn_ra == "__rt_vec_set" && ac_ra == 3)) {
                 has_call = 1
                 push(calls, k)
@@ -7675,10 +7677,11 @@ fn arm64_regalloc(f: i64) -> i64 {
             }
         }
         if op == "CALL" || op == "CALL_IND" {
-            let argc = f_ac(f, k)
+            let argc = buf_get(_fac, k)
+            let aoff_ra = buf_get(_faoff, k)
             var j: i64 = 0
             while j < argc {
-                let av_j = f_arg(f, k, j)
+                let av_j = buf_get(_fargs, aoff_ra + j)
                 while av_j >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
                 if vs_arr[av_j] < 0 { vs_arr[av_j] = k; ve_arr[av_j] = k }
                 else {
@@ -11076,6 +11079,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         let fname = map_get_str(f, "name")
         let np = map_get_i64(f, "nparams")
         let icnt = map_get_i64(f, "icnt")
+        let _fop = map_get_i64(f, "v_op")
+        let _fd = map_get_i64(f, "v_d")
+        let _fa = map_get_i64(f, "v_a")
+        let _fb = map_get_i64(f, "v_b")
+        let _fs = map_get_i64(f, "v_s")
+        let _fac = map_get_i64(f, "v_ac")
+        let _faoff = map_get_i64(f, "v_aoff")
+        let _fargs = map_get_i64(f, "v_args")
         let ra = arm64_regalloc(f)
         let nspills = map_get_i64(ra, "nspills")
         let ncallee = map_get_i64(ra, "ncallee")
@@ -11083,23 +11094,29 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         // Collect loop-invariant constants (large CMP bounds, magic divisors, MOD divisors, CSEL arms)
         // and hoist them into unused callee-saved regs x{19+ncallee}..x27!
         // Only hoist constants used inside a natural loop or >= 2 times to avoid wasting callee-saved pairs.
-        let lpos_h = map_new()
-        var in_loop = map_new()
+        let nlbls_h = map_get_i64(f, "nlbls")
+        var lpos_h: [i64] = []
+        var lzi: i64 = 0
+        while lzi < nlbls_h { push(lpos_h, -1); lzi = lzi + 1 }
+        var in_loop: [i64] = []
+        var izi: i64 = 0
+        while izi < icnt { push(in_loop, 0); izi = izi + 1 }
         var hk: i64 = 0
         while hk < icnt {
-            let hp = "i" + i64_to_str(hk)
-            let hop = f_op(f, hk)
+            let hop = sbuf_get(_fop, hk)
             if hop == "LABEL" {
-                map_set_i64(lpos_h, i64_to_str(f_d(f, hk)), hk)
+                let hd = buf_get(_fd, hk)
+                while hd >= len(lpos_h) { push(lpos_h, -1) }
+                lpos_h[hd] = hk
             } else if hop == "JMP" || hop == "JMP_Z" {
-                var htgt = f_d(f, hk)
-                if hop == "JMP_Z" { htgt = f_b(f, hk) }
-                if map_has(lpos_h, i64_to_str(htgt)) {
-                    var lp_h = map_get_i64(lpos_h, i64_to_str(htgt))
-                    if lp_h < hk {
+                var htgt = buf_get(_fd, hk)
+                if hop == "JMP_Z" { htgt = buf_get(_fb, hk) }
+                if htgt >= 0 && htgt < len(lpos_h) {
+                    var lp_h = lpos_h[htgt]
+                    if lp_h >= 0 && lp_h < hk {
                         var li = lp_h
                         while li <= hk {
-                            map_set_i64(in_loop, i64_to_str(li), 1)
+                            in_loop[li] = 1
                             li = li + 1
                         }
                     }
@@ -11112,10 +11129,9 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         let hoist_seen = map_new()
         hk = 0
         while hk < icnt {
-            let hp = "i" + i64_to_str(hk)
-            let hop = f_op(f, hk)
-            let hb = f_b(f, hk)
-            let hloop = map_get_or(in_loop, i64_to_str(hk), 0)
+            let hop = sbuf_get(_fop, hk)
+            let hb = buf_get(_fb, hk)
+            let hloop = in_loop[hk]
             if hop == "DIV" || hop == "MOD" {
                 if ra_has_c(ra, hb) == 1 && hloop == 1 {
                     let dv = ra_cval(ra, hb)
@@ -11148,17 +11164,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 }
                 // Also hoist non-zero constant arms of CSEL diamonds inside loops
-                if hloop == 1 && hk + 6 < icnt && f_op(f, hk + 1) == "JMP_Z" {
+                if hloop == 1 && hk + 6 < icnt && sbuf_get(_fop, hk + 1) == "JMP_Z" {
                     var cti = hk + 2
-                    if f_op(f, cti) == "CONST_I64" && cti + 1 < icnt && f_op(f, cti + 1) == "COPY" {
-                        let cv1 = f_a(f, cti)
+                    if sbuf_get(_fop, cti) == "CONST_I64" && cti + 1 < icnt && sbuf_get(_fop, cti + 1) == "COPY" {
+                        let cv1 = buf_get(_fa, cti)
                         if cv1 != 0 && !map_has(hoist_seen, i64_to_str(cv1)) {
                             map_set_i64(hoist_seen, i64_to_str(cv1), 1)
                             push(hv, cv1)
                         }
                         cti = cti + 2
-                    } else if f_op(f, cti) == "COPY" {
-                        let ca1 = f_a(f, cti)
+                    } else if sbuf_get(_fop, cti) == "COPY" {
+                        let ca1 = buf_get(_fa, cti)
                         if ra_has_c(ra, ca1) == 1 {
                             let cv1 = ra_cval(ra, ca1)
                             if cv1 != 0 && !map_has(hoist_seen, i64_to_str(cv1)) {
@@ -11168,16 +11184,16 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         }
                         cti = cti + 1
                     }
-                    if cti + 3 < icnt && f_op(f, cti) == "JMP" && f_op(f, cti + 1) == "LABEL" {
+                    if cti + 3 < icnt && sbuf_get(_fop, cti) == "JMP" && sbuf_get(_fop, cti + 1) == "LABEL" {
                         let cei = cti + 2
-                        if f_op(f, cei) == "CONST_I64" && cei + 1 < icnt && f_op(f, cei + 1) == "COPY" {
-                            let cv2 = f_a(f, cei)
+                        if sbuf_get(_fop, cei) == "CONST_I64" && cei + 1 < icnt && sbuf_get(_fop, cei + 1) == "COPY" {
+                            let cv2 = buf_get(_fa, cei)
                             if cv2 != 0 && !map_has(hoist_seen, i64_to_str(cv2)) {
                                 map_set_i64(hoist_seen, i64_to_str(cv2), 1)
                                 push(hv, cv2)
                             }
-                        } else if f_op(f, cei) == "COPY" {
-                            let ca2 = f_a(f, cei)
+                        } else if sbuf_get(_fop, cei) == "COPY" {
+                            let ca2 = buf_get(_fa, cei)
                             if ra_has_c(ra, ca2) == 1 {
                                 let cv2 = ra_cval(ra, ca2)
                                 if cv2 != 0 && !map_has(hoist_seen, i64_to_str(cv2)) {
@@ -11202,8 +11218,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         var max_call_argc: i64 = 0
         var ck_a: i64 = 0
         while ck_a < icnt {
-            if f_op(f, ck_a) == "CALL" || f_op(f, ck_a) == "CALL_IND" {
-                let ac_a = f_ac(f, ck_a)
+            if sbuf_get(_fop, ck_a) == "CALL" || sbuf_get(_fop, ck_a) == "CALL_IND" {
+                let ac_a = buf_get(_fac, ck_a)
                 if ac_a > max_call_argc { max_call_argc = ac_a }
             }
             ck_a = ck_a + 1
@@ -11292,12 +11308,12 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         let lbl_refs = map_new()
         var lrk: i64 = 0
         while lrk < icnt {
-            let lrop = f_op(f, lrk)
+            let lrop = sbuf_get(_fop, lrk)
             if lrop == "JMP" {
-                let ldk = i64_to_str(f_d(f, lrk))
+                let ldk = i64_to_str(buf_get(_fd, lrk))
                 map_set_i64(lbl_refs, ldk, map_get_or(lbl_refs, ldk, 0) + 1)
             } else if lrop == "JMP_Z" {
-                let lbk = i64_to_str(f_b(f, lrk))
+                let lbk = i64_to_str(buf_get(_fb, lrk))
                 map_set_i64(lbl_refs, lbk, map_get_or(lbl_refs, lbk, 0) + 1)
             }
             lrk = lrk + 1
@@ -11310,10 +11326,10 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         var lf_kd: [i64] = lf_kind
 
         while k < icnt {
-            let op = f_op(f, k)
-            let d = f_d(f, k)
-            let a = f_a(f, k)
-            let b = f_b(f, k)
+            let op = sbuf_get(_fop, k)
+            let d = buf_get(_fd, k)
+            let a = buf_get(_fa, k)
+            let b = buf_get(_fb, k)
             if op == "LABEL" {
                 // ARM64 NEON 128-bit auto-vectorizer for canonical parity/pow2-mod select reduction loops:
                 //   LABEL l_hdr; CMP_LT c, iv, lim; JMP_Z c, l_exit;
@@ -11321,17 +11337,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 //   dst = c_true; JMP l_end; LABEL l_else; dst = c_false; LABEL l_end;
                 //   ADD acc, acc, dst; [CONST 1;] ADD iv, iv, 1; JMP l_hdr; LABEL l_exit
                 if map_get_or(ir, "skip_neon", 0) == 0 && map_get_or(lbl_refs, i64_to_str(d), 0) == 1 && k + 12 < icnt {
-                    let op4 = f_op(f, k + 4)
-                    if f_op(f, k + 1) == "CMP_LT" && f_op(f, k + 2) == "JMP_Z" && f_op(f, k + 3) == "MOD" && (op4 == "CMP_EQ" || op4 == "CMP_NE") && f_op(f, k + 5) == "JMP_Z" {
-                        let iv_n = f_a(f, k + 1)
-                        let lim_n = f_b(f, k + 1)
-                        let l_exit_n = f_b(f, k + 2)
-                        let m_dst = f_d(f, k + 3)
-                        let m_a = f_a(f, k + 3)
-                        let m_b = f_b(f, k + 3)
-                        let c2_d = f_d(f, k + 4)
-                        let c2_a = f_a(f, k + 4)
-                        let c2_b = f_b(f, k + 4)
+                    let op4 = sbuf_get(_fop, k + 4)
+                    if sbuf_get(_fop, k + 1) == "CMP_LT" && sbuf_get(_fop, k + 2) == "JMP_Z" && sbuf_get(_fop, k + 3) == "MOD" && (op4 == "CMP_EQ" || op4 == "CMP_NE") && sbuf_get(_fop, k + 5) == "JMP_Z" {
+                        let iv_n = buf_get(_fa, k + 1)
+                        let lim_n = buf_get(_fb, k + 1)
+                        let l_exit_n = buf_get(_fb, k + 2)
+                        let m_dst = buf_get(_fd, k + 3)
+                        let m_a = buf_get(_fa, k + 3)
+                        let m_b = buf_get(_fb, k + 3)
+                        let c2_d = buf_get(_fd, k + 4)
+                        let c2_a = buf_get(_fa, k + 4)
+                        let c2_b = buf_get(_fb, k + 4)
                         var pk_n: i64 = -1
                         if ra_has_c(ra, m_b) == 1 {
                             pk_n = pow2_exp(ra_cval(ra, m_b))
@@ -11339,56 +11355,56 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         var is_z_n: i64 = 0
                         if c2_a == m_dst && ra_has_c(ra, c2_b) == 1 && ra_cval(ra, c2_b) == 0 { is_z_n = 1 }
                         else if c2_b == m_dst && ra_has_c(ra, c2_a) == 1 && ra_cval(ra, c2_a) == 0 { is_z_n = 1 }
-                        if f_a(f, k + 2) == f_d(f, k + 1) && m_a == iv_n && pk_n >= 1 && pk_n <= 62 && is_z_n == 1 && f_a(f, k + 5) == c2_d {
-                            let l_else_n = f_b(f, k + 5)
+                        if buf_get(_fa, k + 2) == buf_get(_fd, k + 1) && m_a == iv_n && pk_n >= 1 && pk_n <= 62 && is_z_n == 1 && buf_get(_fa, k + 5) == c2_d {
+                            let l_else_n = buf_get(_fb, k + 5)
                             var ni = k + 6
                             var nt_ok: i64 = 1
                             var nt_cval: i64 = 0
                             var ndst: i64 = -1
-                            if f_op(f, ni) == "CONST_I64" && ni + 1 < icnt && f_op(f, ni + 1) == "COPY" && f_a(f, ni + 1) == f_d(f, ni) {
-                                nt_cval = f_a(f, ni)
-                                ndst = f_d(f, ni + 1)
+                            if sbuf_get(_fop, ni) == "CONST_I64" && ni + 1 < icnt && sbuf_get(_fop, ni + 1) == "COPY" && buf_get(_fa, ni + 1) == buf_get(_fd, ni) {
+                                nt_cval = buf_get(_fa, ni)
+                                ndst = buf_get(_fd, ni + 1)
                                 ni = ni + 2
-                            } else if f_op(f, ni) == "COPY" {
-                                let ca_n = f_a(f, ni)
+                            } else if sbuf_get(_fop, ni) == "COPY" {
+                                let ca_n = buf_get(_fa, ni)
                                 if ra_has_c(ra, ca_n) == 1 {
                                     nt_cval = ra_cval(ra, ca_n)
-                                    ndst = f_d(f, ni)
+                                    ndst = buf_get(_fd, ni)
                                     ni = ni + 1
                                 } else { nt_ok = 0 }
                             } else { nt_ok = 0 }
-                            if nt_ok == 1 && ni + 3 < icnt && f_op(f, ni) == "JMP" && f_op(f, ni + 1) == "LABEL" && f_d(f, ni + 1) == l_else_n {
-                                let l_end_n = f_d(f, ni)
+                            if nt_ok == 1 && ni + 3 < icnt && sbuf_get(_fop, ni) == "JMP" && sbuf_get(_fop, ni + 1) == "LABEL" && buf_get(_fd, ni + 1) == l_else_n {
+                                let l_end_n = buf_get(_fd, ni)
                                 if map_get_or(lbl_refs, i64_to_str(l_else_n), 0) == 1 && map_get_or(lbl_refs, i64_to_str(l_end_n), 0) == 1 {
                                     var ei_n = ni + 2
                                     var nf_cval: i64 = 0
                                     var nfdst: i64 = -1
-                                    if f_op(f, ei_n) == "CONST_I64" && ei_n + 1 < icnt && f_op(f, ei_n + 1) == "COPY" && f_a(f, ei_n + 1) == f_d(f, ei_n) {
-                                        nf_cval = f_a(f, ei_n)
-                                        nfdst = f_d(f, ei_n + 1)
+                                    if sbuf_get(_fop, ei_n) == "CONST_I64" && ei_n + 1 < icnt && sbuf_get(_fop, ei_n + 1) == "COPY" && buf_get(_fa, ei_n + 1) == buf_get(_fd, ei_n) {
+                                        nf_cval = buf_get(_fa, ei_n)
+                                        nfdst = buf_get(_fd, ei_n + 1)
                                         ei_n = ei_n + 2
-                                    } else if f_op(f, ei_n) == "COPY" {
-                                        let cb_n = f_a(f, ei_n)
+                                    } else if sbuf_get(_fop, ei_n) == "COPY" {
+                                        let cb_n = buf_get(_fa, ei_n)
                                         if ra_has_c(ra, cb_n) == 1 {
                                             nf_cval = ra_cval(ra, cb_n)
-                                            nfdst = f_d(f, ei_n)
+                                            nfdst = buf_get(_fd, ei_n)
                                             ei_n = ei_n + 1
                                         } else { nt_ok = 0 }
                                     } else { nt_ok = 0 }
-                                    if nt_ok == 1 && nfdst == ndst && ei_n + 3 < icnt && f_op(f, ei_n) == "LABEL" && f_d(f, ei_n) == l_end_n {
-                                        if f_op(f, ei_n + 1) == "ADD" {
-                                            let acc_n = f_d(f, ei_n + 1)
-                                            let aa_n = f_a(f, ei_n + 1)
-                                            let ab_n = f_b(f, ei_n + 1)
+                                    if nt_ok == 1 && nfdst == ndst && ei_n + 3 < icnt && sbuf_get(_fop, ei_n) == "LABEL" && buf_get(_fd, ei_n) == l_end_n {
+                                        if sbuf_get(_fop, ei_n + 1) == "ADD" {
+                                            let acc_n = buf_get(_fd, ei_n + 1)
+                                            let aa_n = buf_get(_fa, ei_n + 1)
+                                            let ab_n = buf_get(_fb, ei_n + 1)
                                             var acc_ok: i64 = 0
                                             if (aa_n == acc_n && ab_n == ndst) || (ab_n == acc_n && aa_n == ndst) { acc_ok = 1 }
                                             if acc_ok == 1 && acc_n != iv_n && acc_n != lim_n && ndst != acc_n && ndst != iv_n && ndst != lim_n {
                                                 var ipos = ei_n + 2
-                                                if ipos < icnt && f_op(f, ipos) == "CONST_I64" {
+                                                if ipos < icnt && sbuf_get(_fop, ipos) == "CONST_I64" {
                                                     ipos = ipos + 1
                                                 }
-                                                if ipos + 2 < icnt && f_op(f, ipos) == "ADD" && f_d(f, ipos) == iv_n && f_a(f, ipos) == iv_n && ra_has_c(ra, f_b(f, ipos)) == 1 && ra_cval(ra, f_b(f, ipos)) == 1 {
-                                                    if f_op(f, ipos + 1) == "JMP" && f_d(f, ipos + 1) == d && f_op(f, ipos + 2) == "LABEL" && f_d(f, ipos + 2) == l_exit_n {
+                                                if ipos + 2 < icnt && sbuf_get(_fop, ipos) == "ADD" && buf_get(_fd, ipos) == iv_n && buf_get(_fa, ipos) == iv_n && ra_has_c(ra, buf_get(_fb, ipos)) == 1 && ra_cval(ra, buf_get(_fb, ipos)) == 1 {
+                                                    if sbuf_get(_fop, ipos + 1) == "JMP" && buf_get(_fd, ipos + 1) == d && sbuf_get(_fop, ipos + 2) == "LABEL" && buf_get(_fd, ipos + 2) == l_exit_n {
                                                         // Emit 2x-unrolled 128-bit ARM64 NEON SIMD pre-loop!
                                                         var iv_reg = ra_load(st, ra, iv_n, 9)
                                                         var lim_reg = 10
@@ -11605,8 +11621,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse ADD + single-use RET into add x0, a, b; epilogue
                 var fused_ret: i64 = 0
                 if k + 1 < icnt {
-                    let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "RET" && f_d(f, k + 1) == d && ra_end(ra, d) == k + 1 {
+                    if sbuf_get(_fop, k + 1) == "RET" && buf_get(_fd, k + 1) == d && ra_end(ra, d) == k + 1 {
                         let ib = ra_small_imm12(ra, b)
                         if ib >= 0 && ra_has_c(ra, a) == 0 {
                             let ar = ra_load(st, ra, a, 9)
@@ -11659,8 +11674,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse SUB + 1-arg CALL directly into sub x0, a, b; bl callee
                 var fused_c: i64 = 0
                 if k + 1 < icnt {
-                    let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "CALL" && f_ac(f, k + 1) == 1 && f_arg(f, k + 1, 0) == d && ra_end(ra, d) == k + 1 {
+                    if sbuf_get(_fop, k + 1) == "CALL" && buf_get(_fac, k + 1) == 1 && buf_get(_fargs, buf_get(_faoff, k + 1) + 0) == d && ra_end(ra, d) == k + 1 {
                         let ib = ra_small_imm12(ra, b)
                         if ib >= 0 && ra_has_c(ra, a) == 0 {
                             let ar = ra_load(st, ra, a, 9)
@@ -11674,16 +11688,16 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             else { br = ra_load(st, ra, b, 10) }
                             let _e = ac_emit(st, arm_sub_reg(0, ar, br))
                         }
-                        let callee = f_s(f, k + 1)
-                        let cd = f_d(f, k + 1)
+                        let callee = sbuf_get(_fs, k + 1)
+                        let cd = buf_get(_fd, k + 1)
                         let bl_pc = ac_emit(st, arm_bl(0))
                         ac_add_fixup(st, bl_pc, "BL", callee)
                         // Also fuse CALL result directly into ADD + RET if matching!
                         var fused_ar: i64 = 0
                         if k + 3 < icnt {
-                            if f_op(f, k + 2) == "ADD" && f_op(f, k + 3) == "RET" && f_d(f, k + 2) == f_d(f, k + 3) && ra_end(ra, cd) == k + 2 && ra_end(ra, f_d(f, k + 2)) == k + 3 {
-                                let aa = f_a(f, k + 2)
-                                let ab = f_b(f, k + 2)
+                            if sbuf_get(_fop, k + 2) == "ADD" && sbuf_get(_fop, k + 3) == "RET" && buf_get(_fd, k + 2) == buf_get(_fd, k + 3) && ra_end(ra, cd) == k + 2 && ra_end(ra, buf_get(_fd, k + 2)) == k + 3 {
+                                let aa = buf_get(_fa, k + 2)
+                                let ab = buf_get(_fb, k + 2)
                                 if ab == cd && aa != cd && ra_has_c(ra, aa) == 0 {
                                     let aar = ra_load(st, ra, aa, 9)
                                     let _ad = ac_emit(st, arm_add_reg(0, aar, 0))
@@ -11772,11 +11786,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     // Fuse (x % 2^k) == 0 / != 0 directly into TST x, #(2^k - 1) + CSEL/B.cond/CSET!
                     var tst_fused: i64 = 0
                     if pk_m >= 1 && pk_m <= 63 && k + 1 < icnt && ra_end(ra, d) == k + 1 {
-                        let cop = f_op(f, k + 1)
+                        let cop = sbuf_get(_fop, k + 1)
                         if cop == "CMP_EQ" || cop == "CMP_NE" {
-                            let ca = f_a(f, k + 1)
-                            let cb = f_b(f, k + 1)
-                            let cd_m = f_d(f, k + 1)
+                            let ca = buf_get(_fa, k + 1)
+                            let cb = buf_get(_fb, k + 1)
+                            let cd_m = buf_get(_fd, k + 1)
                             var is_z_cmp: i64 = 0
                             if ca == d && ra_has_c(ra, cb) == 1 && ra_cval(ra, cb) == 0 { is_z_cmp = 1 }
                             else if cb == d && ra_has_c(ra, ca) == 1 && ra_cval(ra, ca) == 0 { is_z_cmp = 1 }
@@ -11787,24 +11801,24 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 let ck = k + 1
                                 var fused_t: i64 = 0
                                 if ck + 6 < icnt {
-                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
-                                        let l_else_t = f_b(f, ck + 1)
+                                    if sbuf_get(_fop, ck + 1) == "JMP_Z" && buf_get(_fa, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
+                                        let l_else_t = buf_get(_fb, ck + 1)
                                         var ti_t = ck + 2
                                         var t_val_r_t: i64 = -1
                                         var t_is_c_t: i64 = 0
                                         var t_cval_t: i64 = 0
                                         var dst_cs_t: i64 = -1
                                         var ok_cs_t: i64 = 1
-                                        if f_op(f, ti_t) == "CONST_I64" && ti_t + 1 < icnt && f_op(f, ti_t + 1) == "COPY" && f_a(f, ti_t + 1) == f_d(f, ti_t) {
+                                        if sbuf_get(_fop, ti_t) == "CONST_I64" && ti_t + 1 < icnt && sbuf_get(_fop, ti_t + 1) == "COPY" && buf_get(_fa, ti_t + 1) == buf_get(_fd, ti_t) {
                                             t_is_c_t = 1
-                                            t_cval_t = f_a(f, ti_t)
-                                            t_val_r_t = f_d(f, ti_t)
-                                            dst_cs_t = f_d(f, ti_t + 1)
+                                            t_cval_t = buf_get(_fa, ti_t)
+                                            t_val_r_t = buf_get(_fd, ti_t)
+                                            dst_cs_t = buf_get(_fd, ti_t + 1)
                                             if ra_end(ra, t_val_r_t) > ti_t + 1 { ok_cs_t = 0 }
                                             ti_t = ti_t + 2
-                                        } else if f_op(f, ti_t) == "COPY" {
-                                            t_val_r_t = f_a(f, ti_t)
-                                            dst_cs_t = f_d(f, ti_t)
+                                        } else if sbuf_get(_fop, ti_t) == "COPY" {
+                                            t_val_r_t = buf_get(_fa, ti_t)
+                                            dst_cs_t = buf_get(_fd, ti_t)
                                             if ra_has_c(ra, t_val_r_t) == 1 {
                                                 t_is_c_t = 1
                                                 t_cval_t = ra_cval(ra, t_val_r_t)
@@ -11813,24 +11827,24 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                         } else {
                                             ok_cs_t = 0
                                         }
-                                        if ok_cs_t == 1 && ti_t + 2 < icnt && f_op(f, ti_t) == "JMP" && f_op(f, ti_t + 1) == "LABEL" && f_d(f, ti_t + 1) == l_else_t {
-                                            let l_end_t = f_d(f, ti_t)
+                                        if ok_cs_t == 1 && ti_t + 2 < icnt && sbuf_get(_fop, ti_t) == "JMP" && sbuf_get(_fop, ti_t + 1) == "LABEL" && buf_get(_fd, ti_t + 1) == l_else_t {
+                                            let l_end_t = buf_get(_fd, ti_t)
                                             if map_get_or(lbl_refs, i64_to_str(l_else_t), 0) == 1 && map_get_or(lbl_refs, i64_to_str(l_end_t), 0) == 1 {
                                                 var ei_t = ti_t + 2
                                                 var f_val_r_t: i64 = -1
                                                 var f_is_c_t: i64 = 0
                                                 var f_cval_t: i64 = 0
                                                 var f_dst_t: i64 = -1
-                                                if f_op(f, ei_t) == "CONST_I64" && ei_t + 1 < icnt && f_op(f, ei_t + 1) == "COPY" && f_a(f, ei_t + 1) == f_d(f, ei_t) {
+                                                if sbuf_get(_fop, ei_t) == "CONST_I64" && ei_t + 1 < icnt && sbuf_get(_fop, ei_t + 1) == "COPY" && buf_get(_fa, ei_t + 1) == buf_get(_fd, ei_t) {
                                                     f_is_c_t = 1
-                                                    f_cval_t = f_a(f, ei_t)
-                                                    f_val_r_t = f_d(f, ei_t)
-                                                    f_dst_t = f_d(f, ei_t + 1)
+                                                    f_cval_t = buf_get(_fa, ei_t)
+                                                    f_val_r_t = buf_get(_fd, ei_t)
+                                                    f_dst_t = buf_get(_fd, ei_t + 1)
                                                     if ra_end(ra, f_val_r_t) > ei_t + 1 { ok_cs_t = 0 }
                                                     ei_t = ei_t + 2
-                                                } else if f_op(f, ei_t) == "COPY" {
-                                                    f_val_r_t = f_a(f, ei_t)
-                                                    f_dst_t = f_d(f, ei_t)
+                                                } else if sbuf_get(_fop, ei_t) == "COPY" {
+                                                    f_val_r_t = buf_get(_fa, ei_t)
+                                                    f_dst_t = buf_get(_fd, ei_t)
                                                     if ra_has_c(ra, f_val_r_t) == 1 {
                                                         f_is_c_t = 1
                                                         f_cval_t = ra_cval(ra, f_val_r_t)
@@ -11839,7 +11853,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                                 } else {
                                                     ok_cs_t = 0
                                                 }
-                                                if ok_cs_t == 1 && f_dst_t == dst_cs_t && ei_t < icnt && f_op(f, ei_t) == "LABEL" && f_d(f, ei_t) == l_end_t {
+                                                if ok_cs_t == 1 && f_dst_t == dst_cs_t && ei_t < icnt && sbuf_get(_fop, ei_t) == "LABEL" && buf_get(_fd, ei_t) == l_end_t {
                                                     var tr_t = 9
                                                     if t_is_c_t == 1 {
                                                         if t_cval_t == 0 { tr_t = 31 }
@@ -11871,11 +11885,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                     }
                                 }
                                 if fused_t == 0 && ck + 1 < icnt {
-                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
+                                    if sbuf_get(_fop, ck + 1) == "JMP_Z" && buf_get(_fa, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
                                         let inv_t = arm_inv_cond(cond_t)
                                         let pc_t = ac_emit(st, arm_b_cond(inv_t, 0))
                                         push(lf_pc, pc_t)
-                                        push(lf_lb, f_b(f, ck + 1))
+                                        push(lf_lb, buf_get(_fb, ck + 1))
                                         push(lf_kd, 100 + inv_t)
                                         fused_t = 1
                                         k = ck + 1
@@ -11921,18 +11935,18 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         // Fuse MUL + single-use ADD/SUB into MADD/MSUB!
                         var fused_ma: i64 = 0
                         if k + 1 < icnt && ra_end(ra, d) == k + 1 {
-                            let nop = f_op(f, k + 1)
-                            let nd = f_d(f, k + 1)
-                            let na = f_a(f, k + 1)
-                            let nb = f_b(f, k + 1)
+                            let nop = sbuf_get(_fop, k + 1)
+                            let nd = buf_get(_fd, k + 1)
+                            let na = buf_get(_fa, k + 1)
+                            let nb = buf_get(_fb, k + 1)
                             if nop == "ADD" && (na == d || nb == d) && na != nb {
                                 var c_reg_v = na
                                 if na == d { c_reg_v = nb }
                                 var out_r = nd
                                 var skip_k = k + 1
                                 if k + 2 < icnt && ra_end(ra, nd) == k + 2 {
-                                    if f_op(f, k + 2) == "COPY" && f_a(f, k + 2) == nd {
-                                        let cd_m2 = f_d(f, k + 2)
+                                    if sbuf_get(_fop, k + 2) == "COPY" && buf_get(_fa, k + 2) == nd {
+                                        let cd_m2 = buf_get(_fd, k + 2)
                                         if ra_has_c(ra, cd_m2) == 0 {
                                             out_r = cd_m2
                                             skip_k = k + 2
@@ -11956,8 +11970,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 var out_rs = nd
                                 var skip_ks = k + 1
                                 if k + 2 < icnt && ra_end(ra, nd) == k + 2 {
-                                    if f_op(f, k + 2) == "COPY" && f_a(f, k + 2) == nd {
-                                        let cd_s2 = f_d(f, k + 2)
+                                    if sbuf_get(_fop, k + 2) == "COPY" && buf_get(_fa, k + 2) == nd {
+                                        let cd_s2 = buf_get(_fd, k + 2)
                                         if ra_has_c(ra, cd_s2) == 0 {
                                             out_rs = cd_s2
                                             skip_ks = k + 2
@@ -12020,24 +12034,24 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse CMP_* + JMP_Z diamond copy into branchless CSEL!
                 var fused: i64 = 0
                 if k + 6 < icnt {
-                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && ra_end(ra, d) == k + 1 {
-                        let l_else = f_b(f, k + 1)
+                    if sbuf_get(_fop, k + 1) == "JMP_Z" && buf_get(_fa, k + 1) == d && ra_end(ra, d) == k + 1 {
+                        let l_else = buf_get(_fb, k + 1)
                         var ti = k + 2
                         var t_val_r: i64 = -1
                         var t_is_c: i64 = 0
                         var t_cval: i64 = 0
                         var dst_cs: i64 = -1
                         var ok_cs: i64 = 1
-                        if f_op(f, ti) == "CONST_I64" && ti + 1 < icnt && f_op(f, ti + 1) == "COPY" && f_a(f, ti + 1) == f_d(f, ti) {
+                        if sbuf_get(_fop, ti) == "CONST_I64" && ti + 1 < icnt && sbuf_get(_fop, ti + 1) == "COPY" && buf_get(_fa, ti + 1) == buf_get(_fd, ti) {
                             t_is_c = 1
-                            t_cval = f_a(f, ti)
-                            t_val_r = f_d(f, ti)
-                            dst_cs = f_d(f, ti + 1)
+                            t_cval = buf_get(_fa, ti)
+                            t_val_r = buf_get(_fd, ti)
+                            dst_cs = buf_get(_fd, ti + 1)
                             if ra_end(ra, t_val_r) > ti + 1 { ok_cs = 0 }
                             ti = ti + 2
-                        } else if f_op(f, ti) == "COPY" {
-                            t_val_r = f_a(f, ti)
-                            dst_cs = f_d(f, ti)
+                        } else if sbuf_get(_fop, ti) == "COPY" {
+                            t_val_r = buf_get(_fa, ti)
+                            dst_cs = buf_get(_fd, ti)
                             if ra_has_c(ra, t_val_r) == 1 {
                                 t_is_c = 1
                                 t_cval = ra_cval(ra, t_val_r)
@@ -12046,24 +12060,24 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         } else {
                             ok_cs = 0
                         }
-                        if ok_cs == 1 && ti + 2 < icnt && f_op(f, ti) == "JMP" && f_op(f, ti + 1) == "LABEL" && f_d(f, ti + 1) == l_else {
-                            let l_end = f_d(f, ti)
+                        if ok_cs == 1 && ti + 2 < icnt && sbuf_get(_fop, ti) == "JMP" && sbuf_get(_fop, ti + 1) == "LABEL" && buf_get(_fd, ti + 1) == l_else {
+                            let l_end = buf_get(_fd, ti)
                             if map_get_or(lbl_refs, i64_to_str(l_else), 0) == 1 && map_get_or(lbl_refs, i64_to_str(l_end), 0) == 1 {
                                 var ei = ti + 2
                                 var f_val_r: i64 = -1
                                 var f_is_c: i64 = 0
                                 var f_cval: i64 = 0
                                 var f_dst: i64 = -1
-                                if f_op(f, ei) == "CONST_I64" && ei + 1 < icnt && f_op(f, ei + 1) == "COPY" && f_a(f, ei + 1) == f_d(f, ei) {
+                                if sbuf_get(_fop, ei) == "CONST_I64" && ei + 1 < icnt && sbuf_get(_fop, ei + 1) == "COPY" && buf_get(_fa, ei + 1) == buf_get(_fd, ei) {
                                     f_is_c = 1
-                                    f_cval = f_a(f, ei)
-                                    f_val_r = f_d(f, ei)
-                                    f_dst = f_d(f, ei + 1)
+                                    f_cval = buf_get(_fa, ei)
+                                    f_val_r = buf_get(_fd, ei)
+                                    f_dst = buf_get(_fd, ei + 1)
                                     if ra_end(ra, f_val_r) > ei + 1 { ok_cs = 0 }
                                     ei = ei + 2
-                                } else if f_op(f, ei) == "COPY" {
-                                    f_val_r = f_a(f, ei)
-                                    f_dst = f_d(f, ei)
+                                } else if sbuf_get(_fop, ei) == "COPY" {
+                                    f_val_r = buf_get(_fa, ei)
+                                    f_dst = buf_get(_fd, ei)
                                     if ra_has_c(ra, f_val_r) == 1 {
                                         f_is_c = 1
                                         f_cval = ra_cval(ra, f_val_r)
@@ -12072,7 +12086,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 } else {
                                     ok_cs = 0
                                 }
-                                if ok_cs == 1 && f_dst == dst_cs && ei < icnt && f_op(f, ei) == "LABEL" && f_d(f, ei) == l_end {
+                                if ok_cs == 1 && f_dst == dst_cs && ei < icnt && sbuf_get(_fop, ei) == "LABEL" && buf_get(_fd, ei) == l_end {
                                     var tr = 9
                                     if t_is_c == 1 {
                                         if t_cval == 0 { tr = 31 }
@@ -12105,11 +12119,10 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
                 // Fuse CMP_* + JMP_Z into a single B.<invcond> (or inverted B.<cond> L_loop skipping JMP)
                 if fused == 0 && k + 1 < icnt {
-                    let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && ra_end(ra, d) == k + 1 {
-                        let jz_lbl = f_b(f, k + 1)
-                        if k + 3 < icnt && f_op(f, k + 2) == "JMP" && f_op(f, k + 3) == "LABEL" && f_d(f, k + 3) == jz_lbl {
-                            let loop_lbl = f_d(f, k + 2)
+                    if sbuf_get(_fop, k + 1) == "JMP_Z" && buf_get(_fa, k + 1) == d && ra_end(ra, d) == k + 1 {
+                        let jz_lbl = buf_get(_fb, k + 1)
+                        if k + 3 < icnt && sbuf_get(_fop, k + 2) == "JMP" && sbuf_get(_fop, k + 3) == "LABEL" && buf_get(_fd, k + 3) == jz_lbl {
+                            let loop_lbl = buf_get(_fd, k + 2)
                             let pc = ac_emit(st, arm_b_cond(cond, 0))
                             push(lf_pc, pc)
                             push(lf_lb, loop_lbl)
@@ -12151,20 +12164,20 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             } else if op == "FN_ADDR" {
                 let dr_fa = ra_dst_reg(ra, d, 9)
                 let adr_pc = ac_emit(st, arm_adr(dr_fa, 0))
-                ac_add_fixup_rd(st, adr_pc, dr_fa, f_s(f, k))
+                ac_add_fixup_rd(st, adr_pc, dr_fa, sbuf_get(_fs, k))
                 ra_store_if_spill(st, ra, d, dr_fa)
             } else if op == "CALL_IND" {
-                let argc_ci = f_ac(f, k)
+                let argc_ci = buf_get(_fac, k)
                 var j_ci: i64 = 8
                 while j_ci < argc_ci {
-                    let av_ci = f_arg(f, k, j_ci)
+                    let av_ci = buf_get(_fargs, buf_get(_faoff, k) + j_ci)
                     ra_load_into(st, ra, av_ci, 9)
                     let _st_ci = ac_emit(st, arm_str_slot(9, 31, j_ci - 8))
                     j_ci = j_ci + 1
                 }
                 j_ci = 0
                 while j_ci < argc_ci && j_ci < 8 {
-                    let av_ci = f_arg(f, k, j_ci)
+                    let av_ci = buf_get(_fargs, buf_get(_faoff, k) + j_ci)
                     ra_load_into(st, ra, av_ci, j_ci)
                     j_ci = j_ci + 1
                 }
@@ -12177,11 +12190,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     ac_str_vreg(st, 0, ra_spill(ra, d))
                 }
             } else if op == "CALL" {
-                let callee = f_s(f, k)
-                let argc = f_ac(f, k)
+                let callee = sbuf_get(_fs, k)
+                let argc = buf_get(_fac, k)
                 // Inline hot zero-branch runtime getters (__rt_vec_len, __rt_map_len, __rt_vec_get) directly!
                 if (callee == "__rt_vec_len" || callee == "__rt_map_len") && argc == 1 {
-                    let av0 = f_arg(f, k, 0)
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
                     let vr = ra_load(st, ra, av0, 9)
                     let dr_vl = ra_dst_reg(ra, d, 10)
                     let vl_nil = ac_emit(st, arm_cbz(vr, 0))
@@ -12192,8 +12205,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     ac_patch(st, vl_ok, arm_b(ac_pc(st) - vl_ok))
                     ra_store_if_spill(st, ra, d, dr_vl)
                 } else if callee == "__rt_vec_get" && argc == 2 {
-                    let av0 = f_arg(f, k, 0)
-                    let av1 = f_arg(f, k, 1)
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
+                    let av1 = buf_get(_fargs, buf_get(_faoff, k) + 1)
                     let vr = ra_load(st, ra, av0, 9)
                     var ir_r = 10
                     if ra_has_c(ra, av1) == 1 {
@@ -12216,9 +12229,9 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     ac_patch(st, vg_ok, arm_b(ac_pc(st) - vg_ok))
                     ra_store_if_spill(st, ra, d, dr_vg)
                 } else if callee == "__rt_vec_set" && argc == 3 {
-                    let av0 = f_arg(f, k, 0)
-                    let av1 = f_arg(f, k, 1)
-                    let av2 = f_arg(f, k, 2)
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
+                    let av1 = buf_get(_fargs, buf_get(_faoff, k) + 1)
+                    let av2 = buf_get(_fargs, buf_get(_faoff, k) + 2)
                     let vr = ra_load(st, ra, av0, 9)
                     var ir_r = 10
                     if ra_has_c(ra, av1) == 1 {
@@ -12244,14 +12257,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 } else {
                 var j: i64 = 8
                 while j < argc {
-                    let av = f_arg(f, k, j)
+                    let av = buf_get(_fargs, buf_get(_faoff, k) + j)
                     ra_load_into(st, ra, av, 9)
                     let _st = ac_emit(st, arm_str_slot(9, 31, j - 8))
                     j = j + 1
                 }
                 j = 0
                 while j < argc && j < 8 {
-                    let av = f_arg(f, k, j)
+                    let av = buf_get(_fargs, buf_get(_faoff, k) + j)
                     ra_load_into(st, ra, av, j)
                     j = j + 1
                 }
@@ -12260,10 +12273,10 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse CALL d, @f(...); ADD acc, acc, d (or ADD acc, d, acc) into direct `add acc, acc, x0`!
                 var fused_ca: i64 = 0
                 if k + 1 < icnt && ra_end(ra, d) == k + 1 {
-                    if f_op(f, k + 1) == "ADD" {
-                        let ad_c = f_d(f, k + 1)
-                        let aa_c = f_a(f, k + 1)
-                        let ab_c = f_b(f, k + 1)
+                    if sbuf_get(_fop, k + 1) == "ADD" {
+                        let ad_c = buf_get(_fd, k + 1)
+                        let aa_c = buf_get(_fa, k + 1)
+                        let ab_c = buf_get(_fb, k + 1)
                         if aa_c == d && ab_c != d && ra_has_c(ra, ab_c) == 0 {
                             let br_c = ra_load(st, ra, ab_c, 9)
                             let dr_c = ra_dst_reg(ra, ad_c, 10)

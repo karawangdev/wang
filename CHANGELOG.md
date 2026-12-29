@@ -2,7 +2,14 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13`).
+
+## [0.1.13] - 2026-12-29
+- **Hoisted flat IR handles & flat `in_loop`/`lpos_h` in `emit_arm64_code` & `arm64_regalloc`:**
+  - Replaced all 193 `f_op/f_d/f_a/f_b/f_s/f_ac/f_arg` calls inside `emit_arm64_code` and hoisted flat `v_*` handles in `arm64_regalloc` (zero per-instruction `map_get_i64(f, "v_*")` lookups).
+  - Converted `lpos_h` and `in_loop` inside `emit_arm64_code` from string-keyed hash maps to flat `[i64]` arrays and pruned 9 remaining dead `let jp/pp/bp/np_p = "i" + i64_to_str(...)` allocations.
+  - **Self-compile benchmarks (`tools/wang_ir.wg`, median of 3):** `s0 --opt` `204.7 ms → 188.0 ms` (best **`185.2 ms`**, **1.71× vs v0.1.8**), `s0 --no-opt` `134.1 ms → 125.1 ms` (**2.05× vs v0.1.8**), `ns1 --opt` `515.0 ms → 505.6 ms` (best **`501.0 ms`**), `ns1 --no-opt` `275.1 ms → 265.7 ms`.
+  - Verified `21/21` ARM64, `59/59` IR parity, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`557,056 B / 0 diffs`).
 
 ## [0.1.12] - 2026-12-29
 - **`linux-x86_64` ELF64 & `windows-x86_64` PE32+ string runtime expansion:**
