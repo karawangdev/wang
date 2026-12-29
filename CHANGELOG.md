@@ -2,7 +2,18 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4`).
+
+## [0.1.4] - 2026-12-29
+- **Parser & ergonomics parity in `wang_ir` (`54/54` IR parity tests):**
+  - Added `f"hello {expr}"` f-string interpolation (lexer token kind `5`, `str`/`i64` type-aware lowering via `ps_is_str`, arbitrary `{expr}` sub-lexing, `{{`/`}}` unescaping).
+  - Added non-braced `match` arm statements (`return`, `break`, `continue`, `if`, `while`, `for`) — e.g. `Status::Ok => return "OK",`.
+  - Added compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, including string `+=`) on array elements (`xs[i] += 10`).
+  - Added `impl Type { fn method(...) ... }` desugaring via pure-Wang O(N) `ir_str_replace` (zero runtime bloat; fixes `StatusClass::from_code(...)` and `examples/wlog.wg` parsing).
+  - **Examples audit:** cleared parse errors across 19 CLI examples (`wcp`, `wdiff`, `wdu`, `wenv`, `whex`, `wjq`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, `wwhich`, `v09_demo`, `v15_test`, `v17_test`, `v18_test`); remaining blockers in those examples are missing stdlib builtins (`fs_read_lines`, `str_is_i64`, `str_to_i64`, `path_join`, `path_ext`, `assert`).
+- **Fixes in `wangc`:**
+  - Fixed `match` arm `return "OK"` missing space (`returnWG_S("OK")` → `return WG_S("OK")`).
+  - Fixed `lower_fstr` not unescaping `{{`/`}}` to `{`/`}` (now matches `wang_ir`).
 
 ## [0.1.3] - 2026-12-29
 - **Syntax, operators & type parity across `wangc` and `wang_ir` (`53/53` IR parity tests):**

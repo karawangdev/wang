@@ -1484,4 +1484,54 @@ chk_pe(sys.argv[5], 0xAA64, [b"kernel32.dll", b"0123456789abcdef"])
 PY
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 54. Session 5: f-strings, match-arm return, array/struct compound assign, impl blocks
+cat << 'EOF' > "$TMPD/s5_ergo.wg"
+struct Counter { val: i64 }
+enum Status { Ok, Warn, Err }
+impl Status {
+    fn code(x: i64) -> i64 {
+        return x + 200
+    }
+}
+fn describe(s: Status) -> str {
+    match s {
+        Status::Ok => return "OK",
+        Status::Warn => return "WARN",
+        Status::Err => return "ERR",
+    }
+    return "UNK"
+}
+fn main() -> i64 {
+    let name = "wang"
+    let n: i64 = 7
+    print(f"hi {name} #{n} sum={n * 3} {{ok}}")
+    print(describe(Status::Ok))
+    print(describe(Status::Warn))
+    print_num(Status::code(4))
+    var c = Counter { val: 20 }
+    c.val += 7
+    print_num(c.val)
+    var xs: [i64] = [1, 2, 3]
+    xs[1] += 10
+    print_num(xs[1])
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/s5_ergo.wg" --target=macos-arm64 -o "$TMPD/s5_ergo.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/s5_ergo.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/s5_ergo.wg" --target=wasm -o "$TMPD/s5_ergo.wasm" >/dev/null
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/s5_ergo.wg" -o "$TMPD/s5_ergo.wc" >/dev/null
+WANT_S5="hi wang #7 sum=21 {ok},OK,WARN,204,27,12,"
+for tag in arm64 wasm wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_S5=$(run_wasm "$TMPD/s5_ergo.wasm" | tr '\n' ',')
+    else
+        GOT_S5=$("$TMPD/s5_ergo.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_S5" = "$WANT_S5" || fail "s5_ergo ($tag) got [$GOT_S5] want [$WANT_S5]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

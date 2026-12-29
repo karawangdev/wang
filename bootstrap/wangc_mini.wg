@@ -1188,7 +1188,7 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
                 continue
             }
             if i > lit_st {
-                push(parts, "WG_S(\"" + str_sub(raw, lit_st, i) + "\")")
+                push(parts, "WG_S(\"" + str_replace(str_replace(str_sub(raw, lit_st, i), "{{", "{"), "}}", "}") + "\")")
             }
             let ex_st = i + 1
             var d: i64 = 1
@@ -1272,7 +1272,7 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
         i = i + 1
     }
     if end_i > lit_st {
-        push(parts, "WG_S(\"" + str_sub(raw, lit_st, end_i) + "\")")
+        push(parts, "WG_S(\"" + str_replace(str_replace(str_sub(raw, lit_st, end_i), "{{", "{"), "}}", "}") + "\")")
     }
     if len(parts) == 0 { return "WG_EMPTY" }
     var res = parts[0]
@@ -3110,6 +3110,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             } else if ak == 17 {
                                 push(abuf, "WG_S(" + at + ")")
                                 push(abuf_ty, "s")
+                            } else if at == "return" {
+                                push(abuf, "return ")
+                                push(abuf_ty, "n")
                             } else {
                                 push(abuf, at)
                                 push(abuf_ty, "n")
@@ -3135,6 +3138,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             } else if ak == 17 {
                                 push(abuf, "WG_S(" + at + ")")
                                 push(abuf_ty, "s")
+                            } else if at == "return" {
+                                push(abuf, "return ")
+                                push(abuf_ty, "n")
                             } else {
                                 push(abuf, at)
                                 push(abuf_ty, "n")
@@ -4842,7 +4848,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.3 (pure-Wang self-hosted)")
+        print("wangc 0.1.4 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

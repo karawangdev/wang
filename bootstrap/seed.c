@@ -1877,7 +1877,7 @@ static WgStr wg_fn_lower_fstr(WgStr wg_v_raw, WgVecStr wg_v_sym_names, WgVecStr 
                 continue;
             }
                 if (wg_v_i>wg_v_lit_st) {
-                wg_vec_str_push(&wg_v_parts,wg_str_cat(wg_str_cat(WG_S("WG_S(\""), wg_str_sub(wg_v_raw,wg_v_lit_st,wg_v_i)), WG_S("\")")));
+                wg_vec_str_push(&wg_v_parts,wg_str_cat(wg_str_cat(WG_S("WG_S(\""), wgs_str_replace(wgs_str_replace(wg_str_sub(wg_v_raw,wg_v_lit_st,wg_v_i),WG_S("{{"),WG_S("{")),WG_S("}}"),WG_S("}"))), WG_S("\")")));
             }
             long long wg_v_ex_st=wg_v_i+1LL;
             long long wg_v_d=1LL;
@@ -1965,7 +1965,7 @@ static WgStr wg_fn_lower_fstr(WgStr wg_v_raw, WgVecStr wg_v_sym_names, WgVecStr 
         wg_v_i=wg_v_i+1LL;
     }
         if (wg_v_end_i>wg_v_lit_st) {
-        wg_vec_str_push(&wg_v_parts,wg_str_cat(wg_str_cat(WG_S("WG_S(\""), wg_str_sub(wg_v_raw,wg_v_lit_st,wg_v_end_i)), WG_S("\")")));
+        wg_vec_str_push(&wg_v_parts,wg_str_cat(wg_str_cat(WG_S("WG_S(\""), wgs_str_replace(wgs_str_replace(wg_str_sub(wg_v_raw,wg_v_lit_st,wg_v_end_i),WG_S("{{"),WG_S("{")),WG_S("}}"),WG_S("}"))), WG_S("\")")));
     }
         if (wg_v_parts.len==0LL) {return WG_S("WG_EMPTY");
     }
@@ -3927,6 +3927,9 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 }else if (wg_v_ak==17LL) {
                                 wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_at), WG_S(")")));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("s"));
+                                }else if (wg_str_eq(wg_v_at, WG_S("return"))) {
+                                wg_vec_str_push(&wg_v_abuf,WG_S("return "));
+                                wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
                                 }else  {
                                 wg_vec_str_push(&wg_v_abuf,wg_v_at);
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
@@ -3955,6 +3958,9 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 }else if (wg_v_ak==17LL) {
                                 wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_at), WG_S(")")));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("s"));
+                                }else if (wg_str_eq(wg_v_at, WG_S("return"))) {
+                                wg_vec_str_push(&wg_v_abuf,WG_S("return "));
+                                wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
                                 }else  {
                                 wg_vec_str_push(&wg_v_abuf,wg_v_at);
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
@@ -5731,7 +5737,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.3 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.4 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
