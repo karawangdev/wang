@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6`).
+
+## [0.1.6] - 2026-12-29
+- **CLI stdlib shims Wave 2 & transitive dependency loop in `wang_ir` (`56/56` IR parity tests):**
+  - Converted `ir_append_needed_shims` to a 3-round transitive loop so shims calling other shims pull dependencies automatically.
+  - Added pure-Wang shims for `json_escape`, `json_get`, `is_tty_stdout`, `is_tty_stdin`, `term_width`, `fs_find_files`, `fs_tail`, and `fs_read_bytes`.
+  - Unlocks native `wang_ir` compilation of `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `whex`, `wjq`, `wrepo`, `wstat`, `wtail`, `wtodo`, `wtree`.
 
 ## [0.1.5] - 2026-12-29
 - **Pure-Wang stdlib shims in `wang_ir` (`55/55` IR parity tests):**

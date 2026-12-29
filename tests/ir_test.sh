@@ -1574,4 +1574,35 @@ for tag in arm64 wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 56. v0.1.6: transitive CLI shims (json_escape, json_get, is_tty_*, term_width, fs_find_files, fs_tail, fs_read_bytes)
+cat << 'EOF' > "$TMPD/s7_cli.wg"
+fn main() -> i64 {
+    print(json_escape("a\"b\\c"))
+    let j = "{\"name\":\"wang\",\"num\":42,\"obj\":{\"k\":1}}"
+    print(json_get(j, "name"))
+    print(json_get(j, "num"))
+    print(json_get(j, "obj"))
+    assert(term_width() > 0, "term_width")
+    let p = "/tmp/wg_s7_t.txt"
+    var ls: [str] = ["l1", "l2", "l3", "l4"]
+    assert(fs_write_lines(p, ls), "write_lines")
+    let bs = fs_read_bytes(p)
+    print_num(len(bs))
+    assert(fs_tail(p, 2), "fs_tail")
+    let _rm = fs_remove(p)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/s7_cli.wg" --target=macos-arm64 -o "$TMPD/s7_cli.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/s7_cli.arm64" >/dev/null 2>&1 || true
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/s7_cli.wg" -o "$TMPD/s7_cli.wc" >/dev/null
+WANT_S7='a\"b\\c,wang,42,{"k":1},12,l3,l4,'
+for tag in arm64 wc; do
+    GOT_S7=$("$TMPD/s7_cli.$tag" | tr '\n' ',')
+    test "$GOT_S7" = "$WANT_S7" || fail "s7_cli ($tag) got [$GOT_S7] want [$WANT_S7]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

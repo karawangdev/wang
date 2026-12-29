@@ -4060,7 +4060,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "#endif")
         push(out, "static bool wg_fs_exists(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return false; fclose(f); return true; }")
         push(out, "static WgVecI64 wg_fs_read_bytes(const char *p) { WgVecI64 v = {0}; FILE *f = fopen(p, \"rb\"); if (!f) return v; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz <= 0) { fclose(f); return v; } unsigned char *b = (unsigned char *)malloc((size_t)sz); size_t nr = fread(b, 1, (size_t)sz, f); fclose(f); v.data = (long long *)malloc(nr * sizeof(long long)); v.len = (long long)nr; v.cap = (long long)nr; for (size_t i = 0; i < nr; i++) v.data[i] = (long long)b[i]; free(b); return v; }")
-        push(out, "static bool wg_fs_cat(const char *p) { int fd = open(p, O_RDONLY); if (fd < 0) return false; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } close(fd); return r >= 0; }")
+        push(out, "static bool wg_fs_cat(const char *p) { fflush(stdout); int fd = open(p, O_RDONLY); if (fd < 0) return false; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } close(fd); return r >= 0; }")
         push(out, "static long long wg_fs_copy(const char *src, const char *dst) {")
         push(out, "    struct stat st; if (!src || !dst || stat(src, &st) != 0) return -1;")
         push(out, "#ifdef __APPLE__")
@@ -4068,7 +4068,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "#endif")
         push(out, "    int in = open(src, O_RDONLY); if (in < 0) return -1; int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (out < 0) { close(in); return -1; } char buf[65536]; long long tot = 0; ssize_t r; while ((r = read(in, buf, sizeof(buf))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(out, buf + off, (size_t)(r - off)); if (w <= 0) { close(in); close(out); return -1; } off += w; } tot += r; } close(in); close(out); return r < 0 ? -1 : tot;")
         push(out, "}")
-        push(out, "static bool wg_fs_tail(const char *p, long long n) { if (n <= 0) return true; int fd = open(p, O_RDONLY); if (fd < 0) return false; off_t sz = lseek(fd, 0, SEEK_END); if (sz <= 0) { close(fd); return true; } off_t pos = sz, start = 0; long long nl = 0; char buf[8192]; bool skip_end = true; while (pos > 0 && nl < n) { size_t chunk = (size_t)(pos > (off_t)sizeof(buf) ? (off_t)sizeof(buf) : pos); pos -= (off_t)chunk; if (lseek(fd, pos, SEEK_SET) < 0) break; ssize_t r = read(fd, buf, chunk); if (r <= 0) break; for (ssize_t i = r - 1; i >= 0; i--) { if (buf[i] == '\\n') { if (skip_end && pos + i + 1 == sz) { skip_end = false; continue; } skip_end = false; if (++nl == n) { start = pos + i + 1; goto dump; } } else { skip_end = false; } } } dump: if (lseek(fd, start, SEEK_SET) >= 0) { char o[65536]; ssize_t r; while ((r = read(fd, o, sizeof(o))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, o + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } } close(fd); return true; }")
+        push(out, "static bool wg_fs_tail(const char *p, long long n) { if (n <= 0) return true; fflush(stdout); int fd = open(p, O_RDONLY); if (fd < 0) return false; off_t sz = lseek(fd, 0, SEEK_END); if (sz <= 0) { close(fd); return true; } off_t pos = sz, start = 0; long long nl = 0; char buf[8192]; bool skip_end = true; while (pos > 0 && nl < n) { size_t chunk = (size_t)(pos > (off_t)sizeof(buf) ? (off_t)sizeof(buf) : pos); pos -= (off_t)chunk; if (lseek(fd, pos, SEEK_SET) < 0) break; ssize_t r = read(fd, buf, chunk); if (r <= 0) break; for (ssize_t i = r - 1; i >= 0; i--) { if (buf[i] == '\\n') { if (skip_end && pos + i + 1 == sz) { skip_end = false; continue; } skip_end = false; if (++nl == n) { start = pos + i + 1; goto dump; } } else { skip_end = false; } } } dump: if (lseek(fd, start, SEEK_SET) >= 0) { char o[65536]; ssize_t r; while ((r = read(fd, o, sizeof(o))) > 0) { ssize_t off = 0; while (off < r) { ssize_t w = write(STDOUT_FILENO, o + off, (size_t)(r - off)); if (w <= 0) { close(fd); return false; } off += w; } } } close(fd); return true; }")
         push(out, "static const char *wg_fs_read(const char *p) { FILE *f = fopen(p, \"rb\"); if (!f) return \"\"; fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz < 0) { fclose(f); return \"\"; } char *b = (char *)malloc((size_t)sz + 1); size_t nr = fread(b, 1, (size_t)sz, f); b[nr] = '\\0'; fclose(f); return b; }")
         push(out, "#include <sys/ioctl.h>")
         push(out, "#include <sys/select.h>")
@@ -4848,7 +4848,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.5 (pure-Wang self-hosted)")
+        print("wangc 0.1.6 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
