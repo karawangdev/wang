@@ -113,6 +113,17 @@ fn c_ty(t: str) -> str {
     if t == "void" || t == "" { return "void" }
     if t == "[i64]" || t == "[bool]" { return "WgVecI64" }
     if t == "[str]" { return "WgVecStr" }
+    if str_starts_with(t, "fn:") {
+        let ar_s = str_sub(t, 3, str_len(t))
+        var ar_n: i64 = 0
+        var ai_f: i64 = 0
+        while ai_f < str_len(ar_s) { ar_n = ar_n * 10 + (str_byte(ar_s, ai_f) - 48); ai_f = ai_f + 1 }
+        var args_f: [str] = []
+        var pi_f: i64 = 0
+        while pi_f < ar_n { push(args_f, "long long"); pi_f = pi_f + 1 }
+        if ar_n == 0 { return "long long (*)(void)" }
+        return "long long (*)(" + str_join(args_f, ", ") + ")"
+    }
     if str_starts_with(t, "tup:") {
         return "WgTup_" + str_sub(t, 4, str_len(t))
     }
@@ -709,6 +720,134 @@ fn dir_of(path: str) -> str {
     return "."
 }
 
+fn c_param_decl(pt: str, pn: str) -> str {
+    if str_starts_with(pt, "fn:") {
+        let ar_s = str_sub(pt, 3, str_len(pt))
+        var ar_n: i64 = 0
+        var ai_f: i64 = 0
+        while ai_f < str_len(ar_s) { ar_n = ar_n * 10 + (str_byte(ar_s, ai_f) - 48); ai_f = ai_f + 1 }
+        var args_f: [str] = []
+        var pi_f: i64 = 0
+        while pi_f < ar_n { push(args_f, "long long"); pi_f = pi_f + 1 }
+        if ar_n == 0 { return "long long (*wg_v_" + pn + ")(void)" }
+        return "long long (*wg_v_" + pn + ")(" + str_join(args_f, ", ") + ")"
+    }
+    return c_ty(pt) + " wg_v_" + pn
+}
+
+fn desugar_lambdas(src: str) -> str {
+    if !str_contains(src, "|") { return src }
+    let n = str_len(src)
+    var parts: [str] = []
+    var lams: [str] = []
+    var lam_id: i64 = 0
+    var run_st: i64 = 0
+    var i: i64 = 0
+    var in_str: i64 = 0
+    while i < n {
+        let c = str_byte(src, i)
+        if in_str == 1 {
+            if c == 92 && i + 1 < n { i = i + 2; continue }
+            if c == 34 { in_str = 0 }
+            i = i + 1
+            continue
+        }
+        if c == 34 { in_str = 1; i = i + 1; continue }
+        if c == 47 && i + 1 < n && str_byte(src, i + 1) == 47 {
+            while i < n && str_byte(src, i) != 10 { i = i + 1 }
+            continue
+        }
+        if c == 124 && i + 1 < n && str_byte(src, i + 1) != 124 && str_byte(src, i + 1) != 62 && str_byte(src, i + 1) != 61 {
+            var pb = i - 1
+            while pb >= 0 && (str_byte(src, pb) == 32 || str_byte(src, pb) == 9) { pb = pb - 1 }
+            var ok_prev: i64 = 0
+            if pb >= 0 {
+                let pc = str_byte(src, pb)
+                if pc == 61 || pc == 40 || pc == 44 { ok_prev = 1 }
+            }
+            if ok_prev == 1 {
+                var j = i + 1
+                var ok_p: i64 = 1
+                while j < n && str_byte(src, j) != 124 {
+                    let cj = str_byte(src, j)
+                    if !is_alnum(cj) && cj != 44 && cj != 32 && cj != 9 {
+                        ok_p = 0
+                        break
+                    }
+                    j = j + 1
+                }
+                if ok_p == 1 && j < n && str_byte(src, j) == 124 && j > i + 1 {
+                    let raw_p = str_trim(str_sub(src, i + 1, j))
+                    var tparams: [str] = []
+                    var pi_l: i64 = 0
+                    let rpn = str_len(raw_p)
+                    while pi_l < rpn {
+                        while pi_l < rpn && (str_byte(raw_p, pi_l) == 32 || str_byte(raw_p, pi_l) == 44) { pi_l = pi_l + 1 }
+                        let ps_l = pi_l
+                        while pi_l < rpn && is_alnum(str_byte(raw_p, pi_l)) { pi_l = pi_l + 1 }
+                        if pi_l > ps_l { push(tparams, str_sub(raw_p, ps_l, pi_l) + ": i64") }
+                    }
+                    var b_st = j + 1
+                    while b_st < n && (str_byte(src, b_st) == 32 || str_byte(src, b_st) == 9) { b_st = b_st + 1 }
+                    if b_st < n && len(tparams) > 0 {
+                        var b_en = b_st
+                        var is_blk: i64 = 0
+                        if str_byte(src, b_st) == 123 {
+                            is_blk = 1
+                            var bd: i64 = 1
+                            b_en = b_st + 1
+                            while b_en < n && bd > 0 {
+                                let bc = str_byte(src, b_en)
+                                if bc == 123 { bd = bd + 1 }
+                                else if bc == 125 { bd = bd - 1 }
+                                b_en = b_en + 1
+                            }
+                        } else {
+                            var pd: i64 = 0
+                            var bkd: i64 = 0
+                            while b_en < n {
+                                let bc = str_byte(src, b_en)
+                                if bc == 10 && pd == 0 && bkd == 0 { break }
+                                if bc == 59 && pd == 0 && bkd == 0 { break }
+                                if bc == 40 { pd = pd + 1 }
+                                else if bc == 41 {
+                                    if pd == 0 { break }
+                                    pd = pd - 1
+                                } else if bc == 91 { bkd = bkd + 1 }
+                                else if bc == 93 {
+                                    if bkd == 0 { break }
+                                    bkd = bkd - 1
+                                } else if bc == 44 && pd == 0 && bkd == 0 {
+                                    break
+                                }
+                                b_en = b_en + 1
+                            }
+                        }
+                        let lname = "__wg_lam_" + i64_to_str(lam_id)
+                        lam_id = lam_id + 1
+                        let body = str_trim(str_sub(src, b_st, b_en))
+                        if is_blk == 1 {
+                            push(lams, "fn " + lname + "(" + str_join(tparams, ", ") + ") -> i64 " + body)
+                        } else {
+                            push(lams, "fn " + lname + "(" + str_join(tparams, ", ") + ") -> i64 { return " + body + " }")
+                        }
+                        if i > run_st { push(parts, str_sub(src, run_st, i)) }
+                        push(parts, lname)
+                        i = b_en
+                        run_st = b_en
+                        continue
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    if lam_id == 0 { return src }
+    if n > run_st { push(parts, str_sub(src, run_st, n)) }
+    push(parts, "\n" + str_join(lams, "\n") + "\n")
+    return str_join(parts, "")
+}
+
 fn load_with_imports(entry: str) -> str {
     var chunks: [str] = []
     var seen: [str] = []
@@ -972,7 +1111,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         return
     }
-    let src = load_with_imports(src_p)
+    let src = desugar_lambdas(load_with_imports(src_p))
 
     // ------------------------------------------------------------------
     // Phase 1: O(n) str_byte() lexer -> flat parallel token arrays
@@ -1585,6 +1724,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     // ------------------------------------------------------------------
     var fn_names: [str] = []
     var fn_rets: [str] = []
+    var fn_arities: [str] = []
     var const_names: [str] = []
     var const_tys: [str] = []
     var struct_names: [str] = []
@@ -1884,7 +2024,18 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 var pt = "i64"
                 if tk_text[p] == ":" {
                     p = p + 1
-                    if tk_text[p] == "[" {
+                    if tk_text[p] == "fn" && p + 1 < nt && tk_text[p + 1] == "(" {
+                        p = p + 2
+                        var f_ar: i64 = 0
+                        while p < nt && tk_text[p] != ")" {
+                            p = p + 1
+                            f_ar = f_ar + 1
+                            if tk_text[p] == "," { p = p + 1 }
+                        }
+                        if tk_text[p] == ")" { p = p + 1 }
+                        if tk_text[p] == "->" { p = p + 2 }
+                        pt = "fn:" + i64_to_str(f_ar)
+                    } else if tk_text[p] == "[" {
                         p = p + 1
                         pt = "[" + tk_text[p] + "]"
                         p = p + 1
@@ -1896,7 +2047,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 }
                 if pt == "[i64]" { u_vec_i64 = true }
                 if pt == "[str]" { u_vec_str = true }
-                push(cparams, c_ty(pt) + " wg_v_" + pn)
+                push(cparams, c_param_decl(pt, pn))
                 push(oparams, pn + ": " + pt)
                 if tk_text[p] == "," { p = p + 1 }
             }
@@ -1941,6 +2092,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
             push(fn_names, fname)
             push(fn_rets, rty)
+            push(fn_arities, i64_to_str(len(cparams)))
             if fname != "main" {
                 var cp = "void"
                 if len(cparams) > 0 { cp = str_join(cparams, ", ") }
@@ -2098,7 +2250,18 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
             if tk_text[p] == ":" {
                 p = p + 1
-                if tk_text[p] == "[" {
+                if tk_text[p] == "fn" && p + 1 < nt && tk_text[p + 1] == "(" {
+                    p = p + 2
+                    var f_ar3: i64 = 0
+                    while p < nt && tk_text[p] != ")" {
+                        p = p + 1
+                        f_ar3 = f_ar3 + 1
+                        if tk_text[p] == "," { p = p + 1 }
+                    }
+                    if tk_text[p] == ")" { p = p + 1 }
+                    if tk_text[p] == "->" { p = p + 2 }
+                    pt = "fn:" + i64_to_str(f_ar3)
+                } else if tk_text[p] == "[" {
                     p = p + 1
                     pt = "[" + tk_text[p] + "]"
                     p = p + 1
@@ -2110,7 +2273,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
             push(sym_names, pn)
             push(sym_tys, pt)
-            push(cparams, c_ty(pt) + " wg_v_" + pn)
+            push(cparams, c_param_decl(pt, pn))
             if tk_text[p] == "," { p = p + 1 }
         }
         p = p + 1
@@ -2409,7 +2572,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         vty = nt_
                     }
                     if nk == 15 && vty == "" {
-                        vty = lookup_str_map(sym_names, sym_tys, nt_, "i64")
+                        if has_str(fn_names, nt_) && (p + 2 >= nt || tk_text[p + 2] != "(") {
+                            vty = "fn:" + lookup_str_map(fn_names, fn_arities, nt_, "1")
+                        } else {
+                            vty = lookup_str_map(sym_names, sym_tys, nt_, "i64")
+                        }
                         if p + 2 < nt && tk_text[p + 2] == "[" {
                             var is_arr_sl = false
                             var sc_sl: i64 = p + 3
@@ -2486,7 +2653,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if vty == "[str]" { u_vec_str = true }
                 push(sym_names, vn)
                 push(sym_tys, vty)
-                push(buf, c_ty(vty) + " wg_v_" + vn)
+                push(buf, c_param_decl(vty, vn))
                 push(buf_ty, "n")
                 need_semi = true
                 stmt_is_decl = true
@@ -3142,7 +3309,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if is_str_builtin(tt) || lookup_str_map(fn_names, fn_rets, tt, "i64") == "str" {
                     ftag = "s"
                 }
-                push(buf, c_fn_name(tt))
+                if str_starts_with(lookup_str_map(sym_names, sym_tys, tt, ""), "fn:") {
+                    push(buf, "wg_v_" + tt)
+                } else {
+                    push(buf, c_fn_name(tt))
+                }
                 push(buf_ty, ftag)
                 need_semi = true
                 p = p + 1
@@ -3391,8 +3562,13 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         push(buf, "wg_v_" + tt)
                     }
                 } else {
-                    if lookup_str_map(sym_names, sym_tys, tt, "") == "str" { vtag = "s" }
-                    push(buf, "wg_v_" + tt)
+                    let sym_t = lookup_str_map(sym_names, sym_tys, tt, "")
+                    if sym_t == "str" { vtag = "s" }
+                    if sym_t == "" && has_str(fn_names, tt) {
+                        push(buf, "wg_fn_" + tt)
+                    } else {
+                        push(buf, "wg_v_" + tt)
+                    }
                 }
                 push(buf_ty, vtag)
                 need_semi = true

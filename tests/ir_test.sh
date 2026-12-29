@@ -1308,4 +1308,45 @@ for tag in arm64 wasm wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 51. Session 1 (Phase 3B): first-class function pointers & non-capturing lambdas (|x| expr, |a, b| expr)
+cat << 'EOF' > "$TMPD/fn_ptr_lambda.wg"
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x)
+}
+fn apply2(f: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 {
+    return f(a, b)
+}
+fn dbl(x: i64) -> i64 { return x * 2 }
+fn main() -> i64 {
+    let fp = dbl
+    print_num(apply(dbl, 5))
+    print_num(apply(fp, 21))
+    print_num(fp(9))
+    print_num(apply(|x| x * x + 1, 6))
+    let inc = |n| n + 10
+    print_num(inc(32))
+    print_num(apply2(|a, b| a * 10 + b, 4, 7))
+    print_num(6 | 3)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/fn_ptr_lambda.wg" --target=macos-arm64 -o "$TMPD/fn_ptr_lambda.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/fn_ptr_lambda.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/fn_ptr_lambda.wg" --target=wasm -o "$TMPD/fn_ptr_lambda.wasm" >/dev/null
+"$WANG_IR" "$TMPD/fn_ptr_lambda.wg" --target=c -o "$TMPD/fn_ptr_lambda.c" >/dev/null
+cc -O2 "$TMPD/fn_ptr_lambda.c" -o "$TMPD/fn_ptr_lambda.cbin"
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/fn_ptr_lambda.wg" -o "$TMPD/fn_ptr_lambda.wc" >/dev/null
+WANT_FP="10,42,18,37,42,47,7,"
+for tag in arm64 wasm cbin wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_FP=$(run_wasm "$TMPD/fn_ptr_lambda.wasm" | tr '\n' ',')
+    else
+        GOT_FP=$("$TMPD/fn_ptr_lambda.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_FP" = "$WANT_FP" || fail "fn_ptr_lambda ($tag) got [$GOT_FP] want [$WANT_FP]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
