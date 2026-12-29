@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8`).
+
+## [0.1.8] - 2026-12-29
+- **Native `fn test_*()` auto-runner in `wang_ir` (`58/58` IR parity tests):**
+  - Added `ir_synthesize_test_main(src)` (zero-copy fast path when `fn main(` exists or no `fn test_` exists): automatically synthesizes `fn main()` calling every zero-arg `fn test_*()` and printing `[PASS] test_*`.
+  - Verified native ARM64 execution of `examples/v09_test.wg` directly via `wang_ir` (added test #58 in `tests/ir_test.sh`).
 
 ## [0.1.7] - 2026-12-29
 - **100% CLI examples native on `wang_ir` (`19/19` `w*` tools, `24/34` total examples, `57/57` IR parity tests):**

@@ -3340,8 +3340,39 @@ fn ir_desugar_impl(src: str) -> str {
     return res
 }
 
+fn ir_synthesize_test_main(src: str) -> str {
+    if str_contains(src, "fn main(") || !str_contains(src, "fn test_") { return src }
+    let n = str_len(src)
+    var tests: [str] = []
+    var i: i64 = 0
+    while i + 8 < n {
+        if (i == 0 || str_byte(src, i - 1) == 10) && str_sub(src, i, i + 8) == "fn test_" {
+            var j = i + 3
+            while j < n && ir_is_lam_ident_ch(str_byte(src, j)) { j = j + 1 }
+            let nm = str_sub(src, i + 3, j)
+            while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9) { j = j + 1 }
+            if nm != "" && j + 1 < n && str_byte(src, j) == 40 && str_byte(src, j + 1) == 41 {
+                push(tests, nm)
+            }
+        }
+        i = i + 1
+    }
+    if len(tests) == 0 { return src }
+    var parts: [str] = []
+    push(parts, src)
+    push(parts, "\nfn main() -> i64 {\n")
+    var ti: i64 = 0
+    while ti < len(tests) {
+        let tn = tests[ti]
+        push(parts, "    " + tn + "()\n    print(\"[PASS] " + tn + "\")\n")
+        ti = ti + 1
+    }
+    push(parts, "    return 0\n}\n")
+    return str_join(parts, "")
+}
+
 fn parse_program(src: str) -> i64 {
-    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(ir_monomorphize_generics(ir_desugar_impl(src)))))
+    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(ir_monomorphize_generics(ir_desugar_impl(ir_synthesize_test_main(src))))))
     let ir = ir_new()
     prescan_fns(lx, ir)
     while tk_kind(lx) != 0 {

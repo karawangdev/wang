@@ -1639,4 +1639,12 @@ WANT_S8="2,ok,/tmp/wg_s8_grep.txt:2:beta wang,1,"
 test "$GOT_S8" = "$WANT_S8" || fail "s8_wave2 (arm64) got [$GOT_S8] want [$WANT_S8]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 58. v0.1.8: auto-synthesized fn main() for fn test_*() files (runs examples/v09_test.wg natively on wang_ir!)
+"$WANG_IR" examples/v09_test.wg --target=macos-arm64 -o "$TMPD/v09_test.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/v09_test.arm64" >/dev/null 2>&1 || true
+GOT_S9=$("$TMPD/v09_test.arm64" | tr '\n' ',')
+WANT_S9="[PASS] test_enum_match,[PASS] test_str_split_and_concat,[PASS] test_math,"
+test "$GOT_S9" = "$WANT_S9" || fail "v09_test (arm64) got [$GOT_S9] want [$WANT_S9]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
