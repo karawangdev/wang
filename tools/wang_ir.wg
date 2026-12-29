@@ -2128,12 +2128,23 @@ fn opt_fn(f: i64) -> void {
             def_cnt[pi] = 1
             pi = pi + 1
         }
+        // Cache instruction fields once per pass (eliminates ~6x map_get + i64_to_str per insn!)
+        var pfx: [str] = []
+        var ops: [str] = []
+        var ds: [i64] = []
+        var as_: [i64] = []
+        var bs_: [i64] = []
         var i: i64 = 0
         while i < icnt {
             let p = "i" + i64_to_str(i)
             let op = map_get_str(f, p + "_op")
+            let d = map_get_i64(f, p + "_d")
+            push(pfx, p)
+            push(ops, op)
+            push(ds, d)
+            push(as_, map_get_i64(f, p + "_a"))
+            push(bs_, map_get_i64(f, p + "_b"))
             if opt_writes_d(op) {
-                let d = map_get_i64(f, p + "_d")
                 while d >= len(def_cnt) {
                     push(def_cnt, 0)
                     push(copy_of, -1)
@@ -2150,11 +2161,9 @@ fn opt_fn(f: i64) -> void {
         // Single-assignment copy propagation
         i = 0
         while i < icnt {
-            let p = "i" + i64_to_str(i)
-            let op = map_get_str(f, p + "_op")
-            if op == "COPY" {
-                let d = map_get_i64(f, p + "_d")
-                let a = map_get_i64(f, p + "_a")
+            if ops[i] == "COPY" {
+                let d = ds[i]
+                let a = as_[i]
                 if d != a && d >= 0 && d < nr && a >= 0 && a < nr && def_cnt[d] == 1 && def_cnt[a] == 1 {
                     var cr = a
                     var cs: i64 = 0
@@ -2173,10 +2182,10 @@ fn opt_fn(f: i64) -> void {
         // Rewrite all source operands through copy_of
         i = 0
         while i < icnt {
-            let p = "i" + i64_to_str(i)
-            let op = map_get_str(f, p + "_op")
+            let p = pfx[i]
+            let op = ops[i]
             if opt_uses_a(op) {
-                let a = map_get_i64(f, p + "_a")
+                let a = as_[i]
                 var ra = a
                 var cs: i64 = 0
                 while cs < 32 && ra >= 0 && ra < nr && copy_of[ra] >= 0 {
@@ -2187,11 +2196,12 @@ fn opt_fn(f: i64) -> void {
                 }
                 if ra != a {
                     map_set_i64(f, p + "_a", ra)
+                    as_[i] = ra
                     changed = 1
                 }
             }
             if opt_uses_b(op) {
-                let b = map_get_i64(f, p + "_b")
+                let b = bs_[i]
                 var rb = b
                 var cs: i64 = 0
                 while cs < 32 && rb >= 0 && rb < nr && copy_of[rb] >= 0 {
@@ -2202,11 +2212,12 @@ fn opt_fn(f: i64) -> void {
                 }
                 if rb != b {
                     map_set_i64(f, p + "_b", rb)
+                    bs_[i] = rb
                     changed = 1
                 }
             }
             if op == "RET" {
-                let d = map_get_i64(f, p + "_d")
+                let d = ds[i]
                 var rd = d
                 var cs: i64 = 0
                 while cs < 32 && rd >= 0 && rd < nr && copy_of[rd] >= 0 {
@@ -2217,6 +2228,7 @@ fn opt_fn(f: i64) -> void {
                 }
                 if rd != d {
                     map_set_i64(f, p + "_d", rd)
+                    ds[i] = rd
                     changed = 1
                 }
             }
@@ -2247,11 +2259,11 @@ fn opt_fn(f: i64) -> void {
         // Constant folding & algebraic identities (single-assignment only)
         i = 0
         while i < icnt {
-            let p = "i" + i64_to_str(i)
-            let op = map_get_str(f, p + "_op")
-            let d = map_get_i64(f, p + "_d")
-            let a = map_get_i64(f, p + "_a")
-            let b = map_get_i64(f, p + "_b")
+            let p = pfx[i]
+            let op = ops[i]
+            let d = ds[i]
+            let a = as_[i]
+            let b = bs_[i]
             var dc_d: i64 = 0
             if d >= 0 && d < nr { dc_d = def_cnt[d] }
             if op == "CONST_I64" && dc_d == 1 {
@@ -2262,6 +2274,7 @@ fn opt_fn(f: i64) -> void {
                 map_set_str(f, p + "_op", "CONST_I64")
                 map_set_i64(f, p + "_a", v)
                 map_set_i64(f, p + "_b", 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
                 has_const[d] = 1
                 const_val[d] = v
                 changed = 1
@@ -2271,6 +2284,7 @@ fn opt_fn(f: i64) -> void {
                 map_set_str(f, p + "_op", "CONST_I64")
                 map_set_i64(f, p + "_a", v)
                 map_set_i64(f, p + "_b", 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
                 has_const[d] = 1
                 const_val[d] = v
                 changed = 1
@@ -2287,6 +2301,7 @@ fn opt_fn(f: i64) -> void {
                         map_set_str(f, p + "_op", "CONST_I64")
                         map_set_i64(f, p + "_a", v)
                         map_set_i64(f, p + "_b", 0)
+                        ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
                         has_const[d] = 1
                         const_val[d] = v
                         changed = 1
@@ -2294,52 +2309,58 @@ fn opt_fn(f: i64) -> void {
                 } else if op == "ADD" && hc_b == 1 && const_val[b] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; bs_[i] = 0
                     changed = 1
                 } else if op == "ADD" && hc_a == 1 && const_val[a] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_a", b)
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
                     changed = 1
                 } else if op == "SUB" && hc_b == 1 && const_val[b] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; bs_[i] = 0
                     changed = 1
                 } else if op == "MUL" && hc_b == 1 && const_val[b] == 1 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; bs_[i] = 0
                     changed = 1
                 } else if op == "MUL" && hc_a == 1 && const_val[a] == 1 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_a", b)
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
                     changed = 1
                 } else if op == "MUL" && ((hc_b == 1 && const_val[b] == 0) || (hc_a == 1 && const_val[a] == 0)) {
                     map_set_str(f, p + "_op", "CONST_I64")
                     map_set_i64(f, p + "_a", 0)
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
                     has_const[d] = 1
                     const_val[d] = 0
                     changed = 1
                 } else if op == "DIV" && hc_b == 1 && const_val[b] == 1 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
+                    ops[i] = "COPY"; bs_[i] = 0
                     changed = 1
                 }
             }
             i = i + 1
         }
 
-        // Fixed-point Dead Code Elimination (DCE)
+        // Fixed-point Dead Code Elimination (DCE) — zero hash map reads!
         var dce_changed: i64 = 1
         while dce_changed == 1 {
             dce_changed = 0
             i = icnt - 1
             while i >= 0 {
-                let p = "i" + i64_to_str(i)
-                let op = map_get_str(f, p + "_op")
-                let d = map_get_i64(f, p + "_d")
-                let a = map_get_i64(f, p + "_a")
-                let b = map_get_i64(f, p + "_b")
+                let op = ops[i]
+                let d = ds[i]
+                let a = as_[i]
+                let b = bs_[i]
                 var is_root: i64 = 0
                 if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "RET" || op == "CALL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_MARK" || op == "ARENA_RESET" {
                     is_root = 1
@@ -2364,6 +2385,7 @@ fn opt_fn(f: i64) -> void {
                         dce_changed = 1
                     }
                     if op == "CALL" {
+                        let p = pfx[i]
                         let argc = map_get_i64(f, p + "_argc")
                         var j: i64 = 0
                         while j < argc {
@@ -2384,14 +2406,13 @@ fn opt_fn(f: i64) -> void {
         i = 0
         while i < icnt {
             if keep[i] == 1 {
-                let p = "i" + i64_to_str(i)
-                let op = map_get_str(f, p + "_op")
+                let op = ops[i]
                 if op == "JMP" {
-                    let ld = map_get_i64(f, p + "_d")
+                    let ld = ds[i]
                     while ld >= len(used_lbls) { push(used_lbls, 0) }
                     used_lbls[ld] = 1
                 } else if op == "JMP_Z" {
-                    let lb = map_get_i64(f, p + "_b")
+                    let lb = bs_[i]
                     while lb >= len(used_lbls) { push(used_lbls, 0) }
                     used_lbls[lb] = 1
                 }
@@ -2406,15 +2427,14 @@ fn opt_fn(f: i64) -> void {
                 i = i + 1
                 continue
             }
-            let p = "i" + i64_to_str(i)
-            let op = map_get_str(f, p + "_op")
-            if op == "COPY" && map_get_i64(f, p + "_d") == map_get_i64(f, p + "_a") {
+            let op = ops[i]
+            if op == "COPY" && ds[i] == as_[i] {
                 changed = 1
                 i = i + 1
                 continue
             }
             if op == "LABEL" {
-                let ld = map_get_i64(f, p + "_d")
+                let ld = ds[i]
                 if ld >= 0 && ld < len(used_lbls) && used_lbls[ld] == 0 {
                     changed = 1
                     i = i + 1
@@ -2422,8 +2442,7 @@ fn opt_fn(f: i64) -> void {
                 }
             }
             if op == "JMP" && i + 1 < icnt {
-                let np_p = "i" + i64_to_str(i + 1)
-                if map_get_str(f, np_p + "_op") == "LABEL" && map_get_i64(f, np_p + "_d") == map_get_i64(f, p + "_d") {
+                if ops[i + 1] == "LABEL" && ds[i + 1] == ds[i] {
                     changed = 1
                     i = i + 1
                     continue
@@ -4293,12 +4312,24 @@ fn opt_cse_fn(f: i64) -> void {
         zi = zi + 1
     }
     var avail = map_new()
+    var pfx_c: [str] = []
+    var ops_c: [str] = []
+    var ds_c: [i64] = []
+    var as_c: [i64] = []
+    var bs_c: [i64] = []
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
+        let d = map_get_i64(f, p + "_d")
+        let a = map_get_i64(f, p + "_a")
+        let b = map_get_i64(f, p + "_b")
+        push(pfx_c, p)
+        push(ops_c, op)
+        push(ds_c, d)
+        push(as_c, a)
+        push(bs_c, b)
         if opt_writes_d(op) {
-            let d = map_get_i64(f, p + "_d")
             while d >= len(def_cnt) {
                 push(def_cnt, 0)
                 push(gconst_h, 0)
@@ -4309,7 +4340,7 @@ fn opt_cse_fn(f: i64) -> void {
             }
             def_cnt[d] = def_cnt[d] + 1
             if op == "CONST_I64" {
-                gconst_c[d] = map_get_i64(f, p + "_a")
+                gconst_c[d] = a
                 gconst_h[d] = 1
             }
         }
@@ -4320,19 +4351,19 @@ fn opt_cse_fn(f: i64) -> void {
     var gen: i64 = 0
     k = 0
     while k < icnt {
-        let p = "i" + i64_to_str(k)
-        let op = map_get_str(f, p + "_op")
+        let p = pfx_c[k]
+        let op = ops_c[k]
         if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "CALL" || op == "RET" || op == "EXIT" {
             gen = gen + 1
             k = k + 1
             continue
         }
-        let d = map_get_i64(f, p + "_d")
+        let d = ds_c[k]
         var new_dvn: i64 = -1
         if op == "CONST_I64" {
-            new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(f, p + "_a")))
+            new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(as_c[k]))
         } else if op == "COPY" {
-            let a = map_get_i64(f, p + "_a")
+            let a = as_c[k]
             if a >= 0 && a < fnr && cur_vn_g[a] == gen {
                 new_dvn = cur_vn[a]
             } else if a >= 0 && a < fnr && def_cnt[a] == 1 && gconst_h[a] == 1 {
@@ -4343,8 +4374,8 @@ fn opt_cse_fn(f: i64) -> void {
                 new_dvn = opt_cse_vn(vn_st, "r:" + i64_to_str(a) + "@" + i64_to_str(va_ver))
             }
         } else if opt_is_binop(op) {
-            let a = map_get_i64(f, p + "_a")
-            let b = map_get_i64(f, p + "_b")
+            let a = as_c[k]
+            let b = bs_c[k]
             var va: i64 = 0
             if a >= 0 && a < fnr && cur_vn_g[a] == gen {
                 va = cur_vn[a]
@@ -4438,17 +4469,23 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
             def_cnt[pi] = 1
             pi = pi + 1
         }
+        var ops_co: [str] = []
+        var ds_co: [i64] = []
+        var as_co: [i64] = []
         var k: i64 = 0
         while k < icnt {
             let p = "i" + i64_to_str(k)
             let op = map_get_str(f, p + "_op")
+            let d = map_get_i64(f, p + "_d")
+            let a = map_get_i64(f, p + "_a")
+            push(ops_co, op)
+            push(ds_co, d)
+            push(as_co, a)
             if opt_writes_d(op) {
-                let d = map_get_i64(f, p + "_d")
                 while d >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                 def_cnt[d] = def_cnt[d] + 1
             }
             if opt_uses_a(op) {
-                let a = map_get_i64(f, p + "_a")
                 while a >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
                 use_cnt[a] = use_cnt[a] + 1
             }
@@ -4458,9 +4495,8 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
                 use_cnt[b] = use_cnt[b] + 1
             }
             if op == "RET" {
-                let r = map_get_i64(f, p + "_d")
-                while r >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
-                use_cnt[r] = use_cnt[r] + 1
+                while d >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                use_cnt[d] = use_cnt[d] + 1
             } else if op == "CALL" {
                 let argc = map_get_i64(f, p + "_argc")
                 var j: i64 = 0
@@ -4478,22 +4514,18 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
         var changed: i64 = 0
         k = 0
         while k < icnt {
-            let p = "i" + i64_to_str(k)
-            let op = map_get_str(f, p + "_op")
-            if k + 1 < icnt && opt_is_coalesce_op(op) {
-                let p1 = "i" + i64_to_str(k + 1)
-                if map_get_str(f, p1 + "_op") == "COPY" {
-                    let tmp_r = map_get_i64(f, p + "_d")
-                    let dst_r = map_get_i64(f, p1 + "_d")
-                    let ca = map_get_i64(f, p1 + "_a")
-                    if ca == tmp_r && dst_r != tmp_r && tmp_r >= 0 && tmp_r < fnr && def_cnt[tmp_r] == 1 && use_cnt[tmp_r] == 1 {
-                        if w != k { opt_copy_inst(f, w, k) }
-                        map_set_i64(f, "i" + i64_to_str(w) + "_d", dst_r)
-                        w = w + 1
-                        k = k + 2
-                        changed = 1
-                        continue
-                    }
+            let op = ops_co[k]
+            if k + 1 < icnt && opt_is_coalesce_op(op) && ops_co[k + 1] == "COPY" {
+                let tmp_r = ds_co[k]
+                let dst_r = ds_co[k + 1]
+                let ca = as_co[k + 1]
+                if ca == tmp_r && dst_r != tmp_r && tmp_r >= 0 && tmp_r < fnr && def_cnt[tmp_r] == 1 && use_cnt[tmp_r] == 1 {
+                    if w != k { opt_copy_inst(f, w, k) }
+                    map_set_i64(f, "i" + i64_to_str(w) + "_d", dst_r)
+                    w = w + 1
+                    k = k + 2
+                    changed = 1
+                    continue
                 }
             }
             if w != k { opt_copy_inst(f, w, k) }
@@ -5853,6 +5885,10 @@ fn arm64_regalloc(f: i64) -> i64 {
 
     var calls: [i64] = []
     var has_call: i64 = 0
+    var ops_ra: [str] = []
+    var ds_ra: [i64] = []
+    var as_ra: [i64] = []
+    var bs_ra: [i64] = []
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
@@ -5860,6 +5896,10 @@ fn arm64_regalloc(f: i64) -> i64 {
         let d = map_get_i64(f, p + "_d")
         let a = map_get_i64(f, p + "_a")
         let b = map_get_i64(f, p + "_b")
+        push(ops_ra, op)
+        push(ds_ra, d)
+        push(as_ra, a)
+        push(bs_ra, b)
         if op == "LABEL" {
             while d >= len(lbl_pos_arr) { push(lbl_pos_arr, -1) }
             lbl_pos_arr[d] = k
@@ -5922,11 +5962,10 @@ fn arm64_regalloc(f: i64) -> i64 {
     // Extend intervals across loop back-edges (pure array scan, zero hash maps!)
     k = 0
     while k < icnt {
-        let p = "i" + i64_to_str(k)
-        let op = map_get_str(f, p + "_op")
+        let op = ops_ra[k]
         var tgt: i64 = -1
-        if op == "JMP" { tgt = map_get_i64(f, p + "_d") }
-        else if op == "JMP_Z" { tgt = map_get_i64(f, p + "_b") }
+        if op == "JMP" { tgt = ds_ra[k] }
+        else if op == "JMP_Z" { tgt = bs_ra[k] }
         if tgt >= 0 && tgt < len(lbl_pos_arr) {
             let lp = lbl_pos_arr[tgt]
             if lp >= 0 && lp < k {
@@ -5946,12 +5985,11 @@ fn arm64_regalloc(f: i64) -> i64 {
     // Record single-assignment CONST_I64 values (for imm12 lowering)
     k = 0
     while k < icnt {
-        let p = "i" + i64_to_str(k)
-        if map_get_str(f, p + "_op") == "CONST_I64" {
-            let d = map_get_i64(f, p + "_d")
+        if ops_ra[k] == "CONST_I64" {
+            let d = ds_ra[k]
             if d >= 0 && d < fnr && def_arr[d] == 1 {
                 has_c_arr[d] = 1
-                cval_arr[d] = map_get_i64(f, p + "_a")
+                cval_arr[d] = as_ra[k]
             }
         }
         k = k + 1
