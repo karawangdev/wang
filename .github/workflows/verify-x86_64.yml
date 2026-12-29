@@ -15,7 +15,7 @@ on:
 
 jobs:
   linux-x86_64:
-    name: Build & Execute ELF64 + Emit PE32+ (ubuntu-latest)
+    name: Build & Execute ELF64 Parity Suite + Emit PE32+ (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,15 +27,17 @@ jobs:
       - name: Build wangc and wang_ir
         run: make && ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir
 
-      - name: Write x86_64 runtime test programs
+      - name: Write x86_64 runtime parity programs
         run: |
           mkdir -p /tmp/x64tests /tmp/pe_out
+
           cat <<'EOF' > /tmp/x64tests/hello.wg
           fn main() -> i64 {
               print("hello_x86_64")
               return 0
           }
           EOF
+
           cat <<'EOF' > /tmp/x64tests/fib.wg
           fn fib(n: i64) -> i64 {
               if n < 2 { return n }
@@ -46,6 +48,7 @@ jobs:
               return 0
           }
           EOF
+
           cat <<'EOF' > /tmp/x64tests/ra.wg
           fn mix(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
               let t1 = a + b + c + d
@@ -59,37 +62,337 @@ jobs:
               return 0
           }
           EOF
-          cat <<'EOF' > /tmp/x64tests/str_rt.wg
+
+          cat <<'EOF' > /tmp/x64tests/ctrl.wg
+          fn classify(x: i64) -> i64 {
+              if x < 0 { return -1 }
+              else if x == 0 { return 0 }
+              else { return 1 }
+          }
           fn main() -> i64 {
-              let a = "kara"
-              let b = "wang"
-              let c = a + b
+              print_num(classify(-5))
+              print_num(classify(0))
+              print_num(classify(9))
+              var s: i64 = 0
+              for i in 0..10 {
+                  if i == 3 { continue }
+                  if i == 8 { break }
+                  s += i
+              }
+              print_num(s)
+              var p: i64 = 1
+              for j in 1..=5 { p *= j }
+              print_num(p)
+              var w: i64 = 0
+              var acc: i64 = 100
+              while w < 10 {
+                  w += 1
+                  if w % 2 == 0 { continue }
+                  if w > 5 { break }
+                  acc -= w
+              }
+              print_num(acc)
+              var grid: i64 = 0
+              for r in 0..4 {
+                  for c in 0..4 {
+                      if c == 2 { break }
+                      grid += 1
+                  }
+              }
+              print_num(grid)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/expr.wg
+          fn main() -> i64 {
+              print_num(2 + 3 * 4)
+              print_num((2 + 3) * 4)
+              print_num(10 - 3 - 2)
+              print_num(20 / 4 / 2)
+              print_num(17 % 5)
+              print_num(-17 % 5)
+              print_num(-(-7))
+              print_num(!0)
+              print_num(!42)
+              var d: i64 = 0
+              if d != 0 && 10 / d > 1 { print_num(999) } else { print_num(111) }
+              if true || 10 / d > 1 { print_num(222) }
+              var n: i64 = 0x100
+              n += 1_000
+              n /= 10
+              n %= 100
+              print_num(n)
+              print_num(-5 < -2)
+              print_num(-2 <= -2)
+              print_num(-2 > -5)
+              print_num(-2 >= -1)
+              print_num(5 == 5)
+              print_num(5 != 5)
+              print_num(9223372036854775807)
+              print_num(-9223372036854775807 - 1)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/fns_i64.wg
+          fn main() -> i64 {
+              print_num(sum8(1, 2, 3, 4, 5, 6, 7, 8))
+              print_num(is_even(10))
+              print_num(is_odd(10))
+              print_num(is_odd(9))
+              return 0
+          }
+          fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+              return a + b + c + d + e + f + g + h
+          }
+          fn is_even(n: i64) -> i64 {
+              if n == 0 { return 1 }
+              return is_odd(n - 1)
+          }
+          fn is_odd(n: i64) -> i64 {
+              if n == 0 { return 0 }
+              return is_even(n - 1)
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/fold.wg
+          fn main() -> i64 {
+              let x = (2 + 3) * 10 - 8
+              print_num(x)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/exit7.wg
+          fn main() -> i64 {
+              os_exit(7)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/tco_magic.wg
+          fn gcd(a: i64, b: i64) -> i64 {
+              if b == 0 { return a }
+              return gcd(b, a % b)
+          }
+          fn main() -> i64 {
+              print_num(gcd(1071, 462))
+              print_num(gcd(123456, 7890))
+              print_num(-100 / 7)
+              print_num(-100 % 7)
+              print_num(-999 / 97)
+              print_num(-999 % 97)
+              print_num((-9223372036854775807 - 1) / 13)
+              print_num((-9223372036854775807 - 1) % 13)
+              print_num((-9223372036854775807 - 1) / 2)
+              print_num((-9223372036854775807 - 1) % 2)
+              print_num(-17 / 3)
+              print_num(-17 % 3)
+              print_num(100 * 3)
+              print_num(-100 * 16)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/scev.wg
+          fn main() -> i64 {
+              var s: i64 = 0
+              var i: i64 = 0
+              while i < 100000000 {
+                  s = s + (i * 3 + 1)
+                  i = i + 1
+              }
+              print_num(s)
+              var s2: i64 = 0
+              for j in 5..10 { s2 = s2 + j }
+              print_num(s2)
+              var s3: i64 = 0
+              for k in 1..=100 { s3 = s3 + k }
+              print_num(s3)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/gvn_cse.wg
+          fn main() -> i64 {
+              var s: i64 = 0
+              for i in 0..100 {
+                  let a = i * 3 + 7
+                  let b = i * 3 + 7
+                  let c = i * 3 + 7
+                  s = s + a + b + c
+              }
+              print_num(s)
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/ml_dfe.wg
+          fn leaf_sq(x: i64) -> i64 { return x * x }
+          fn mid_pick(x: i64) -> i64 {
+              if x < 0 { return -leaf_sq(x) }
+              return leaf_sq(x) + 1
+          }
+          fn dead_fn(x: i64) -> i64 { return x * 999 }
+          fn main() -> i64 {
+              print_num(mid_pick(-4))
+              print_num(mid_pick(5))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/nekat_opt.wg
+          fn run_licm(n: i64, p: i64, q: i64) -> i64 {
+              var s: i64 = 0
+              for i in 0..n {
+                  let k = p * q + 13
+                  s = s + i + k
+              }
+              return s
+          }
+          fn run_madd(n: i64, p: i64, q: i64) -> i64 {
+              var s: i64 = 0
+              var x: i64 = 1
+              for i in 0..n {
+                  s = s + x * p
+                  x = x + q
+              }
+              return s
+          }
+          fn run_csel(n: i64) -> i64 {
+              var s: i64 = 0
+              for i in 0..n {
+                  var v: i64 = 0
+                  if i % 3 == 0 { v = 11 } else { v = 5 }
+                  s = s + v
+              }
+              return s
+          }
+          fn main() -> i64 {
+              print_num(run_licm(500, 17, 19))
+              print_num(run_madd(500, 31, 7))
+              print_num(run_csel(500))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/tst_csel.wg
+          fn run_tst(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n {
+                  var v: i64 = 0
+                  if i % 2 == 0 { v = 11 } else { v = 5 }
+                  acc = acc + v
+                  i = i + 1
+              }
+              var j: i64 = 0
+              while j < n {
+                  var w: i64 = 0
+                  if j % 8 != 0 { w = 3 } else { w = 0 }
+                  acc = acc + w
+                  j = j + 1
+              }
+              return acc
+          }
+          fn main() -> i64 {
+              print_num(run_tst(1000))
+              return 0
+          }
+          EOF
+
+          cat <<'EOF' > /tmp/x64tests/str_rt.wg
+          fn greet(who: str) -> str {
+              return "Hello, " + who + "!"
+          }
+          fn main() -> i64 {
+              let a = "Karawang"
+              let b = "Wang"
+              let g = greet(a)
+              print(g)
+              print_num(str_len(g))
+              print_num(g == "Hello, Karawang!")
+              print_num(g != "Other")
+              print_num(str_eq(b, "Wang"))
+              print_num(str_eq(b, "Kara"))
+              print_num(str_contains(g, "raw"))
+              print_num(str_contains(g, "xyz"))
+              print_num(str_contains(g, ""))
+              let c = a + "-" + b
               print(c)
               print_num(str_len(c))
               return 0
           }
           EOF
 
-      - name: Compile and execute linux-x86_64 ELF64 binaries
-        run: |
-          set -e
-          for name in hello fib ra str_rt; do
-            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=linux-x86_64 -o "/tmp/x64tests/${name}_elf"
-            chmod +x "/tmp/x64tests/${name}_elf"
-          done
-          test "$(/tmp/x64tests/hello_elf)" = "hello_x86_64"
-          test "$(/tmp/x64tests/fib_elf)" = "832040"
-          test "$(/tmp/x64tests/ra_elf)" = "379"
-          OUT_STR="$(/tmp/x64tests/str_rt_elf | tr '\n' '|')"
-          test "$OUT_STR" = "karawang|8|"
-          echo "linux-x86_64 ELF64 runtime tests: 4/4 PASS"
+          cat <<'EOF' > /tmp/x64tests/fns_str.wg
+          fn pick_msg(flag: i64) -> str {
+              if flag != 0 { return "branch-yes" }
+              return "branch-no"
+          }
+          fn say(s: str) { print(s) }
+          fn main() -> i64 {
+              let msg = pick_msg(1)
+              print(msg)
+              say(pick_msg(0))
+              return 0
+          }
+          EOF
 
-      - name: Emit win-x86_64 PE32+ binaries
+      - name: Compile and execute linux-x86_64 ELF64 parity suite
         run: |
+          set -euo pipefail
+          check_elf() {
+            local name="$1"
+            local src="$2"
+            local want="$3"
+            /tmp/wang_ir "$src" --target=linux-x86_64 -o "/tmp/x64tests/${name}_elf" >/dev/null
+            chmod +x "/tmp/x64tests/${name}_elf"
+            local got
+            got="$("/tmp/x64tests/${name}_elf" | tr '\n' ',')"
+            if [ "$got" != "$want" ]; then
+              echo "FAIL linux-x86_64 ${name}: got=[${got}] want=[${want}]" >&2
+              exit 1
+            fi
+            echo "PASS linux-x86_64 ${name}"
+          }
+          check_elf repo_hello examples/hello.wg "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.,"
+          check_elf repo_fib examples/fib.wg "102334155,"
+          check_elf hello /tmp/x64tests/hello.wg "hello_x86_64,"
+          check_elf fib /tmp/x64tests/fib.wg "832040,"
+          check_elf ra /tmp/x64tests/ra.wg "379,"
+          check_elf ctrl /tmp/x64tests/ctrl.wg "-1,0,1,25,120,91,8,"
+          check_elf expr /tmp/x64tests/expr.wg "14,20,5,2,2,-2,7,1,0,111,222,25,1,1,1,0,1,0,9223372036854775807,-9223372036854775808,"
+          check_elf fns_i64 /tmp/x64tests/fns_i64.wg "36,1,0,1,"
+          check_elf fold /tmp/x64tests/fold.wg "42,"
+          check_elf tco_magic /tmp/x64tests/tco_magic.wg "21,6,-14,-2,-10,-29,-709490156681136600,-8,-4611686018427387904,0,-5,-2,300,-1600,"
+          check_elf scev /tmp/x64tests/scev.wg "14999999950000000,35,5050,"
+          check_elf gvn_cse /tmp/x64tests/gvn_cse.wg "46650,"
+          check_elf ml_dfe /tmp/x64tests/ml_dfe.wg "-16,26,"
+          check_elf nekat_opt /tmp/x64tests/nekat_opt.wg "292750,27086250,3502,"
+          check_elf tst_csel /tmp/x64tests/tst_csel.wg "10625,"
+          check_elf str_rt /tmp/x64tests/str_rt.wg "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
+          check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
+          # Exit code test
+          /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
+          chmod +x /tmp/x64tests/exit7_elf
+          set +e
+          /tmp/x64tests/exit7_elf
+          RC=$?
           set -e
-          for name in hello fib ra; do
-            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe"
+          test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
+          echo "PASS linux-x86_64 exit7"
+          echo "linux-x86_64 ELF64 parity suite: 18/18 PASS"
+
+      - name: Emit win-x86_64 PE32+ parity binaries
+        run: |
+          set -euo pipefail
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel; do
+            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
+          /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
+          /tmp/wang_ir examples/fib.wg --target=windows-x86_64 -o /tmp/pe_out/repo_fib.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -98,7 +401,7 @@ jobs:
           path: /tmp/pe_out/*.exe
 
   windows-x86_64:
-    name: Execute PE32+ on Real Windows (windows-latest)
+    name: Execute PE32+ Parity Suite on Real Windows (windows-latest)
     needs: linux-x86_64
     runs-on: windows-latest
     steps:
@@ -108,15 +411,38 @@ jobs:
           name: win-x86_64-pe
           path: pe_out
 
-      - name: Execute PE32+ binaries and verify output
+      - name: Execute PE32+ parity binaries and verify output
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          foreach ($t in @(@("hello.exe","hello_x86_64"), @("fib.exe","832040"), @("ra.exe","379"))) {
+          $cases = @(
+            @("repo_hello.exe", "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.", 0),
+            @("repo_fib.exe", "102334155", 0),
+            @("hello.exe", "hello_x86_64", 0),
+            @("fib.exe", "832040", 0),
+            @("ra.exe", "379", 0),
+            @("ctrl.exe", "-1,0,1,25,120,91,8", 0),
+            @("expr.exe", "14,20,5,2,2,-2,7,1,0,111,222,25,1,1,1,0,1,0,9223372036854775807,-9223372036854775808", 0),
+            @("fns_i64.exe", "36,1,0,1", 0),
+            @("fold.exe", "42", 0),
+            @("exit7.exe", "", 7),
+            @("tco_magic.exe", "21,6,-14,-2,-10,-29,-709490156681136600,-8,-4611686018427387904,0,-5,-2,300,-1600", 0),
+            @("scev.exe", "14999999950000000,35,5050", 0),
+            @("gvn_cse.exe", "46650", 0),
+            @("ml_dfe.exe", "-16,26", 0),
+            @("nekat_opt.exe", "292750,27086250,3502", 0),
+            @("tst_csel.exe", "10625", 0)
+          )
+          $pass = 0
+          foreach ($t in $cases) {
             $exe = ".\pe_out\" + $t[0]
-            $out = (& $exe | Out-String).Trim()
+            $raw = & $exe
             $rc = $LASTEXITCODE
-            Write-Host "$($t[0]) -> rc=$rc (0x$($rc.ToString('X8'))) out='$out'"
-            if ($rc -ne 0 -or $out -ne $t[1]) { throw "$($t[0]) failed: rc=$rc out='$out' want='$($t[1])'" }
+            $out = (($raw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+            Write-Host "$($t[0]) -> rc=$rc out='$out'"
+            if ($rc -ne $t[2] -or $out -ne $t[1]) {
+              throw "$($t[0]) failed: rc=$rc (want $($t[2])) out='$out' (want '$($t[1])')"
+            }
+            $pass++
           }
-          Write-Host "windows-x86_64 PE32+ runtime tests: 3/3 PASS"
+          Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
