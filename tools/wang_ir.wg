@@ -1105,7 +1105,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_slice" || name == "str_sub" { return "__rt_strslice" }
     if name == "str_byte" { return "__rt_strbyte" }
     if name == "str_contains" { return "__rt_str_contains" }
-    if name == "str_join" { return "__rt_str_join" }
+    if name == "str_join" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_str_join"
+    }
     if name == "str_starts_with" { return "__rt_str_starts" }
     if name == "str_ends_with" { return "__rt_str_ends" }
     if name == "i64_to_str" { return "__rt_i64_to_str" }
@@ -1142,9 +1145,18 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
     if name == "str_split" { return "__rt_str_split" }
     if name == "str_trim" { return "__rt_str_trim" }
-    if name == "str_upper" { return "__rt_str_upper" }
-    if name == "str_lower" { return "__rt_str_lower" }
-    if name == "str_index_of" { return "__rt_str_index_of" }
+    if name == "str_upper" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_str_upper"
+    }
+    if name == "str_lower" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_str_lower"
+    }
+    if name == "str_index_of" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_str_index_of"
+    }
     if name == "read_all_stdin" { return "__rt_read_all_stdin" }
     if name == "sort_i64" { return "__rt_sort_i64" }
     if name == "sort_str" { return "__rt_sort_str" }
@@ -2722,10 +2734,10 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn assert(cond: bool, msg: str) -> void {\n    if !cond {\n        eprint(\"ASSERT FAILED: \" + msg)\n        os_exit(1)\n    }\n}\n"
         }
         if str_contains(cur, "str_is_i64(") && !str_contains(cur, "fn str_is_i64(") {
-            extra = extra + "\nfn str_is_i64(s: str) -> bool {\n    let n = str_len(s)\n    if n == 0 { return false }\n    var i: i64 = 0\n    if str_byte(s, 0) == 45 || str_byte(s, 0) == 43 {\n        if n == 1 { return false }\n        i = 1\n    }\n    while i < n {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return false }\n        i = i + 1\n    }\n    return true\n}\n"
+            extra = extra + "\nfn str_is_i64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 {\n        i = i + 1\n        if i >= end { return false }\n    }\n    while i < end {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return false }\n        i = i + 1\n    }\n    return true\n}\n"
         }
         if str_contains(cur, "str_to_i64(") && !str_contains(cur, "fn str_to_i64(") {
-            extra = extra + "\nfn str_to_i64(s: str) -> i64 {\n    let n = str_len(s)\n    if n == 0 { return 0 }\n    var i: i64 = 0\n    var neg: i64 = 0\n    if str_byte(s, 0) == 45 { neg = 1; i = 1 }\n    else if str_byte(s, 0) == 43 { i = 1 }\n    var acc: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { break }\n        acc = acc * 10 + (c - 48)\n        i = i + 1\n    }\n    if neg == 1 { return 0 - acc }\n    return acc\n}\n"
+            extra = extra + "\nfn str_to_i64(s: str) -> i64 {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return 0 }\n    var neg: i64 = 0\n    if str_byte(s, i) == 45 { neg = 1; i = i + 1 }\n    else if str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return 0 }\n    var acc: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return 0 }\n        acc = acc * 10 + (c - 48)\n        i = i + 1\n    }\n    if neg == 1 { return 0 - acc }\n    return acc\n}\n"
         }
         if str_contains(cur, "str_repeat(") && !str_contains(cur, "fn str_repeat(") {
             extra = extra + "\nfn str_repeat(s: str, count: i64) -> str {\n    if count <= 0 { return \"\" }\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < count { push(parts, s); i = i + 1 }\n    return str_join(parts, \"\")\n}\n"
@@ -2750,6 +2762,20 @@ fn ir_append_needed_shims(src: str) -> str {
         }
         if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
+        }
+        if ir_arg_val("--target", "macos-arm64") == "wasm" {
+            if str_contains(cur, "str_join(") && !str_contains(cur, "fn str_join(") {
+                extra = extra + "\nfn str_join(parts: [str], sep: str) -> str {\n    let n = len(parts)\n    var out = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { out = out + sep }\n        out = out + parts[i]\n        i = i + 1\n    }\n    return out\n}\n"
+            }
+            if str_contains(cur, "str_index_of(") && !str_contains(cur, "fn str_index_of(") {
+                extra = extra + "\nfn str_index_of(hay: str, ndl: str) -> i64 {\n    let hn = str_len(hay)\n    let nn = str_len(ndl)\n    if nn == 0 { return 0 }\n    if nn > hn { return -1 }\n    var i: i64 = 0\n    while i <= hn - nn {\n        var j: i64 = 0\n        while j < nn && str_byte(hay, i + j) == str_byte(ndl, j) { j = j + 1 }\n        if j == nn { return i }\n        i = i + 1\n    }\n    return -1\n}\n"
+            }
+            if str_contains(cur, "str_upper(") && !str_contains(cur, "fn str_upper(") {
+                extra = extra + "\nfn str_upper(s: str) -> str {\n    let up = \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 97 && c <= 122 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(up, c - 97, c - 96)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
+            }
+            if str_contains(cur, "str_lower(") && !str_contains(cur, "fn str_lower(") {
+                extra = extra + "\nfn str_lower(s: str) -> str {\n    let lo = \"abcdefghijklmnopqrstuvwxyz\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 65 && c <= 90 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(lo, c - 65, c - 64)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
+            }
         }
         if extra == "" { break }
         cur = cur + extra

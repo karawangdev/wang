@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11`).
+
+## [0.1.11] - 2026-12-29
+- **WASM pure-Wang string shims & `str_is_i64`/`str_to_i64` validation parity (`59/59` IR parity tests):**
+  - Added target-gated pure-Wang shims on `--target=wasm` for `str_join`, `str_index_of`, `str_upper`, and `str_lower` (zero overhead on native ARM64, keeps hand-tuned ASM fast path). Unlocks `str_repeat`, `json_escape`, `str_join`, `str_index_of`, `str_upper`, and `str_lower` in WebAssembly binaries.
+  - Fixed `str_is_i64` and `str_to_i64` shims to trim leading/trailing whitespace and reject trailing non-digits (`" -42 "` valid, `"12abc"` invalid/0), matching `wangc`.
+  - Added test #59 (`wasm_shims`) in `tests/ir_test.sh`, verified against real Node WASM execution and native macOS ARM64 (`59/59`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `540,672 B / 0 diffs`).
 
 ## [0.1.10] - 2026-12-29
 - **Flat-array `arm64_regalloc` & `x64_regalloc` + dead `p` string cleanup in `tools/wang_ir.wg`:**

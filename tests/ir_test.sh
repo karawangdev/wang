@@ -1647,4 +1647,38 @@ WANT_S9="[PASS] test_enum_match,[PASS] test_str_split_and_concat,[PASS] test_mat
 test "$GOT_S9" = "$WANT_S9" || fail "v09_test (arm64) got [$GOT_S9] want [$WANT_S9]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 59. v0.1.11: WASM pure-Wang string shims (str_join, str_index_of, str_upper, str_lower, str_repeat, json_escape) + str_to_i64 trim/validate
+cat << 'EOF' > "$TMPD/wasm_shims.wg"
+fn main() -> i64 {
+    assert(str_is_i64(" -42 "), "is_i64")
+    assert(!str_is_i64("12abc"), "not_is_i64")
+    print_num(str_to_i64(" -123 "))
+    print_num(str_to_i64("12abc"))
+    print(str_repeat("ab", 3))
+    print(path_join("a/b", "c.wg"))
+    print(path_ext("a/b/c.wg"))
+    print(path_dir("a/b/c.wg"))
+    print(path_base("a/b/c.wg"))
+    print(json_escape("a\"b\\c"))
+    print(json_get("{\"k\":\"v1\"}", "k"))
+    print(str_join(["x", "y", "z"], ":"))
+    print_num(str_index_of("abcdef", "cd"))
+    print_num(str_index_of("abcdef", "zz"))
+    print(str_upper("wang 1.11!"))
+    print(str_lower("HeLLo-WG"))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wasm_shims.wg" --target=macos-arm64 -o "$TMPD/wasm_shims.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/wasm_shims.arm64" >/dev/null 2>&1 || true
+WANT_WS='-123,0,ababab,a/b/c.wg,.wg,a/b,c.wg,a\"b\\c,v1,x:y:z,2,-1,WANG 1.11!,hello-wg,'
+GOT_WS_A=$("$TMPD/wasm_shims.arm64" | tr '\n' ',')
+test "$GOT_WS_A" = "$WANT_WS" || fail "wasm_shims (arm64) got [$GOT_WS_A] want [$WANT_WS]"
+"$WANG_IR" "$TMPD/wasm_shims.wg" --target=wasm -o "$TMPD/wasm_shims.wasm" >/dev/null
+if command -v node >/dev/null 2>&1; then
+    GOT_WS_W=$(run_wasm "$TMPD/wasm_shims.wasm" | tr '\n' ',')
+    test "$GOT_WS_W" = "$WANT_WS" || fail "wasm_shims (wasm) got [$GOT_WS_W] want [$WANT_WS]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
