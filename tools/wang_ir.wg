@@ -699,6 +699,7 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_slice" || name == "str_sub" { return "__rt_strslice" }
     if name == "str_byte" { return "__rt_strbyte" }
     if name == "str_contains" { return "__rt_str_contains" }
+    if name == "str_join" { return "__rt_str_join" }
     if name == "str_starts_with" { return "__rt_str_starts" }
     if name == "str_ends_with" { return "__rt_str_ends" }
     if name == "i64_to_str" { return "__rt_i64_to_str" }
@@ -1710,11 +1711,21 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
             if slot < 0 {
                 fail_msg("line " + i64_to_str(tk_line(lx)) + ": assignment to undefined variable '" + name + "'")
             }
+            let is_arr_var_rhs = (ps1 == "=") && (tk_kind(lx) == 3) && (tk_peek_str(lx, 1) != "(") && (tk_peek_str(lx, 1) != "[") && (tk_peek_str(lx, 1) != ".")
             let rhs = parse_expr(lx, ps)
             if ps1 == "=" {
-                let _c = fn_emit(f, "COPY", slot, rhs, 0)
-                if ps_is_str(ps, rhs) { ps_mark_str(ps, slot) }
                 let rk = ps_arr_kind(ps, rhs)
+                if rk > 0 && is_arr_var_rhs {
+                    let ir = map_get_i64(ps, "ir")
+                    map_set_i64(ir, "needs_rt", 1)
+                    map_set_i64(ir, "needs_str_rt", 1)
+                    var ca: [i64] = []
+                    push(ca, rhs)
+                    let _cl = fn_emit_call(f, slot, "__rt_vec_clone", ca)
+                } else {
+                    let _c = fn_emit(f, "COPY", slot, rhs, 0)
+                }
+                if ps_is_str(ps, rhs) { ps_mark_str(ps, slot) }
                 if rk > 0 { ps_mark_arr(ps, slot, rk) }
             }
             else if ps1 == "+=" {
@@ -1839,9 +1850,6 @@ fn ir_append_needed_shims(src: str) -> str {
     }
     if str_contains(src, "args_pos(") && !str_contains(src, "fn args_pos(") {
         extra = extra + "\nfn args_pos() -> [str] {\n    var out: [str] = []\n    let n = args_count()\n    var i: i64 = 1\n    while i < n {\n        let s = arg(i)\n        if str_len(s) > 0 && str_byte(s, 0) == 45 {\n            if (s == \"-o\" || s == \"--target\" || s == \"--backend\" || s == \"--out\") && i + 1 < n { i = i + 2; continue }\n            i = i + 1\n            continue\n        }\n        push(out, s)\n        i = i + 1\n    }\n    return out\n}\n"
-    }
-    if str_contains(src, "str_join(") && !str_contains(src, "fn str_join(") {
-        extra = extra + "\nfn str_join(v: [str], sep: str) -> str {\n    let n = len(v)\n    if n == 0 { return \"\" }\n    var out = v[0]\n    var i: i64 = 1\n    while i < n {\n        out = out + sep + v[i]\n        i = i + 1\n    }\n    return out\n}\n"
     }
     if str_contains(src, "str_replace(") && !str_contains(src, "fn str_replace(") {
         extra = extra + "\nfn str_replace(s: str, from: str, to: str) -> str {\n    let fl = str_len(from)\n    if fl == 0 { return s }\n    let sl = str_len(s)\n    var out = \"\"\n    var i: i64 = 0\n    while i < sl {\n        var hit: i64 = 0\n        if i + fl <= sl {\n            if str_sub(s, i, i + fl) == from { hit = 1 }\n        }\n        if hit == 1 {\n            out = out + to\n            i = i + fl\n        } else {\n            out = out + str_sub(s, i, i + 1)\n            i = i + 1\n        }\n    }\n    return out\n}\n"
@@ -7794,6 +7802,135 @@ fn emit_runtime_routines(st: i64) -> void {
     let _vnx0 = ac_emit(st, arm_add_sp(16))
     let _vnx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _vnx2 = ac_emit(st, arm_ret())
+
+    // __rt_vec_clone(src: x0) -> dst: x0 (value-copy semantics on array variable reassignment)
+    ac_reg_fn(st, "__rt_vec_clone")
+    let _vc0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _vc1 = ac_emit(st, arm_sub_sp(32))
+    let _vc2 = ac_emit(st, arm_str_slot(0, 31, 0)) // src
+    let vc_nil = ac_emit(st, arm_cbz(0, 0))
+    let _vc3 = ac_emit(st, arm_ldr_slot(9, 0, 1))  // len
+    let _vc4 = ac_emit(st, arm_str_slot(9, 31, 1)) // [sp+8] = len
+    let _vc5 = ac_emit(st, arm_cmp_imm(9, 64))
+    let vc_ge64 = ac_emit(st, arm_b_cond(10, 0))
+    let _vc6 = ac_emit(st, arm_movz(9, 64))
+    ac_patch(st, vc_ge64, arm_b_cond(10, ac_pc(st) - vc_ge64))
+    let _vc7 = ac_emit(st, arm_str_slot(9, 31, 2)) // [sp+16] = cap
+    let _vc8 = ac_emit(st, arm_lsl3(0, 9))
+    let _vc9 = ac_emit(st, arm_add_imm(0, 0, 24))  // 24B hdr + cap*8
+    let bl_vca = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_vca, "__rt_alloc", 0)
+    let _vca = ac_emit(st, arm_add_imm(10, 0, 24))
+    let _vcb = ac_emit(st, arm_str_slot(10, 0, 0)) // dst->data
+    let _vcc = ac_emit(st, arm_ldr_slot(11, 31, 1)) // len
+    let _vcd = ac_emit(st, arm_str_slot(11, 0, 1)) // dst->len
+    let _vce = ac_emit(st, arm_ldr_slot(12, 31, 2)) // cap
+    let _vcf = ac_emit(st, arm_str_slot(12, 0, 2)) // dst->cap
+    let _vcg = ac_emit(st, arm_ldr_slot(9, 31, 0)) // src
+    let _vch = ac_emit(st, arm_ldr_slot(9, 9, 0))  // src->data
+    let _vci = ac_emit(st, arm_movz(12, 0))
+    let vc_lp = ac_pc(st)
+    let _vcj = ac_emit(st, arm_cmp_reg(12, 11))
+    let vc_dn = ac_emit(st, arm_b_cond(10, 0))
+    let _vck = ac_emit(st, arm_ldr_idx8(13, 9, 12))
+    let _vcl = ac_emit(st, arm_str_idx8(13, 10, 12))
+    let _vcm = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _vcn = ac_emit(st, arm_b(vc_lp - ac_pc(st)))
+    ac_patch(st, vc_dn, arm_b_cond(10, ac_pc(st) - vc_dn))
+    let vc_ok = ac_emit(st, arm_b(0))
+    ac_patch(st, vc_nil, arm_cbz(0, ac_pc(st) - vc_nil))
+    let bl_vcn = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_vcn, "__rt_vec_new", 0)
+    ac_patch(st, vc_ok, arm_b(ac_pc(st) - vc_ok))
+    let _vcx0 = ac_emit(st, arm_add_sp(32))
+    let _vcx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _vcx2 = ac_emit(st, arm_ret())
+
+    // __rt_str_join(vec: x0, sep: x1) -> str: x0 (2-pass O(N), 1 single bump-alloc!)
+    ac_reg_fn(st, "__rt_str_join")
+    let _sj0 = ac_emit(st, arm_stp_pre_off(29, 30, 31, -48))
+    let _sj1 = ac_emit(st, arm_stp_pair_off(19, 20, 31, 16))
+    let _sj2 = ac_emit(st, arm_stp_pair_off(21, 22, 31, 32))
+    let _sj3 = ac_emit(st, arm_sub_sp(32))
+    let sj_nil = ac_emit(st, arm_cbz(0, 0))
+    let _sj4 = ac_emit(st, arm_ldr_slot(21, 0, 1))  // x21 = n = vec->len
+    let sj_emp = ac_emit(st, arm_cbz(21, 0))
+    let _sj5 = ac_emit(st, arm_ldr_slot(19, 0, 0))  // x19 = data
+    let _sj6 = ac_emit(st, arm_mov_reg(20, 1))      // x20 = sep
+    let _sj7 = ac_emit(st, arm_mov_reg(0, 20))
+    let bl_sjs = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_sjs, "__rt_strlen", 0)
+    let _sj8 = ac_emit(st, arm_str_slot(0, 31, 0))  // [sp+0] = sep_len
+    let _sj9 = ac_emit(st, arm_sub_imm(9, 21, 1))
+    let _sja = ac_emit(st, arm_mul_reg(22, 9, 0))   // x22 = tot = (n-1)*sep_len
+    let _sjb = ac_emit(st, arm_str_slot(31, 31, 1)) // [sp+8] = i = 0
+    let sj_l1 = ac_pc(st)
+    let _sjc = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    let _sjd = ac_emit(st, arm_cmp_reg(9, 21))
+    let sj_l1d = ac_emit(st, arm_b_cond(10, 0))
+    let _sje = ac_emit(st, arm_ldr_idx8(0, 19, 9))
+    let bl_sjl = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_sjl, "__rt_strlen", 0)
+    let _sjf = ac_emit(st, arm_add_reg(22, 22, 0))
+    let _sjg = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    let _sjh = ac_emit(st, arm_add_imm(9, 9, 1))
+    let _sji = ac_emit(st, arm_str_slot(9, 31, 1))
+    let _sjj = ac_emit(st, arm_b(sj_l1 - ac_pc(st)))
+    ac_patch(st, sj_l1d, arm_b_cond(10, ac_pc(st) - sj_l1d))
+    // Alloc tot + 1 bytes
+    let _sjk = ac_emit(st, arm_add_imm(0, 22, 1))
+    let bl_sja = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_sja, "__rt_alloc", 0)
+    let _sjl = ac_emit(st, arm_str_slot(0, 31, 2))  // [sp+16] = out
+    let _sjm = ac_emit(st, arm_mov_reg(10, 0))      // x10 = dst cursor
+    let _sjn = ac_emit(st, arm_ldr_slot(11, 31, 0)) // sep_len
+    let _sjo = ac_emit(st, arm_movz(12, 0))         // i = 0
+    let sj_l2 = ac_pc(st)
+    let _sjp = ac_emit(st, arm_cmp_reg(12, 21))
+    let sj_l2d = ac_emit(st, arm_b_cond(10, 0))
+    let sj_ns = ac_emit(st, arm_cbz(12, 0))
+    let sj_ns2 = ac_emit(st, arm_cbz(11, 0))
+    // Copy sep (x20, len x11) -> x10
+    let _sjs0 = ac_emit(st, arm_movz(13, 0))
+    let sj_sc = ac_pc(st)
+    let _sjs1 = ac_emit(st, arm_ldrb_idx(14, 20, 13))
+    let _sjs2 = ac_emit(st, arm_strb_idx(14, 10, 13))
+    let _sjs3 = ac_emit(st, arm_add_imm(13, 13, 1))
+    let _sjs4 = ac_emit(st, arm_cmp_reg(13, 11))
+    let _sjs5 = ac_emit(st, arm_b_cond(11, sj_sc - ac_pc(st)))
+    let _sjs6 = ac_emit(st, arm_add_reg(10, 10, 11))
+    let sj_sc_end = ac_pc(st)
+    ac_patch(st, sj_ns, arm_cbz(12, sj_sc_end - sj_ns))
+    ac_patch(st, sj_ns2, arm_cbz(11, sj_sc_end - sj_ns2))
+    // Copy vec[i] -> x10
+    let _sjv0 = ac_emit(st, arm_ldr_idx8(15, 19, 12))
+    let sj_vn = ac_emit(st, arm_cbz(15, 0))
+    let _sjv1 = ac_emit(st, arm_movz(13, 0))
+    let sj_vc = ac_pc(st)
+    let _sjv2 = ac_emit(st, arm_ldrb_idx(14, 15, 13))
+    let sj_vd = ac_emit(st, arm_cbz(14, 0))
+    let _sjv3 = ac_emit(st, arm_strb_idx(14, 10, 13))
+    let _sjv4 = ac_emit(st, arm_add_imm(13, 13, 1))
+    let _sjv5 = ac_emit(st, arm_b(sj_vc - ac_pc(st)))
+    ac_patch(st, sj_vd, arm_cbz(14, ac_pc(st) - sj_vd))
+    let _sjv6 = ac_emit(st, arm_add_reg(10, 10, 13))
+    ac_patch(st, sj_vn, arm_cbz(15, ac_pc(st) - sj_vn))
+    let _sjnx = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _sjb2 = ac_emit(st, arm_b(sj_l2 - ac_pc(st)))
+    ac_patch(st, sj_l2d, arm_b_cond(10, ac_pc(st) - sj_l2d))
+    let _sjnt = ac_emit(st, arm_strb_idx(31, 10, 31))
+    let _sjrt = ac_emit(st, arm_ldr_slot(0, 31, 2))
+    let sj_done = ac_emit(st, arm_b(0))
+    let sj_ep = ac_pc(st)
+    ac_patch(st, sj_nil, arm_cbz(0, sj_ep - sj_nil))
+    ac_patch(st, sj_emp, arm_cbz(21, sj_ep - sj_emp))
+    ac_emit_adr_empty(st, 0)
+    ac_patch(st, sj_done, arm_b(ac_pc(st) - sj_done))
+    let _sjx0 = ac_emit(st, arm_add_sp(32))
+    let _sjx1 = ac_emit(st, arm_ldp_pair_off(21, 22, 31, 32))
+    let _sjx2 = ac_emit(st, arm_ldp_pair_off(19, 20, 31, 16))
+    let _sjx3 = ac_emit(st, arm_ldp_post_off(29, 30, 31, 48))
+    let _sjx4 = ac_emit(st, arm_ret())
 
     // __rt_vec_len(hdr: x0) -> i64: x0
     ac_reg_fn(st, "__rt_vec_len")
