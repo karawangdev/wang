@@ -68,6 +68,7 @@ fn kw_kind(w: str, b0: i64) -> i64 {
     }
     if b0 == 99 {
         if w == "continue" { return 12 }
+        if w == "const" { return 26 }
         return 15
     }
     if b0 == 116 {
@@ -558,8 +559,40 @@ fn rewrite_str_expr(raw_toks: [str], raw_tys: [str]) -> str {
 }
 
 fn c_num_lit(s: str) -> str {
-    if str_contains(s, ".") { return s }
-    return s + "LL"
+    var clean = ""
+    let sl = str_len(s)
+    var i: i64 = 0
+    while i < sl {
+        if str_byte(s, i) != 95 { clean = clean + str_sub(s, i, i + 1) }
+        i = i + 1
+    }
+    if str_contains(clean, ".") { return clean }
+    let cl = str_len(clean)
+    if cl > 2 && str_byte(clean, 0) == 48 {
+        let p = str_byte(clean, 1)
+        if p == 98 || p == 66 {
+            var v: i64 = 0
+            i = 2
+            while i < cl {
+                v = v * 2 + (str_byte(clean, i) - 48)
+                i = i + 1
+            }
+            return i64_to_str(v) + "LL"
+        }
+        if p == 111 || p == 79 {
+            var v: i64 = 0
+            i = 2
+            while i < cl {
+                v = v * 8 + (str_byte(clean, i) - 48)
+                i = i + 1
+            }
+            return i64_to_str(v) + "LL"
+        }
+        if p == 120 || p == 88 {
+            return clean + "LL"
+        }
+    }
+    return clean + "LL"
 }
 
 fn c_fn_name(name: str) -> str {
@@ -1057,18 +1090,82 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             push(tk_col, sc)
             continue
         }
+        if b == 39 && si + 2 < n_src {
+            let nb = str_byte(src, si + 1)
+            if nb == 92 && si + 3 < n_src && str_byte(src, si + 3) == 39 {
+                let ec = str_byte(src, si + 2)
+                var cv: i64 = ec
+                if ec == 110 { cv = 10 }
+                else if ec == 116 { cv = 9 }
+                else if ec == 114 { cv = 13 }
+                else if ec == 48 { cv = 0 }
+                si = si + 4
+                col = col + 4
+                push(tk_kind, 16)
+                push(tk_text, i64_to_str(cv))
+                push(tk_line, sl)
+                push(tk_col, sc)
+                continue
+            } else if str_byte(src, si + 2) == 39 {
+                si = si + 3
+                col = col + 3
+                push(tk_kind, 16)
+                push(tk_text, i64_to_str(nb))
+                push(tk_line, sl)
+                push(tk_col, sc)
+                continue
+            }
+        }
         if is_digit(b) {
             let st = si
-            while si < n_src && is_digit(str_byte(src, si)) {
-                si = si + 1
-                col = col + 1
-            }
-            if si + 1 < n_src && str_byte(src, si) == 46 && is_digit(str_byte(src, si + 1)) {
-                si = si + 1
-                col = col + 1
-                while si < n_src && is_digit(str_byte(src, si)) {
+            if b == 48 && si + 1 < n_src && (str_byte(src, si + 1) == 120 || str_byte(src, si + 1) == 88) {
+                si = si + 2
+                col = col + 2
+                while si < n_src {
+                    let hb = str_byte(src, si)
+                    if is_digit(hb) || (hb >= 97 && hb <= 102) || (hb >= 65 && hb <= 70) || hb == 95 {
+                        si = si + 1
+                        col = col + 1
+                    } else {
+                        break
+                    }
+                }
+            } else if b == 48 && si + 1 < n_src && (str_byte(src, si + 1) == 98 || str_byte(src, si + 1) == 66) {
+                si = si + 2
+                col = col + 2
+                while si < n_src {
+                    let bb = str_byte(src, si)
+                    if bb == 48 || bb == 49 || bb == 95 {
+                        si = si + 1
+                        col = col + 1
+                    } else {
+                        break
+                    }
+                }
+            } else if b == 48 && si + 1 < n_src && (str_byte(src, si + 1) == 111 || str_byte(src, si + 1) == 79) {
+                si = si + 2
+                col = col + 2
+                while si < n_src {
+                    let ob = str_byte(src, si)
+                    if (ob >= 48 && ob <= 55) || ob == 95 {
+                        si = si + 1
+                        col = col + 1
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                while si < n_src && (is_digit(str_byte(src, si)) || str_byte(src, si) == 95) {
                     si = si + 1
                     col = col + 1
+                }
+                if si + 1 < n_src && str_byte(src, si) == 46 && is_digit(str_byte(src, si + 1)) {
+                    si = si + 1
+                    col = col + 1
+                    while si < n_src && (is_digit(str_byte(src, si)) || str_byte(src, si) == 95) {
+                        si = si + 1
+                        col = col + 1
+                    }
                 }
             }
             push(tk_kind, 16)
@@ -1093,9 +1190,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         if si + 2 < n_src {
             let b1_3 = str_byte(src, si + 1)
             let b2_3 = str_byte(src, si + 2)
-            if (b == 60 && b1_3 == 60 && b2_3 == 61) || (b == 62 && b1_3 == 62 && b2_3 == 61) {
+            if (b == 60 && b1_3 == 60 && b2_3 == 61) || (b == 62 && b1_3 == 62 && b2_3 == 61) || (b == 46 && b1_3 == 46 && b2_3 == 61) {
                 var s3 = "<<="
                 if b == 62 { s3 = ">>=" }
+                if b == 46 { s3 = "..=" }
                 push(tk_kind, 18)
                 push(tk_text, s3)
                 push(tk_line, sl)
@@ -1224,6 +1322,39 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     push(oc_, nc[ci_])
                     ci_ = ci_ + 1
                 }
+                if ri + 2 < rn && tk_text[ri + 2] == "(" {
+                    var pd_p: i64 = 1
+                    var ai_p: i64 = ri + 3
+                    if ai_p < rn && tk_text[ai_p] != ")" {
+                        push(ok_, 19)
+                        push(ot_, ",")
+                        push(ol_, fn_l)
+                        push(oc_, fn_c)
+                    }
+                    while ai_p < rn && pd_p > 0 {
+                        let at_p = tk_text[ai_p]
+                        if at_p == "(" { pd_p = pd_p + 1 }
+                        else if at_p == ")" {
+                            pd_p = pd_p - 1
+                            if pd_p == 0 { break }
+                        }
+                        push(ok_, tk_kind[ai_p])
+                        push(ot_, at_p)
+                        push(ol_, tk_line[ai_p])
+                        push(oc_, tk_col[ai_p])
+                        ai_p = ai_p + 1
+                    }
+                    push(ok_, 19)
+                    push(ot_, ")")
+                    push(ol_, fn_l)
+                    push(oc_, fn_c)
+                    nk = ok_
+                    nt_s = ot_
+                    nl = ol_
+                    nc = oc_
+                    ri = ai_p + 1
+                    continue
+                }
                 push(ok_, 19)
                 push(ot_, ")")
                 push(ol_, fn_l)
@@ -1253,6 +1384,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     // ------------------------------------------------------------------
     var fn_names: [str] = []
     var fn_rets: [str] = []
+    var const_names: [str] = []
+    var const_tys: [str] = []
     var struct_names: [str] = []
     var enum_names: [str] = []
     var tagged_enum_names: [str] = []
@@ -1287,6 +1420,44 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var p: i64 = 0
     while p < nt && tk_kind[p] != 20 {
         let k = tk_kind[p]
+        if k == 26 {
+            p = p + 1
+            let cname = tk_text[p]
+            p = p + 1
+            var cty_w = ""
+            if p < nt && tk_text[p] == ":" {
+                p = p + 1
+                cty_w = tk_text[p]
+                p = p + 1
+            }
+            if p < nt && tk_text[p] == "=" { p = p + 1 }
+            var cneg = false
+            if p < nt && tk_text[p] == "-" { cneg = true; p = p + 1 }
+            let cvk = tk_kind[p]
+            let cvt = tk_text[p]
+            p = p + 1
+            if cvk == 17 {
+                if cty_w == "" { cty_w = "str" }
+                push(type_out, "static const WgStr wg_v_" + cname + " = { " + cvt + ", (long long)(sizeof(" + cvt + ") - 1) };")
+            } else if cvk == 13 || cvk == 14 {
+                if cty_w == "" { cty_w = "bool" }
+                push(type_out, "static const bool wg_v_" + cname + " = " + cvt + ";")
+            } else {
+                var clit = c_num_lit(cvt)
+                if cneg { clit = "-" + clit }
+                if str_contains(clit, ".") {
+                    if cty_w == "" { cty_w = "f64" }
+                    push(type_out, "static const double wg_v_" + cname + " = " + clit + ";")
+                } else {
+                    if cty_w == "" { cty_w = "i64" }
+                    push(type_out, "static const long long wg_v_" + cname + " = " + clit + ";")
+                }
+            }
+            if p < nt && tk_text[p] == ";" { p = p + 1 }
+            push(const_names, cname)
+            push(const_tys, cty_w)
+            continue
+        }
         if k == 2 {
             p = p + 1
             let sname = tk_text[p]
@@ -1630,6 +1801,16 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             if tk_text[p] == "{" { p = p + 1 }
             continue
         }
+        // Skip already-emitted const declarations
+        if k == 26 {
+            p = p + 1
+            while p < nt && tk_text[p] != "=" { p = p + 1 }
+            if p < nt && tk_text[p] == "=" { p = p + 1 }
+            if p < nt && tk_text[p] == "-" { p = p + 1 }
+            if p < nt { p = p + 1 }
+            if p < nt && tk_text[p] == ";" { p = p + 1 }
+            continue
+        }
         // Skip already-emitted struct & enum defs
         if k == 2 || k == 3 {
             p = p + 1
@@ -1662,6 +1843,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         p = p + 2
         var sym_names: [str] = []
         var sym_tys: [str] = []
+        var ci_s: i64 = 0
+        while ci_s < len(const_names) {
+            push(sym_names, const_names[ci_s])
+            push(sym_tys, const_tys[ci_s])
+            ci_s = ci_s + 1
+        }
         var cparams: [str] = []
         while p < nt && tk_text[p] != ")" {
             let pn = tk_text[p]
@@ -2009,6 +2196,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 var is_range = false
                 var is_incl = false
                 while p < nt && tk_text[p] != "{" {
+                    if tk_text[p] == "..=" {
+                        is_range = true
+                        is_incl = true
+                        p = p + 1
+                        continue
+                    }
                     if tk_text[p] == ".." {
                         is_range = true
                         p = p + 1
@@ -2534,7 +2727,62 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 }
                 if p + 1 < nt && tk_text[p + 1] == "[" {
                     let at = lookup_str_map(sym_names, sym_tys, tt, "")
-                    if at == "[str]" {
+                    if at == "str" {
+                        // String slice: s[a..b], s[a..], s[..b], s[a..=b], s[..=b]
+                        var sp_s: i64 = p + 2
+                        var bd_s: i64 = 1
+                        var dot_pos: i64 = -1
+                        var is_incl_s = false
+                        while sp_s < nt && bd_s > 0 {
+                            let st_tok = tk_text[sp_s]
+                            if st_tok == "[" { bd_s = bd_s + 1 }
+                            else if st_tok == "]" {
+                                bd_s = bd_s - 1
+                                if bd_s == 0 { break }
+                            } else if bd_s == 1 && (st_tok == ".." || st_tok == "..=") {
+                                dot_pos = sp_s
+                                if st_tok == "..=" { is_incl_s = true }
+                            }
+                            sp_s = sp_s + 1
+                        }
+                        if dot_pos >= 0 {
+                            u_str_sub = true
+                            var lo_toks: [str] = []
+                            var li_s: i64 = p + 2
+                            while li_s < dot_pos {
+                                let lk_s = tk_kind[li_s]
+                                let lt_s = tk_text[li_s]
+                                if lk_s == 15 { push(lo_toks, "wg_v_" + lt_s) }
+                                else if lk_s == 16 { push(lo_toks, c_num_lit(lt_s)) }
+                                else { push(lo_toks, lt_s) }
+                                li_s = li_s + 1
+                            }
+                            var hi_toks: [str] = []
+                            var hi_s: i64 = dot_pos + 1
+                            while hi_s < sp_s {
+                                let hk_s = tk_kind[hi_s]
+                                let ht_s = tk_text[hi_s]
+                                if hk_s == 15 { push(hi_toks, "wg_v_" + ht_s) }
+                                else if hk_s == 16 { push(hi_toks, c_num_lit(ht_s)) }
+                                else { push(hi_toks, ht_s) }
+                                hi_s = hi_s + 1
+                            }
+                            var lo_expr = str_join(lo_toks, "")
+                            if lo_expr == "" { lo_expr = "0LL" }
+                            var hi_expr = str_join(hi_toks, "")
+                            if hi_expr == "" {
+                                hi_expr = "wg_v_" + tt + ".len"
+                            } else if is_incl_s {
+                                hi_expr = "(" + hi_expr + ") + 1LL"
+                            }
+                            push(buf, "wg_str_sub(wg_v_" + tt + ", " + lo_expr + ", " + hi_expr + ")")
+                            push(buf_ty, "s")
+                            need_semi = true
+                            p = sp_s + 1
+                            continue
+                        }
+                        push(buf, "wg_v_" + tt)
+                    } else if at == "[str]" {
                         vtag = "s"
                         push(buf, "wg_v_" + tt + ".data")
                     } else if at == "[i64]" || at == "[bool]" {
@@ -2570,7 +2818,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
-            if tt == "=" || tt == "+=" || tt == "-=" || tt == "*=" || tt == "/=" || tt == "%=" {
+            if tt == "=" || tt == "+=" || tt == "-=" || tt == "*=" || tt == "/=" || tt == "%=" || tt == "&=" || tt == "|=" || tt == "^=" || tt == "<<=" || tt == ">>=" {
                 need_semi = true
             }
             if tk == 17 {

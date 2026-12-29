@@ -1113,4 +1113,52 @@ for tag in arm64 wasm cbin; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 47. Cross-compiler syntax parity: const, 0x/0b/0o/_, char literals, ..=, |>, s[a..b]/s[a..]/s[..b]
+cat << 'EOF' > "$TMPD/syntax_parity.wg"
+const LIMIT: i64 = 5
+const TAG: str = "WANG"
+const NEG: i64 = -7
+const OK_FLAG: bool = true
+
+fn dbl(x: i64) -> i64 { return x * 2 }
+fn add_k(x: i64, k: i64) -> i64 { return x + k }
+
+fn main() -> i64 {
+    var acc: i64 = 0
+    for i in 1..=LIMIT {
+        acc += i
+    }
+    print_num(acc)
+    print_num(NEG)
+    print_num(OK_FLAG)
+    print_num(0x10 + 0b1010 + 0o12 + 1_000)
+    print_num('A' + '\n')
+    print_num(3 |> dbl |> add_k(4))
+    let s = "karawangdev"
+    print(s[0..4])
+    print(s[8..])
+    print(s[..4])
+    print(TAG)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/syntax_parity.wg" --target=macos-arm64 -o "$TMPD/syntax_parity.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/syntax_parity.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/syntax_parity.wg" --target=wasm -o "$TMPD/syntax_parity.wasm" >/dev/null
+"$WANG_IR" "$TMPD/syntax_parity.wg" --target=c -o "$TMPD/syntax_parity.c" >/dev/null
+cc -O2 "$TMPD/syntax_parity.c" -o "$TMPD/syntax_parity.cbin"
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/syntax_parity.wg" -o "$TMPD/syntax_parity.wc" >/dev/null
+WANT_SP="15,-7,1,1036,75,10,kara,dev,kara,WANG,"
+for tag in arm64 wasm cbin wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_SP=$(run_wasm "$TMPD/syntax_parity.wasm" | tr '\n' ',')
+    else
+        GOT_SP=$("$TMPD/syntax_parity.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_SP" = "$WANT_SP" || fail "syntax_parity ($tag) got [$GOT_SP] want [$WANT_SP]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
