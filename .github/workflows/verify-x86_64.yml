@@ -1,0 +1,121 @@
+name: Verify x86_64 Runtime
+
+on:
+  push:
+    branches: [main, nekat]
+    paths:
+      - "tools/wang_ir.wg"
+      - ".github/workflows/verify-x86_64.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "tools/wang_ir.wg"
+      - ".github/workflows/verify-x86_64.yml"
+  workflow_dispatch:
+
+jobs:
+  linux-x86_64:
+    name: Build & Execute ELF64 + Emit PE32+ (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install gcc
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: Build wangc and wang_ir
+        run: make && ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir
+
+      - name: Write x86_64 runtime test programs
+        run: |
+          mkdir -p /tmp/x64tests /tmp/pe_out
+          cat <<'EOF' > /tmp/x64tests/hello.wg
+          fn main() -> i64 {
+              print("hello_x86_64")
+              return 0
+          }
+          EOF
+          cat <<'EOF' > /tmp/x64tests/fib.wg
+          fn fib(n: i64) -> i64 {
+              if n < 2 { return n }
+              return fib(n - 1) + fib(n - 2)
+          }
+          fn main() -> i64 {
+              print(fib(30))
+              return 0
+          }
+          EOF
+          cat <<'EOF' > /tmp/x64tests/ra.wg
+          fn mix(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+              let t1 = a + b + c + d
+              let t2 = e + f + g + h
+              let t3 = t1 * 3 + t2 * 5
+              let t4 = (t3 - a) + (t2 - b)
+              return t1 + t2 + t3 + t4
+          }
+          fn main() -> i64 {
+              print(mix(1, 2, 3, 4, 5, 6, 7, 8))
+              return 0
+          }
+          EOF
+          cat <<'EOF' > /tmp/x64tests/str_rt.wg
+          fn main() -> i64 {
+              let a = "kara"
+              let b = "wang"
+              let c = a + b
+              print(c)
+              print(str_len(c))
+              return 0
+          }
+          EOF
+
+      - name: Compile and execute linux-x86_64 ELF64 binaries
+        run: |
+          set -e
+          for name in hello fib ra str_rt; do
+            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=linux-x86_64 -o "/tmp/x64tests/${name}_elf"
+            chmod +x "/tmp/x64tests/${name}_elf"
+          done
+          test "$(/tmp/x64tests/hello_elf)" = "hello_x86_64"
+          test "$(/tmp/x64tests/fib_elf)" = "832040"
+          test "$(/tmp/x64tests/ra_elf)" = "379"
+          OUT_STR="$(/tmp/x64tests/str_rt_elf | tr '\n' '|')"
+          test "$OUT_STR" = "karawang|8|"
+          echo "linux-x86_64 ELF64 runtime tests: 4/4 PASS"
+
+      - name: Emit win-x86_64 PE32+ binaries
+        run: |
+          set -e
+          for name in hello fib ra; do
+            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=win-x86_64 -o "/tmp/pe_out/${name}.exe"
+          done
+
+      - name: Upload PE32+ test binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-x86_64-pe
+          path: /tmp/pe_out/*.exe
+
+  windows-x86_64:
+    name: Execute PE32+ on Real Windows (windows-latest)
+    needs: linux-x86_64
+    runs-on: windows-latest
+    steps:
+      - name: Download PE32+ test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: win-x86_64-pe
+          path: pe_out
+
+      - name: Execute PE32+ binaries and verify output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $hello = (& .\pe_out\hello.exe | Out-String).Trim()
+          if ($hello -ne "hello_x86_64") { throw "hello.exe got: $hello" }
+          $fib = (& .\pe_out\fib.exe | Out-String).Trim()
+          if ($fib -ne "832040") { throw "fib.exe got: $fib" }
+          $ra = (& .\pe_out\ra.exe | Out-String).Trim()
+          if ($ra -ne "379") { throw "ra.exe got: $ra" }
+          Write-Host "windows-x86_64 PE32+ runtime tests: 3/3 PASS"
