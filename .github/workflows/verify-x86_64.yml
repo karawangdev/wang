@@ -540,6 +540,25 @@ jobs:
           check_elf bin_accum /tmp/x64tests/bin_accum.wg "5050,2500,"
           check_elf args12 /tmp/x64tests/args12.wg "217,1,"
           check_elf str_rt /tmp/x64tests/str_rt.wg "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
+          cat <<'EOF' > /tmp/x64tests/str_ops2.wg
+          fn main() -> i64 {
+              let s = "karawangdev-wang"
+              print_num(str_starts_with(s, "kara"))
+              print_num(str_starts_with(s, "dev"))
+              print_num(str_ends_with(s, "wang"))
+              print_num(str_ends_with(s, "kara"))
+              print_num(str_ends_with("hi", "longer"))
+              print_num(str_index_of(s, "dev"))
+              print_num(str_index_of(s, "zzz"))
+              print_num(str_index_of(s, ""))
+              print_num(str_byte(s, 0))
+              print_num(str_byte(s, 15))
+              print_num(str_byte(s, -1))
+              print_num(str_byte(s, 99))
+              return 0
+          }
+          EOF
+          check_elf str_ops2 /tmp/x64tests/str_ops2.wg "1,0,1,0,0,8,-1,0,107,103,0,0,"
           check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
           check_elf fn_ptr /tmp/x64tests/fn_ptr.wg "10,42,12,37,42,"
           # Exit code test
@@ -556,7 +575,7 @@ jobs:
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt fns_str fn_ptr; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -608,6 +627,7 @@ jobs:
             @("bin_accum.exe", "5050,2500", 0),
             @("args12.exe", "217,1", 0),
             @("str_rt.exe", "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13", 0),
+            @("str_ops2.exe", "1,0,1,0,0,8,-1,0,107,103,0,0", 0),
             @("fns_str.exe", "branch-yes,branch-no", 0),
             @("fn_ptr.exe", "10,42,12,37,42", 0)
           )

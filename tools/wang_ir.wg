@@ -15248,6 +15248,92 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 15); push(code, 5)                                        // syscall
     push(code, 72); push(code, 131); push(code, 196); push(code, 16)     // add rsp, 16
     push(code, 195)                                                      // ret
+
+    // __rt_str_starts(rdi = s, rsi = pfx) -> rax (0/1)
+    map_set_i64(fn_off, "__rt_str_starts", len(code))
+    let lss_loop = len(code)
+    push(code, 68); push(code, 15); push(code, 182); push(code, 6)       // movzx r8d, byte [rsi]
+    push(code, 69); push(code, 132); push(code, 192)                     // test r8b, r8b
+    push(code, 116); let lss_yes = len(code); push(code, 0)              // je yes
+    push(code, 15); push(code, 182); push(code, 7)                       // movzx eax, byte [rdi]
+    push(code, 68); push(code, 56); push(code, 192)                      // cmp al, r8b
+    push(code, 117); let lss_no = len(code); push(code, 0)               // jne no
+    push(code, 72); push(code, 255); push(code, 199)                     // inc rdi
+    push(code, 72); push(code, 255); push(code, 198)                     // inc rsi
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lss_loop))      // jmp lss_loop
+    code[lss_yes] = len(code) - (lss_yes + 1)
+    push(code, 184); code = x64_u32_le(code, 1); push(code, 195)         // mov eax, 1; ret
+    code[lss_no] = len(code) - (lss_no + 1)
+    push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
+
+    // __rt_str_ends(rdi = s, rsi = sfx) -> rax (0/1)
+    map_set_i64(fn_off, "__rt_str_ends", len(code))
+    push(code, 87); push(code, 86)                                       // push rdi (s), rsi (sfx)
+    push(code, 232); let lse_l1 = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen(s)
+    code = x64_patch_rel32(code, lse_l1, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 80)                                                       // push rax (ls)
+    push(code, 72); push(code, 139); push(code, 124); push(code, 36); push(code, 8) // mov rdi, [rsp+8] (sfx)
+    push(code, 232); let lse_l2 = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen(sfx)
+    code = x64_patch_rel32(code, lse_l2, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 89); push(code, 94); push(code, 95)                       // pop rcx (ls), rsi (sfx), rdi (s)
+    push(code, 72); push(code, 57); push(code, 192)                      // cmp rax, rcx (lx vs ls)
+    push(code, 119); let lse_no = len(code); push(code, 0)               // ja no
+    push(code, 72); push(code, 41); push(code, 193)                      // sub rcx, rax (ls - lx)
+    push(code, 72); push(code, 1); push(code, 207)                       // add rdi, rcx
+    push(code, 233); let lse_eq = len(code); code = x64_u32_le(code, 0)  // jmp __rt_streq
+    code = x64_patch_rel32(code, lse_eq, map_get_i64(fn_off, "__rt_streq"))
+    code[lse_no] = len(code) - (lse_no + 1)
+    push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
+
+    // __rt_str_index_of(rdi = hay, rsi = ndl) -> rax (-1 if missing)
+    map_set_i64(fn_off, "__rt_str_index_of", len(code))
+    push(code, 73); push(code, 137); push(code, 250)                     // mov r10, rdi (base)
+    push(code, 128); push(code, 62); push(code, 0)                       // cmp byte [rsi], 0
+    push(code, 116); let lio_z = len(code); push(code, 0)                // je ret_zero
+    let lio_outer = len(code)
+    push(code, 128); push(code, 63); push(code, 0)                       // cmp byte [rdi], 0
+    push(code, 116); let lio_nf = len(code); push(code, 0)               // je not_found
+    push(code, 72); push(code, 137); push(code, 248)                     // mov rax, rdi
+    push(code, 72); push(code, 137); push(code, 241)                     // mov rcx, rsi
+    let lio_inner = len(code)
+    push(code, 68); push(code, 15); push(code, 182); push(code, 1)       // movzx r8d, byte [rcx]
+    push(code, 69); push(code, 132); push(code, 192)                     // test r8b, r8b
+    push(code, 116); let lio_hit = len(code); push(code, 0)              // je hit
+    push(code, 15); push(code, 182); push(code, 16)                      // movzx edx, byte [rax]
+    push(code, 68); push(code, 56); push(code, 194)                      // cmp dl, r8b
+    push(code, 117); let lio_jn = len(code); push(code, 0)               // jne next_outer
+    push(code, 72); push(code, 255); push(code, 192)                     // inc rax
+    push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lio_inner))     // jmp lio_inner
+    code[lio_jn] = len(code) - (lio_jn + 1)
+    push(code, 72); push(code, 255); push(code, 199)                     // inc rdi
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lio_outer))     // jmp lio_outer
+    code[lio_hit] = len(code) - (lio_hit + 1)
+    push(code, 72); push(code, 137); push(code, 248)                     // mov rax, rdi
+    push(code, 76); push(code, 41); push(code, 208)                      // sub rax, r10
+    push(code, 195)                                                      // ret
+    code[lio_z] = len(code) - (lio_z + 1)
+    push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
+    code[lio_nf] = len(code) - (lio_nf + 1)
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, 4294967295) // mov rax, -1
+    push(code, 195)                                                      // ret
+
+    // __rt_strbyte(rdi = s, rsi = idx) -> rax (0 if oob)
+    map_set_i64(fn_off, "__rt_strbyte", len(code))
+    push(code, 72); push(code, 133); push(code, 246)                     // test rsi, rsi
+    push(code, 120); let lsb_z1 = len(code); push(code, 0)               // js zero
+    push(code, 87); push(code, 86)                                       // push rdi, rsi
+    push(code, 232); let lsb_sl = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen
+    code = x64_patch_rel32(code, lsb_sl, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 94); push(code, 95)                                       // pop rsi, rdi
+    push(code, 72); push(code, 57); push(code, 198)                      // cmp rsi, rax
+    push(code, 125); let lsb_z2 = len(code); push(code, 0)               // jge zero
+    push(code, 15); push(code, 182); push(code, 4); push(code, 55)       // movzx eax, byte [rdi+rsi]
+    push(code, 195)                                                      // ret
+    let lsb_z_at = len(code)
+    code[lsb_z1] = lsb_z_at - (lsb_z1 + 1)
+    code[lsb_z2] = lsb_z_at - (lsb_z2 + 1)
+    push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
     return code
 }
 
@@ -15263,7 +15349,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -15812,7 +15898,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" {
                         fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/heap ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -16025,6 +16111,94 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 232); push(fxp, len(code)); push(fxt, "__win_write"); code = x64_u32_le(code, 0)
         push(code, 72); push(code, 131); push(code, 196); push(code, 48)
         push(code, 91); push(code, 195)
+
+        // __rt_str_starts(rcx = s, rdx = pfx) -> rax (0/1)
+        map_set_i64(fn_off, "__rt_str_starts", len(code))
+        let wss_loop = len(code)
+        push(code, 68); push(code, 15); push(code, 182); push(code, 2)       // movzx r8d, byte [rdx]
+        push(code, 69); push(code, 132); push(code, 192)                     // test r8b, r8b
+        push(code, 116); let wss_yes = len(code); push(code, 0)              // je yes
+        push(code, 15); push(code, 182); push(code, 1)                       // movzx eax, byte [rcx]
+        push(code, 68); push(code, 56); push(code, 192)                      // cmp al, r8b
+        push(code, 117); let wss_no = len(code); push(code, 0)               // jne no
+        push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+        push(code, 72); push(code, 255); push(code, 194)                     // inc rdx
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wss_loop))
+        code[wss_yes] = len(code) - (wss_yes + 1)
+        push(code, 184); code = x64_u32_le(code, 1); push(code, 195)
+        code[wss_no] = len(code) - (wss_no + 1)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_str_ends(rcx = s, rdx = sfx) -> rax (0/1)
+        map_set_i64(fn_off, "__rt_str_ends", len(code))
+        push(code, 73); push(code, 137); push(code, 200)                     // mov r8, rcx (s)
+        push(code, 73); push(code, 137); push(code, 209)                     // mov r9, rdx (sfx)
+        push(code, 232); let wse_l1 = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen(s)
+        code = x64_patch_rel32(code, wse_l1, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 73); push(code, 137); push(code, 194)                     // mov r10, rax (ls)
+        push(code, 76); push(code, 137); push(code, 201)                     // mov rcx, r9 (sfx)
+        push(code, 232); let wse_l2 = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen(sfx)
+        code = x64_patch_rel32(code, wse_l2, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 76); push(code, 57); push(code, 208)                      // cmp rax, r10 (lx vs ls)
+        push(code, 119); let wse_no2 = len(code); push(code, 0)              // ja no
+        push(code, 73); push(code, 41); push(code, 194)                      // sub r10, rax (ls - lx)
+        push(code, 77); push(code, 1); push(code, 208)                       // add r8, r10
+        push(code, 76); push(code, 137); push(code, 193)                     // mov rcx, r8
+        push(code, 76); push(code, 137); push(code, 202)                     // mov rdx, r9
+        push(code, 233); let wse_eq = len(code); code = x64_u32_le(code, 0)  // jmp __rt_streq
+        code = x64_patch_rel32(code, wse_eq, map_get_i64(fn_off, "__rt_streq"))
+        code[wse_no2] = len(code) - (wse_no2 + 1)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_str_index_of(rcx = hay, rdx = ndl) -> rax (-1 if missing)
+        map_set_i64(fn_off, "__rt_str_index_of", len(code))
+        push(code, 73); push(code, 137); push(code, 203)                     // mov r11, rcx (base)
+        push(code, 128); push(code, 58); push(code, 0)                       // cmp byte [rdx], 0
+        push(code, 116); let wio_z = len(code); push(code, 0)
+        let wio_outer = len(code)
+        push(code, 128); push(code, 57); push(code, 0)                       // cmp byte [rcx], 0
+        push(code, 116); let wio_nf = len(code); push(code, 0)
+        push(code, 72); push(code, 137); push(code, 200)                     // mov rax, rcx
+        push(code, 73); push(code, 137); push(code, 209)                     // mov r9, rdx
+        let wio_inner = len(code)
+        push(code, 69); push(code, 15); push(code, 182); push(code, 1)       // movzx r8d, byte [r9]
+        push(code, 69); push(code, 132); push(code, 192)                     // test r8b, r8b
+        push(code, 116); let wio_hit = len(code); push(code, 0)
+        push(code, 68); push(code, 15); push(code, 182); push(code, 16)      // movzx r10d, byte [rax]
+        push(code, 69); push(code, 56); push(code, 194)                      // cmp r10b, r8b
+        push(code, 117); let wio_jn = len(code); push(code, 0)
+        push(code, 72); push(code, 255); push(code, 192)                     // inc rax
+        push(code, 73); push(code, 255); push(code, 193)                     // inc r9
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wio_inner))
+        code[wio_jn] = len(code) - (wio_jn + 1)
+        push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wio_outer))
+        code[wio_hit] = len(code) - (wio_hit + 1)
+        push(code, 72); push(code, 137); push(code, 200)                     // mov rax, rcx
+        push(code, 76); push(code, 41); push(code, 216)                      // sub rax, r11
+        push(code, 195)
+        code[wio_z] = len(code) - (wio_z + 1)
+        push(code, 49); push(code, 192); push(code, 195)
+        code[wio_nf] = len(code) - (wio_nf + 1)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, 4294967295)
+        push(code, 195)
+
+        // __rt_strbyte(rcx = s, rdx = idx) -> rax (0 if oob)
+        map_set_i64(fn_off, "__rt_strbyte", len(code))
+        push(code, 72); push(code, 133); push(code, 210)                     // test rdx, rdx
+        push(code, 120); let wsb_z1 = len(code); push(code, 0)
+        push(code, 81); push(code, 82)                                       // push rcx, rdx
+        push(code, 232); let wsb_sl = len(code); code = x64_u32_le(code, 0)  // call __rt_strlen
+        code = x64_patch_rel32(code, wsb_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 90); push(code, 89)                                       // pop rdx, rcx
+        push(code, 72); push(code, 57); push(code, 194)                      // cmp rdx, rax
+        push(code, 125); let wsb_z2 = len(code); push(code, 0)
+        push(code, 15); push(code, 182); push(code, 4); push(code, 17)       // movzx eax, byte [rcx+rdx]
+        push(code, 195)
+        let wsb_z_at = len(code)
+        code[wsb_z1] = wsb_z_at - (wsb_z1 + 1)
+        code[wsb_z2] = wsb_z_at - (wsb_z2 + 1)
+        push(code, 49); push(code, 192); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)

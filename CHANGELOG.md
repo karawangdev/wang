@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12`).
+
+## [0.1.12] - 2026-12-29
+- **`linux-x86_64` ELF64 & `windows-x86_64` PE32+ string runtime expansion:**
+  - Added `__rt_str_starts`, `__rt_str_ends`, `__rt_str_index_of`, and `__rt_strbyte` (bounds-checked) directly in x86_64 machine code for both Linux SysV ELF64 and Windows x64 PE32+ emitters.
+  - Added `str_ops2` parity binary to `.github/workflows/verify-x86_64.yml` (`27/27` real Linux ELF64 + `27/27` real Windows PE32+ executions).
+  - Verified `21/21` ARM64, `59/59` IR parity, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`557,056 B / 0 diffs`).
 
 ## [0.1.11] - 2026-12-29
 - **WASM pure-Wang string shims & `str_is_i64`/`str_to_i64` validation parity (`59/59` IR parity tests):**
