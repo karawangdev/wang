@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7`).
+
+## [0.1.7] - 2026-12-29
+- **100% CLI examples native on `wang_ir` (`19/19` `w*` tools, `24/34` total examples, `57/57` IR parity tests):**
+  - Added pure-Wang shims in `ir_append_needed_shims`: `fs_is_dir`, `fs_cwd`, `time_now_ts`, `time_today`, `time_yesterday`, `strip_ansi`, `wgrep_file`, `wgrep_dir`, `wgrep_auto`.
+  - Added non-braced `match` arm assignment support (`Color::Red => hit = false,`) in `tools/wang_ir.wg`.
+  - Added `\xNN` hex escape decoding in `wang_ir` `lex_source` (fixes native ANSI color output in `examples/ansi_cli.wg` and `strip_ansi` tests).
 
 ## [0.1.6] - 2026-12-29
 - **CLI stdlib shims Wave 2 & transitive dependency loop in `wang_ir` (`56/56` IR parity tests):**

@@ -1605,4 +1605,38 @@ for tag in arm64 wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 57. v0.1.7: Wave 2 CLI shims (fs_is_dir, fs_cwd, time_*, strip_ansi, wgrep_*) + non-braced match arm assign
+cat << 'EOF' > "$TMPD/s8_wave2.wg"
+enum Color { Red, Green, Blue }
+fn main() -> i64 {
+    let c = Color::Green
+    var hit: i64 = 0
+    match c {
+        Color::Red => hit = 1,
+        Color::Green => hit = 2,
+        _ => hit = 3,
+    }
+    print_num(hit)
+    assert(fs_is_dir("examples"), "is_dir")
+    assert(!fs_is_dir("examples/fib.wg"), "not_dir")
+    assert(str_len(fs_cwd()) > 0, "cwd")
+    assert(str_len(time_now_ts()) == 19, "now_ts")
+    assert(str_len(time_today()) == 10, "today")
+    assert(str_len(time_yesterday()) == 10, "yesterday")
+    print(strip_ansi("\x1b[32mok\x1b[0m"))
+    let fp = "/tmp/wg_s8_grep.txt"
+    let _w = fs_write(fp, "alpha\nbeta wang\ngamma\n")
+    let nh = wgrep_auto(fp, "wang")
+    print_num(nh)
+    let _rm = fs_remove(fp)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/s8_wave2.wg" --target=macos-arm64 -o "$TMPD/s8_wave2.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/s8_wave2.arm64" >/dev/null 2>&1 || true
+GOT_S8=$("$TMPD/s8_wave2.arm64" | tr '\n' ',')
+WANT_S8="2,ok,/tmp/wg_s8_grep.txt:2:beta wang,1,"
+test "$GOT_S8" = "$WANT_S8" || fail "s8_wave2 (arm64) got [$GOT_S8] want [$WANT_S8]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

@@ -180,6 +180,16 @@ fn hex_val(c: i64) -> i64 {
     return -1
 }
 
+fn ir_byte_str(b: i64) -> str {
+    let tf = "/tmp/wg_hb_" + i64_to_str(b) + ".bin"
+    var bs: [i64] = []
+    push(bs, b)
+    let _w = fs_write_bytes(tf, bs)
+    let res = fs_read(tf)
+    let _rm = fs_remove(tf)
+    return res
+}
+
 fn lex_source(src: str) -> i64 {
     let lx = map_new()
     let n = str_len(src)
@@ -267,6 +277,21 @@ fn lex_source(src: str) -> i64 {
                     else if e == 114 { s = s + "\r" }
                     else if e == 34 { s = s + "\"" }
                     else if e == 92 { s = s + "\\" }
+                    else if e == 120 && i + 3 < n {
+                        let hi = hex_val(str_byte(src, i + 2))
+                        let lo = hex_val(str_byte(src, i + 3))
+                        if hi >= 0 && lo >= 0 {
+                            let bv = hi * 16 + lo
+                            let bk = "hb_" + i64_to_str(bv)
+                            if !map_has(lx, bk) { map_set_str(lx, bk, ir_byte_str(bv)) }
+                            s = s + map_get_str(lx, bk)
+                            i = i + 4
+                            run_start = i
+                            continue
+                        } else {
+                            s = s + str_sub(src, i + 1, i + 2)
+                        }
+                    }
                     else { s = s + str_sub(src, i + 1, i + 2) }
                     i = i + 2
                     run_start = i
@@ -1324,7 +1349,7 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
                 let _cp = fn_emit(f, "COPY", res_r, last_v, 0)
                 if ps_is_str(ps, last_v) { res_is_str = 1 }
             }
-        } else if tk_is_kw(lx, "return") || tk_is_kw(lx, "break") || tk_is_kw(lx, "continue") || tk_is_kw(lx, "if") || tk_is_kw(lx, "while") || tk_is_kw(lx, "for") {
+        } else if tk_is_kw(lx, "return") || tk_is_kw(lx, "break") || tk_is_kw(lx, "continue") || tk_is_kw(lx, "if") || tk_is_kw(lx, "while") || tk_is_kw(lx, "for") || (tk_kind(lx) == 3 && tk_peek_kind(lx, 1) == 4 && (tk_peek_str(lx, 1) == "=" || tk_peek_str(lx, 1) == "+=" || tk_peek_str(lx, 1) == "-=" || tk_peek_str(lx, 1) == "*=" || tk_peek_str(lx, 1) == "/=" || tk_peek_str(lx, 1) == "%=" || tk_peek_str(lx, 1) == "[" || tk_peek_str(lx, 1) == ".")) {
             parse_stmt(lx, ps)
         } else {
             let av = parse_expr(lx, ps)
@@ -2639,6 +2664,33 @@ fn ir_append_needed_shims(src: str) -> str {
         }
         if str_contains(cur, "fs_tail(") && !str_contains(cur, "fn fs_tail(") {
             extra = extra + "\nfn fs_tail(path: str, n: i64) -> bool {\n    if !fs_exists(path) { return false }\n    let ls = fs_read_lines(path)\n    var st = len(ls) - n\n    if st < 0 { st = 0 }\n    while st < len(ls) { print(ls[st]); st = st + 1 }\n    return true\n}\n"
+        }
+        if str_contains(cur, "fs_is_dir(") && !str_contains(cur, "fn fs_is_dir(") {
+            extra = extra + "\nfn fs_is_dir(p: str) -> bool {\n    let _o = proc_run(\"test -d \" + shell_quote(p))\n    return proc_last_code() == 0\n}\n"
+        }
+        if str_contains(cur, "fs_cwd(") && !str_contains(cur, "fn fs_cwd(") {
+            extra = extra + "\nfn fs_cwd() -> str {\n    return str_trim(proc_capture(\"pwd\"))\n}\n"
+        }
+        if str_contains(cur, "time_now_ts(") && !str_contains(cur, "fn time_now_ts(") {
+            extra = extra + "\nfn time_now_ts() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d %H:%M:%S'\"))\n}\n"
+        }
+        if str_contains(cur, "time_today(") && !str_contains(cur, "fn time_today(") {
+            extra = extra + "\nfn time_today() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d'\"))\n}\n"
+        }
+        if str_contains(cur, "time_yesterday(") && !str_contains(cur, "fn time_yesterday(") {
+            extra = extra + "\nfn time_yesterday() -> str {\n    return str_trim(proc_capture(\"date -v-1d '+%Y-%m-%d' 2>/dev/null || date -d yesterday '+%Y-%m-%d'\"))\n}\n"
+        }
+        if str_contains(cur, "strip_ansi(") && !str_contains(cur, "fn strip_ansi(") {
+            extra = extra + "\nfn strip_ansi(s: str) -> str {\n    let n = str_len(s)\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < n {\n        if str_byte(s, i) == 27 && i + 1 < n && str_byte(s, i + 1) == 91 {\n            i = i + 2\n            while i < n {\n                let cc = str_byte(s, i)\n                i = i + 1\n                if (cc >= 64 && cc <= 126) { break }\n            }\n            continue\n        }\n        push(parts, str_sub(s, i, i + 1))\n        i = i + 1\n    }\n    return str_join(parts, \"\")\n}\n"
+        }
+        if str_contains(cur, "wgrep_file(") && !str_contains(cur, "fn wgrep_file(") {
+            extra = extra + "\nfn wgrep_file(path: str, pat: str) -> i64 {\n    if !fs_exists(path) { return 0 }\n    let ls = fs_read_lines(path)\n    var hits: i64 = 0\n    var i: i64 = 0\n    while i < len(ls) {\n        if str_contains(ls[i], pat) {\n            print(path + \":\" + i64_to_str(i + 1) + \":\" + ls[i])\n            hits = hits + 1\n        }\n        i = i + 1\n    }\n    return hits\n}\n"
+        }
+        if str_contains(cur, "wgrep_dir(") && !str_contains(cur, "fn wgrep_dir(") {
+            extra = extra + "\nfn wgrep_dir(dir: str, pat: str) -> i64 {\n    let files = fs_find_files(dir)\n    var tot: i64 = 0\n    var i: i64 = 0\n    while i < len(files) {\n        tot = tot + wgrep_file(files[i], pat)\n        i = i + 1\n    }\n    return tot\n}\n"
+        }
+        if str_contains(cur, "wgrep_auto(") && !str_contains(cur, "fn wgrep_auto(") {
+            extra = extra + "\nfn wgrep_auto(path: str, pat: str) -> i64 {\n    if fs_is_dir(path) { return wgrep_dir(path, pat) }\n    return wgrep_file(path, pat)\n}\n"
         }
         if str_contains(cur, "fs_read_bytes(") && !str_contains(cur, "fn fs_read_bytes(") {
             extra = extra + "\nfn fs_read_bytes(path: str) -> [i64] {\n    var out: [i64] = []\n    if !fs_exists(path) { return out }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    var i: i64 = 0\n    while i < n { push(out, str_byte(raw, i)); i = i + 1 }\n    return out\n}\n"
