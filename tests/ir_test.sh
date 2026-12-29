@@ -1161,4 +1161,51 @@ for tag in arm64 wasm cbin wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 48. Phase 1 operators & control flow: ** (right-assoc), ternary ? :, loop { break/continue }, sized int `as` casts
+cat << 'EOF' > "$TMPD/ops_phase1.wg"
+fn main() -> i64 {
+    print_num(2 ** 10)
+    print_num(2 ** 3 ** 2)
+    print_num(-2 ** 2)
+    let d: i64 = 0
+    print_num(d != 0 ? 10 / d : 42)
+    print_num(1 ? 7 : 9)
+    print(1 ? "yes" : "no")
+    var i: i64 = 0
+    var acc: i64 = 0
+    loop {
+        i += 1
+        if i == 3 { continue }
+        acc += i
+        if i == 5 { break }
+    }
+    print_num(acc)
+    print_num(300 as u8)
+    print_num(255 as i8)
+    print_num(-1 as u8)
+    print_num(70000 as u16)
+    print_num(65535 as i16)
+    print_num(-1 as u32)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/ops_phase1.wg" --target=macos-arm64 -o "$TMPD/ops_phase1.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/ops_phase1.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/ops_phase1.wg" --target=wasm -o "$TMPD/ops_phase1.wasm" >/dev/null
+"$WANG_IR" "$TMPD/ops_phase1.wg" --target=c -o "$TMPD/ops_phase1.c" >/dev/null
+cc -O2 "$TMPD/ops_phase1.c" -o "$TMPD/ops_phase1.cbin"
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/ops_phase1.wg" -o "$TMPD/ops_phase1.wc" >/dev/null
+WANT_P1="1024,512,-4,42,7,yes,12,44,-1,255,4464,-1,4294967295,"
+for tag in arm64 wasm cbin wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_P1=$(run_wasm "$TMPD/ops_phase1.wasm" | tr '\n' ',')
+    else
+        GOT_P1=$("$TMPD/ops_phase1.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_P1" = "$WANT_P1" || fail "ops_phase1 ($tag) got [$GOT_P1] want [$WANT_P1]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

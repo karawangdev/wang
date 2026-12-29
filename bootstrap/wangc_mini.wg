@@ -35,8 +35,13 @@ fn kw_kind(w: str, b0: i64) -> i64 {
         if w == "for" { return 21 }
         return 15
     }
+    if b0 == 97 {
+        if w == "as" { return 28 }
+        return 15
+    }
     if b0 == 108 {
         if w == "let" { return 5 }
+        if w == "loop" { return 27 }
         return 15
     }
     if b0 == 118 {
@@ -100,7 +105,7 @@ fn diag_fail(path: str, json_mode: bool, code: str, line: i64, col: i64, msg: st
 }
 
 fn c_ty(t: str) -> str {
-    if t == "i64" || t == "int" { return "long long" }
+    if t == "i64" || t == "int" || t == "i8" || t == "i16" || t == "i32" || t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" { return "long long" }
     if t == "f64" { return "double" }
     if t == "str" { return "WgStr" }
     if t == "bool" { return "bool" }
@@ -185,6 +190,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "str_starts_with" { return "wg_str_starts_with" }
     if name == "str_ends_with" { return "wg_str_ends_with" }
     if name == "i64_to_str" { return "wg_i64_to_str" }
+    if name == "pow_i64" { return "wg_pow_i64" }
     if name == "f64_to_str" { return "wgs_f64_to_str" }
     if name == "str_to_f64" { return "wgs_str_to_f64" }
     if name == "json_quote" { return "wgs_json_quote" }
@@ -395,6 +401,7 @@ fn op_1(b: i64) -> str {
     if b == 124 { return "|" }
     if b == 94 { return "^" }
     if b == 126 { return "~" }
+    if b == 63 { return "?" }
     return ""
 }
 
@@ -420,6 +427,7 @@ fn op_2(b: i64, b1: i64) -> str {
     if b == 58 && b1 == 58 { return "::" }
     if b == 46 && b1 == 46 { return ".." }
     if b == 124 && b1 == 62 { return "|>" }
+    if b == 42 && b1 == 42 { return "**" }
     return ""
 }
 
@@ -1377,6 +1385,195 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         tk_line = nl
         tk_col = nc
     }
+
+    // Desugar power operator `lhs ** rhs` -> `wg_pow_i64(lhs, rhs)` (right-associative)
+    var has_pow = false
+    var u_pow = false
+    var pw_i: i64 = 0
+    while pw_i < len(tk_text) {
+        if tk_text[pw_i] == "**" { has_pow = true; u_pow = true; break }
+        pw_i = pw_i + 1
+    }
+    if has_pow {
+        var guard_p: i64 = 0
+        while guard_p < 64 {
+            var pos_p: i64 = -1
+            var scan_p = len(tk_text) - 1
+            while scan_p >= 0 {
+                if tk_text[scan_p] == "**" { pos_p = scan_p; break }
+                scan_p = scan_p - 1
+            }
+            if pos_p < 0 { break }
+            guard_p = guard_p + 1
+            // Find LHS start
+            var ls_p = pos_p - 1
+            var pd_l: i64 = 0
+            var bd_l: i64 = 0
+            while ls_p >= 0 {
+                let lt = tk_text[ls_p]
+                if lt == ")" { pd_l = pd_l + 1; ls_p = ls_p - 1; continue }
+                if lt == "]" { bd_l = bd_l + 1; ls_p = ls_p - 1; continue }
+                if lt == "(" {
+                    if pd_l == 0 { break }
+                    pd_l = pd_l - 1; ls_p = ls_p - 1; continue
+                }
+                if lt == "[" {
+                    if bd_l == 0 { break }
+                    bd_l = bd_l - 1; ls_p = ls_p - 1; continue
+                }
+                if pd_l == 0 && bd_l == 0 {
+                    let lk = tk_kind[ls_p]
+                    if lt == "+" || lt == "-" || lt == "*" || lt == "/" || lt == "%" || lt == "**" || lt == "&" || lt == "|" || lt == "^" || lt == "<<" || lt == ">>" || lt == "=" || lt == "+=" || lt == "-=" || lt == "*=" || lt == "/=" || lt == "%=" || lt == "&=" || lt == "|=" || lt == "^=" || lt == "<<=" || lt == ">>=" || lt == "," || lt == ";" || lt == "{" || lt == "}" || lt == "&&" || lt == "||" || lt == "==" || lt == "!=" || lt == "<" || lt == ">" || lt == "<=" || lt == ">=" || lt == "?" || lt == ":" || lt == "=>" || lt == "in" || (lk >= 1 && lk <= 12) || lk == 24 || lk == 26 || lk == 27 {
+                        break
+                    }
+                }
+                ls_p = ls_p - 1
+            }
+            let lhs_st_p = ls_p + 1
+            // Find RHS end (allow leading unary -/!/~)
+            var re_p = pos_p + 1
+            while re_p < len(tk_text) && (tk_text[re_p] == "-" || tk_text[re_p] == "!" || tk_text[re_p] == "~") {
+                re_p = re_p + 1
+            }
+            var pd_r: i64 = 0
+            var bd_r: i64 = 0
+            while re_p < len(tk_text) {
+                let rt = tk_text[re_p]
+                if rt == "(" { pd_r = pd_r + 1; re_p = re_p + 1; continue }
+                if rt == "[" { bd_r = bd_r + 1; re_p = re_p + 1; continue }
+                if rt == ")" {
+                    if pd_r == 0 { break }
+                    pd_r = pd_r - 1; re_p = re_p + 1; continue
+                }
+                if rt == "]" {
+                    if bd_r == 0 { break }
+                    bd_r = bd_r - 1; re_p = re_p + 1; continue
+                }
+                if pd_r == 0 && bd_r == 0 {
+                    let rk = tk_kind[re_p]
+                    if rt == "+" || rt == "-" || rt == "*" || rt == "/" || rt == "%" || rt == "&" || rt == "|" || rt == "^" || rt == "<<" || rt == ">>" || rt == "=" || rt == "," || rt == ";" || rt == "{" || rt == "}" || rt == "&&" || rt == "||" || rt == "==" || rt == "!=" || rt == "<" || rt == ">" || rt == "<=" || rt == ">=" || rt == "?" || rt == ":" || rt == "=>" || rt == "as" || (rk >= 1 && rk <= 12) || rk == 20 || rk == 24 || rk == 26 || rk == 27 {
+                        break
+                    }
+                }
+                re_p = re_p + 1
+            }
+            let pl = tk_line[pos_p]
+            let pc = tk_col[pos_p]
+            var ok_p: [i64] = []
+            var ot_p: [str] = []
+            var ol_p: [i64] = []
+            var oc_p: [i64] = []
+            var cp: i64 = 0
+            while cp < lhs_st_p {
+                push(ok_p, tk_kind[cp]); push(ot_p, tk_text[cp]); push(ol_p, tk_line[cp]); push(oc_p, tk_col[cp])
+                cp = cp + 1
+            }
+            push(ok_p, 15); push(ot_p, "pow_i64"); push(ol_p, pl); push(oc_p, pc)
+            push(ok_p, 19); push(ot_p, "("); push(ol_p, pl); push(oc_p, pc)
+            while cp < pos_p {
+                push(ok_p, tk_kind[cp]); push(ot_p, tk_text[cp]); push(ol_p, tk_line[cp]); push(oc_p, tk_col[cp])
+                cp = cp + 1
+            }
+            push(ok_p, 19); push(ot_p, ","); push(ol_p, pl); push(oc_p, pc)
+            cp = pos_p + 1
+            while cp < re_p {
+                push(ok_p, tk_kind[cp]); push(ot_p, tk_text[cp]); push(ol_p, tk_line[cp]); push(oc_p, tk_col[cp])
+                cp = cp + 1
+            }
+            push(ok_p, 19); push(ot_p, ")"); push(ol_p, pl); push(oc_p, pc)
+            while cp < len(tk_text) {
+                push(ok_p, tk_kind[cp]); push(ot_p, tk_text[cp]); push(ol_p, tk_line[cp]); push(oc_p, tk_col[cp])
+                cp = cp + 1
+            }
+            tk_kind = ok_p; tk_text = ot_p; tk_line = ol_p; tk_col = oc_p
+        }
+    }
+
+    // Desugar `expr as <int_ty>` -> `((long long)(<c_cast>)(expr))`
+    var has_as = false
+    var as_i: i64 = 0
+    while as_i < len(tk_text) {
+        if tk_kind[as_i] == 28 { has_as = true; break }
+        as_i = as_i + 1
+    }
+    if has_as {
+        var guard_a: i64 = 0
+        while guard_a < 128 {
+            var pos_a: i64 = -1
+            var sa: i64 = 0
+            while sa < len(tk_text) {
+                if tk_kind[sa] == 28 && sa + 1 < len(tk_text) { pos_a = sa; break }
+                sa = sa + 1
+            }
+            if pos_a < 0 { break }
+            guard_a = guard_a + 1
+            let tgt_ty = tk_text[pos_a + 1]
+            var cast_fn = "long long"
+            if tgt_ty == "u8" { cast_fn = "uint8_t" }
+            else if tgt_ty == "i8" { cast_fn = "int8_t" }
+            else if tgt_ty == "u16" { cast_fn = "uint16_t" }
+            else if tgt_ty == "i16" { cast_fn = "int16_t" }
+            else if tgt_ty == "u32" { cast_fn = "uint32_t" }
+            else if tgt_ty == "i32" { cast_fn = "int32_t" }
+            else if tgt_ty == "u64" { cast_fn = "uint64_t" }
+            else if tgt_ty == "usize" { cast_fn = "uintptr_t" }
+            var ls_a = pos_a - 1
+            var pd_a: i64 = 0
+            var bd_a: i64 = 0
+            while ls_a >= 0 {
+                let lt = tk_text[ls_a]
+                if lt == ")" { pd_a = pd_a + 1; ls_a = ls_a - 1; continue }
+                if lt == "]" { bd_a = bd_a + 1; ls_a = ls_a - 1; continue }
+                if lt == "(" {
+                    if pd_a == 0 { break }
+                    pd_a = pd_a - 1; ls_a = ls_a - 1; continue
+                }
+                if lt == "[" {
+                    if bd_a == 0 { break }
+                    bd_a = bd_a - 1; ls_a = ls_a - 1; continue
+                }
+                if pd_a == 0 && bd_a == 0 {
+                    let lk = tk_kind[ls_a]
+                    if lt == "+" || lt == "*" || lt == "/" || lt == "%" || lt == "&" || lt == "|" || lt == "^" || lt == "<<" || lt == ">>" || lt == "=" || lt == "+=" || lt == "-=" || lt == "*=" || lt == "/=" || lt == "%=" || lt == "&=" || lt == "|=" || lt == "^=" || lt == "<<=" || lt == ">>=" || lt == "," || lt == ";" || lt == "{" || lt == "}" || lt == "&&" || lt == "||" || lt == "==" || lt == "!=" || lt == "<" || lt == ">" || lt == "<=" || lt == ">=" || lt == "?" || lt == ":" || lt == "=>" || lt == "in" || (lk >= 1 && lk <= 12) || lk == 24 || lk == 26 || lk == 27 {
+                        break
+                    }
+                    if lt == "-" && ls_a > 0 {
+                        let pk = tk_kind[ls_a - 1]
+                        let pt = tk_text[ls_a - 1]
+                        if pk == 15 || pk == 16 || pk == 17 || pt == ")" || pt == "]" { break }
+                    }
+                }
+                ls_a = ls_a - 1
+            }
+            let lhs_st_a = ls_a + 1
+            let al = tk_line[pos_a]
+            let ac = tk_col[pos_a]
+            var ok_a: [i64] = []
+            var ot_a: [str] = []
+            var ol_a: [i64] = []
+            var oc_a: [i64] = []
+            var ca: i64 = 0
+            while ca < lhs_st_a {
+                push(ok_a, tk_kind[ca]); push(ot_a, tk_text[ca]); push(ol_a, tk_line[ca]); push(oc_a, tk_col[ca])
+                ca = ca + 1
+            }
+            push(ok_a, 19); push(ot_a, "(("); push(ol_a, al); push(oc_a, ac)
+            push(ok_a, 19); push(ot_a, "long long)("); push(ol_a, al); push(oc_a, ac)
+            push(ok_a, 19); push(ot_a, cast_fn); push(ol_a, al); push(oc_a, ac)
+            push(ok_a, 19); push(ot_a, ")("); push(ol_a, al); push(oc_a, ac)
+            while ca < pos_a {
+                push(ok_a, tk_kind[ca]); push(ot_a, tk_text[ca]); push(ol_a, tk_line[ca]); push(oc_a, tk_col[ca])
+                ca = ca + 1
+            }
+            push(ok_a, 19); push(ot_a, "))"); push(ol_a, al); push(oc_a, ac)
+            ca = pos_a + 2
+            while ca < len(tk_text) {
+                push(ok_a, tk_kind[ca]); push(ot_a, tk_text[ca]); push(ol_a, tk_line[ca]); push(oc_a, tk_col[ca])
+                ca = ca + 1
+            }
+            tk_kind = ok_a; tk_text = ot_a; tk_line = ol_a; tk_col = oc_a
+        }
+    }
     let nt = len(tk_kind)
 
     // ------------------------------------------------------------------
@@ -2186,6 +2383,13 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
+            // loop { ... }
+            if tk == 27 {
+                push(buf, "for (;;)")
+                p = p + 1
+                continue
+            }
+
             // for x in a..b {  OR  for x in arr {
             if tk == 21 && p + 3 < nt && tk_kind[p + 2] == 22 {
                 let it_name = tk_text[p + 1]
@@ -2867,6 +3071,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var out: [str] = []
     push(out, "/* Generated by bootstrap/wangc_mini.wg v2.0 (self-hosted Stage-2 Wang -> C99) */")
     push(out, "#include <stdbool.h>")
+    push(out, "#include <stdint.h>")
     push(out, "#include <stdio.h>")
     push(out, "#include <stdlib.h>")
     push(out, "#include <string.h>")
@@ -2903,6 +3108,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     push(out, "WG_INLINE WgStr wg_str_cat(WgStr a, WgStr b) { if (WG_UNLIKELY(a.len == 0)) return b.ptr ? b : WG_EMPTY; if (WG_UNLIKELY(b.len == 0)) return a.ptr ? a : WG_EMPTY; size_t la = (size_t)a.len, lb = (size_t)b.len, tot = la + lb; char *o = (char *)wg_alloc(tot + 1); memcpy(o, a.ptr, la); memcpy(o + la, b.ptr, lb); o[tot] = '\\0'; return (WgStr){ o, (long long)tot }; }")
     push(out, "static void wg_eprint(WgStr s) { if (s.ptr && s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stderr); fputc('\\n', stderr); }")
     push(out, "static void wg_exit(long long code) { exit((int)code); }")
+    if u_pow {
+        push(out, "static long long wg_pow_i64(long long b, long long e) { if (e < 0) return 0; long long r = 1; while (e > 0) { if (e & 1) r *= b; b *= b; e >>= 1; } return r; }")
+    }
     if u_print_i64 {
         push(out, "static void wg_print_i64(long long v) { printf(\"%lld\\n\", v); }")
     }

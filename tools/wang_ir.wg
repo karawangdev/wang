@@ -361,9 +361,9 @@ fn lex_source(src: str) -> i64 {
         // 2-char operators (byte-checked first to avoid 150k+ throwaway str_sub allocs!)
         if i + 1 < n {
             let c2 = str_byte(src, i + 1)
-            if c2 == 61 || c2 == 38 || c2 == 124 || c2 == 62 || c2 == 60 || c2 == 46 || c2 == 58 {
+            if c2 == 61 || c2 == 38 || c2 == 124 || c2 == 62 || c2 == 60 || c2 == 46 || c2 == 58 || c2 == 42 {
                 let two = str_sub(src, i, i + 2)
-                if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "&=" || two == "|=" || two == "^=" || two == "<<" || two == ">>" || two == "::" || two == "=>" || two == "|>" {
+                if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "&=" || two == "|=" || two == "^=" || two == "<<" || two == ">>" || two == "::" || two == "=>" || two == "|>" || two == "**" {
                     map_set_i64(lx, "k" + pfx, 4)
                     map_set_str(lx, "s" + pfx, two)
                     map_set_i64(lx, "l" + pfx, line)
@@ -792,7 +792,7 @@ fn emit_ir_call(lx: i64, ps: i64, name: str, args: [i64]) -> i64 {
 }
 
 fn parse_pipe(lx: i64, ps: i64) -> i64 {
-    var lhs = parse_or(lx, ps)
+    var lhs = parse_ternary(lx, ps)
     while tk_is_op(lx, "|>") {
         tk_adv(lx)
         let fn_name = tk_expect_ident(lx)
@@ -809,6 +809,27 @@ fn parse_pipe(lx: i64, ps: i64) -> i64 {
         lhs = emit_ir_call(lx, ps, fn_name, args)
     }
     return lhs
+}
+
+fn parse_ternary(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    let cond = parse_or(lx, ps)
+    if !tk_is_op(lx, "?") { return cond }
+    tk_adv(lx)
+    let res = fn_new_reg(f)
+    let l_else = fn_new_lbl(f)
+    let l_end = fn_new_lbl(f)
+    let _jz = fn_emit(f, "JMP_Z", 0, cond, l_else)
+    let then_v = parse_ternary(lx, ps)
+    let _ct = fn_emit(f, "COPY", res, then_v, 0)
+    let _jp = fn_emit(f, "JMP", l_end, 0, 0)
+    let _le = fn_emit(f, "LABEL", l_else, 0, 0)
+    tk_expect_op(lx, ":")
+    let else_v = parse_ternary(lx, ps)
+    let _ce = fn_emit(f, "COPY", res, else_v, 0)
+    let _ld = fn_emit(f, "LABEL", l_end, 0, 0)
+    if ps_is_str(ps, then_v) || ps_is_str(ps, else_v) { ps_mark_str(ps, res) }
+    return res
 }
 
 fn parse_or(lx: i64, ps: i64) -> i64 {
@@ -1264,16 +1285,48 @@ fn parse_add(lx: i64, ps: i64) -> i64 {
 
 fn parse_mul(lx: i64, ps: i64) -> i64 {
     let f = map_get_i64(ps, "f")
-    var lhs = parse_unary(lx, ps)
+    var lhs = parse_cast(lx, ps)
     while tk_is_op(lx, "*") || tk_is_op(lx, "/") || tk_is_op(lx, "%") {
         let op = tk_str(lx)
         tk_adv(lx)
-        let rhs = parse_unary(lx, ps)
+        let rhs = parse_cast(lx, ps)
         let dst = fn_new_reg(f)
         if op == "*" { let _e = fn_emit(f, "MUL", dst, lhs, rhs) }
         else if op == "/" { let _e = fn_emit(f, "DIV", dst, lhs, rhs) }
         else { let _e = fn_emit(f, "MOD", dst, lhs, rhs) }
         lhs = dst
+    }
+    return lhs
+}
+
+fn parse_cast(lx: i64, ps: i64) -> i64 {
+    let f = map_get_i64(ps, "f")
+    var lhs = parse_unary(lx, ps)
+    while tk_is_kw(lx, "as") {
+        tk_adv(lx)
+        let tn = tk_expect_ident(lx)
+        if tn == "u8" {
+            let m = fn_new_reg(f); let _cm = fn_emit(f, "CONST_I64", m, 255, 0)
+            let d = fn_new_reg(f); let _e = fn_emit(f, "BAND", d, lhs, m); lhs = d
+        } else if tn == "u16" {
+            let m = fn_new_reg(f); let _cm = fn_emit(f, "CONST_I64", m, 65535, 0)
+            let d = fn_new_reg(f); let _e = fn_emit(f, "BAND", d, lhs, m); lhs = d
+        } else if tn == "u32" {
+            let m = fn_new_reg(f); let _cm = fn_emit(f, "CONST_I64", m, 4294967295, 0)
+            let d = fn_new_reg(f); let _e = fn_emit(f, "BAND", d, lhs, m); lhs = d
+        } else if tn == "i8" {
+            let s = fn_new_reg(f); let _cs = fn_emit(f, "CONST_I64", s, 56, 0)
+            let t = fn_new_reg(f); let _sl = fn_emit(f, "SHL", t, lhs, s)
+            let d = fn_new_reg(f); let _sr = fn_emit(f, "SHR", d, t, s); lhs = d
+        } else if tn == "i16" {
+            let s = fn_new_reg(f); let _cs = fn_emit(f, "CONST_I64", s, 48, 0)
+            let t = fn_new_reg(f); let _sl = fn_emit(f, "SHL", t, lhs, s)
+            let d = fn_new_reg(f); let _sr = fn_emit(f, "SHR", d, t, s); lhs = d
+        } else if tn == "i32" {
+            let s = fn_new_reg(f); let _cs = fn_emit(f, "CONST_I64", s, 32, 0)
+            let t = fn_new_reg(f); let _sl = fn_emit(f, "SHL", t, lhs, s)
+            let d = fn_new_reg(f); let _sr = fn_emit(f, "SHR", d, t, s); lhs = d
+        }
     }
     return lhs
 }
@@ -1301,7 +1354,18 @@ fn parse_unary(lx: i64, ps: i64) -> i64 {
         let _e = fn_emit(f, "BNOT", dst, r, 0)
         return dst
     }
-    return parse_primary(lx, ps)
+    return parse_pow(lx, ps)
+}
+
+fn parse_pow(lx: i64, ps: i64) -> i64 {
+    let lhs = parse_primary(lx, ps)
+    if !tk_is_op(lx, "**") { return lhs }
+    tk_adv(lx)
+    let rhs = parse_unary(lx, ps)
+    var pa: [i64] = []
+    push(pa, lhs)
+    push(pa, rhs)
+    return emit_ir_call(lx, ps, "__wg_pow_i64", pa)
 }
 
 fn parse_primary(lx: i64, ps: i64) -> i64 {
@@ -1732,6 +1796,21 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
         parse_if(lx, ps)
         return
     }
+    if tk_is_kw(lx, "loop") {
+        tk_adv(lx)
+        let l_top = fn_new_lbl(f)
+        let l_end = fn_new_lbl(f)
+        let ld = map_get_i64(ps, "ldepth") + 1
+        map_set_i64(ps, "ldepth", ld)
+        map_set_i64(ps, "lbrk_" + i64_to_str(ld), l_end)
+        map_set_i64(ps, "lcnt_" + i64_to_str(ld), l_top)
+        let _lt = fn_emit(f, "LABEL", l_top, 0, 0)
+        parse_block(lx, ps)
+        let _jb = fn_emit(f, "JMP", l_top, 0, 0)
+        let _le = fn_emit(f, "LABEL", l_end, 0, 0)
+        map_set_i64(ps, "ldepth", ld - 1)
+        return
+    }
     if tk_is_kw(lx, "while") {
         tk_adv(lx)
         let l_cond = fn_new_lbl(f)
@@ -2097,6 +2176,9 @@ fn ir_append_needed_shims(src: str) -> str {
     }
     if str_contains(src, "proc_capture(") && !str_contains(src, "fn proc_capture(") {
         extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = \"/tmp/wg_pc_\" + i64_to_str(time_ms()) + \".out\"\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+    }
+    if str_contains(src, "**") && !str_contains(src, "fn __wg_pow_i64(") {
+        extra = extra + "\nfn __wg_pow_i64(base: i64, exp: i64) -> i64 {\n    if exp < 0 { return 0 }\n    var r: i64 = 1\n    var b: i64 = base\n    var e: i64 = exp\n    while e > 0 {\n        if (e & 1) == 1 { r = r * b }\n        b = b * b\n        e = e >> 1\n    }\n    return r\n}\n"
     }
     if extra == "" { return src }
     return src + extra
