@@ -707,7 +707,9 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_read" { return "__rt_fs_read" }
     if name == "fs_write" { return "__rt_fs_write" }
     if name == "fs_write_bytes" { return "__rt_fs_write_bytes" }
+    if name == "fs_remove" { return "__rt_fs_remove" }
     if name == "proc_run" { return "__rt_proc_run" }
+    if name == "proc_last_code" { return "__rt_proc_last_code" }
     if name == "input" { return "__rt_input" }
     if name == "jit_exec_arm64" { return "__rt_jit_exec_arm64" }
     if name == "fs_append" { return "__rt_fs_append" }
@@ -738,14 +740,14 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" || name == "proc_run" || name == "input" {
+    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "read_all_stdin" || name == "proc_run" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
         return 1
     }
     return 0
 }
 
 fn ir_builtin_ret_arr(name: str) -> i64 {
-    if name == "str_split" || name == "map_keys" || name == "sort_str" { return 2 }
+    if name == "str_split" || name == "map_keys" || name == "sort_str" || name == "args_pos" { return 2 }
     if name == "sort_i64" { return 1 }
     return 0
 }
@@ -1827,8 +1829,38 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
     map_set_i64(lx, "pos", saved)
 }
 
+fn ir_append_needed_shims(src: str) -> str {
+    var extra = ""
+    if str_contains(src, "arg_has(") && !str_contains(src, "fn arg_has(") {
+        extra = extra + "\nfn arg_has(flag: str) -> bool {\n    let n = args_count()\n    var i: i64 = 1\n    while i < n {\n        if arg(i) == flag { return true }\n        i = i + 1\n    }\n    return false\n}\n"
+    }
+    if str_contains(src, "arg_val(") && !str_contains(src, "fn arg_val(") {
+        extra = extra + "\nfn arg_val(flag: str, def_val: str) -> str {\n    let n = args_count()\n    let pfx = flag + \"=\"\n    var i: i64 = 1\n    while i < n {\n        let s = arg(i)\n        if str_starts_with(s, pfx) { return str_sub(s, str_len(pfx), str_len(s)) }\n        if s == flag && i + 1 < n { return arg(i + 1) }\n        i = i + 1\n    }\n    return def_val\n}\n"
+    }
+    if str_contains(src, "args_pos(") && !str_contains(src, "fn args_pos(") {
+        extra = extra + "\nfn args_pos() -> [str] {\n    var out: [str] = []\n    let n = args_count()\n    var i: i64 = 1\n    while i < n {\n        let s = arg(i)\n        if str_len(s) > 0 && str_byte(s, 0) == 45 {\n            if (s == \"-o\" || s == \"--target\" || s == \"--backend\" || s == \"--out\") && i + 1 < n { i = i + 2; continue }\n            i = i + 1\n            continue\n        }\n        push(out, s)\n        i = i + 1\n    }\n    return out\n}\n"
+    }
+    if str_contains(src, "str_join(") && !str_contains(src, "fn str_join(") {
+        extra = extra + "\nfn str_join(v: [str], sep: str) -> str {\n    let n = len(v)\n    if n == 0 { return \"\" }\n    var out = v[0]\n    var i: i64 = 1\n    while i < n {\n        out = out + sep + v[i]\n        i = i + 1\n    }\n    return out\n}\n"
+    }
+    if str_contains(src, "str_replace(") && !str_contains(src, "fn str_replace(") {
+        extra = extra + "\nfn str_replace(s: str, from: str, to: str) -> str {\n    let fl = str_len(from)\n    if fl == 0 { return s }\n    let sl = str_len(s)\n    var out = \"\"\n    var i: i64 = 0\n    while i < sl {\n        var hit: i64 = 0\n        if i + fl <= sl {\n            if str_sub(s, i, i + fl) == from { hit = 1 }\n        }\n        if hit == 1 {\n            out = out + to\n            i = i + fl\n        } else {\n            out = out + str_sub(s, i, i + 1)\n            i = i + 1\n        }\n    }\n    return out\n}\n"
+    }
+    if str_contains(src, "json_quote(") && !str_contains(src, "fn json_quote(") {
+        extra = extra + "\nfn json_quote(s: str) -> str {\n    let sl = str_len(s)\n    var out = \"\\\"\"\n    var i: i64 = 0\n    while i < sl {\n        let c = str_byte(s, i)\n        if c == 34 { out = out + \"\\\\\\\"\" }\n        else if c == 92 { out = out + \"\\\\\\\\\" }\n        else if c == 10 { out = out + \"\\\\n\" }\n        else if c == 13 { out = out + \"\\\\r\" }\n        else if c == 9 { out = out + \"\\\\t\" }\n        else { out = out + str_sub(s, i, i + 1) }\n        i = i + 1\n    }\n    return out + \"\\\"\"\n}\n"
+    }
+    if str_contains(src, "shell_quote(") && !str_contains(src, "fn shell_quote(") {
+        extra = extra + "\nfn shell_quote(s: str) -> str {\n    let sl = str_len(s)\n    var out = \"'\"\n    var i: i64 = 0\n    while i < sl {\n        if str_byte(s, i) == 39 { out = out + \"'\\\\''\" }\n        else { out = out + str_sub(s, i, i + 1) }\n        i = i + 1\n    }\n    return out + \"'\"\n}\n"
+    }
+    if str_contains(src, "proc_capture(") && !str_contains(src, "fn proc_capture(") {
+        extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = \"/tmp/wg_pc_\" + i64_to_str(time_ms()) + \".out\"\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+    }
+    if extra == "" { return src }
+    return src + extra
+}
+
 fn parse_program(src: str) -> i64 {
-    let lx = lex_source(src)
+    let lx = lex_source(ir_append_needed_shims(src))
     let ir = ir_new()
     prescan_fns(lx, ir)
     while tk_kind(lx) != 0 {
@@ -6383,14 +6415,14 @@ fn emit_runtime_init_stub(st: i64) -> void {
     emit_mmap_x1(st)
     let _ok = ac_emit(st, arm_mov_reg(28, 0))
     let bad = ac_emit(st, arm_cbz(28, 0))
-    // [x28+0] = x28 + 80 (bump_cur)
-    let _i0 = ac_emit(st, arm_add_imm(9, 28, 80))
+    // [x28+0] = x28 + 88 (bump_cur)
+    let _i0 = ac_emit(st, arm_add_imm(9, 28, 88))
     let _i1 = ac_emit(st, arm_str_slot(9, 28, 0))
     // [x28+8] = x28 + 16777216 (bump_end)
     ac_imm64(st, 9, 16777216)
     let _i2 = ac_emit(st, arm_add_reg(9, 28, 9))
     let _i3 = ac_emit(st, arm_str_slot(9, 28, 1))
-    // [x28+16] = argc, [x28+24] = argv, [x28+32..47] = last_cat, [x28+48..63] = last_strlen, [x28+64..79] = sticky last_big_strlen (len >= 128)
+    // [x28+16] = argc, [x28+24] = argv, [x28+32..47] = last_cat, [x28+48..63] = last_strlen, [x28+64..79] = sticky last_big_strlen, [x28+80] = last_proc_rc
     let _i4 = ac_emit(st, arm_str_slot(19, 28, 2))
     let _i5 = ac_emit(st, arm_str_slot(20, 28, 3))
     let _i6 = ac_emit(st, arm_str_slot(31, 28, 4))
@@ -6399,6 +6431,7 @@ fn emit_runtime_init_stub(st: i64) -> void {
     let _i9 = ac_emit(st, arm_str_slot(31, 28, 7))
     let _ia = ac_emit(st, arm_str_slot(31, 28, 8))
     let _ib = ac_emit(st, arm_str_slot(31, 28, 9))
+    let _ic = ac_emit(st, arm_str_slot(31, 28, 10))
     ac_patch(st, bad, arm_cbz(28, ac_pc(st) - bad))
 }
 
@@ -7382,11 +7415,18 @@ fn emit_runtime_routines(st: i64) -> void {
         let pr_child = ac_emit(st, arm_cbnz(1, 0))          // cbnz x1, child
         // Parent: wait4(pid, &status, 0, NULL)
         let _pr5 = ac_emit(st, arm_sub_sp(16))
+        let _pr5z = ac_emit(st, arm_str_slot(31, 31, 0))
         let _pr6 = ac_emit(st, arm_add_imm(1, 31, 0))
         let _pr7 = ac_emit(st, arm_movz(2, 0))
         let _pr8 = ac_emit(st, arm_movz(3, 0))
         let _pr9 = ac_emit(st, arm_movz(16, 7))
         let _pra = ac_emit(st, svc_insn)
+        let _prw0 = ac_emit(st, arm_ldr_slot(9, 31, 0))
+        ac_imm64(st, 10, 65535)
+        let _prw1 = ac_emit(st, arm_and_reg(9, 9, 10))
+        let _prw2 = ac_emit(st, arm_movz(10, 256))
+        let _prw3 = ac_emit(st, arm_udiv(9, 9, 10))
+        let _prw4 = ac_emit(st, arm_str_slot(9, 28, 10))
         let _prb = ac_emit(st, arm_add_sp(16))
         let pr_done = ac_emit(st, arm_b(0))
         // Child: execve("/bin/sh", ["/bin/sh", "-c", cmd, NULL], NULL)
@@ -7420,6 +7460,31 @@ fn emit_runtime_routines(st: i64) -> void {
         ac_emit_adr_empty(st, 0)
         let _prl = ac_emit(st, arm_ret())
     }
+
+    // __rt_proc_last_code() -> i64: x0 (last exit code saved by __rt_proc_run at [x28+80])
+    ac_reg_fn(st, "__rt_proc_last_code")
+    let _plc0 = ac_emit(st, arm_ldr_slot(0, 28, 10))
+    let _plcr = ac_emit(st, arm_ret())
+
+    // __rt_fs_remove(path: x0) -> bool: x0 (Darwin SYS_unlink=10, Linux SYS_unlinkat=35)
+    ac_reg_fn(st, "__rt_fs_remove")
+    if is_linux == 1 {
+        let _rm0 = ac_emit(st, arm_mov_reg(1, 0))
+        ac_imm64(st, 0, -100)
+        let _rm1 = ac_emit(st, arm_movz(2, 0))
+        let _rm2 = ac_emit(st, arm_movz(sys_reg, 35))
+        let _rm3 = ac_emit(st, svc_insn)
+    } else {
+        let _rm0 = ac_emit(st, arm_movz(sys_reg, 10))
+        let _rm1 = ac_emit(st, svc_insn)
+    }
+    let rm_err = emit_sys_err_branch(st)
+    let _rm_ok = ac_emit(st, arm_movz(0, 1))
+    let rm_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, rm_err, ac_pc(st))
+    let _rm_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, rm_done, arm_b(ac_pc(st) - rm_done))
+    let _rmr = ac_emit(st, arm_ret())
 
     // __rt_input(prompt: x0) -> str: x0 (writes prompt, reads 1 line up to 4095B from stdin)
     ac_reg_fn(st, "__rt_input")
@@ -13456,14 +13521,17 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, 512)
     wb = emit_u32_le(wb, 0)
     wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
-    wb = emit_u16_le(wb, 33120)
+    wb = emit_u16_le(wb, 33024) // NX_COMPAT | TERMINAL_SERVER_AWARE (0x8100, no .reloc needed)
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
-    wb = emit_zeros(wb, 8)
-    wb = emit_u32_le(wb, idata_rva)
+    wb = emit_zeros(wb, 8)              // Dir 0: Export
+    wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
     wb = emit_u32_le(wb, 40)
-    wb = emit_zeros(wb, 8 * 14)
+    wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
+    wb = emit_u32_le(wb, idata_rva + 72) // Dir 12: IAT
+    wb = emit_u32_le(wb, 32)
+    wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
     // Section 1: .text
     wb = emit_ascii_pad(wb, ".text", 8)
     wb = emit_u32_le(wb, text_vsz)

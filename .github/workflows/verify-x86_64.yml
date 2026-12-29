@@ -111,11 +111,12 @@ jobs:
       - name: Execute PE32+ binaries and verify output
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $hello = (& .\pe_out\hello.exe | Out-String).Trim()
-          if ($hello -ne "hello_x86_64") { throw "hello.exe got: $hello" }
-          $fib = (& .\pe_out\fib.exe | Out-String).Trim()
-          if ($fib -ne "832040") { throw "fib.exe got: $fib" }
-          $ra = (& .\pe_out\ra.exe | Out-String).Trim()
-          if ($ra -ne "379") { throw "ra.exe got: $ra" }
+          $ErrorActionPreference = "Continue"
+          foreach ($t in @(@("hello.exe","hello_x86_64"), @("fib.exe","832040"), @("ra.exe","379"))) {
+            $exe = ".\pe_out\" + $t[0]
+            $out = (& $exe | Out-String).Trim()
+            $rc = $LASTEXITCODE
+            Write-Host "$($t[0]) -> rc=$rc (0x$($rc.ToString('X8'))) out='$out'"
+            if ($rc -ne 0 -or $out -ne $t[1]) { throw "$($t[0]) failed: rc=$rc out='$out' want='$($t[1])'" }
+          }
           Write-Host "windows-x86_64 PE32+ runtime tests: 3/3 PASS"
