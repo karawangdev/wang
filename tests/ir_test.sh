@@ -1349,4 +1349,67 @@ for tag in arm64 wasm cbin wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 52. Session 2: full monomorphized generics (struct Box[T], enum Option[T], enum Result[T, E] + ?, fn id[T]/max_val[T])
+cat << 'EOF' > "$TMPD/generics_mono.wg"
+struct Box[T] { val: T }
+enum Option[T] { Some(T), None }
+enum Result[T, E] { Ok(T), Err(E) }
+
+fn id[T](x: T) -> T {
+    return x
+}
+fn max_val[T](a: T, b: T) -> T {
+    if a > b { return a }
+    return b
+}
+fn safe_div(a: i64, b: i64) -> Result[i64, str] {
+    if b == 0 { return Result[i64, str]::Err("div0") }
+    return Result[i64, str]::Ok(a / b)
+}
+fn run_div(a: i64, b: i64) -> Result[i64, str] {
+    let q = safe_div(a, b)?
+    return Result[i64, str]::Ok(q + 1)
+}
+fn main() -> i64 {
+    let bi = Box[i64] { val: 42 }
+    let bs = Box[str] { val: "wang" }
+    print_num(bi.val)
+    print(bs.val)
+    print_num(id[i64](99))
+    print(id[str]("gen"))
+    print_num(max_val[i64](14, 29))
+    match Option[i64]::Some(7) {
+        Option[i64]::Some(v) => print_num(v),
+        Option[i64]::None => print_num(-1)
+    }
+    match run_div(20, 4) {
+        Result[i64, str]::Ok(v) => print_num(v),
+        Result[i64, str]::Err(e) => print(e)
+    }
+    match run_div(20, 0) {
+        Result[i64, str]::Ok(v) => print_num(v),
+        Result[i64, str]::Err(e) => print(e)
+    }
+    var arr: [i64] = [3, 5, 8]
+    print_num(arr[2])
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/generics_mono.wg" --target=macos-arm64 -o "$TMPD/generics_mono.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/generics_mono.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/generics_mono.wg" --target=wasm -o "$TMPD/generics_mono.wasm" >/dev/null
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/generics_mono.wg" -o "$TMPD/generics_mono.wc" >/dev/null
+WANT_GM="42,wang,99,gen,29,7,6,div0,8,"
+for tag in arm64 wasm wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_GM=$(run_wasm "$TMPD/generics_mono.wasm" | tr '\n' ',')
+    else
+        GOT_GM=$("$TMPD/generics_mono.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_GM" = "$WANT_GM" || fail "generics_mono ($tag) got [$GOT_GM] want [$WANT_GM]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

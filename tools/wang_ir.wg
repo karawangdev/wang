@@ -2602,8 +2602,271 @@ fn ir_desugar_lambdas(src: str) -> str {
     return str_join(parts, "")
 }
 
+fn ir_gen_sanitize(t: str) -> str {
+    let n = str_len(t)
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(t, i)
+        if c == 91 { out = out + "arr_" }
+        else if c == 93 || c == 32 || c == 9 { }
+        else if c == 44 { out = out + "_" }
+        else { out = out + str_sub(t, i, i + 1) }
+        i = i + 1
+    }
+    return out
+}
+
+fn ir_gen_split_args(raw: str) -> [str] {
+    var out: [str] = []
+    let n = str_len(raw)
+    var st: i64 = 0
+    var bd: i64 = 0
+    var pd: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(raw, i)
+        if c == 91 { bd = bd + 1 }
+        else if c == 93 { bd = bd - 1 }
+        else if c == 40 { pd = pd + 1 }
+        else if c == 41 { pd = pd - 1 }
+        else if c == 44 && bd == 0 && pd == 0 {
+            let item = str_trim(str_sub(raw, st, i))
+            if item != "" { push(out, item) }
+            st = i + 1
+        }
+        i = i + 1
+    }
+    let last = str_trim(str_sub(raw, st, n))
+    if last != "" { push(out, last) }
+    return out
+}
+
+fn ir_gen_subst_body(body: str, tparams: [str], targs: [str]) -> str {
+    let n = str_len(body)
+    var parts: [str] = []
+    var run_st: i64 = 0
+    var i: i64 = 0
+    var in_str: i64 = 0
+    while i < n {
+        let c = str_byte(body, i)
+        if in_str == 1 {
+            if c == 92 && i + 1 < n { i = i + 2; continue }
+            if c == 34 { in_str = 0 }
+            i = i + 1
+            continue
+        }
+        if c == 34 { in_str = 1; i = i + 1; continue }
+        if c == 47 && i + 1 < n && str_byte(body, i + 1) == 47 {
+            while i < n && str_byte(body, i) != 10 { i = i + 1 }
+            continue
+        }
+        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 {
+            let st = i
+            while i < n && ir_is_lam_ident_ch(str_byte(body, i)) { i = i + 1 }
+            let id = str_sub(body, st, i)
+            var found: i64 = -1
+            var pi: i64 = 0
+            while pi < len(tparams) {
+                if tparams[pi] == id { found = pi; break }
+                pi = pi + 1
+            }
+            if found >= 0 && found < len(targs) {
+                var pb = st - 1
+                while pb >= 0 && (str_byte(body, pb) == 32 || str_byte(body, pb) == 9) { pb = pb - 1 }
+                if pb >= 0 {
+                    let pc = str_byte(body, pb)
+                    // Type position: after ':', '->', '[', ',', or '('
+                    if pc == 58 || pc == 62 || pc == 91 || pc == 44 || pc == 40 {
+                        if st > run_st { push(parts, str_sub(body, run_st, st)) }
+                        push(parts, targs[found])
+                        run_st = i
+                    }
+                }
+            }
+            continue
+        }
+        i = i + 1
+    }
+    if n > run_st { push(parts, str_sub(body, run_st, n)) }
+    return str_join(parts, "")
+}
+
+fn ir_monomorphize_generics(src: str) -> str {
+    if !str_contains(src, "[") { return src }
+    let n = str_len(src)
+    var g_names: [str] = []
+    var g_kinds: [str] = []
+    var g_tparams: [str] = []
+    var g_hdr_rest: [str] = []
+    var g_bodies: [str] = []
+    var kept_parts: [str] = []
+    var run_st: i64 = 0
+    var depth: i64 = 0
+    var i: i64 = 0
+    var in_str: i64 = 0
+    // Pass 1: extract top-level generic struct/enum/fn declarations
+    while i < n {
+        let c = str_byte(src, i)
+        if in_str == 1 {
+            if c == 92 && i + 1 < n { i = i + 2; continue }
+            if c == 34 { in_str = 0 }
+            i = i + 1
+            continue
+        }
+        if c == 34 { in_str = 1; i = i + 1; continue }
+        if c == 47 && i + 1 < n && str_byte(src, i + 1) == 47 {
+            while i < n && str_byte(src, i) != 10 { i = i + 1 }
+            continue
+        }
+        if c == 123 { depth = depth + 1; i = i + 1; continue }
+        if c == 125 { depth = depth - 1; i = i + 1; continue }
+        if depth == 0 && ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95) {
+            let kw_st = i
+            while i < n && ir_is_lam_ident_ch(str_byte(src, i)) { i = i + 1 }
+            let kw = str_sub(src, kw_st, i)
+            if kw == "struct" || kw == "enum" || kw == "fn" {
+                var j = i
+                while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9) { j = j + 1 }
+                let nm_st = j
+                while j < n && ir_is_lam_ident_ch(str_byte(src, j)) { j = j + 1 }
+                let nm = str_sub(src, nm_st, j)
+                if nm != "" && j < n && str_byte(src, j) == 91 {
+                    let tp_st = j + 1
+                    var tp_en = tp_st
+                    while tp_en < n && str_byte(src, tp_en) != 93 { tp_en = tp_en + 1 }
+                    if tp_en < n && str_byte(src, tp_en) == 93 {
+                        let raw_tp = str_trim(str_sub(src, tp_st, tp_en))
+                        var r_st = tp_en + 1
+                        var b_st = r_st
+                        while b_st < n && str_byte(src, b_st) != 123 { b_st = b_st + 1 }
+                        if b_st < n && str_byte(src, b_st) == 123 {
+                            var bd: i64 = 1
+                            var b_en = b_st + 1
+                            while b_en < n && bd > 0 {
+                                let bc = str_byte(src, b_en)
+                                if bc == 34 {
+                                    b_en = b_en + 1
+                                    while b_en < n && str_byte(src, b_en) != 34 {
+                                        if str_byte(src, b_en) == 92 && b_en + 1 < n { b_en = b_en + 2 }
+                                        else { b_en = b_en + 1 }
+                                    }
+                                } else if bc == 123 { bd = bd + 1 }
+                                else if bc == 125 { bd = bd - 1 }
+                                b_en = b_en + 1
+                            }
+                            if kw_st > run_st { push(kept_parts, str_sub(src, run_st, kw_st)) }
+                            push(g_names, nm)
+                            push(g_kinds, kw)
+                            push(g_tparams, raw_tp)
+                            push(g_hdr_rest, str_sub(src, r_st, b_st))
+                            push(g_bodies, str_sub(src, b_st, b_en))
+                            i = b_en
+                            run_st = b_en
+                            continue
+                        }
+                    }
+                }
+                i = j
+                continue
+            }
+            continue
+        }
+        i = i + 1
+    }
+    if len(g_names) == 0 { return src }
+    if n > run_st { push(kept_parts, str_sub(src, run_st, n)) }
+    var cur = str_join(kept_parts, "")
+    var inst_seen: [str] = []
+    var emitted_defs: [str] = []
+    var round: i64 = 0
+    while round < 4 {
+        let cn = str_len(cur)
+        var out_p: [str] = []
+        var rst: i64 = 0
+        var ci: i64 = 0
+        var istr: i64 = 0
+        var did: i64 = 0
+        var new_defs: [str] = []
+        while ci < cn {
+            let cc = str_byte(cur, ci)
+            if istr == 1 {
+                if cc == 92 && ci + 1 < cn { ci = ci + 2; continue }
+                if cc == 34 { istr = 0 }
+                ci = ci + 1
+                continue
+            }
+            if cc == 34 { istr = 1; ci = ci + 1; continue }
+            if cc == 47 && ci + 1 < cn && str_byte(cur, ci + 1) == 47 {
+                while ci < cn && str_byte(cur, ci) != 10 { ci = ci + 1 }
+                continue
+            }
+            if (cc >= 97 && cc <= 122) || (cc >= 65 && cc <= 90) || cc == 95 {
+                let id_st = ci
+                while ci < cn && ir_is_lam_ident_ch(str_byte(cur, ci)) { ci = ci + 1 }
+                let id_nm = str_sub(cur, id_st, ci)
+                var gi: i64 = -1
+                var gq: i64 = 0
+                while gq < len(g_names) {
+                    if g_names[gq] == id_nm { gi = gq; break }
+                    gq = gq + 1
+                }
+                if gi >= 0 && ci < cn && str_byte(cur, ci) == 91 {
+                    var bd_a: i64 = 1
+                    var ae = ci + 1
+                    while ae < cn && bd_a > 0 {
+                        let ac = str_byte(cur, ae)
+                        if ac == 91 { bd_a = bd_a + 1 }
+                        else if ac == 93 { bd_a = bd_a - 1 }
+                        ae = ae + 1
+                    }
+                    if bd_a == 0 {
+                        let raw_args = str_sub(cur, ci + 1, ae - 1)
+                        let targs = ir_gen_split_args(raw_args)
+                        var san_args: [str] = []
+                        var si_g: i64 = 0
+                        while si_g < len(targs) {
+                            push(san_args, ir_gen_sanitize(targs[si_g]))
+                            si_g = si_g + 1
+                        }
+                        let mangled = id_nm + "__" + str_join(san_args, "_")
+                        if !ir_str_vec_has(inst_seen, mangled) {
+                            push(inst_seen, mangled)
+                            let tparams = ir_gen_split_args(g_tparams[gi])
+                            let nhdr = ir_gen_subst_body(g_hdr_rest[gi], tparams, targs)
+                            let nbod = ir_gen_subst_body(g_bodies[gi], tparams, targs)
+                            push(new_defs, g_kinds[gi] + " " + mangled + nhdr + nbod)
+                        }
+                        if id_st > rst { push(out_p, str_sub(cur, rst, id_st)) }
+                        push(out_p, mangled)
+                        ci = ae
+                        rst = ae
+                        did = 1
+                        continue
+                    }
+                }
+                continue
+            }
+            ci = ci + 1
+        }
+        if did == 0 && len(new_defs) == 0 { break }
+        if cn > rst { push(out_p, str_sub(cur, rst, cn)) }
+        cur = str_join(out_p, "")
+        var di_n: i64 = 0
+        while di_n < len(new_defs) {
+            push(emitted_defs, new_defs[di_n])
+            di_n = di_n + 1
+        }
+        if len(new_defs) > 0 {
+            cur = str_join(new_defs, "\n") + "\n" + cur
+        }
+        round = round + 1
+    }
+    return cur
+}
+
 fn parse_program(src: str) -> i64 {
-    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(src)))
+    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(ir_monomorphize_generics(src))))
     let ir = ir_new()
     prescan_fns(lx, ir)
     while tk_kind(lx) != 0 {
