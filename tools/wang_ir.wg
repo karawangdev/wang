@@ -406,6 +406,7 @@ fn tk_expect_ident(lx: i64) -> str {
 fn ir_new() -> i64 {
     let ir = map_new()
     map_set_i64(ir, "str_cnt", 0)
+    map_set_i64(ir, "str_map", map_new())
     map_set_i64(ir, "fn_cnt", 0)
     map_set_i64(ir, "needs_str_rt", 0)
     map_set_i64(ir, "needs_rt", 0)
@@ -413,15 +414,14 @@ fn ir_new() -> i64 {
 }
 
 fn ir_intern_str(ir: i64, s: str) -> i64 {
-    let cnt = map_get_i64(ir, "str_cnt")
-    var i: i64 = 0
-    while i < cnt {
-        if map_get_str(ir, "str_" + i64_to_str(i)) == s {
-            return i
-        }
-        i = i + 1
+    let sm = map_get_i64(ir, "str_map")
+    let hit = map_get_or(sm, s, -1)
+    if hit >= 0 {
+        return hit
     }
+    let cnt = map_get_i64(ir, "str_cnt")
     map_set_str(ir, "str_" + i64_to_str(cnt), s)
+    map_set_i64(sm, s, cnt)
     map_set_i64(ir, "str_cnt", cnt + 1)
     return cnt
 }
@@ -1985,11 +1985,18 @@ fn opt_copy_inst(f: i64, dst_idx: i64, src_idx: i64) -> void {
 fn opt_compact_vregs(f: i64) -> void {
     let np = map_get_i64(f, "nparams")
     let icnt = map_get_i64(f, "icnt")
-    let rmap = map_new()
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    var rmap: [i64] = []
+    var zi: i64 = 0
+    while zi < nr {
+        push(rmap, -1)
+        zi = zi + 1
+    }
     var next_r = np
     var p0: i64 = 0
     while p0 < np {
-        map_set_i64(rmap, i64_to_str(p0), p0)
+        rmap[p0] = p0
         p0 = p0 + 1
     }
     var i: i64 = 0
@@ -1998,35 +2005,32 @@ fn opt_compact_vregs(f: i64) -> void {
         let op = map_get_str(f, p + "_op")
         if opt_writes_d(op) {
             let d = map_get_i64(f, p + "_d")
-            let dk = i64_to_str(d)
-            if !map_has(rmap, dk) {
-                map_set_i64(rmap, dk, next_r)
+            while d >= len(rmap) { push(rmap, -1) }
+            if rmap[d] < 0 {
+                rmap[d] = next_r
                 next_r = next_r + 1
             }
-            map_set_i64(f, p + "_d", map_get_i64(rmap, dk))
+            map_set_i64(f, p + "_d", rmap[d])
         }
         if opt_uses_a(op) {
             let a = map_get_i64(f, p + "_a")
-            let ak = i64_to_str(a)
-            if map_has(rmap, ak) { map_set_i64(f, p + "_a", map_get_i64(rmap, ak)) }
+            if a >= 0 && a < len(rmap) && rmap[a] >= 0 { map_set_i64(f, p + "_a", rmap[a]) }
         }
         if opt_uses_b(op) {
             let b = map_get_i64(f, p + "_b")
-            let bk = i64_to_str(b)
-            if map_has(rmap, bk) { map_set_i64(f, p + "_b", map_get_i64(rmap, bk)) }
+            if b >= 0 && b < len(rmap) && rmap[b] >= 0 { map_set_i64(f, p + "_b", rmap[b]) }
         }
         if op == "RET" {
             let d = map_get_i64(f, p + "_d")
-            let dk = i64_to_str(d)
-            if map_has(rmap, dk) { map_set_i64(f, p + "_d", map_get_i64(rmap, dk)) }
+            if d >= 0 && d < len(rmap) && rmap[d] >= 0 { map_set_i64(f, p + "_d", rmap[d]) }
         }
         if op == "CALL" {
             let argc = map_get_i64(f, p + "_argc")
             var j: i64 = 0
             while j < argc {
-                let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
-                let avk = i64_to_str(av)
-                if map_has(rmap, avk) { map_set_i64(f, p + "_arg" + i64_to_str(j), map_get_i64(rmap, avk)) }
+                let ak = p + "_arg" + i64_to_str(j)
+                let av = map_get_i64(f, ak)
+                if av >= 0 && av < len(rmap) && rmap[av] >= 0 { map_set_i64(f, ak, rmap[av]) }
                 j = j + 1
             }
         }
@@ -2037,16 +2041,46 @@ fn opt_compact_vregs(f: i64) -> void {
 
 fn opt_fn(f: i64) -> void {
     let np = map_get_i64(f, "nparams")
+    let nlbls = map_get_i64(f, "nlbls")
     var pass: i64 = 0
     while pass < 4 {
         let icnt = map_get_i64(f, "icnt")
+        var nregs = map_get_i64(f, "nregs")
+        if np > nregs { nregs = np }
         var changed: i64 = 0
 
-        // Count defs (params count as 1 def so they are immutable roots)
-        let def_cnt = map_new()
+        // Flat vreg-indexed arrays (zero i64_to_str / hash map overhead!)
+        var def_cnt: [i64] = []
+        var copy_of: [i64] = []
+        var has_const: [i64] = []
+        var const_val: [i64] = []
+        var live: [i64] = []
+        var zi: i64 = 0
+        while zi < nregs {
+            push(def_cnt, 0)
+            push(copy_of, -1)
+            push(has_const, 0)
+            push(const_val, 0)
+            push(live, 0)
+            zi = zi + 1
+        }
+        var keep: [i64] = []
+        zi = 0
+        while zi < icnt {
+            push(keep, 0)
+            zi = zi + 1
+        }
+        var used_lbls: [i64] = []
+        zi = 0
+        while zi < nlbls {
+            push(used_lbls, 0)
+            zi = zi + 1
+        }
+
+        // Params count as 1 def so they are immutable roots
         var pi: i64 = 0
         while pi < np {
-            map_set_i64(def_cnt, i64_to_str(pi), 1)
+            def_cnt[pi] = 1
             pi = pi + 1
         }
         var i: i64 = 0
@@ -2054,14 +2088,21 @@ fn opt_fn(f: i64) -> void {
             let p = "i" + i64_to_str(i)
             let op = map_get_str(f, p + "_op")
             if opt_writes_d(op) {
-                let dk = i64_to_str(map_get_i64(f, p + "_d"))
-                map_set_i64(def_cnt, dk, map_get_or(def_cnt, dk, 0) + 1)
+                let d = map_get_i64(f, p + "_d")
+                while d >= len(def_cnt) {
+                    push(def_cnt, 0)
+                    push(copy_of, -1)
+                    push(has_const, 0)
+                    push(const_val, 0)
+                    push(live, 0)
+                }
+                def_cnt[d] = def_cnt[d] + 1
             }
             i = i + 1
         }
+        let nr = len(def_cnt)
 
-        // Single-assignment copy propagation map
-        let copy_of = map_new()
+        // Single-assignment copy propagation
         i = 0
         while i < icnt {
             let p = "i" + i64_to_str(i)
@@ -2069,8 +2110,16 @@ fn opt_fn(f: i64) -> void {
             if op == "COPY" {
                 let d = map_get_i64(f, p + "_d")
                 let a = map_get_i64(f, p + "_a")
-                if d != a && map_get_or(def_cnt, i64_to_str(d), 0) == 1 && map_get_or(def_cnt, i64_to_str(a), 0) == 1 {
-                    map_set_i64(copy_of, i64_to_str(d), opt_copy_root(copy_of, a))
+                if d != a && d >= 0 && d < nr && a >= 0 && a < nr && def_cnt[d] == 1 && def_cnt[a] == 1 {
+                    var cr = a
+                    var cs: i64 = 0
+                    while cs < 32 && cr >= 0 && cr < nr && copy_of[cr] >= 0 {
+                        let nx = copy_of[cr]
+                        if nx == cr { break }
+                        cr = nx
+                        cs = cs + 1
+                    }
+                    copy_of[d] = cr
                 }
             }
             i = i + 1
@@ -2083,7 +2132,14 @@ fn opt_fn(f: i64) -> void {
             let op = map_get_str(f, p + "_op")
             if opt_uses_a(op) {
                 let a = map_get_i64(f, p + "_a")
-                let ra = opt_copy_root(copy_of, a)
+                var ra = a
+                var cs: i64 = 0
+                while cs < 32 && ra >= 0 && ra < nr && copy_of[ra] >= 0 {
+                    let nx = copy_of[ra]
+                    if nx == ra { break }
+                    ra = nx
+                    cs = cs + 1
+                }
                 if ra != a {
                     map_set_i64(f, p + "_a", ra)
                     changed = 1
@@ -2091,7 +2147,14 @@ fn opt_fn(f: i64) -> void {
             }
             if opt_uses_b(op) {
                 let b = map_get_i64(f, p + "_b")
-                let rb = opt_copy_root(copy_of, b)
+                var rb = b
+                var cs: i64 = 0
+                while cs < 32 && rb >= 0 && rb < nr && copy_of[rb] >= 0 {
+                    let nx = copy_of[rb]
+                    if nx == rb { break }
+                    rb = nx
+                    cs = cs + 1
+                }
                 if rb != b {
                     map_set_i64(f, p + "_b", rb)
                     changed = 1
@@ -2099,7 +2162,14 @@ fn opt_fn(f: i64) -> void {
             }
             if op == "RET" {
                 let d = map_get_i64(f, p + "_d")
-                let rd = opt_copy_root(copy_of, d)
+                var rd = d
+                var cs: i64 = 0
+                while cs < 32 && rd >= 0 && rd < nr && copy_of[rd] >= 0 {
+                    let nx = copy_of[rd]
+                    if nx == rd { break }
+                    rd = nx
+                    cs = cs + 1
+                }
                 if rd != d {
                     map_set_i64(f, p + "_d", rd)
                     changed = 1
@@ -2109,10 +2179,18 @@ fn opt_fn(f: i64) -> void {
                 let argc = map_get_i64(f, p + "_argc")
                 var j: i64 = 0
                 while j < argc {
-                    let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
-                    let rav = opt_copy_root(copy_of, av)
+                    let ak_j = p + "_arg" + i64_to_str(j)
+                    let av = map_get_i64(f, ak_j)
+                    var rav = av
+                    var cs: i64 = 0
+                    while cs < 32 && rav >= 0 && rav < nr && copy_of[rav] >= 0 {
+                        let nx = copy_of[rav]
+                        if nx == rav { break }
+                        rav = nx
+                        cs = cs + 1
+                    }
                     if rav != av {
-                        map_set_i64(f, p + "_arg" + i64_to_str(j), rav)
+                        map_set_i64(f, ak_j, rav)
                         changed = 1
                     }
                     j = j + 1
@@ -2122,83 +2200,82 @@ fn opt_fn(f: i64) -> void {
         }
 
         // Constant folding & algebraic identities (single-assignment only)
-        let has_const = map_new()
-        let const_val = map_new()
         i = 0
         while i < icnt {
             let p = "i" + i64_to_str(i)
             let op = map_get_str(f, p + "_op")
             let d = map_get_i64(f, p + "_d")
-            let dk = i64_to_str(d)
             let a = map_get_i64(f, p + "_a")
-            let ak = i64_to_str(a)
             let b = map_get_i64(f, p + "_b")
-            let bk = i64_to_str(b)
-            if op == "CONST_I64" && map_get_or(def_cnt, dk, 0) == 1 {
-                map_set_i64(has_const, dk, 1)
-                map_set_i64(const_val, dk, a)
-            } else if op == "NEG" && map_get_or(has_const, ak, 0) == 1 && map_get_or(def_cnt, dk, 0) == 1 {
-                let v = -map_get_i64(const_val, ak)
+            var dc_d: i64 = 0
+            if d >= 0 && d < nr { dc_d = def_cnt[d] }
+            if op == "CONST_I64" && dc_d == 1 {
+                has_const[d] = 1
+                const_val[d] = a
+            } else if op == "NEG" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
+                let v = -const_val[a]
                 map_set_str(f, p + "_op", "CONST_I64")
                 map_set_i64(f, p + "_a", v)
                 map_set_i64(f, p + "_b", 0)
-                map_set_i64(has_const, dk, 1)
-                map_set_i64(const_val, dk, v)
+                has_const[d] = 1
+                const_val[d] = v
                 changed = 1
-            } else if op == "NOT" && map_get_or(has_const, ak, 0) == 1 && map_get_or(def_cnt, dk, 0) == 1 {
+            } else if op == "NOT" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
                 var v: i64 = 0
-                if map_get_i64(const_val, ak) == 0 { v = 1 }
+                if const_val[a] == 0 { v = 1 }
                 map_set_str(f, p + "_op", "CONST_I64")
                 map_set_i64(f, p + "_a", v)
                 map_set_i64(f, p + "_b", 0)
-                map_set_i64(has_const, dk, 1)
-                map_set_i64(const_val, dk, v)
+                has_const[d] = 1
+                const_val[d] = v
                 changed = 1
-            } else if opt_is_binop(op) && map_get_or(def_cnt, dk, 0) == 1 {
-                let hc_a = map_get_or(has_const, ak, 0)
-                let hc_b = map_get_or(has_const, bk, 0)
+            } else if opt_is_binop(op) && dc_d == 1 {
+                var hc_a: i64 = 0
+                var hc_b: i64 = 0
+                if a >= 0 && a < nr { hc_a = has_const[a] }
+                if b >= 0 && b < nr { hc_b = has_const[b] }
                 if hc_a == 1 && hc_b == 1 {
-                    let av = map_get_i64(const_val, ak)
-                    let bv = map_get_i64(const_val, bk)
+                    let av = const_val[a]
+                    let bv = const_val[b]
                     if !((op == "DIV" || op == "MOD") && bv == 0) {
                         let v = opt_eval_binop(op, av, bv)
                         map_set_str(f, p + "_op", "CONST_I64")
                         map_set_i64(f, p + "_a", v)
                         map_set_i64(f, p + "_b", 0)
-                        map_set_i64(has_const, dk, 1)
-                        map_set_i64(const_val, dk, v)
+                        has_const[d] = 1
+                        const_val[d] = v
                         changed = 1
                     }
-                } else if op == "ADD" && hc_b == 1 && map_get_i64(const_val, bk) == 0 {
+                } else if op == "ADD" && hc_b == 1 && const_val[b] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
                     changed = 1
-                } else if op == "ADD" && hc_a == 1 && map_get_i64(const_val, ak) == 0 {
-                    map_set_str(f, p + "_op", "COPY")
-                    map_set_i64(f, p + "_a", b)
-                    map_set_i64(f, p + "_b", 0)
-                    changed = 1
-                } else if op == "SUB" && hc_b == 1 && map_get_i64(const_val, bk) == 0 {
-                    map_set_str(f, p + "_op", "COPY")
-                    map_set_i64(f, p + "_b", 0)
-                    changed = 1
-                } else if op == "MUL" && hc_b == 1 && map_get_i64(const_val, bk) == 1 {
-                    map_set_str(f, p + "_op", "COPY")
-                    map_set_i64(f, p + "_b", 0)
-                    changed = 1
-                } else if op == "MUL" && hc_a == 1 && map_get_i64(const_val, ak) == 1 {
+                } else if op == "ADD" && hc_a == 1 && const_val[a] == 0 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_a", b)
                     map_set_i64(f, p + "_b", 0)
                     changed = 1
-                } else if op == "MUL" && ((hc_b == 1 && map_get_i64(const_val, bk) == 0) || (hc_a == 1 && map_get_i64(const_val, ak) == 0)) {
+                } else if op == "SUB" && hc_b == 1 && const_val[b] == 0 {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_b", 0)
+                    changed = 1
+                } else if op == "MUL" && hc_b == 1 && const_val[b] == 1 {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_b", 0)
+                    changed = 1
+                } else if op == "MUL" && hc_a == 1 && const_val[a] == 1 {
+                    map_set_str(f, p + "_op", "COPY")
+                    map_set_i64(f, p + "_a", b)
+                    map_set_i64(f, p + "_b", 0)
+                    changed = 1
+                } else if op == "MUL" && ((hc_b == 1 && const_val[b] == 0) || (hc_a == 1 && const_val[a] == 0)) {
                     map_set_str(f, p + "_op", "CONST_I64")
                     map_set_i64(f, p + "_a", 0)
                     map_set_i64(f, p + "_b", 0)
-                    map_set_i64(has_const, dk, 1)
-                    map_set_i64(const_val, dk, 0)
+                    has_const[d] = 1
+                    const_val[d] = 0
                     changed = 1
-                } else if op == "DIV" && hc_b == 1 && map_get_i64(const_val, bk) == 1 {
+                } else if op == "DIV" && hc_b == 1 && const_val[b] == 1 {
                     map_set_str(f, p + "_op", "COPY")
                     map_set_i64(f, p + "_b", 0)
                     changed = 1
@@ -2208,15 +2285,12 @@ fn opt_fn(f: i64) -> void {
         }
 
         // Fixed-point Dead Code Elimination (DCE)
-        let live = map_new()
-        let keep = map_new()
         var dce_changed: i64 = 1
         while dce_changed == 1 {
             dce_changed = 0
             i = icnt - 1
             while i >= 0 {
-                let ik = i64_to_str(i)
-                let p = "i" + ik
+                let p = "i" + i64_to_str(i)
                 let op = map_get_str(f, p + "_op")
                 let d = map_get_i64(f, p + "_d")
                 let a = map_get_i64(f, p + "_a")
@@ -2225,39 +2299,32 @@ fn opt_fn(f: i64) -> void {
                 if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "RET" || op == "CALL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_MARK" || op == "ARENA_RESET" {
                     is_root = 1
                 }
-                if is_root == 1 || map_get_or(live, i64_to_str(d), 0) == 1 {
-                    if map_get_or(keep, ik, 0) == 0 {
-                        map_set_i64(keep, ik, 1)
+                var d_live: i64 = 0
+                if d >= 0 && d < nr { d_live = live[d] }
+                if is_root == 1 || d_live == 1 {
+                    if keep[i] == 0 {
+                        keep[i] = 1
                         dce_changed = 1
                     }
-                    if opt_uses_a(op) {
-                        let ak = i64_to_str(a)
-                        if map_get_or(live, ak, 0) == 0 {
-                            map_set_i64(live, ak, 1)
-                            dce_changed = 1
-                        }
+                    if opt_uses_a(op) && a >= 0 && a < nr && live[a] == 0 {
+                        live[a] = 1
+                        dce_changed = 1
                     }
-                    if opt_uses_b(op) {
-                        let bk = i64_to_str(b)
-                        if map_get_or(live, bk, 0) == 0 {
-                            map_set_i64(live, bk, 1)
-                            dce_changed = 1
-                        }
+                    if opt_uses_b(op) && b >= 0 && b < nr && live[b] == 0 {
+                        live[b] = 1
+                        dce_changed = 1
                     }
-                    if op == "RET" {
-                        let dk = i64_to_str(d)
-                        if map_get_or(live, dk, 0) == 0 {
-                            map_set_i64(live, dk, 1)
-                            dce_changed = 1
-                        }
+                    if op == "RET" && d >= 0 && d < nr && live[d] == 0 {
+                        live[d] = 1
+                        dce_changed = 1
                     }
                     if op == "CALL" {
                         let argc = map_get_i64(f, p + "_argc")
                         var j: i64 = 0
                         while j < argc {
-                            let avk = i64_to_str(map_get_i64(f, p + "_arg" + i64_to_str(j)))
-                            if map_get_or(live, avk, 0) == 0 {
-                                map_set_i64(live, avk, 1)
+                            let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                            if av >= 0 && av < nr && live[av] == 0 {
+                                live[av] = 1
                                 dce_changed = 1
                             }
                             j = j + 1
@@ -2269,17 +2336,19 @@ fn opt_fn(f: i64) -> void {
         }
 
         // Remove dead instructions, redundant JMP->next LABEL, and self-copies
-        let used_lbls = map_new()
         i = 0
         while i < icnt {
-            let ik = i64_to_str(i)
-            if map_get_or(keep, ik, 0) == 1 {
-                let p = "i" + ik
+            if keep[i] == 1 {
+                let p = "i" + i64_to_str(i)
                 let op = map_get_str(f, p + "_op")
                 if op == "JMP" {
-                    map_set_i64(used_lbls, i64_to_str(map_get_i64(f, p + "_d")), 1)
+                    let ld = map_get_i64(f, p + "_d")
+                    while ld >= len(used_lbls) { push(used_lbls, 0) }
+                    used_lbls[ld] = 1
                 } else if op == "JMP_Z" {
-                    map_set_i64(used_lbls, i64_to_str(map_get_i64(f, p + "_b")), 1)
+                    let lb = map_get_i64(f, p + "_b")
+                    while lb >= len(used_lbls) { push(used_lbls, 0) }
+                    used_lbls[lb] = 1
                 }
             }
             i = i + 1
@@ -2287,23 +2356,25 @@ fn opt_fn(f: i64) -> void {
         var w: i64 = 0
         i = 0
         while i < icnt {
-            let ik = i64_to_str(i)
-            if map_get_or(keep, ik, 0) == 0 {
+            if keep[i] == 0 {
                 changed = 1
                 i = i + 1
                 continue
             }
-            let p = "i" + ik
+            let p = "i" + i64_to_str(i)
             let op = map_get_str(f, p + "_op")
             if op == "COPY" && map_get_i64(f, p + "_d") == map_get_i64(f, p + "_a") {
                 changed = 1
                 i = i + 1
                 continue
             }
-            if op == "LABEL" && map_get_or(used_lbls, i64_to_str(map_get_i64(f, p + "_d")), 0) == 0 {
-                changed = 1
-                i = i + 1
-                continue
+            if op == "LABEL" {
+                let ld = map_get_i64(f, p + "_d")
+                if ld >= 0 && ld < len(used_lbls) && used_lbls[ld] == 0 {
+                    changed = 1
+                    i = i + 1
+                    continue
+                }
             }
             if op == "JMP" && i + 1 < icnt {
                 let np_p = "i" + i64_to_str(i + 1)
@@ -3831,6 +3902,16 @@ fn opt_unroll_fn(f: i64) -> void {
     while round < 4 {
         let icnt = map_get_i64(f, "icnt")
         if icnt < 6 { return }
+        var has_loop_hdr: i64 = 0
+        var hk: i64 = 0
+        while hk + 5 < icnt {
+            if map_get_str(f, "i" + i64_to_str(hk) + "_op") == "LABEL" && map_get_str(f, "i" + i64_to_str(hk + 1) + "_op") == "CMP_LT" && map_get_str(f, "i" + i64_to_str(hk + 2) + "_op") == "JMP_Z" {
+                has_loop_hdr = 1
+                break
+            }
+            hk = hk + 1
+        }
+        if has_loop_hdr == 0 { return }
         let lbl_refs = map_new()
         var k: i64 = 0
         while k < icnt {
@@ -4146,27 +4227,52 @@ fn opt_cse_vn(st: i64, key: str) -> i64 {
 
 fn opt_cse_fn(f: i64) -> void {
     let icnt = map_get_i64(f, "icnt")
+    if icnt < 2 { return }
+    var nr = map_get_i64(f, "nregs")
+    let np = map_get_i64(f, "nparams")
+    if np > nr { nr = np }
+    var def_cnt: [i64] = []
+    var gconst_h: [i64] = []
+    var gconst_c: [i64] = []
+    var cur_vn: [i64] = []
+    var cur_vn_g: [i64] = []
+    var ver_arr: [i64] = []
+    var zi: i64 = 0
+    while zi < nr {
+        push(def_cnt, 0)
+        push(gconst_h, 0)
+        push(gconst_c, 0)
+        push(cur_vn, 0)
+        push(cur_vn_g, -1)
+        push(ver_arr, 0)
+        zi = zi + 1
+    }
     var avail = map_new()
-    var def_cnt = map_new()
-    var gconst = map_new()
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
         if opt_writes_d(op) {
-            let dk = i64_to_str(map_get_i64(f, p + "_d"))
-            map_set_i64(def_cnt, dk, map_get_or(def_cnt, dk, 0) + 1)
+            let d = map_get_i64(f, p + "_d")
+            while d >= len(def_cnt) {
+                push(def_cnt, 0)
+                push(gconst_h, 0)
+                push(gconst_c, 0)
+                push(cur_vn, 0)
+                push(cur_vn_g, -1)
+                push(ver_arr, 0)
+            }
+            def_cnt[d] = def_cnt[d] + 1
             if op == "CONST_I64" {
-                map_set_i64(gconst, "c_" + dk, map_get_i64(f, p + "_a"))
-                map_set_i64(gconst, "h_" + dk, 1)
+                gconst_c[d] = map_get_i64(f, p + "_a")
+                gconst_h[d] = 1
             }
         }
         k = k + 1
     }
+    let fnr = len(def_cnt)
     var vn_st = map_new()
     var gen: i64 = 0
-    var cur_vn = map_new()
-    var cur_vn_g = map_new()
     k = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
@@ -4177,40 +4283,42 @@ fn opt_cse_fn(f: i64) -> void {
             continue
         }
         let d = map_get_i64(f, p + "_d")
-        let dk = i64_to_str(d)
         var new_dvn: i64 = -1
         if op == "CONST_I64" {
             new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(f, p + "_a")))
         } else if op == "COPY" {
             let a = map_get_i64(f, p + "_a")
-            let ak = i64_to_str(a)
-            if map_get_or(cur_vn_g, ak, -1) == gen {
-                new_dvn = map_get_i64(cur_vn, ak)
-            } else if map_get_or(def_cnt, ak, 0) == 1 && map_get_or(gconst, "h_" + ak, 0) == 1 {
-                new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + ak)))
+            if a >= 0 && a < fnr && cur_vn_g[a] == gen {
+                new_dvn = cur_vn[a]
+            } else if a >= 0 && a < fnr && def_cnt[a] == 1 && gconst_h[a] == 1 {
+                new_dvn = opt_cse_vn(vn_st, "c:" + i64_to_str(gconst_c[a]))
             } else {
-                new_dvn = opt_cse_vn(vn_st, "r:" + ak + "@" + i64_to_str(map_get_or(avail, "ver_" + ak, 0)))
+                var va_ver: i64 = 0
+                if a >= 0 && a < fnr { va_ver = ver_arr[a] }
+                new_dvn = opt_cse_vn(vn_st, "r:" + i64_to_str(a) + "@" + i64_to_str(va_ver))
             }
         } else if opt_is_binop(op) {
             let a = map_get_i64(f, p + "_a")
             let b = map_get_i64(f, p + "_b")
-            let ak = i64_to_str(a)
-            let bk = i64_to_str(b)
             var va: i64 = 0
-            if map_get_or(cur_vn_g, ak, -1) == gen {
-                va = map_get_i64(cur_vn, ak)
-            } else if map_get_or(def_cnt, ak, 0) == 1 && map_get_or(gconst, "h_" + ak, 0) == 1 {
-                va = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + ak)))
+            if a >= 0 && a < fnr && cur_vn_g[a] == gen {
+                va = cur_vn[a]
+            } else if a >= 0 && a < fnr && def_cnt[a] == 1 && gconst_h[a] == 1 {
+                va = opt_cse_vn(vn_st, "c:" + i64_to_str(gconst_c[a]))
             } else {
-                va = opt_cse_vn(vn_st, "r:" + ak + "@" + i64_to_str(map_get_or(avail, "ver_" + ak, 0)))
+                var va_ver: i64 = 0
+                if a >= 0 && a < fnr { va_ver = ver_arr[a] }
+                va = opt_cse_vn(vn_st, "r:" + i64_to_str(a) + "@" + i64_to_str(va_ver))
             }
             var vb: i64 = 0
-            if map_get_or(cur_vn_g, bk, -1) == gen {
-                vb = map_get_i64(cur_vn, bk)
-            } else if map_get_or(def_cnt, bk, 0) == 1 && map_get_or(gconst, "h_" + bk, 0) == 1 {
-                vb = opt_cse_vn(vn_st, "c:" + i64_to_str(map_get_i64(gconst, "c_" + bk)))
+            if b >= 0 && b < fnr && cur_vn_g[b] == gen {
+                vb = cur_vn[b]
+            } else if b >= 0 && b < fnr && def_cnt[b] == 1 && gconst_h[b] == 1 {
+                vb = opt_cse_vn(vn_st, "c:" + i64_to_str(gconst_c[b]))
             } else {
-                vb = opt_cse_vn(vn_st, "r:" + bk + "@" + i64_to_str(map_get_or(avail, "ver_" + bk, 0)))
+                var vb_ver: i64 = 0
+                if b >= 0 && b < fnr { vb_ver = ver_arr[b] }
+                vb = opt_cse_vn(vn_st, "r:" + i64_to_str(b) + "@" + i64_to_str(vb_ver))
             }
             var ka = va
             var kb = vb
@@ -4221,7 +4329,8 @@ fn opt_cse_fn(f: i64) -> void {
             let ekey = "g" + i64_to_str(gen) + "_" + op + "_" + i64_to_str(ka) + "_" + i64_to_str(kb)
             if map_has(avail, ekey) {
                 let prev_d = map_get_i64(avail, ekey)
-                let prev_v = map_get_or(avail, "ver_" + i64_to_str(prev_d), 0)
+                var prev_v: i64 = 0
+                if prev_d >= 0 && prev_d < fnr { prev_v = ver_arr[prev_d] }
                 let old_vd = map_get_or(avail, "vd_" + ekey, -1)
                 if prev_v == old_vd && prev_d != d {
                     map_set_str(f, p + "_op", "COPY")
@@ -4230,25 +4339,30 @@ fn opt_cse_fn(f: i64) -> void {
                     map_set_i64(f, "dirty", 1)
                     new_dvn = map_get_i64(avail, "vn_" + ekey)
                 } else {
+                    var dver: i64 = 0
+                    if d >= 0 && d < fnr { dver = ver_arr[d] }
                     new_dvn = opt_cse_vn(vn_st, "e:" + i64_to_str(gen) + ":" + i64_to_str(k))
                     map_set_i64(avail, ekey, d)
-                    map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + dk, 0) + 1)
+                    map_set_i64(avail, "vd_" + ekey, dver + 1)
                     map_set_i64(avail, "vn_" + ekey, new_dvn)
                 }
             } else {
+                var dver: i64 = 0
+                if d >= 0 && d < fnr { dver = ver_arr[d] }
                 new_dvn = opt_cse_vn(vn_st, "e:" + i64_to_str(gen) + ":" + i64_to_str(k))
                 map_set_i64(avail, ekey, d)
-                map_set_i64(avail, "vd_" + ekey, map_get_or(avail, "ver_" + dk, 0) + 1)
+                map_set_i64(avail, "vd_" + ekey, dver + 1)
                 map_set_i64(avail, "vn_" + ekey, new_dvn)
             }
         }
-        if opt_writes_d(op) {
-            map_set_i64(avail, "ver_" + dk, map_get_or(avail, "ver_" + dk, 0) + 1)
+        if opt_writes_d(op) && d >= 0 && d < fnr {
+            let nv = ver_arr[d] + 1
+            ver_arr[d] = nv
             if new_dvn < 0 {
-                new_dvn = opt_cse_vn(vn_st, "u:" + dk + "@" + i64_to_str(map_get_i64(avail, "ver_" + dk)))
+                new_dvn = opt_cse_vn(vn_st, "u:" + i64_to_str(d) + "@" + i64_to_str(nv))
             }
-            map_set_i64(cur_vn, dk, new_dvn)
-            map_set_i64(cur_vn_g, dk, gen)
+            cur_vn[d] = new_dvn
+            cur_vn_g[d] = gen
         }
         k = k + 1
     }
@@ -4263,12 +4377,20 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
     var pass: i64 = 0
     while pass < 2 {
         let icnt = map_get_i64(f, "icnt")
-        let def_cnt = map_new()
-        let use_cnt = map_new()
+        var nr = map_get_i64(f, "nregs")
         let np = map_get_i64(f, "nparams")
+        if np > nr { nr = np }
+        var def_cnt: [i64] = []
+        var use_cnt: [i64] = []
+        var zi: i64 = 0
+        while zi < nr {
+            push(def_cnt, 0)
+            push(use_cnt, 0)
+            zi = zi + 1
+        }
         var pi: i64 = 0
         while pi < np {
-            map_set_i64(def_cnt, i64_to_str(pi), 1)
+            def_cnt[pi] = 1
             pi = pi + 1
         }
         var k: i64 = 0
@@ -4276,31 +4398,37 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
             let p = "i" + i64_to_str(k)
             let op = map_get_str(f, p + "_op")
             if opt_writes_d(op) {
-                let dk = i64_to_str(map_get_i64(f, p + "_d"))
-                map_set_i64(def_cnt, dk, map_get_or(def_cnt, dk, 0) + 1)
+                let d = map_get_i64(f, p + "_d")
+                while d >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                def_cnt[d] = def_cnt[d] + 1
             }
             if opt_uses_a(op) {
-                let ak = i64_to_str(map_get_i64(f, p + "_a"))
-                map_set_i64(use_cnt, ak, map_get_or(use_cnt, ak, 0) + 1)
+                let a = map_get_i64(f, p + "_a")
+                while a >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                use_cnt[a] = use_cnt[a] + 1
             }
             if opt_uses_b(op) {
-                let bk = i64_to_str(map_get_i64(f, p + "_b"))
-                map_set_i64(use_cnt, bk, map_get_or(use_cnt, bk, 0) + 1)
+                let b = map_get_i64(f, p + "_b")
+                while b >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                use_cnt[b] = use_cnt[b] + 1
             }
             if op == "RET" {
-                let rk = i64_to_str(map_get_i64(f, p + "_d"))
-                map_set_i64(use_cnt, rk, map_get_or(use_cnt, rk, 0) + 1)
+                let r = map_get_i64(f, p + "_d")
+                while r >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                use_cnt[r] = use_cnt[r] + 1
             } else if op == "CALL" {
                 let argc = map_get_i64(f, p + "_argc")
                 var j: i64 = 0
                 while j < argc {
-                    let avk = i64_to_str(map_get_i64(f, p + "_arg" + i64_to_str(j)))
-                    map_set_i64(use_cnt, avk, map_get_or(use_cnt, avk, 0) + 1)
+                    let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                    while av >= len(def_cnt) { push(def_cnt, 0); push(use_cnt, 0) }
+                    use_cnt[av] = use_cnt[av] + 1
                     j = j + 1
                 }
             }
             k = k + 1
         }
+        let fnr = len(def_cnt)
         var w: i64 = 0
         var changed: i64 = 0
         k = 0
@@ -4313,8 +4441,7 @@ fn opt_coalesce_copies_fn(f: i64) -> void {
                     let tmp_r = map_get_i64(f, p + "_d")
                     let dst_r = map_get_i64(f, p1 + "_d")
                     let ca = map_get_i64(f, p1 + "_a")
-                    let tk = i64_to_str(tmp_r)
-                    if ca == tmp_r && dst_r != tmp_r && map_get_or(def_cnt, tk, 0) == 1 && map_get_or(use_cnt, tk, 0) == 1 {
+                    if ca == tmp_r && dst_r != tmp_r && tmp_r >= 0 && tmp_r < fnr && def_cnt[tmp_r] == 1 && use_cnt[tmp_r] == 1 {
                         if w != k { opt_copy_inst(f, w, k) }
                         map_set_i64(f, "i" + i64_to_str(w) + "_d", dst_r)
                         w = w + 1
@@ -4367,21 +4494,28 @@ fn opt_arm_kills_reg(f: i64, lo: i64, hi: i64, r: i64) -> bool {
 fn opt_dead_write_fn(f: i64) -> void {
     let icnt = map_get_i64(f, "icnt")
     if icnt < 2 { return }
-    let lbl_refs = map_new()
+    let nlbls = map_get_i64(f, "nlbls")
+    var lbl_refs: [i64] = []
+    var zi: i64 = 0
+    while zi < nlbls { push(lbl_refs, 0); zi = zi + 1 }
+    var drop: [i64] = []
+    zi = 0
+    while zi < icnt { push(drop, 0); zi = zi + 1 }
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
         if op == "JMP" {
-            let dk = i64_to_str(map_get_i64(f, p + "_d"))
-            map_set_i64(lbl_refs, dk, map_get_or(lbl_refs, dk, 0) + 1)
+            let ld = map_get_i64(f, p + "_d")
+            while ld >= len(lbl_refs) { push(lbl_refs, 0) }
+            lbl_refs[ld] = lbl_refs[ld] + 1
         } else if op == "JMP_Z" {
-            let bk = i64_to_str(map_get_i64(f, p + "_b"))
-            map_set_i64(lbl_refs, bk, map_get_or(lbl_refs, bk, 0) + 1)
+            let lb = map_get_i64(f, p + "_b")
+            while lb >= len(lbl_refs) { push(lbl_refs, 0) }
+            lbl_refs[lb] = lbl_refs[lb] + 1
         }
         k = k + 1
     }
-    let drop = map_new()
     var changed: i64 = 0
     k = 0
     while k < icnt {
@@ -4400,9 +4534,10 @@ fn opt_dead_write_fn(f: i64) -> void {
                     break
                 }
                 if sop == "JMP_Z" {
-                    // Check diamond if/else right here where both arms overwrite r before reading
                     let l_else = map_get_i64(f, sp + "_b")
-                    if map_get_or(lbl_refs, i64_to_str(l_else), 0) == 1 {
+                    var re_else: i64 = 0
+                    if l_else >= 0 && l_else < len(lbl_refs) { re_else = lbl_refs[l_else] }
+                    if re_else == 1 {
                         var ti = s + 1
                         var l_end: i64 = -1
                         var jmp_pos: i64 = -1
@@ -4416,7 +4551,9 @@ fn opt_dead_write_fn(f: i64) -> void {
                             if top == "LABEL" || top == "JMP_Z" || top == "RET" || top == "EXIT" { break }
                             ti = ti + 1
                         }
-                        if jmp_pos >= 0 && jmp_pos + 1 < icnt && map_get_or(lbl_refs, i64_to_str(l_end), 0) == 1 {
+                        var re_end: i64 = 0
+                        if l_end >= 0 && l_end < len(lbl_refs) { re_end = lbl_refs[l_end] }
+                        if jmp_pos >= 0 && jmp_pos + 1 < icnt && re_end == 1 {
                             let elp = "i" + i64_to_str(jmp_pos + 1)
                             if map_get_str(f, elp + "_op") == "LABEL" && map_get_i64(f, elp + "_d") == l_else {
                                 var ei = jmp_pos + 2
@@ -4442,7 +4579,7 @@ fn opt_dead_write_fn(f: i64) -> void {
                 s = s + 1
             }
             if dead == 1 {
-                map_set_i64(drop, i64_to_str(k), 1)
+                drop[k] = 1
                 changed = 1
             }
         }
@@ -4452,7 +4589,7 @@ fn opt_dead_write_fn(f: i64) -> void {
     var w: i64 = 0
     k = 0
     while k < icnt {
-        if map_get_or(drop, i64_to_str(k), 0) == 0 {
+        if drop[k] == 0 {
             if w != k { opt_copy_inst(f, w, k) }
             w = w + 1
         }
@@ -4579,26 +4716,33 @@ fn opt_sroa_fn(f: i64) -> void {
         pk = pk + 1
     }
     if has_vn == 0 { return }
-    let def_cnt = map_new()
-    let c_val = map_new()
-    let c_ok = map_new()
+    var nr = map_get_i64(f, "nregs")
+    let np = map_get_i64(f, "nparams")
+    if np > nr { nr = np }
+    var def_cnt: [i64] = []
+    var c_val: [i64] = []
+    var c_ok: [i64] = []
+    var zi: i64 = 0
+    while zi < nr { push(def_cnt, 0); push(c_val, 0); push(c_ok, 0); zi = zi + 1 }
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
         if opt_writes_d(op) {
-            let dk = i64_to_str(map_get_i64(f, p + "_d"))
-            let dc = map_get_or(def_cnt, dk, 0) + 1
-            map_set_i64(def_cnt, dk, dc)
+            let d = map_get_i64(f, p + "_d")
+            while d >= len(def_cnt) { push(def_cnt, 0); push(c_val, 0); push(c_ok, 0) }
+            let dc = def_cnt[d] + 1
+            def_cnt[d] = dc
             if op == "CONST_I64" && dc == 1 {
-                map_set_i64(c_ok, dk, 1)
-                map_set_i64(c_val, dk, map_get_i64(f, p + "_a"))
+                c_ok[d] = 1
+                c_val[d] = map_get_i64(f, p + "_a")
             } else {
-                map_set_i64(c_ok, dk, 0)
+                c_ok[d] = 0
             }
         }
         k = k + 1
     }
+    let fnr = len(def_cnt)
     var nreg = map_get_i64(f, "nregs")
     let repl_op = map_new()
     let repl_d = map_new()
@@ -4614,8 +4758,7 @@ fn opt_sroa_fn(f: i64) -> void {
             continue
         }
         let s_r = map_get_i64(f, p + "_d")
-        let sk = i64_to_str(s_r)
-        if map_get_or(def_cnt, sk, 0) != 1 || map_get_or(drop_k, i64_to_str(k), 0) == 1 {
+        if s_r < 0 || s_r >= fnr || def_cnt[s_r] != 1 || map_get_or(drop_k, i64_to_str(k), 0) == 1 {
             k = k + 1
             continue
         }
@@ -4646,15 +4789,15 @@ fn opt_sroa_fn(f: i64) -> void {
                         nfields = nfields + 1
                     } else if cn == "__rt_vec_get" && ac == 2 {
                         seen_non_push = 1
-                        let ik = i64_to_str(map_get_i64(f, jp + "_arg1"))
-                        if map_get_or(c_ok, ik, 0) != 1 { ok_s = 0; break }
-                        let iv = map_get_i64(c_val, ik)
+                        let idx_r = map_get_i64(f, jp + "_arg1")
+                        if idx_r < 0 || idx_r >= fnr || c_ok[idx_r] != 1 { ok_s = 0; break }
+                        let iv = c_val[idx_r]
                         if iv < 0 || iv >= nfields { ok_s = 0; break }
                     } else if cn == "__rt_vec_set" && ac == 3 {
                         seen_non_push = 1
-                        let ik = i64_to_str(map_get_i64(f, jp + "_arg1"))
-                        if map_get_or(c_ok, ik, 0) != 1 { ok_s = 0; break }
-                        let iv = map_get_i64(c_val, ik)
+                        let idx_r = map_get_i64(f, jp + "_arg1")
+                        if idx_r < 0 || idx_r >= fnr || c_ok[idx_r] != 1 { ok_s = 0; break }
+                        let iv = c_val[idx_r]
                         if iv < 0 || iv >= nfields { ok_s = 0; break }
                     } else {
                         ok_s = 0
@@ -4710,12 +4853,12 @@ fn opt_sroa_fn(f: i64) -> void {
                     map_set_i64(repl_a, jk, map_get_i64(f, jp + "_arg1"))
                     pidx = pidx + 1
                 } else if cn == "__rt_vec_get" {
-                    let iv = map_get_i64(c_val, i64_to_str(map_get_i64(f, jp + "_arg1")))
+                    let iv = c_val[map_get_i64(f, jp + "_arg1")]
                     map_set_str(repl_op, jk, "COPY")
                     map_set_i64(repl_d, jk, map_get_i64(f, jp + "_d"))
                     map_set_i64(repl_a, jk, sf_base + iv)
                 } else if cn == "__rt_vec_set" {
-                    let iv = map_get_i64(c_val, i64_to_str(map_get_i64(f, jp + "_arg1")))
+                    let iv = c_val[map_get_i64(f, jp + "_arg1")]
                     map_set_str(repl_op, jk, "COPY")
                     map_set_i64(repl_d, jk, sf_base + iv)
                     map_set_i64(repl_a, jk, map_get_i64(f, jp + "_arg2"))
@@ -5019,10 +5162,24 @@ fn opt_ctfe_program(ir: i64) -> void {
     while i < fc {
         let f = map_get_i64(ir, "fn_" + i64_to_str(i))
         let icnt = map_get_i64(f, "icnt")
+        var has_pure_call: i64 = 0
+        var k: i64 = 0
+        while k < icnt {
+            let p = "i" + i64_to_str(k)
+            if map_get_str(f, p + "_op") == "CALL" && map_get_or(pure_fns, map_get_str(f, p + "_s"), 0) == 1 {
+                has_pure_call = 1
+                break
+            }
+            k = k + 1
+        }
+        if has_pure_call == 0 {
+            i = i + 1
+            continue
+        }
         let def_cnt = map_new()
         let c_ok = map_new()
         let c_val = map_new()
-        var k: i64 = 0
+        k = 0
         while k < icnt {
             let p = "i" + i64_to_str(k)
             let op = map_get_str(f, p + "_op")
@@ -5614,28 +5771,43 @@ fn ra_extend(ra: i64, v: i64, pos: i64) -> void {
 fn arm64_regalloc(f: i64) -> i64 {
     let ra = map_new()
     let np = map_get_i64(f, "nparams")
-    let nregs = map_get_i64(f, "nregs")
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    let nlbls = map_get_i64(f, "nlbls")
     let icnt = map_get_i64(f, "icnt")
 
-    // Params are live from instruction 0
+    var vs_arr: [i64] = []
+    var ve_arr: [i64] = []
+    var def_arr: [i64] = []
+    var has_c_arr: [i64] = []
+    var cval_arr: [i64] = []
+    var zi: i64 = 0
+    while zi < nr {
+        push(vs_arr, -1)
+        push(ve_arr, -1)
+        push(def_arr, 0)
+        push(has_c_arr, 0)
+        push(cval_arr, 0)
+        zi = zi + 1
+    }
+    var lbl_pos_arr: [i64] = []
+    zi = 0
+    while zi < nlbls {
+        push(lbl_pos_arr, -1)
+        zi = zi + 1
+    }
+
+    // Params are live from instruction 0 and have 1 def
     var p0: i64 = 0
     while p0 < np {
-        ra_extend(ra, p0, 0)
+        vs_arr[p0] = 0
+        ve_arr[p0] = 0
+        def_arr[p0] = 1
         p0 = p0 + 1
     }
 
-    // Track single-def counts and label positions + call sites
-    let def_cnt = map_new()
-    p0 = 0
-    while p0 < np {
-        map_set_i64(def_cnt, i64_to_str(p0), 1)
-        p0 = p0 + 1
-    }
-    let lbl_pos = map_new()
-    let call_sites: [i64] = []
-    var calls: [i64] = call_sites
+    var calls: [i64] = []
     var has_call: i64 = 0
-
     var k: i64 = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
@@ -5644,57 +5816,80 @@ fn arm64_regalloc(f: i64) -> i64 {
         let a = map_get_i64(f, p + "_a")
         let b = map_get_i64(f, p + "_b")
         if op == "LABEL" {
-            map_set_i64(lbl_pos, i64_to_str(d), k)
+            while d >= len(lbl_pos_arr) { push(lbl_pos_arr, -1) }
+            lbl_pos_arr[d] = k
         }
         if op == "CALL" || op == "PRINT_I64" || op == "PRINT_STR" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" {
             has_call = 1
             push(calls, k)
         }
         if opt_writes_d(op) {
-            ra_extend(ra, d, k)
-            let dk = i64_to_str(d)
-            map_set_i64(def_cnt, dk, map_get_or(def_cnt, dk, 0) + 1)
+            while d >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
+            if vs_arr[d] < 0 { vs_arr[d] = k; ve_arr[d] = k }
+            else {
+                if k < vs_arr[d] { vs_arr[d] = k }
+                if k > ve_arr[d] { ve_arr[d] = k }
+            }
+            def_arr[d] = def_arr[d] + 1
         }
         if opt_uses_a(op) {
-            ra_extend(ra, a, k)
+            while a >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
+            if vs_arr[a] < 0 { vs_arr[a] = k; ve_arr[a] = k }
+            else {
+                if k < vs_arr[a] { vs_arr[a] = k }
+                if k > ve_arr[a] { ve_arr[a] = k }
+            }
         }
         if opt_uses_b(op) {
-            ra_extend(ra, b, k)
+            while b >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
+            if vs_arr[b] < 0 { vs_arr[b] = k; ve_arr[b] = k }
+            else {
+                if k < vs_arr[b] { vs_arr[b] = k }
+                if k > ve_arr[b] { ve_arr[b] = k }
+            }
         }
         if op == "RET" {
-            ra_extend(ra, d, k)
+            while d >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
+            if vs_arr[d] < 0 { vs_arr[d] = k; ve_arr[d] = k }
+            else {
+                if k < vs_arr[d] { vs_arr[d] = k }
+                if k > ve_arr[d] { ve_arr[d] = k }
+            }
         }
         if op == "CALL" {
             let argc = map_get_i64(f, p + "_argc")
             var j: i64 = 0
             while j < argc {
-                ra_extend(ra, map_get_i64(f, p + "_arg" + i64_to_str(j)), k)
+                let av_j = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                while av_j >= len(vs_arr) { push(vs_arr, -1); push(ve_arr, -1); push(def_arr, 0); push(has_c_arr, 0); push(cval_arr, 0) }
+                if vs_arr[av_j] < 0 { vs_arr[av_j] = k; ve_arr[av_j] = k }
+                else {
+                    if k < vs_arr[av_j] { vs_arr[av_j] = k }
+                    if k > ve_arr[av_j] { ve_arr[av_j] = k }
+                }
                 j = j + 1
             }
         }
         k = k + 1
     }
+    let fnr = len(vs_arr)
 
-    // Extend intervals across loop back-edges (JMP/JMP_Z jumping backward to earlier LABEL)
+    // Extend intervals across loop back-edges (pure array scan, zero hash maps!)
     k = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
         let op = map_get_str(f, p + "_op")
         var tgt: i64 = -1
-        if op == "JMP" { tgt = d_or_lbl(f, p, 0) }
-        else if op == "JMP_Z" { tgt = d_or_lbl(f, p, 1) }
-        if tgt >= 0 && map_has(lbl_pos, i64_to_str(tgt)) {
-            let lp = map_get_i64(lbl_pos, i64_to_str(tgt))
-            if lp < k {
+        if op == "JMP" { tgt = map_get_i64(f, p + "_d") }
+        else if op == "JMP_Z" { tgt = map_get_i64(f, p + "_b") }
+        if tgt >= 0 && tgt < len(lbl_pos_arr) {
+            let lp = lbl_pos_arr[tgt]
+            if lp >= 0 && lp < k {
                 var v: i64 = 0
-                while v < nregs {
-                    let vk = i64_to_str(v)
-                    if map_has(ra, "start_" + vk) && map_get_or(ra, "has_c_" + vk, 0) == 0 {
-                        let vs = map_get_i64(ra, "start_" + vk)
-                        let ve = map_get_i64(ra, "end_" + vk)
-                        if vs <= lp && ve >= lp && ve < k {
-                            map_set_i64(ra, "end_" + vk, k)
-                        }
+                while v < fnr {
+                    let vs = vs_arr[v]
+                    if vs >= 0 && vs <= lp && ve_arr[v] >= lp && ve_arr[v] < k {
+                        ve_arr[v] = k
                     }
                     v = v + 1
                 }
@@ -5707,40 +5902,44 @@ fn arm64_regalloc(f: i64) -> i64 {
     k = 0
     while k < icnt {
         let p = "i" + i64_to_str(k)
-        let op = map_get_str(f, p + "_op")
-        if op == "CONST_I64" {
+        if map_get_str(f, p + "_op") == "CONST_I64" {
             let d = map_get_i64(f, p + "_d")
-            let dk = i64_to_str(d)
-            if map_get_or(def_cnt, dk, 0) == 1 {
-                map_set_i64(ra, "has_c_" + dk, 1)
-                map_set_i64(ra, "cval_" + dk, map_get_i64(f, p + "_a"))
+            if d >= 0 && d < fnr && def_arr[d] == 1 {
+                has_c_arr[d] = 1
+                cval_arr[d] = map_get_i64(f, p + "_a")
             }
         }
         k = k + 1
     }
 
     // Collect active intervals and sort by start position (insertion sort)
-    let ord_v: [i64] = []
-    var ov: [i64] = ord_v
+    var ov: [i64] = []
+    var cross_arr: [i64] = []
     var v: i64 = 0
-    while v < nregs {
-        let vk = i64_to_str(v)
-        if map_has(ra, "start_" + vk) && map_get_or(ra, "has_c_" + vk, 0) == 0 {
-            let vs = map_get_i64(ra, "start_" + vk)
-            let ve = map_get_i64(ra, "end_" + vk)
+    let ncalls = len(calls)
+    while v < fnr {
+        if vs_arr[v] >= 0 && has_c_arr[v] == 0 {
+            let vs = vs_arr[v]
+            let ve = ve_arr[v]
             var cross: i64 = 0
             var ci: i64 = 0
-            while ci < len(calls) {
+            while ci < ncalls {
                 let cs = calls[ci]
-                if (vs < cs || (v < map_get_i64(f, "nparams") && cs == 0)) && ve > cs {
+                if (vs < cs || (v < np && cs == 0)) && ve > cs {
                     cross = 1
                     break
                 }
                 ci = ci + 1
             }
-            map_set_i64(ra, "cross_" + vk, cross)
+            push(cross_arr, cross)
             push(ov, v)
         } else {
+            push(cross_arr, 0)
+            let vk = i64_to_str(v)
+            if has_c_arr[v] == 1 {
+                map_set_i64(ra, "has_c_" + vk, 1)
+                map_set_i64(ra, "cval_" + vk, cval_arr[v])
+            }
             map_set_i64(ra, "loc_" + vk, -1)
         }
         v = v + 1
@@ -5748,9 +5947,9 @@ fn arm64_regalloc(f: i64) -> i64 {
     var si: i64 = 1
     while si < len(ov) {
         let cur_v = ov[si]
-        let cur_s = map_get_i64(ra, "start_" + i64_to_str(cur_v))
+        let cur_s = vs_arr[cur_v]
         var sj = si - 1
-        while sj >= 0 && map_get_i64(ra, "start_" + i64_to_str(ov[sj])) > cur_s {
+        while sj >= 0 && vs_arr[ov[sj]] > cur_s {
             ov[sj + 1] = ov[sj]
             sj = sj - 1
         }
@@ -5758,16 +5957,15 @@ fn arm64_regalloc(f: i64) -> i64 {
         si = si + 1
     }
 
-    // Register pools:
-    //   callee-saved: x19..x27 (9 regs)
-    //   caller-saved: x12..x15 (4 regs, never live across CALL/PRINT)
-    let active_v: [i64] = []
-    var av: [i64] = active_v
-    let active_r: [i64] = []
-    var ar: [i64] = active_r
-    let active_e: [i64] = []
-    var ae: [i64] = active_e
-    var reg_busy = map_new()
+    // Register pools: callee-saved x19..x27 (9 regs), caller-saved x12..x15 (4 regs)
+    // Logical active list (no per-vreg array reallocation!)
+    var av: [i64] = []
+    var ar: [i64] = []
+    var ae: [i64] = []
+    var av_len: i64 = 0
+    var reg_busy: [i64] = []
+    zi = 0
+    while zi < 32 { push(reg_busy, 0); zi = zi + 1 }
     var nspills: i64 = 0
     var max_callee: i64 = -1
 
@@ -5775,48 +5973,36 @@ fn arm64_regalloc(f: i64) -> i64 {
     while oi < len(ov) {
         let rv = ov[oi]
         let rvk = i64_to_str(rv)
-        let rs = map_get_i64(ra, "start_" + rvk)
-        let re = map_get_i64(ra, "end_" + rvk)
-        let rcross = map_get_i64(ra, "cross_" + rvk)
+        let rs = vs_arr[rv]
+        let re = ve_arr[rv]
+        let rcross = cross_arr[rv]
+        map_set_i64(ra, "start_" + rvk, rs)
+        map_set_i64(ra, "end_" + rvk, re)
+        map_set_i64(ra, "cross_" + rvk, rcross)
 
-        // Expire intervals that strictly ended before rs (never expire active param/use at same pos)
+        // Expire intervals strictly ended before rs (in-place compaction)
         var ai: i64 = 0
         var nw: i64 = 0
-        while ai < len(av) {
+        while ai < av_len {
             if ae[ai] < rs {
-                map_set_i64(reg_busy, i64_to_str(ar[ai]), 0)
+                reg_busy[ar[ai]] = 0
             } else {
-                av[nw] = av[ai]
-                ar[nw] = ar[ai]
-                ae[nw] = ae[ai]
+                if nw != ai {
+                    av[nw] = av[ai]
+                    ar[nw] = ar[ai]
+                    ae[nw] = ae[ai]
+                }
                 nw = nw + 1
             }
             ai = ai + 1
         }
-        // Shrink logical active list
-        let nav: [i64] = []
-        var nav2: [i64] = nav
-        let nar: [i64] = []
-        var nar2: [i64] = nar
-        let nae: [i64] = []
-        var nae2: [i64] = nae
-        ai = 0
-        while ai < nw {
-            push(nav2, av[ai])
-            push(nar2, ar[ai])
-            push(nae2, ae[ai])
-            ai = ai + 1
-        }
-        av = nav2
-        ar = nar2
-        ae = nae2
+        av_len = nw
 
-        // Try to allocate a physical register
         var chosen: i64 = -1
         if rcross == 0 {
             var r_try: i64 = 12
             while r_try <= 15 {
-                if map_get_or(reg_busy, i64_to_str(r_try), 0) == 0 {
+                if reg_busy[r_try] == 0 {
                     chosen = r_try
                     break
                 }
@@ -5826,7 +6012,7 @@ fn arm64_regalloc(f: i64) -> i64 {
         if chosen < 0 {
             var r_try: i64 = 19
             while r_try <= 27 {
-                if map_get_or(reg_busy, i64_to_str(r_try), 0) == 0 {
+                if reg_busy[r_try] == 0 {
                     chosen = r_try
                     let idx_c = r_try - 19
                     if idx_c > max_callee { max_callee = idx_c }
@@ -5837,10 +6023,17 @@ fn arm64_regalloc(f: i64) -> i64 {
         }
         if chosen >= 0 {
             map_set_i64(ra, "loc_" + rvk, chosen)
-            map_set_i64(reg_busy, i64_to_str(chosen), 1)
-            push(av, rv)
-            push(ar, chosen)
-            push(ae, re)
+            reg_busy[chosen] = 1
+            if av_len < len(av) {
+                av[av_len] = rv
+                ar[av_len] = chosen
+                ae[av_len] = re
+            } else {
+                push(av, rv)
+                push(ar, chosen)
+                push(ae, re)
+            }
+            av_len = av_len + 1
         } else {
             map_set_i64(ra, "loc_" + rvk, -1)
             map_set_i64(ra, "spill_" + rvk, nspills)
@@ -7365,19 +7558,19 @@ fn emit_runtime_routines(st: i64) -> void {
     // ── Dynamic arrays ([i64] / [str]) backed by mmap bump arena x28 ─────────
     // Header (24B): [hdr+0]=data_ptr, [hdr+8]=len, [hdr+16]=cap
 
-    // __rt_vec_new() -> hdr: x0
+    // __rt_vec_new() -> hdr: x0 (initial cap=64 to avoid realloc churn in compiler passes)
     ac_reg_fn(st, "__rt_vec_new")
     let _vnf0 = ac_emit(st, arm_ldr_slot(9, 28, 0))   // cur
     let _vnf1 = ac_emit(st, arm_ldr_slot(10, 28, 1))  // end
-    let _vnf2 = ac_emit(st, arm_add_imm(11, 9, 152))  // 24B hdr + 128B data
+    let _vnf2 = ac_emit(st, arm_add_imm(11, 9, 536))  // 24B hdr + 512B data (64*8)
     let _vnf3 = ac_emit(st, arm_cmp_reg(11, 10))
     let vn_slow = ac_emit(st, arm_b_cond(12, 0))
     let _vnf4 = ac_emit(st, arm_str_slot(11, 28, 0))
     let _vnf5 = ac_emit(st, arm_add_imm(12, 9, 24))
     let _vnf6 = ac_emit(st, arm_str_slot(12, 9, 0))   // hdr->data
     let _vnf7 = ac_emit(st, arm_str_slot(31, 9, 1))   // hdr->len = 0
-    let _vnf8 = ac_emit(st, arm_movz(10, 16))
-    let _vnf9 = ac_emit(st, arm_str_slot(10, 9, 2))   // hdr->cap = 16
+    let _vnf8 = ac_emit(st, arm_movz(10, 64))
+    let _vnf9 = ac_emit(st, arm_str_slot(10, 9, 2))   // hdr->cap = 64
     let _vnfa = ac_emit(st, arm_mov_reg(0, 9))
     let _vnfr = ac_emit(st, arm_ret())
     ac_patch(st, vn_slow, arm_b_cond(12, ac_pc(st) - vn_slow))
@@ -7387,14 +7580,14 @@ fn emit_runtime_routines(st: i64) -> void {
     let bl_vn1 = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_vn1, "__rt_alloc", 0)
     let _vn3 = ac_emit(st, arm_str_slot(0, 31, 0)) // hdr
-    let _vn4 = ac_emit(st, arm_movz(0, 128))       // cap=16 * 8
+    let _vn4 = ac_emit(st, arm_movz(0, 512))       // cap=64 * 8
     let bl_vn2 = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_vn2, "__rt_alloc", 0)
     let _vn5 = ac_emit(st, arm_ldr_slot(9, 31, 0)) // hdr
     let _vn6 = ac_emit(st, arm_str_slot(0, 9, 0))  // hdr->data = buf
     let _vn7 = ac_emit(st, arm_str_slot(31, 9, 1)) // hdr->len = 0
-    let _vn8 = ac_emit(st, arm_movz(10, 16))
-    let _vn9 = ac_emit(st, arm_str_slot(10, 9, 2)) // hdr->cap = 16
+    let _vn8 = ac_emit(st, arm_movz(10, 64))
+    let _vn9 = ac_emit(st, arm_str_slot(10, 9, 2)) // hdr->cap = 64
     let _vna = ac_emit(st, arm_mov_reg(0, 9))
     let _vnx0 = ac_emit(st, arm_add_sp(16))
     let _vnx1 = ac_emit(st, arm_ldp_fp_lr_post())
@@ -7631,6 +7824,8 @@ fn emit_runtime_routines(st: i64) -> void {
     let _ms2 = ac_emit(st, arm_str_slot(0, 31, 0))
     let _ms3 = ac_emit(st, arm_str_slot(1, 31, 1))
     let _ms4 = ac_emit(st, arm_str_slot(2, 31, 2))
+    let _ms5 = ac_emit(st, arm_str_slot(6, 31, 3))
+    let _ms6 = ac_emit(st, arm_str_slot(7, 31, 7))
     let _mg4 = ac_emit(st, arm_ldr_slot(11, 0, 0))
     let _mg5 = ac_emit(st, arm_str_slot(11, 31, 5))
     let _mg6 = ac_emit(st, arm_ldr_slot(10, 0, 2))
@@ -7681,57 +7876,54 @@ fn emit_runtime_routines(st: i64) -> void {
     let _rhr0 = ac_emit(st, arm_ldr_slot(0, 31, 0))
     let _rhr1 = ac_emit(st, arm_ldr_slot(1, 31, 1))
     let _rhr2 = ac_emit(st, arm_ldr_slot(2, 31, 2))
+    let _rhr6 = ac_emit(st, arm_ldr_slot(6, 31, 3))
+    let _rhr7 = ac_emit(st, arm_ldr_slot(7, 31, 7))
     let _msx0 = ac_emit(st, arm_add_sp(64))
     let _msx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _msx2 = ac_emit(st, arm_b(ms_fast_start - ac_pc(st)))
 
-    // __rt_map_set_i64(m: x0, k: x1, v: x2)
+    // __rt_map_set_i64(m: x0, k: x1, v: x2) — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_set_i64")
-    let _si0 = ac_emit(st, arm_stp_fp_lr_pre())
-    let _si1 = ac_emit(st, arm_sub_sp(16))
-    let _si2 = ac_emit(st, arm_str_slot(2, 31, 0))
-    let _si3 = ac_emit(st, arm_movz(2, 1))
+    let _si0 = ac_emit(st, arm_mov_reg(6, 2))
+    let _si1 = ac_emit(st, arm_mov_reg(7, 30))
+    let _si2 = ac_emit(st, arm_movz(2, 1))
     let bl_si = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_si, "__rt_map_slot", 0)
-    let _si4 = ac_emit(st, arm_ldr_slot(9, 31, 0))
-    let _si5 = ac_emit(st, arm_str_slot(9, 0, 2))
-    let _six0 = ac_emit(st, arm_add_sp(16))
-    let _six1 = ac_emit(st, arm_ldp_fp_lr_post())
-    let _six2 = ac_emit(st, arm_ret())
+    let _si3 = ac_emit(st, arm_str_slot(6, 0, 2))
+    let _si4 = ac_emit(st, arm_mov_reg(30, 7))
+    let _si5 = ac_emit(st, arm_ret())
 
-    // __rt_map_get_i64(m: x0, k: x1) -> i64: x0
+    // __rt_map_get_i64(m: x0, k: x1) -> i64: x0 — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_get_i64")
-    let _gi0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _gi0 = ac_emit(st, arm_mov_reg(7, 30))
     let _gi1 = ac_emit(st, arm_movz(2, 0))
     let bl_gi = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_gi, "__rt_map_slot", 0)
     let gi_m = ac_emit(st, arm_cbz(0, 0))
     let _gi2 = ac_emit(st, arm_ldr_slot(0, 0, 2))
     ac_patch(st, gi_m, arm_cbz(0, ac_pc(st) - gi_m))
-    let _gi3 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _gi3 = ac_emit(st, arm_mov_reg(30, 7))
     let _gi4 = ac_emit(st, arm_ret())
 
-    // __rt_map_get_or(m: x0, k: x1, def: x2) -> i64: x0
+    // __rt_map_get_or(m: x0, k: x1, def: x2) -> i64: x0 — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_get_or")
-    let _go0 = ac_emit(st, arm_stp_fp_lr_pre())
-    let _go1 = ac_emit(st, arm_sub_sp(16))
-    let _go2 = ac_emit(st, arm_str_slot(2, 31, 0))
-    let _go3 = ac_emit(st, arm_movz(2, 0))
+    let _go0 = ac_emit(st, arm_mov_reg(6, 2))
+    let _go1 = ac_emit(st, arm_mov_reg(7, 30))
+    let _go2 = ac_emit(st, arm_movz(2, 0))
     let bl_go = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_go, "__rt_map_slot", 0)
     let go_m = ac_emit(st, arm_cbz(0, 0))
-    let _go4 = ac_emit(st, arm_ldr_slot(0, 0, 2))
+    let _go3 = ac_emit(st, arm_ldr_slot(0, 0, 2))
     let go_ok = ac_emit(st, arm_b(0))
     ac_patch(st, go_m, arm_cbz(0, ac_pc(st) - go_m))
-    let _go5 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _go4 = ac_emit(st, arm_mov_reg(0, 6))
     ac_patch(st, go_ok, arm_b(ac_pc(st) - go_ok))
-    let _gox0 = ac_emit(st, arm_add_sp(16))
-    let _gox1 = ac_emit(st, arm_ldp_fp_lr_post())
-    let _gox2 = ac_emit(st, arm_ret())
+    let _go5 = ac_emit(st, arm_mov_reg(30, 7))
+    let _go6 = ac_emit(st, arm_ret())
 
-    // __rt_map_inc(m: x0, k: x1) -> new_val: x0
+    // __rt_map_inc(m: x0, k: x1) -> new_val: x0 — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_inc")
-    let _in0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _in0 = ac_emit(st, arm_mov_reg(7, 30))
     let _in1 = ac_emit(st, arm_movz(2, 1))
     let bl_in = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_in, "__rt_map_slot", 0)
@@ -7739,18 +7931,18 @@ fn emit_runtime_routines(st: i64) -> void {
     let _in3 = ac_emit(st, arm_add_imm(9, 9, 1))
     let _in4 = ac_emit(st, arm_str_slot(9, 0, 2))
     let _in5 = ac_emit(st, arm_mov_reg(0, 9))
-    let _in6 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _in6 = ac_emit(st, arm_mov_reg(30, 7))
     let _in7 = ac_emit(st, arm_ret())
 
-    // __rt_map_has(m: x0, k: x1) -> bool: x0
+    // __rt_map_has(m: x0, k: x1) -> bool: x0 — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_has")
-    let _mh_0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _mh_0 = ac_emit(st, arm_mov_reg(7, 30))
     let _mh_1 = ac_emit(st, arm_movz(2, 0))
     let bl_mh = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_mh, "__rt_map_slot", 0)
     let _mh_2 = ac_emit(st, arm_cmp_reg(0, 31))
     let _mh_3 = ac_emit(st, arm_cset(0, 1)) // NE
-    let _mh_4 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _mh_4 = ac_emit(st, arm_mov_reg(30, 7))
     let _mh_5 = ac_emit(st, arm_ret())
 
     // __rt_map_len(m: x0) -> i64: x0
@@ -7760,23 +7952,20 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, ml_n, arm_cbz(0, ac_pc(st) - ml_n))
     let _ml1 = ac_emit(st, arm_ret())
 
-    // __rt_map_set_str(m: x0, k: x1, v: x2)
+    // __rt_map_set_str(m: x0, k: x1, v: x2) — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_set_str")
-    let _ss_0 = ac_emit(st, arm_stp_fp_lr_pre())
-    let _ss_1 = ac_emit(st, arm_sub_sp(16))
-    let _ss_2 = ac_emit(st, arm_str_slot(2, 31, 0))
-    let _ss_3 = ac_emit(st, arm_movz(2, 1))
+    let _ss_0 = ac_emit(st, arm_mov_reg(6, 2))
+    let _ss_1 = ac_emit(st, arm_mov_reg(7, 30))
+    let _ss_2 = ac_emit(st, arm_movz(2, 1))
     let bl_ss = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_ss, "__rt_map_slot", 0)
-    let _ss_4 = ac_emit(st, arm_ldr_slot(9, 31, 0))
-    let _ss_5 = ac_emit(st, arm_str_slot(9, 0, 3))
-    let _ssx0 = ac_emit(st, arm_add_sp(16))
-    let _ssx1 = ac_emit(st, arm_ldp_fp_lr_post())
-    let _ssx2 = ac_emit(st, arm_ret())
+    let _ss_3 = ac_emit(st, arm_str_slot(6, 0, 3))
+    let _ss_4 = ac_emit(st, arm_mov_reg(30, 7))
+    let _ss_5 = ac_emit(st, arm_ret())
 
-    // __rt_map_get_str(m: x0, k: x1) -> str: x0
+    // __rt_map_get_str(m: x0, k: x1) -> str: x0 — zero-frame leaf wrapper
     ac_reg_fn(st, "__rt_map_get_str")
-    let _gs0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _gs0 = ac_emit(st, arm_mov_reg(7, 30))
     let _gs1 = ac_emit(st, arm_movz(2, 0))
     let bl_gs = ac_emit(st, arm_bl(0))
     ac_bl_fixup(st, bl_gs, "__rt_map_slot", 0)
@@ -7787,7 +7976,7 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, gs_m1, arm_cbz(0, gs_epc - gs_m1))
     ac_emit_adr_empty(st, 0)
     ac_patch(st, gs_ok, arm_cbnz(0, ac_pc(st) - gs_ok))
-    let _gs3 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _gs3 = ac_emit(st, arm_mov_reg(30, 7))
     let _gs4 = ac_emit(st, arm_ret())
 
     // __rt_map_keys(m: x0) -> vec_hdr: x0
@@ -8494,8 +8683,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
     }
 
     let sc = map_get_i64(ir, "str_cnt")
+    var total_ir_icnt: i64 = 0
+    var tfi: i64 = 0
+    let tfc = map_get_i64(ir, "fn_cnt")
+    while tfi < tfc {
+        total_ir_icnt = total_ir_icnt + map_get_i64(map_get_i64(ir, "fn_" + i64_to_str(tfi)), "icnt")
+        tfi = tfi + 1
+    }
+    var use_direct_cs: i64 = 0
+    if use_rt_i == 1 && sc < 4096 && total_ir_icnt < 60000 { use_direct_cs = 1 }
     var ps_adr_pc: i64 = -1
     var cs_adr_pcs: [i64] = []
+    var cs_adr_sids: [i64] = []
+    var cs_adr_drs: [i64] = []
     if use_rt_i == 1 {
         emit_runtime_routines(st)
 
@@ -9116,10 +9316,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
             } else if op == "CONST_STR" {
                 if use_rt_i == 1 {
-                    if a >= 0 && a < 4096 {
+                    if use_direct_cs == 1 && a >= 0 && a < sc {
+                        let dr_cs = ra_dst_reg(ra, d, 9)
+                        let pcs_a = ac_emit(st, arm_adr(dr_cs, 0))
+                        push(cs_adr_pcs, pcs_a)
+                        push(cs_adr_sids, a)
+                        push(cs_adr_drs, dr_cs)
+                        ra_store_if_spill(st, ra, d, dr_cs)
+                    } else if a >= 0 && a < 4096 {
                         let dr_cs = ra_dst_reg(ra, d, 9)
                         let pcs_a = ac_emit(st, arm_adr(9, 0))
                         push(cs_adr_pcs, pcs_a)
+                        push(cs_adr_sids, -1)
+                        push(cs_adr_drs, 9)
                         let _cs1 = ac_emit(st, arm_ldr_slot(10, 9, a))
                         let _cs2 = ac_emit(st, arm_add_reg(dr_cs, 9, 10))
                         ra_store_if_spill(st, ra, d, dr_cs)
@@ -9787,6 +9996,32 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let _vg4 = ac_emit(st, arm_movz(dr_vg, 0))
                     ac_patch(st, vg_ok, arm_b(ac_pc(st) - vg_ok))
                     ra_store_if_spill(st, ra, d, dr_vg)
+                } else if callee == "__rt_vec_set" && argc == 3 {
+                    let av0 = map_get_i64(f, p + "_arg0")
+                    let av1 = map_get_i64(f, p + "_arg1")
+                    let av2 = map_get_i64(f, p + "_arg2")
+                    let vr = ra_load(st, ra, av0, 9)
+                    var ir_r = 10
+                    if map_get_or(ra, "has_c_" + i64_to_str(av1), 0) == 1 {
+                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(av1)))
+                    } else {
+                        ir_r = ra_load(st, ra, av1, 10)
+                    }
+                    var val_r = 16
+                    if map_get_or(ra, "has_c_" + i64_to_str(av2), 0) == 1 {
+                        ac_imm64(st, 16, map_get_i64(ra, "cval_" + i64_to_str(av2)))
+                    } else {
+                        val_r = ra_load(st, ra, av2, 16)
+                    }
+                    let vs_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _vs0 = ac_emit(st, arm_ldr_slot(11, vr, 1))
+                    let _vs1 = ac_emit(st, arm_cmp_reg(ir_r, 11))
+                    let vs_oob = ac_emit(st, arm_b_cond(2, 0))
+                    let _vs2 = ac_emit(st, arm_ldr_slot(11, vr, 0))
+                    let _vs3 = ac_emit(st, arm_str_idx8(val_r, 11, ir_r))
+                    let vs_epc = ac_pc(st)
+                    ac_patch(st, vs_nil, arm_cbz(vr, vs_epc - vs_nil))
+                    ac_patch(st, vs_oob, arm_b_cond(2, vs_epc - vs_oob))
                 } else {
                 var j: i64 = 0
                 while j < argc {
@@ -9916,16 +10151,10 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         let delta_bytes = (code_insns - ps_adr_pc) * 4
         ac_patch(st, ps_adr_pc, arm_adr(9, delta_bytes))
     }
-    var csi: i64 = 0
-    while csi < len(cs_adr_pcs) {
-        let cpc = cs_adr_pcs[csi]
-        let cdelta = (code_insns - cpc) * 4
-        ac_patch(st, cpc, arm_adr(9, cdelta))
-        csi = csi + 1
-    }
 
     // Build string table + string bytes (always append trailing empty NUL when use_rt_i == 1)
     var data_buf: [i64] = []
+    var str_offs: [i64] = []
     if use_rt_i == 1 && sc > 0 {
         var rel_off = sc * 8
         var si: i64 = 0
@@ -9933,6 +10162,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             let s = map_get_str(ir, "str_" + i64_to_str(si))
             let slen = str_len(s) + 1
             data_buf = emit_u64_le(data_buf, rel_off, 0)
+            push(str_offs, rel_off)
             rel_off = rel_off + slen
             si = si + 1
         }
@@ -9961,6 +10191,21 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             push(data_buf, 10)
             si = si + 1
         }
+    }
+    var csi: i64 = 0
+    while csi < len(cs_adr_pcs) {
+        let cpc = cs_adr_pcs[csi]
+        let csid = cs_adr_sids[csi]
+        let cdr = cs_adr_drs[csi]
+        var cdelta = (code_insns - cpc) * 4
+        if csid >= 0 {
+            cdelta = cdelta + str_offs[csid]
+            if cdelta < -1048576 || cdelta >= 1048576 {
+                fail_msg("ARM64 direct CONST_STR ADR out of range")
+            }
+        }
+        ac_patch(st, cpc, arm_adr(cdr, cdelta))
+        csi = csi + 1
     }
     if use_rt_i == 1 {
         let empty_off = len(data_buf)
