@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5`).
+
+## [0.1.5] - 2026-12-29
+- **Pure-Wang stdlib shims in `wang_ir` (`55/55` IR parity tests):**
+  - Added on-demand pure-Wang shims in `ir_append_needed_shims` (zero bloat when unused, works across ARM64 zero-cc, Linux ARM64, WASM, C99): `assert`, `str_is_i64`, `str_to_i64`, `str_repeat`, `fs_read_lines`, `fs_write_lines`, `fs_copy`, `path_join`, `path_ext`, `path_dir`, `path_base`.
+  - Unlocks full native `wang_ir` compilation of CLI examples (`v09_demo`, `wcp`, `wdiff`, `wdu`, `wenv`, `whex`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, `wwhich`).
+- **Docs & version sync:** bumped `wangc`, `verify.sh`, `llms.txt`, and `SKILL.md` to `0.1.5`.
 
 ## [0.1.4] - 2026-12-29
 - **Parser & ergonomics parity in `wang_ir` (`54/54` IR parity tests):**

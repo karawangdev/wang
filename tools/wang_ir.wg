@@ -2622,6 +2622,39 @@ fn ir_append_needed_shims(src: str) -> str {
     if str_contains(src, "..") && !str_contains(src, "fn __wg_vec_slice(") {
         extra = extra + "\nfn __wg_vec_slice(v: [i64], lo: i64, hi: i64) -> [i64] {\n    let n = len(v)\n    var s: i64 = lo\n    var e: i64 = hi\n    if s < 0 { s = 0 }\n    if s > n { s = n }\n    if e < 0 { e = 0 }\n    if e > n { e = n }\n    var out: [i64] = []\n    var i: i64 = s\n    while i < e {\n        push(out, v[i])\n        i = i + 1\n    }\n    return out\n}\n"
     }
+    if str_contains(src, "assert(") && !str_contains(src, "fn assert(") {
+        extra = extra + "\nfn assert(cond: bool, msg: str) -> void {\n    if !cond {\n        eprint(\"ASSERT FAILED: \" + msg)\n        os_exit(1)\n    }\n}\n"
+    }
+    if str_contains(src, "str_is_i64(") && !str_contains(src, "fn str_is_i64(") {
+        extra = extra + "\nfn str_is_i64(s: str) -> bool {\n    let n = str_len(s)\n    if n == 0 { return false }\n    var i: i64 = 0\n    if str_byte(s, 0) == 45 || str_byte(s, 0) == 43 {\n        if n == 1 { return false }\n        i = 1\n    }\n    while i < n {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return false }\n        i = i + 1\n    }\n    return true\n}\n"
+    }
+    if str_contains(src, "str_to_i64(") && !str_contains(src, "fn str_to_i64(") {
+        extra = extra + "\nfn str_to_i64(s: str) -> i64 {\n    let n = str_len(s)\n    if n == 0 { return 0 }\n    var i: i64 = 0\n    var neg: i64 = 0\n    if str_byte(s, 0) == 45 { neg = 1; i = 1 }\n    else if str_byte(s, 0) == 43 { i = 1 }\n    var acc: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { break }\n        acc = acc * 10 + (c - 48)\n        i = i + 1\n    }\n    if neg == 1 { return 0 - acc }\n    return acc\n}\n"
+    }
+    if str_contains(src, "str_repeat(") && !str_contains(src, "fn str_repeat(") {
+        extra = extra + "\nfn str_repeat(s: str, count: i64) -> str {\n    if count <= 0 { return \"\" }\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < count { push(parts, s); i = i + 1 }\n    return str_join(parts, \"\")\n}\n"
+    }
+    if str_contains(src, "fs_read_lines(") && !str_contains(src, "fn fs_read_lines(") {
+        extra = extra + "\nfn fs_read_lines(path: str) -> [str] {\n    let raw = fs_read(path)\n    if raw == \"\" { var empty: [str] = []; return empty }\n    let parts = str_split(raw, \"\\n\")\n    var n = len(parts)\n    if n > 0 && parts[n - 1] == \"\" { n = n - 1 }\n    var out: [str] = []\n    var i: i64 = 0\n    while i < n {\n        var ln = parts[i]\n        let l = str_len(ln)\n        if l > 0 && str_byte(ln, l - 1) == 13 { ln = str_sub(ln, 0, l - 1) }\n        push(out, ln)\n        i = i + 1\n    }\n    return out\n}\n"
+    }
+    if str_contains(src, "fs_write_lines(") && !str_contains(src, "fn fs_write_lines(") {
+        extra = extra + "\nfn fs_write_lines(path: str, lines: [str]) -> bool {\n    if len(lines) == 0 { return fs_write(path, \"\") }\n    return fs_write(path, str_join(lines, \"\\n\") + \"\\n\")\n}\n"
+    }
+    if str_contains(src, "fs_copy(") && !str_contains(src, "fn fs_copy(") {
+        extra = extra + "\nfn fs_copy(src: str, dst: str) -> i64 {\n    if !fs_exists(src) { return -1 }\n    let data = fs_read(src)\n    if !fs_write(dst, data) { return -1 }\n    return str_len(data)\n}\n"
+    }
+    if str_contains(src, "path_join(") && !str_contains(src, "fn path_join(") {
+        extra = extra + "\nfn path_join(a: str, b: str) -> str {\n    if a == \"\" { return b }\n    if b == \"\" { return a }\n    if str_ends_with(a, \"/\") { return a + b }\n    return a + \"/\" + b\n}\n"
+    }
+    if str_contains(src, "path_ext(") && !str_contains(src, "fn path_ext(") {
+        extra = extra + "\nfn path_ext(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        let c = str_byte(p, i)\n        if c == 47 { return \"\" }\n        if c == 46 { return str_sub(p, i, n) }\n        i = i - 1\n    }\n    return \"\"\n}\n"
+    }
+    if str_contains(src, "path_dir(") && !str_contains(src, "fn path_dir(") {
+        extra = extra + "\nfn path_dir(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 {\n            if i == 0 { return \"/\" }\n            return str_sub(p, 0, i)\n        }\n        i = i - 1\n    }\n    return \".\"\n}\n"
+    }
+    if str_contains(src, "path_base(") && !str_contains(src, "fn path_base(") {
+        extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
+    }
     if extra == "" { return src }
     return src + extra
 }

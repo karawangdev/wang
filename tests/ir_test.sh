@@ -1534,4 +1534,44 @@ for tag in arm64 wasm wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 55. Session 6: pure-Wang stdlib shims (assert, str_is_i64, str_to_i64, str_repeat, fs_read_lines/write_lines/copy, path_*)
+cat << 'EOF' > "$TMPD/s6_shims.wg"
+fn main() -> i64 {
+    assert(str_is_i64("42"), "pos int")
+    assert(str_is_i64("-19"), "neg int")
+    assert(!str_is_i64("12a"), "bad int")
+    assert(!str_is_i64(""), "empty int")
+    print_num(str_to_i64("12345") + str_to_i64("-45"))
+    print(str_repeat("wg", 3))
+    print(path_join("examples", "fib.wg"))
+    print(path_join("a/", "b.wg"))
+    print(path_ext("/tmp/dir/main.wg"))
+    print(path_dir("/tmp/dir/main.wg"))
+    print(path_base("/tmp/dir/main.wg"))
+    let p1 = "/tmp/wg_s6_lines.txt"
+    let p2 = "/tmp/wg_s6_copy.txt"
+    var ls: [str] = ["alpha", "beta", "gamma"]
+    assert(fs_write_lines(p1, ls), "write_lines")
+    let cp_n = fs_copy(p1, p2)
+    assert(cp_n > 0, "fs_copy")
+    let got = fs_read_lines(p2)
+    print_num(len(got))
+    print(got[1])
+    let _r1 = fs_remove(p1)
+    let _r2 = fs_remove(p2)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/s6_shims.wg" --target=macos-arm64 -o "$TMPD/s6_shims.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/s6_shims.arm64" >/dev/null 2>&1 || true
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/s6_shims.wg" -o "$TMPD/s6_shims.wc" >/dev/null
+WANT_S6="12300,wgwgwg,examples/fib.wg,a/b.wg,.wg,/tmp/dir,main.wg,3,beta,"
+for tag in arm64 wc; do
+    GOT_S6=$("$TMPD/s6_shims.$tag" | tr '\n' ',')
+    test "$GOT_S6" = "$WANT_S6" || fail "s6_shims ($tag) got [$GOT_S6] want [$WANT_S6]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
