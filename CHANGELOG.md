@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17`).
+
+## [0.1.17] - 2026-12-29
+- **ARM64 shift-add/sub `MUL` strength reduction (`63/63` IR parity tests):**
+  - Added `arm_add_lsl_imm` (`ADD Xd, Xn, Xm, LSL #sh`) and lowered `x * 5, 7, 9, 10, 15` into 1–2 cycle shift-add/sub sequences (zero `MUL` latency, zero wasted callee-saved hoist registers).
+  - Added test #63 (`mul_sr`) verifying `0, 1, -7, 12345` across ARM64, WASM (Node), and `wangc` (`63/63`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `573,440 B / 0 diffs`).
 
 ## [0.1.16] - 2026-12-29
 - **Pre-DCE unreachable block elimination in `opt_fn` (`62/62` IR parity tests):**

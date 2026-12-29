@@ -7402,6 +7402,7 @@ fn arm_cmp_op_cond(op: str) -> i64 {
     return 13 // CMP_LE
 }
 fn arm_add_lsl1(rd: i64, rn: i64, rm: i64) -> i64 { return 2332034048 + rm * 65536 + rn * 32 + rd }
+fn arm_add_lsl_imm(rd: i64, rn: i64, rm: i64, sh: i64) -> i64 { return 2332033024 + sh * 1024 + rm * 65536 + rn * 32 + rd }
 fn arm_lsl_imm(rd: i64, rn: i64, k: i64) -> i64 { return 3544186880 + (64 - k) * 65536 + (63 - k) * 1024 + rn * 32 + rd }
 fn arm_add_lsr63(rd: i64, rn: i64, rm: i64) -> i64 { return 2336291840 + rm * 65536 + rn * 32 + rd }
 fn arm_asr1(rd: i64, rn: i64) -> i64 { return 2470575104 + rn * 32 + rd }
@@ -11355,7 +11356,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             } else if hop == "MUL" || hop == "ADD" || hop == "SUB" {
                 if ra_has_c(ra, hb) == 1 && hloop == 1 {
                     let cv = ra_cval(ra, hb)
-                    if (hop == "MUL" && cv != 0 && cv != 1 && cv != 2 && cv != 3 && pow2_exp(cv) < 0) || ((hop == "ADD" || hop == "SUB") && (cv < 0 || cv > 4095)) {
+                    if (hop == "MUL" && cv != 0 && cv != 1 && cv != 2 && cv != 3 && cv != 5 && cv != 7 && cv != 9 && cv != 10 && cv != 15 && pow2_exp(cv) < 0) || ((hop == "ADD" || hop == "SUB") && (cv < 0 || cv > 4095)) {
                         if !map_has(hoist_seen, i64_to_str(cv)) {
                             map_set_i64(hoist_seen, i64_to_str(cv), 1)
                             push(hv, cv)
@@ -11978,6 +11979,24 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             sr_done = 1
                         } else if cv == 3 {
                             let _e = ac_emit(st, arm_add_lsl1(dr, ar, ar))
+                            sr_done = 1
+                        } else if cv == 5 {
+                            let _e = ac_emit(st, arm_add_lsl_imm(dr, ar, ar, 2))
+                            sr_done = 1
+                        } else if cv == 7 {
+                            let _e1 = ac_emit(st, arm_lsl_imm(10, ar, 3))
+                            let _e2 = ac_emit(st, arm_sub_reg(dr, 10, ar))
+                            sr_done = 1
+                        } else if cv == 9 {
+                            let _e = ac_emit(st, arm_add_lsl_imm(dr, ar, ar, 3))
+                            sr_done = 1
+                        } else if cv == 10 {
+                            let _e1 = ac_emit(st, arm_add_lsl_imm(10, ar, ar, 2))
+                            let _e2 = ac_emit(st, arm_lsl_imm(dr, 10, 1))
+                            sr_done = 1
+                        } else if cv == 15 {
+                            let _e1 = ac_emit(st, arm_lsl_imm(10, ar, 4))
+                            let _e2 = ac_emit(st, arm_sub_reg(dr, 10, ar))
                             sr_done = 1
                         } else {
                             let pk = pow2_exp(cv)

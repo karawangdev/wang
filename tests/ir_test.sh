@@ -1784,4 +1784,38 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 63. v0.1.17: ARM64 shift-add/sub MUL strength reduction (x * 3, 5, 7, 9, 10, 15)
+cat << 'EOF' > "$TMPD/mul_sr.wg"
+fn mul_all(x: i64) -> i64 {
+    let a = x * 3
+    let b = x * 5
+    let c = x * 7
+    let d = x * 9
+    let e = x * 10
+    let f = x * 15
+    return a + b + c + d + e + f
+}
+fn main() -> i64 {
+    print_num(mul_all(0))
+    print_num(mul_all(1))
+    print_num(mul_all(-7))
+    print_num(mul_all(12345))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/mul_sr.wg" --target=macos-arm64 -o "$TMPD/mul_sr.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/mul_sr.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/mul_sr.wg" --target=wasm -o "$TMPD/mul_sr.wasm" >/dev/null
+"$WANGC_BIN" build "$TMPD/mul_sr.wg" -o "$TMPD/mul_sr.wc" >/dev/null
+WANT_M="0,49,-343,604905,"
+for tag in arm64 wc; do
+    GOT_M=$("$TMPD/mul_sr.$tag" | tr '\n' ',')
+    test "$GOT_M" = "$WANT_M" || fail "mul_sr ($tag) got [$GOT_M] want [$WANT_M]"
+done
+if command -v node >/dev/null 2>&1; then
+    GOT_MW=$(run_wasm "$TMPD/mul_sr.wasm" | tr '\n' ',')
+    test "$GOT_MW" = "$WANT_M" || fail "mul_sr (wasm) got [$GOT_MW] want [$WANT_M]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
