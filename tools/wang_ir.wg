@@ -4076,12 +4076,54 @@ fn opt_fn(f: i64) -> void {
             i = i + 1
         }
 
+        // Pre-DCE reachability fixpoint (handles forward & backward jumps safely!)
+        var reach: [i64] = []
+        var rlbl: [i64] = []
+        zi = 0
+        while zi < icnt { push(reach, 0); zi = zi + 1 }
+        zi = 0
+        while zi < nlbls { push(rlbl, 0); zi = zi + 1 }
+        var rchg: i64 = 1
+        while rchg == 1 {
+            rchg = 0
+            var cur_r: i64 = 1
+            i = 0
+            while i < icnt {
+                let op_r = ops[i]
+                if op_r == "LABEL" {
+                    let ld_r = ds[i]
+                    while ld_r >= len(rlbl) { push(rlbl, 0) }
+                    if rlbl[ld_r] == 1 { cur_r = 1 }
+                }
+                if cur_r == 1 {
+                    if reach[i] == 0 { reach[i] = 1; rchg = 1 }
+                    if op_r == "JMP" {
+                        let lt = ds[i]
+                        while lt >= len(rlbl) { push(rlbl, 0) }
+                        if rlbl[lt] == 0 { rlbl[lt] = 1; rchg = 1 }
+                        cur_r = 0
+                    } else if op_r == "JMP_Z" {
+                        let lt = bs_[i]
+                        while lt >= len(rlbl) { push(rlbl, 0) }
+                        if rlbl[lt] == 0 { rlbl[lt] = 1; rchg = 1 }
+                    } else if op_r == "RET" || op_r == "EXIT" {
+                        cur_r = 0
+                    }
+                }
+                i = i + 1
+            }
+        }
+
         // Fixed-point Dead Code Elimination (DCE) — zero hash map reads!
         var dce_changed: i64 = 1
         while dce_changed == 1 {
             dce_changed = 0
             i = icnt - 1
             while i >= 0 {
+                if reach[i] == 0 {
+                    i = i - 1
+                    continue
+                }
                 let op = ops[i]
                 let d = ds[i]
                 let a = as_[i]

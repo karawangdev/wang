@@ -1737,4 +1737,51 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 62. v0.1.16: unreachable block elimination after JMP/RET/EXIT (folded dead branches vanish from IR!)
+cat << 'EOF' > "$TMPD/opt_unreach.wg"
+fn pick_const(x: i64) -> i64 {
+    let k = 10
+    if k > 5 { return x + 7 }
+    return x + 99999
+}
+fn dead_after_ret(x: i64) -> i64 {
+    return x * 2
+    print_num(88888)
+    return 77777
+}
+fn loop_ok(n: i64) -> i64 {
+    var s: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    return s
+}
+fn main() -> i64 {
+    print_num(pick_const(3))
+    print_num(dead_after_ret(6))
+    print_num(loop_ok(10))
+    return 0
+}
+EOF
+DUMP_U=$("$WANG_IR" --dump-ir "$TMPD/opt_unreach.wg")
+! echo "$DUMP_U" | grep -q '99999' || fail "opt_unreach did not prune folded else branch"
+! echo "$DUMP_U" | grep -q '88888' || fail "opt_unreach did not prune print after return"
+! echo "$DUMP_U" | grep -q '77777' || fail "opt_unreach did not prune return after return"
+"$WANG_IR" "$TMPD/opt_unreach.wg" --target=macos-arm64 -o "$TMPD/opt_unreach.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/opt_unreach.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/opt_unreach.wg" --target=wasm -o "$TMPD/opt_unreach.wasm" >/dev/null
+"$WANGC_BIN" build "$TMPD/opt_unreach.wg" -o "$TMPD/opt_unreach.wc" >/dev/null
+WANT_U="10,12,45,"
+for tag in arm64 wc; do
+    GOT_U=$("$TMPD/opt_unreach.$tag" | tr '\n' ',')
+    test "$GOT_U" = "$WANT_U" || fail "opt_unreach ($tag) got [$GOT_U] want [$WANT_U]"
+done
+if command -v node >/dev/null 2>&1; then
+    GOT_UW=$(run_wasm "$TMPD/opt_unreach.wasm" | tr '\n' ',')
+    test "$GOT_UW" = "$WANT_U" || fail "opt_unreach (wasm) got [$GOT_UW] want [$WANT_U]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

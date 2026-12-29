@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16`).
+
+## [0.1.16] - 2026-12-29
+- **Pre-DCE unreachable block elimination in `opt_fn` (`62/62` IR parity tests):**
+  - Added an iterative reachability fixpoint (`reach[]`/`rlbl[]`) before DCE inside `opt_fn` so unreachable blocks after `JMP`/`RET`/`EXIT` (and dead branches exposed by `v0.1.15` `JMP_Z` constant folding) are pruned safely while preserving forward and backward loop edges.
+  - Added test #62 (`opt_unreach`) verifying complete elimination of dead branches/statements after `return` from `--dump-ir` and runtime parity across ARM64, WASM (Node), and `wangc` (`62/62`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `573,440 B / 0 diffs`).
 
 ## [0.1.15] - 2026-12-29
 - **Optimizer peepholes & constant-branch folding in `opt_fn` (`61/61` IR parity tests):**
