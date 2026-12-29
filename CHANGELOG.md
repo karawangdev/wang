@@ -2,7 +2,21 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows pre-1.0 SemVer (`0.MINOR.PATCH` on `main` only; `v0.9.0` is an archived pre-reset tag). Active series: `v0.1.0 → v0.1.1 → v0.2.0 → v0.3.0`.
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3`).
+
+## [0.1.3] - 2026-12-29
+- **Syntax, operators & type parity across `wangc` and `wang_ir` (`53/53` IR parity tests):**
+  - 16-arg ABI across all backends, polymorphic `print()`, `const`, `0x`/`0b`/`0o`/`_`, char literals, `..=`, multi-arg `|>`, string & array slicing, `**` (right-assoc), ternary `?:`, `loop {}`, `do..while`, sized ints & `as` casts, tuples & destructuring, tagged-enum `?` error propagation & `match` (including call & `Enum::Variant` scrutinees), native O(N) `import "path.wg"` in `wang_ir`.
+  - **Session 1 — First-class function pointers & non-capturing lambdas** (`fn(i64) -> i64`, `|x| expr`, `|a, b| expr`) across ARM64 zero-cc, WASM (`table`/`elem`/`call_indirect`), C99, and `wangc`.
+  - **Session 2 — Monomorphized generics** (`struct Box[T]`, `enum Option[T]`, `enum Result[T, E]` + `?`, `fn id[T]`, `fn max_val[T]`, nested generics up to 4 rounds) across ARM64, WASM, and `wangc`, plus `wangc` tagged-enum unit-variant (`WG_TAG_`) fixes.
+- **Session 3 — Backend expansion (`Verify x86_64 Runtime`: 26/26 Linux ELF64 + 26/26 real Windows PE32+):**
+  - `FN_ADDR`/`CALL_IND` on `linux-x86_64` ELF64 and `windows-x86_64` PE32+.
+  - Windows `x86_64` heap & string runtime (`GetProcessHeap`/`HeapAlloc`, `__rt_strlen`/`streq`/`strcat`/`str_contains`) with zero extra PE sections.
+  - Expanded `windows-arm64` PE32+ from a 4096 B stub to a multi-page full-IR emitter (structural verification; `x18` untouched).
+- **Session 4 — Full flat-array IR rewrite & performance (`-213` net lines in `tools/wang_ir.wg`):**
+  - Added opaque flat-array handles `buf_*`/`sbuf_*` (`wangc` C99 + `wang_ir` `__rt_vec_*`).
+  - Replaced `"c<pc>"`/`"d<di>"` and all `"i<k>_op/_d/_a/_b/_s/_argc/_arg*"` hash maps across all 48 functions with flat arrays (`0` remaining IR hash-map accesses; `opt_write_back_fn` = 9 O(1) swaps) and rewrote `opt_sroa_fn` to single-pass O(N).
+  - Self-compile (`tools/wang_ir.wg`): `s0` `634.4 ms → 321.9 ms` (optimizer `271.4 ms → 56.0 ms`, **4.85× faster**), native `ns1` `949.9 ms → 632.4 ms` (`490,432 B` code, **`-38.6 KB`**), true native self-hosting fixed point `524,288 B` / **0 diffs**.
 
 ## [0.3.0] - 2026-12-28
 - **Wang Linear IR (`tools/wang_ir.wg`) replaces legacy `tools/wang_arm64.wg`:**
