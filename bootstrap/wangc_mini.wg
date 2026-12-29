@@ -1862,7 +1862,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         vty = lookup_str_map(sym_names, sym_tys, nt_, "i64")
                         if p + 2 < nt && tk_text[p + 2] == "[" {
                             if vty == "[str]" { vty = "str" }
-                            if vty == "[i64]" { vty = "i64" }
+                            else if vty == "[i64]" { vty = "i64" }
+                            else if str_starts_with(vty, "[") && str_ends_with(vty, "]") {
+                                vty = str_sub(vty, 1, str_len(vty) - 1)
+                            }
                         }
                     }
                 }

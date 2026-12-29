@@ -11,6 +11,7 @@ jobs:
   test:
     name: Pure-Wang Bootstrap & Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -34,4 +35,9 @@ jobs:
 
       - name: Verify Wang Linear IR ARM64 & WASM parity suites (macOS)
         if: runner.os == 'macOS'
-        run: make test-arm64 && make test-ir
+        run: |
+          ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test
+          codesign --force --sign - /tmp/wang_ir_test >/dev/null 2>&1 || true
+          sh tests/arm64_test.sh /tmp/wang_ir_test
+          sh tests/ir_test.sh /tmp/wang_ir_test
+          rm -f /tmp/wang_ir_test

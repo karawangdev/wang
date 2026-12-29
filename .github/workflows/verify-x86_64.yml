@@ -466,6 +466,21 @@ jobs:
           }
           EOF
 
+          cat <<'EOF' > /tmp/x64tests/args12.wg
+          fn sum12(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64, a11: i64, a12: i64) -> i64 {
+              if a1 > 0 {
+                  return sum12(a1 - 1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) + 1
+              }
+              return a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 * 2 + a10 * 3 + a11 * 4 + a12 * 5
+          }
+          fn main() -> i64 {
+              let r = sum12(2, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14)
+              print(r)
+              print(r == 217)
+              return 0
+          }
+          EOF
+
       - name: Compile and execute linux-x86_64 ELF64 parity suite
         run: |
           set -euo pipefail
@@ -504,6 +519,7 @@ jobs:
           check_elf scev_madd4 /tmp/x64tests/scev_madd4.wg "8749999975000000,108422500,"
           check_elf dead_write /tmp/x64tests/dead_write.wg "15,21,"
           check_elf bin_accum /tmp/x64tests/bin_accum.wg "5050,2500,"
+          check_elf args12 /tmp/x64tests/args12.wg "217,1,"
           check_elf str_rt /tmp/x64tests/str_rt.wg "Hello, Karawang!,16,1,1,1,0,1,0,1,Karawang-Wang,13,"
           check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
           # Exit code test
@@ -515,12 +531,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 24/24 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 25/25 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -569,7 +585,8 @@ jobs:
             @("sroa.exe", "149", 0),
             @("scev_madd4.exe", "8749999975000000,108422500", 0),
             @("dead_write.exe", "15,21", 0),
-            @("bin_accum.exe", "5050,2500", 0)
+            @("bin_accum.exe", "5050,2500", 0),
+            @("args12.exe", "217,1", 0)
           )
           $pass = 0
           foreach ($t in $cases) {

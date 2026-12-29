@@ -1074,4 +1074,43 @@ for tag in arm64 wasm cbin wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 46. 12-argument stack-arg ABI + print() polymorphic (i64/bool/str) parity (ARM64 + WASM + C99)
+cat << 'EOF' > "$TMPD/args12_print.wg"
+fn sum12(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64, a11: i64, a12: i64) -> i64 {
+    if a1 > 0 {
+        return sum12(a1 - 1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12) + 1
+    }
+    return a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 * 2 + a10 * 3 + a11 * 4 + a12 * 5
+}
+fn wrap12(x: i64) -> i64 {
+    let a = x + 1
+    let b = x + 2
+    let c = x + 3
+    let d = x + 4
+    return sum12(2, 2, 3, 4, 5, 6, 7, 8, a, b, c, d)
+}
+fn main() -> i64 {
+    let r = wrap12(10)
+    print(r)
+    print(r == 217)
+    print("ok12")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/args12_print.wg" --target=macos-arm64 -o "$TMPD/args12_print.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/args12_print.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/args12_print.wg" --target=wasm -o "$TMPD/args12_print.wasm" >/dev/null
+"$WANG_IR" "$TMPD/args12_print.wg" --target=c -o "$TMPD/args12_print.c" >/dev/null
+cc -O2 "$TMPD/args12_print.c" -o "$TMPD/args12_print.cbin"
+WANT_A12="217,1,ok12,"
+for tag in arm64 wasm cbin; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_A12=$(run_wasm "$TMPD/args12_print.wasm" | tr '\n' ',')
+    else
+        GOT_A12=$("$TMPD/args12_print.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_A12" = "$WANT_A12" || fail "args12_print ($tag) got [$GOT_A12] want [$WANT_A12]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

@@ -1319,7 +1319,11 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 return dst
             }
             if name == "print" {
-                let _p = fn_emit(f, "PRINT_STR", 0, args[0], 1)
+                if ps_is_str(ps, args[0]) {
+                    let _p = fn_emit(f, "PRINT_STR", 0, args[0], 1)
+                } else {
+                    let _p = fn_emit(f, "PRINT_I64", 0, args[0], 0)
+                }
                 let dst = fn_new_reg(f)
                 let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
                 return dst
@@ -1372,8 +1376,8 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 }
                 res_reg = dst
             } else {
-                if len(args) > 8 {
-                    fail_msg("max 8 call arguments supported in wang_ir: " + name)
+                if len(args) > 16 {
+                    fail_msg("max 16 call arguments supported in wang_ir: " + name)
                 }
                 let dst = fn_new_reg(f)
                 let _c = fn_emit_call(f, dst, name, args)
@@ -2023,8 +2027,8 @@ fn parse_program(src: str) -> i64 {
             if tk_is_op(lx, ",") { tk_adv(lx) }
         }
         tk_expect_op(lx, ")")
-        if np > 8 {
-            fail_msg("max 8 function parameters supported in wang_ir: " + fname)
+        if np > 16 {
+            fail_msg("max 16 function parameters supported in wang_ir: " + fname)
         }
         map_set_i64(f, "nparams", np)
         if tk_is_op(lx, "->") {
@@ -6727,6 +6731,7 @@ fn ac_emit_epilogue(st: i64, save_fp: i64, callee_pairs: i64, frame: i64) -> voi
 // (ignoring skipped CONST_I64 instructions whose values are in ra.has_c_*)
 fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
     let np = map_get_i64(f, "nparams")
+    if np > 8 { return 0 }
     let icnt = map_get_i64(f, "icnt")
     var idx: i64 = 0
     while idx < icnt && map_get_str(f, "i" + i64_to_str(idx) + "_op") == "CONST_I64" {
@@ -9918,8 +9923,33 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         let total_callee = ncallee + n_hoist
         var callee_pairs = (total_callee + 1) / 2
         var save_fp: i64 = has_call
+        if np > 8 { save_fp = 1 }
+        var max_call_argc: i64 = 0
+        var ck_a: i64 = 0
+        while ck_a < icnt {
+            let cp_a = "i" + i64_to_str(ck_a)
+            if map_get_str(f, cp_a + "_op") == "CALL" {
+                let ac_a = map_get_i64(f, cp_a + "_argc")
+                if ac_a > max_call_argc { max_call_argc = ac_a }
+            }
+            ck_a = ck_a + 1
+        }
+        var call_extra_stk: i64 = 0
+        if max_call_argc > 8 { call_extra_stk = align_up((max_call_argc - 8) * 8, 16) }
+        if call_extra_stk > 0 {
+            let spill_base = call_extra_stk / 8
+            var sv_i: i64 = 0
+            let nr_s = map_get_i64(f, "nregs")
+            while sv_i < nr_s {
+                let sk = "spill_" + i64_to_str(sv_i)
+                if map_has(ra, sk) {
+                    map_set_i64(ra, sk, map_get_i64(ra, sk) + spill_base)
+                }
+                sv_i = sv_i + 1
+            }
+        }
         var frame: i64 = 0
-        if nspills > 0 { frame = align_up(nspills * 8, 16) }
+        if nspills > 0 || call_extra_stk > 0 { frame = align_up(nspills * 8, 16) + call_extra_stk }
 
         map_set_i64(st, "fpc_" + fname, ac_pc(st))
 
@@ -9959,15 +9989,25 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             hi = hi + 1
         }
 
-        // Move incoming args x0..x{np-1} into allocated registers / spill slots
+        // Move incoming args x0..x7 (and stack args for pi >= 8) into allocated registers / spill slots
         var pi: i64 = 0
         while pi < np {
             let loc = map_get_or(ra, "loc_" + i64_to_str(pi), -1)
             if map_has(ra, "start_" + i64_to_str(pi)) {
-                if loc >= 0 {
-                    if loc != pi { let _mv = ac_emit(st, arm_mov_reg(loc, pi)) }
+                if pi < 8 {
+                    if loc >= 0 {
+                        if loc != pi { let _mv = ac_emit(st, arm_mov_reg(loc, pi)) }
+                    } else {
+                        ac_str_vreg(st, pi, map_get_i64(ra, "spill_" + i64_to_str(pi)))
+                    }
                 } else {
-                    ac_str_vreg(st, pi, map_get_i64(ra, "spill_" + i64_to_str(pi)))
+                    let caller_slot = (frame + callee_pairs * 16 + save_fp * 16) / 8 + (pi - 8)
+                    ac_ldr_vreg(st, 9, caller_slot)
+                    if loc >= 0 {
+                        let _mv = ac_emit(st, arm_mov_reg(loc, 9))
+                    } else {
+                        ac_str_vreg(st, 9, map_get_i64(ra, "spill_" + i64_to_str(pi)))
+                    }
                 }
             }
             pi = pi + 1
@@ -10918,8 +10958,15 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     ac_patch(st, vs_nil, arm_cbz(vr, vs_epc - vs_nil))
                     ac_patch(st, vs_oob, arm_b_cond(2, vs_epc - vs_oob))
                 } else {
-                var j: i64 = 0
+                var j: i64 = 8
                 while j < argc {
+                    let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
+                    ra_load_into(st, ra, av, 9)
+                    let _st = ac_emit(st, arm_str_slot(9, 31, j - 8))
+                    j = j + 1
+                }
+                j = 0
+                while j < argc && j < 8 {
                     let av = map_get_i64(f, p + "_arg" + i64_to_str(j))
                     ra_load_into(st, ra, av, j)
                     j = j + 1
@@ -12706,13 +12753,13 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     var fn_base: i64 = 3
     if use_rt == 1 { fn_base = 42 + imp_shift }
 
-    // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64)
+    // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64) for k=0..16
     var types_sec: [i64] = []
-    types_sec = emit_uleb(types_sec, 11)
+    types_sec = emit_uleb(types_sec, 19)
     push(types_sec, 96); push(types_sec, 1); push(types_sec, 126); push(types_sec, 0)
     push(types_sec, 96); push(types_sec, 2); push(types_sec, 127); push(types_sec, 127); push(types_sec, 0)
     var ar: i64 = 0
-    while ar <= 8 {
+    while ar <= 16 {
         push(types_sec, 96)
         types_sec = emit_uleb(types_sec, ar)
         var ap: i64 = 0
@@ -13848,14 +13895,14 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             } else if op == "CALL" {
                 let callee = map_get_str(f, p + "_s")
                 let argc = map_get_i64(f, p + "_argc")
-                // Push args 6..7 in 16B stack frame if present
+                // Push args 6..argc-1 in 16B-aligned stack frame if present
                 var extra_stk: i64 = 0
                 if argc > 6 {
-                    extra_stk = 16
+                    extra_stk = align_up((argc - 6) * 8, 16)
                     push(code, 72)
-                    push(code, 131)
+                    push(code, 129)
                     push(code, 236)
-                    push(code, 16)
+                    code = x64_u32_le(code, extra_stk)
                     var ej: i64 = 6
                     while ej < argc {
                         code = x64_ra_load_rax(code, xra, map_get_i64(f, p + "_arg" + i64_to_str(ej)))
@@ -13884,9 +13931,9 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
                 code = x64_u32_le(code, 0)
                 if extra_stk > 0 {
                     push(code, 72)
-                    push(code, 131)
+                    push(code, 129)
                     push(code, 196)
-                    push(code, 16)
+                    code = x64_u32_le(code, extra_stk)
                 }
                 code = x64_ra_store_rax(code, xra, d)
             } else if op == "PRINT_I64" {
@@ -14141,7 +14188,20 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         let xra = x64_regalloc(f)
         let x_nc = map_get_i64(xra, "ncallee")
         let x_sp = map_get_i64(xra, "nspills")
-        let total_f = align_up((x_nc + x_sp + 2) * 8 + 48, 16)
+        let icnt_w = map_get_i64(f, "icnt")
+        var max_call_argc_w: i64 = 0
+        var kw_a: i64 = 0
+        while kw_a < icnt_w {
+            let pw_a = "i" + i64_to_str(kw_a)
+            if map_get_str(f, pw_a + "_op") == "CALL" {
+                let aw_c = map_get_i64(f, pw_a + "_argc")
+                if aw_c > max_call_argc_w { max_call_argc_w = aw_c }
+            }
+            kw_a = kw_a + 1
+        }
+        var call_area_w: i64 = 32
+        if max_call_argc_w > 4 { call_area_w = 32 + align_up((max_call_argc_w - 4) * 8, 16) }
+        let total_f = align_up((x_nc + x_sp + 2) * 8 + call_area_w, 16)
         let frame = total_f - x_nc * 8
         map_set_i64(fn_off, fname, len(code))
 

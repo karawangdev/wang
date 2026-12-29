@@ -2476,7 +2476,10 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             if (wg_v_p+2LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p+2LL], WG_S("["))) {
                                 if (wg_str_eq(wg_v_vty, WG_S("[str]"))) {wg_v_vty=WG_S("str");
                             }
-                                if (wg_str_eq(wg_v_vty, WG_S("[i64]"))) {wg_v_vty=WG_S("i64");
+                                else if (wg_str_eq(wg_v_vty, WG_S("[i64]"))) {wg_v_vty=WG_S("i64");
+                            }
+                                else if (wg_str_starts_with(wg_v_vty,WG_S("["))&&wg_str_ends_with(wg_v_vty,WG_S("]"))) {
+                                wg_v_vty=wg_str_sub(wg_v_vty,1LL,wg_str_len(wg_v_vty)-1LL);
                             }
                         }
                     }
