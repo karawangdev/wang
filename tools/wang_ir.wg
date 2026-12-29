@@ -11440,6 +11440,11 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
                 else if callee == "__rt_str_split" { cidx = 32 + imp_shift }
                 else if callee == "__rt_sort_i64" { cidx = 33 + imp_shift }
                 else if callee == "__rt_sort_str" { cidx = 34 + imp_shift }
+                else if callee == "__rt_strbyte" { cidx = 35 + imp_shift }
+                else if callee == "__rt_args_count" { cidx = 36 + imp_shift }
+                else if callee == "__rt_arg" { cidx = 37 + imp_shift }
+                else if callee == "__rt_input" { cidx = 38 + imp_shift }
+                else if callee == "__rt_vec_clone" { cidx = 39 + imp_shift }
             }
         }
         if cidx < 0 {
@@ -12469,6 +12474,57 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     push(b34, 12); push(b34, 0); push(b34, 11); push(b34, 11)
     push(b34, 32); push(b34, 0); push(b34, 11)
     cs = wasm_push_body(cs, b34)
+
+    // 35: __w_strbyte(s: i64, idx: i64) -> byte: i64 (0 if out of bounds)
+    var b35: [i64] = []
+    push(b35, 0) // 0 extra locals
+    push(b35, 32); push(b35, 1); push(b35, 66); push(b35, 0); push(b35, 83) // idx < 0
+    push(b35, 4); push(b35, 126); push(b35, 66); push(b35, 0); push(b35, 5) // if -> 0 else
+    push(b35, 32); push(b35, 1); push(b35, 32); push(b35, 0); push(b35, 16); b35 = emit_uleb(b35, 4 + imp_shift); push(b35, 89) // idx >= strlen(s)
+    push(b35, 4); push(b35, 126); push(b35, 66); push(b35, 0); push(b35, 5) // if -> 0 else
+    push(b35, 32); push(b35, 0); push(b35, 167); push(b35, 32); push(b35, 1); push(b35, 167); push(b35, 106) // (i32)s + (i32)idx
+    push(b35, 45); push(b35, 0); push(b35, 0); push(b35, 173) // i32.load8_u; i64.extend_i32_u
+    push(b35, 11); push(b35, 11); push(b35, 11)
+    cs = wasm_push_body(cs, b35)
+
+    // 36: __w_args_count() -> i64 (0 in standalone WASM)
+    var b36: [i64] = []
+    push(b36, 0); push(b36, 66); push(b36, 0); push(b36, 11)
+    cs = wasm_push_body(cs, b36)
+
+    // 37: __w_arg(i: i64) -> empty cstr ptr: i64
+    var b37: [i64] = []
+    push(b37, 1); push(b37, 1); push(b37, 127) // 1 i32 local (idx 1)
+    push(b37, 66); push(b37, 1); push(b37, 16); b37 = emit_uleb(b37, 3 + imp_shift); push(b37, 167); push(b37, 34); push(b37, 1)
+    push(b37, 65); push(b37, 0); push(b37, 58); push(b37, 0); push(b37, 0) // store8(ptr, 0)
+    push(b37, 32); push(b37, 1); push(b37, 173); push(b37, 11)
+    cs = wasm_push_body(cs, b37)
+
+    // 38: __w_input(prompt: i64) -> empty cstr ptr: i64 (headless WASM stub)
+    var b38: [i64] = []
+    push(b38, 1); push(b38, 1); push(b38, 127) // 1 i32 local (idx 1)
+    push(b38, 66); push(b38, 1); push(b38, 16); b38 = emit_uleb(b38, 3 + imp_shift); push(b38, 167); push(b38, 34); push(b38, 1)
+    push(b38, 65); push(b38, 0); push(b38, 58); push(b38, 0); push(b38, 0) // store8(ptr, 0)
+    push(b38, 32); push(b38, 1); push(b38, 173); push(b38, 11)
+    cs = wasm_push_body(cs, b38)
+
+    // 39: __w_vec_clone(v: i64) -> nv: i64
+    // locals: 0=v(i64), 1=nv(i64), 2=data(i32), 3=n(i32), 4=i(i32)
+    var b39: [i64] = []
+    push(b39, 2); push(b39, 1); push(b39, 126); push(b39, 3); push(b39, 127)
+    push(b39, 16); b39 = emit_uleb(b39, 9 + imp_shift); push(b39, 33); push(b39, 1) // nv = vec_new()
+    push(b39, 32); push(b39, 0); push(b39, 167); push(b39, 41); push(b39, 3); push(b39, 0); push(b39, 167); push(b39, 33); push(b39, 2) // data
+    push(b39, 32); push(b39, 0); push(b39, 167); push(b39, 41); push(b39, 3); push(b39, 8); push(b39, 167); push(b39, 33); push(b39, 3) // n
+    push(b39, 65); push(b39, 0); push(b39, 33); push(b39, 4) // i = 0
+    push(b39, 2); push(b39, 64); push(b39, 3); push(b39, 64) // block; loop
+    push(b39, 32); push(b39, 4); push(b39, 32); push(b39, 3); push(b39, 78); push(b39, 13); push(b39, 1) // if i >= n break
+    push(b39, 32); push(b39, 1) // nv
+    push(b39, 32); push(b39, 2); push(b39, 32); push(b39, 4); push(b39, 65); push(b39, 8); push(b39, 108); push(b39, 106); push(b39, 41); push(b39, 3); push(b39, 0) // data[i]
+    push(b39, 16); b39 = emit_uleb(b39, 13 + imp_shift); push(b39, 26) // vec_push(nv, data[i]); drop
+    push(b39, 32); push(b39, 4); push(b39, 65); push(b39, 1); push(b39, 106); push(b39, 33); push(b39, 4) // i++
+    push(b39, 12); push(b39, 0); push(b39, 11); push(b39, 11) // br loop; end; end
+    push(b39, 32); push(b39, 1); push(b39, 11) // return nv
+    cs = wasm_push_body(cs, b39)
     return cs
 }
 
@@ -12494,7 +12550,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                     imp_shift = 3
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
-                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" {
+                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" {
                         fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                     }
                 }
@@ -12505,7 +12561,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 35 + imp_shift }
+    if use_rt == 1 { fn_base = 40 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64)
     var types_sec: [i64] = []
@@ -12537,7 +12593,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     // Function section
     var fn_sec: [i64] = []
     var total_fns = fc
-    if use_rt == 1 { total_fns = fc + 32 }
+    if use_rt == 1 { total_fns = fc + 37 }
     fn_sec = emit_uleb(fn_sec, total_fns)
     if use_rt == 1 {
         fn_sec = emit_uleb(fn_sec, 3) // 3: __w_alloc (i64)->i64
@@ -12572,6 +12628,11 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         fn_sec = emit_uleb(fn_sec, 4) // 32: __w_str_split (i64,i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 33: __w_sort_i64 (i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 34: __w_sort_str (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 4) // 35: __w_strbyte (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 2) // 36: __w_args_count ()->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 37: __w_arg (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 38: __w_input (i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 39: __w_vec_clone (i64)->i64
     }
     var fi: i64 = 0
     while fi < fc {
