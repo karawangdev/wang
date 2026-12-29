@@ -1208,4 +1208,59 @@ for tag in arm64 wasm cbin wc; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 49. Phase 2 compound data & control flow: arr[a..b], do..while, tuples & destructuring
+cat << 'EOF' > "$TMPD/phase2_compound.wg"
+fn pair(n: i64) -> (i64, str) {
+    return (n * 10, "ok")
+}
+fn main() -> i64 {
+    var arr: [i64] = [10, 20, 30, 40, 50]
+    let mid = arr[1..4]
+    let tail = arr[3..]
+    let head = arr[..2]
+    let inc = arr[1..=2]
+    print_num(len(mid))
+    print_num(mid[0] + mid[2])
+    print_num(tail[0] + tail[1])
+    print_num(head[0] + head[1])
+    print_num(inc[0] + inc[1])
+    var d: i64 = 0
+    do {
+        d += 1
+    } while d > 100
+    print_num(d)
+    var k: i64 = 0
+    var s: i64 = 0
+    do {
+        k += 1
+        if k == 2 { continue }
+        s += k
+    } while k < 4
+    print_num(s)
+    let (a, label) = (42, "wang")
+    print_num(a)
+    print(label)
+    let (p, q) = pair(7)
+    print_num(p)
+    print(q)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/phase2_compound.wg" --target=macos-arm64 -o "$TMPD/phase2_compound.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/phase2_compound.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/phase2_compound.wg" --target=wasm -o "$TMPD/phase2_compound.wasm" >/dev/null
+WANGC_BIN="${WANGC:-./wangc}"
+if [ ! -x "$WANGC_BIN" ]; then WANGC_BIN="$HOME/.local/bin/wangc"; fi
+"$WANGC_BIN" build "$TMPD/phase2_compound.wg" -o "$TMPD/phase2_compound.wc" >/dev/null
+WANT_P2="3,60,90,30,50,1,8,42,wang,70,ok,"
+for tag in arm64 wasm wc; do
+    if [ "$tag" = "wasm" ]; then
+        GOT_P2=$(run_wasm "$TMPD/phase2_compound.wasm" | tr '\n' ',')
+    else
+        GOT_P2=$("$TMPD/phase2_compound.$tag" | tr '\n' ',')
+    fi
+    test "$GOT_P2" = "$WANT_P2" || fail "phase2_compound ($tag) got [$GOT_P2] want [$WANT_P2]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
