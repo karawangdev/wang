@@ -173,7 +173,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
+    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -269,6 +269,16 @@ fn c_builtin_name(name: str) -> str {
     if name == "map_set_str" { return "wg_map_set_str" }
     if name == "map_get_str" { return "wg_map_get_str" }
     if name == "map_keys" { return "wg_map_keys" }
+    if name == "buf_new" { return "wg_buf_new" }
+    if name == "buf_push" { return "wg_buf_push" }
+    if name == "buf_get" { return "wg_buf_get" }
+    if name == "buf_set" { return "wg_buf_set" }
+    if name == "buf_len" { return "wg_buf_len" }
+    if name == "sbuf_new" { return "wg_sbuf_new" }
+    if name == "sbuf_push" { return "wg_sbuf_push" }
+    if name == "sbuf_get" { return "wg_sbuf_get" }
+    if name == "sbuf_set" { return "wg_sbuf_set" }
+    if name == "sbuf_len" { return "wg_sbuf_len" }
     if name == "path_join" { return "wgs_path_join" }
     if name == "path_dir" { return "wgs_path_dir" }
     if name == "path_base" { return "wgs_path_base" }
@@ -3351,7 +3361,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
-                            if str_starts_with(ct, "map_") { u_map = true; u_vec_str = true }
+                            if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
@@ -3559,7 +3569,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
-                if str_starts_with(tt, "map_") { u_map = true; u_vec_str = true }
+                if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
@@ -4319,6 +4329,18 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static void wg_map_set_str(long long id, WgStr k, WgStr v) { WgMapE *e = wg_map_slot(id, k, true); e->sv = v; }")
         push(out, "static WgStr wg_map_get_str(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); return (e && e->sv.ptr) ? e->sv : WG_EMPTY; }")
         push(out, "static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].used) wg_vec_str_push(&v, m->e[i].k); return v; }")
+        push(out, "static WgVecI64 *wg_bufs = NULL; static long long wg_nbuf = 0; static long long wg_buf_cap = 0;")
+        push(out, "static long long wg_buf_new(void) { if (wg_nbuf == wg_buf_cap) { wg_buf_cap = wg_buf_cap ? wg_buf_cap * 2 : 64; wg_bufs = (WgVecI64 *)realloc(wg_bufs, (size_t)wg_buf_cap * sizeof(WgVecI64)); } long long id = wg_nbuf++; wg_bufs[id] = (WgVecI64){0}; return id; }")
+        push(out, "WG_INLINE void wg_buf_push(long long id, long long v) { wg_vec_i64_push(&wg_bufs[id], v); }")
+        push(out, "WG_INLINE long long wg_buf_get(long long id, long long i) { return wg_bufs[id].data[i]; }")
+        push(out, "WG_INLINE void wg_buf_set(long long id, long long i, long long v) { wg_bufs[id].data[i] = v; }")
+        push(out, "WG_INLINE long long wg_buf_len(long long id) { return wg_bufs[id].len; }")
+        push(out, "static WgVecStr *wg_sbufs = NULL; static long long wg_nsbuf = 0; static long long wg_sbuf_cap = 0;")
+        push(out, "static long long wg_sbuf_new(void) { if (wg_nsbuf == wg_sbuf_cap) { wg_sbuf_cap = wg_sbuf_cap ? wg_sbuf_cap * 2 : 64; wg_sbufs = (WgVecStr *)realloc(wg_sbufs, (size_t)wg_sbuf_cap * sizeof(WgVecStr)); } long long id = wg_nsbuf++; wg_sbufs[id] = (WgVecStr){0}; return id; }")
+        push(out, "WG_INLINE void wg_sbuf_push(long long id, WgStr v) { wg_vec_str_push(&wg_sbufs[id], v); }")
+        push(out, "WG_INLINE WgStr wg_sbuf_get(long long id, long long i) { return wg_sbufs[id].data[i]; }")
+        push(out, "WG_INLINE void wg_sbuf_set(long long id, long long i, WgStr v) { wg_sbufs[id].data[i] = v; }")
+        push(out, "WG_INLINE long long wg_sbuf_len(long long id) { return wg_sbufs[id].len; }")
     }
     if u_sys {
         push(out, "#include <sys/stat.h>")
