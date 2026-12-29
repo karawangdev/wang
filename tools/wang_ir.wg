@@ -3667,7 +3667,6 @@ fn opt_fn(f: i64) -> void {
     var call_args: [i64] = []
     var li0: i64 = 0
     while li0 < icnt {
-        let p = "i" + i64_to_str(li0)
         let lop = f_op(f, li0)
         push(ops, lop)
         push(ds, f_d(f, li0))
@@ -4978,7 +4977,6 @@ fn opt_inline_program(ir: i64) -> void {
             var has_inline: i64 = 0
             var ck: i64 = 0
             while ck < icnt {
-                let p = "i" + i64_to_str(ck)
                 if f_op(caller, ck) == "CALL" {
                     let cn = f_s(caller, ck)
                     if cn != caller_name && map_has(ir, "fidx_" + cn) {
@@ -5003,7 +5001,6 @@ fn opt_inline_program(ir: i64) -> void {
             var inlined_cnt: i64 = 0
             var k: i64 = 0
             while k < icnt {
-                let p = "i" + i64_to_str(k)
                 let op = f_op(caller, k)
                 var did_in: i64 = 0
                 if op == "CALL" && inlined_cnt < 12 && map_get_i64(nf, "icnt") < 500 {
@@ -6857,7 +6854,6 @@ fn opt_ctfe_program(ir: i64) -> void {
                 let icnt = map_get_i64(f, "icnt")
                 var k: i64 = 0
                 while k < icnt {
-                    let p = "i" + i64_to_str(k)
                     if f_op(f, k) == "CALL" {
                         let cn = f_s(f, k)
                         if map_get_or(pure_fns, cn, 0) == 0 {
@@ -6887,7 +6883,6 @@ fn opt_ctfe_program(ir: i64) -> void {
         var has_pure_call: i64 = 0
         var k: i64 = 0
         while k < icnt {
-            let p = "i" + i64_to_str(k)
             let op = f_op(f, k)
             push(ops, op)
             if op == "CALL" && map_get_or(pure_fns, f_s(f, k), 0) == 1 {
@@ -6911,7 +6906,6 @@ fn opt_ctfe_program(ir: i64) -> void {
         while k < icnt {
             let op = ops[k]
             if opt_writes_d(op) {
-                let p = "i" + i64_to_str(k)
                 let d = f_d(f, k)
                 while d >= len(def_cnt) { push(def_cnt, 0); push(c_ok, 0); push(c_val, 0) }
                 let dc = def_cnt[d] + 1
@@ -6929,7 +6923,6 @@ fn opt_ctfe_program(ir: i64) -> void {
         k = 0
         while k < icnt {
             if ops[k] == "CALL" {
-                let p = "i" + i64_to_str(k)
                 let cn = f_s(f, k)
                 if map_get_or(pure_fns, cn, 0) == 1 {
                     let ac = f_ac(f, k)
@@ -7514,15 +7507,43 @@ fn ac_add_fixup_rd(st: i64, pc: i64, rd: i64, target: str) -> void {
 //   start_<v>, end_<v>, cross_<v>: live interval bounds
 //   has_c_<v>, cval_<v>: single-assignment CONST_I64 tracking
 
-fn ra_extend(ra: i64, v: i64, pos: i64) -> void {
-    let vk = i64_to_str(v)
-    if !map_has(ra, "start_" + vk) {
-        map_set_i64(ra, "start_" + vk, pos)
-        map_set_i64(ra, "end_" + vk, pos)
-    } else {
-        if pos < map_get_i64(ra, "start_" + vk) { map_set_i64(ra, "start_" + vk, pos) }
-        if pos > map_get_i64(ra, "end_" + vk) { map_set_i64(ra, "end_" + vk, pos) }
-    }
+fn ra_start(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return -1 }
+    return buf_get(map_get_i64(ra, "v_start"), v)
+}
+
+fn ra_end(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return -1 }
+    return buf_get(map_get_i64(ra, "v_end"), v)
+}
+
+fn ra_loc(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return -1 }
+    return buf_get(map_get_i64(ra, "v_loc"), v)
+}
+
+fn ra_spill(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return -1 }
+    return buf_get(map_get_i64(ra, "v_spill"), v)
+}
+
+fn ra_has_c(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return 0 }
+    return buf_get(map_get_i64(ra, "v_has_c"), v)
+}
+
+fn ra_cval(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return 0 }
+    return buf_get(map_get_i64(ra, "v_cval"), v)
+}
+
+fn ra_cross(ra: i64, v: i64) -> i64 {
+    if v < 0 || v >= map_get_i64(ra, "vn") { return 0 }
+    return buf_get(map_get_i64(ra, "v_cross"), v)
+}
+
+fn ra_has_start(ra: i64, v: i64) -> bool {
+    return ra_start(ra, v) >= 0
 }
 
 fn arm64_regalloc(f: i64) -> i64 {
@@ -7682,6 +7703,24 @@ fn arm64_regalloc(f: i64) -> i64 {
     }
 
     // Collect active intervals and sort by start position (insertion sort)
+    let ra_start_b = buf_new()
+    let ra_end_b = buf_new()
+    let ra_loc_b = buf_new()
+    let ra_spill_b = buf_new()
+    let ra_has_c_b = buf_new()
+    let ra_cval_b = buf_new()
+    let ra_cross_b = buf_new()
+    var rzi: i64 = 0
+    while rzi < fnr {
+        buf_push(ra_start_b, -1)
+        buf_push(ra_end_b, -1)
+        buf_push(ra_loc_b, -1)
+        buf_push(ra_spill_b, -1)
+        buf_push(ra_has_c_b, 0)
+        buf_push(ra_cval_b, 0)
+        buf_push(ra_cross_b, 0)
+        rzi = rzi + 1
+    }
     var ov: [i64] = []
     var cross_arr: [i64] = []
     var v: i64 = 0
@@ -7705,9 +7744,8 @@ fn arm64_regalloc(f: i64) -> i64 {
         } else {
             push(cross_arr, 0)
             if has_c_arr[v] == 1 {
-                let vk = i64_to_str(v)
-                map_set_i64(ra, "has_c_" + vk, 1)
-                map_set_i64(ra, "cval_" + vk, cval_arr[v])
+                buf_set(ra_has_c_b, v, 1)
+                buf_set(ra_cval_b, v, cval_arr[v])
             }
         }
         v = v + 1
@@ -7740,13 +7778,12 @@ fn arm64_regalloc(f: i64) -> i64 {
     var oi: i64 = 0
     while oi < len(ov) {
         let rv = ov[oi]
-        let rvk = i64_to_str(rv)
         let rs = vs_arr[rv]
         let re = ve_arr[rv]
         let rcross = cross_arr[rv]
-        map_set_i64(ra, "start_" + rvk, rs)
-        map_set_i64(ra, "end_" + rvk, re)
-        if rcross != 0 { map_set_i64(ra, "cross_" + rvk, rcross) }
+        buf_set(ra_start_b, rv, rs)
+        buf_set(ra_end_b, rv, re)
+        if rcross != 0 { buf_set(ra_cross_b, rv, rcross) }
 
         // Expire intervals strictly ended before rs (in-place compaction)
         var ai: i64 = 0
@@ -7790,7 +7827,7 @@ fn arm64_regalloc(f: i64) -> i64 {
             }
         }
         if chosen >= 0 {
-            map_set_i64(ra, "loc_" + rvk, chosen)
+            buf_set(ra_loc_b, rv, chosen)
             reg_busy[chosen] = 1
             if av_len < len(av) {
                 av[av_len] = rv
@@ -7803,13 +7840,21 @@ fn arm64_regalloc(f: i64) -> i64 {
             }
             av_len = av_len + 1
         } else {
-            map_set_i64(ra, "loc_" + rvk, -1)
-            map_set_i64(ra, "spill_" + rvk, nspills)
+            buf_set(ra_loc_b, rv, -1)
+            buf_set(ra_spill_b, rv, nspills)
             nspills = nspills + 1
         }
         oi = oi + 1
     }
 
+    map_set_i64(ra, "vn", fnr)
+    map_set_i64(ra, "v_start", ra_start_b)
+    map_set_i64(ra, "v_end", ra_end_b)
+    map_set_i64(ra, "v_loc", ra_loc_b)
+    map_set_i64(ra, "v_spill", ra_spill_b)
+    map_set_i64(ra, "v_has_c", ra_has_c_b)
+    map_set_i64(ra, "v_cval", ra_cval_b)
+    map_set_i64(ra, "v_cross", ra_cross_b)
     map_set_i64(ra, "nspills", nspills)
     map_set_i64(ra, "ncallee", max_callee + 1)
     map_set_i64(ra, "has_call", has_call)
@@ -7832,13 +7877,15 @@ fn dump_regalloc(ir: i64) -> void {
         var v: i64 = 0
         while v < nregs {
             let vk = i64_to_str(v)
-            if map_has(ra, "start_" + vk) && map_get_or(ra, "has_c_" + vk, 0) == 0 {
-                let loc = map_get_or(ra, "loc_" + vk, -1)
-                var where = "spill#" + i64_to_str(map_get_or(ra, "spill_" + vk, 0))
+            if ra_has_start(ra, v) && ra_has_c(ra, v) == 0 {
+                let loc = ra_loc(ra, v)
+                var sp = ra_spill(ra, v)
+                if sp < 0 { sp = 0 }
+                var where = "spill#" + i64_to_str(sp)
                 if loc >= 0 { where = "x" + i64_to_str(loc) }
                 var tag = ""
-                if map_get_or(ra, "cross_" + vk, 0) == 1 { tag = " [call-live]" }
-                print("  %t" + vk + " [" + i64_to_str(map_get_i64(ra, "start_" + vk)) + ".." + i64_to_str(map_get_i64(ra, "end_" + vk)) + "] -> " + where + tag)
+                if ra_cross(ra, v) == 1 { tag = " [call-live]" }
+                print("  %t" + vk + " [" + i64_to_str(ra_start(ra, v)) + ".." + i64_to_str(ra_end(ra, v)) + "] -> " + where + tag)
             }
             v = v + 1
         }
@@ -7848,48 +7895,44 @@ fn dump_regalloc(ir: i64) -> void {
 }
 
 fn ra_load(st: i64, ra: i64, v: i64, scratch: i64) -> i64 {
-    let vk = i64_to_str(v)
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc >= 0 { return loc }
-    let slot = map_get_i64(ra, "spill_" + vk)
+    let slot = ra_spill(ra, v)
     ac_ldr_vreg(st, scratch, slot)
     return scratch
 }
 
 fn ra_load_into(st: i64, ra: i64, v: i64, dst_reg: i64) -> void {
-    let vk = i64_to_str(v)
-    if map_get_or(ra, "has_c_" + vk, 0) == 1 {
-        ac_imm64(st, dst_reg, map_get_i64(ra, "cval_" + vk))
+    if ra_has_c(ra, v) == 1 {
+        ac_imm64(st, dst_reg, ra_cval(ra, v))
         return
     }
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc >= 0 {
         if loc != dst_reg { let _m = ac_emit(st, arm_mov_reg(dst_reg, loc)) }
         return
     }
-    let slot = map_get_i64(ra, "spill_" + vk)
+    let slot = ra_spill(ra, v)
     ac_ldr_vreg(st, dst_reg, slot)
 }
 
 fn ra_dst_reg(ra: i64, v: i64, scratch: i64) -> i64 {
-    let loc = map_get_or(ra, "loc_" + i64_to_str(v), -1)
+    let loc = ra_loc(ra, v)
     if loc >= 0 { return loc }
     return scratch
 }
 
 fn ra_store_if_spill(st: i64, ra: i64, v: i64, scratch: i64) -> void {
-    let vk = i64_to_str(v)
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc < 0 {
-        let slot = map_get_i64(ra, "spill_" + vk)
+        let slot = ra_spill(ra, v)
         ac_str_vreg(st, scratch, slot)
     }
 }
 
 fn ra_small_imm12(ra: i64, v: i64) -> i64 {
-    let vk = i64_to_str(v)
-    if map_get_or(ra, "has_c_" + vk, 0) == 1 {
-        let cv = map_get_i64(ra, "cval_" + vk)
+    if ra_has_c(ra, v) == 1 {
+        let cv = ra_cval(ra, v)
         if cv >= 0 && cv <= 4095 { return cv }
     }
     return -1
@@ -7955,14 +7998,14 @@ fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
     let cmp_d = f_d(f, idx)
     let cmp_a = f_a(f, idx)
     let cmp_b = f_b(f, idx)
-    let a_ok = cmp_a < np || map_get_or(ra, "has_c_" + i64_to_str(cmp_a), 0) == 1
-    let b_ok = cmp_b < np || map_get_or(ra, "has_c_" + i64_to_str(cmp_b), 0) == 1
+    let a_ok = cmp_a < np || ra_has_c(ra, cmp_a) == 1
+    let b_ok = cmp_b < np || ra_has_c(ra, cmp_b) == 1
     if !a_ok || !b_ok { return 0 }
 
     if f_op(f, idx + 1) != "JMP_Z" { return 0 }
     if f_a(f, idx + 1) != cmp_d { return 0 }
     let slow_lbl = f_b(f, idx + 1)
-    if map_get_i64(ra, "end_" + i64_to_str(cmp_d)) != idx + 1 { return 0 }
+    if ra_end(ra, cmp_d) != idx + 1 { return 0 }
 
     var ridx = idx + 2
     while ridx < icnt && f_op(f, ridx) == "CONST_I64" {
@@ -7971,7 +8014,7 @@ fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
     if ridx + 1 >= icnt { return 0 }
     if f_op(f, ridx) != "RET" { return 0 }
     let ret_v = f_d(f, ridx)
-    let r_ok = ret_v < np || map_get_or(ra, "has_c_" + i64_to_str(ret_v), 0) == 1
+    let r_ok = ret_v < np || ra_has_c(ra, ret_v) == 1
     if !r_ok { return 0 }
 
     if f_op(f, ridx + 1) != "LABEL" || f_d(f, ridx + 1) != slow_lbl {
@@ -7988,8 +8031,8 @@ fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
 
     // Emit zero-overhead base-case check directly on incoming x0..x{np-1}!
     var ra_reg = cmp_a
-    if map_get_or(ra, "has_c_" + i64_to_str(cmp_a), 0) == 1 {
-        ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(cmp_a)))
+    if ra_has_c(ra, cmp_a) == 1 {
+        ac_imm64(st, 9, ra_cval(ra, cmp_a))
         ra_reg = 9
     }
     let imm_b = ra_small_imm12(ra, cmp_b)
@@ -7997,16 +8040,16 @@ fn try_shrink_wrap_entry(st: i64, f: i64, ra: i64) -> i64 {
         let _c = ac_emit(st, arm_cmp_imm(ra_reg, imm_b))
     } else {
         var rb_reg = cmp_b
-        if map_get_or(ra, "has_c_" + i64_to_str(cmp_b), 0) == 1 {
-            ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(cmp_b)))
+        if ra_has_c(ra, cmp_b) == 1 {
+            ac_imm64(st, 10, ra_cval(ra, cmp_b))
             rb_reg = 10
         }
         let _c = ac_emit(st, arm_cmp_reg(ra_reg, rb_reg))
     }
     let inv = arm_inv_cond(arm_cmp_op_cond(op_cmp))
     let br_slow = ac_emit(st, arm_b_cond(inv, 0))
-    if map_get_or(ra, "has_c_" + i64_to_str(ret_v), 0) == 1 {
-        ac_imm64(st, 0, map_get_i64(ra, "cval_" + i64_to_str(ret_v)))
+    if ra_has_c(ra, ret_v) == 1 {
+        ac_imm64(st, 0, ra_cval(ra, ret_v))
     } else if ret_v != 0 {
         let _m = ac_emit(st, arm_mov_reg(0, ret_v))
     }
@@ -11048,8 +11091,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             let hb = f_b(f, hk)
             let hloop = map_get_or(in_loop, i64_to_str(hk), 0)
             if hop == "DIV" || hop == "MOD" {
-                if map_get_or(ra, "has_c_" + i64_to_str(hb), 0) == 1 && hloop == 1 {
-                    let dv = map_get_i64(ra, "cval_" + i64_to_str(hb))
+                if ra_has_c(ra, hb) == 1 && hloop == 1 {
+                    let dv = ra_cval(ra, hb)
                     let mg = magic_for_div(dv)
                     if mg != 0 && !map_has(hoist_seen, i64_to_str(mg)) {
                         map_set_i64(hoist_seen, i64_to_str(mg), 1)
@@ -11061,8 +11104,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 }
             } else if hop == "MUL" || hop == "ADD" || hop == "SUB" {
-                if map_get_or(ra, "has_c_" + i64_to_str(hb), 0) == 1 && hloop == 1 {
-                    let cv = map_get_i64(ra, "cval_" + i64_to_str(hb))
+                if ra_has_c(ra, hb) == 1 && hloop == 1 {
+                    let cv = ra_cval(ra, hb)
                     if (hop == "MUL" && cv != 0 && cv != 1 && cv != 2 && cv != 3 && pow2_exp(cv) < 0) || ((hop == "ADD" || hop == "SUB") && (cv < 0 || cv > 4095)) {
                         if !map_has(hoist_seen, i64_to_str(cv)) {
                             map_set_i64(hoist_seen, i64_to_str(cv), 1)
@@ -11071,8 +11114,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 }
             } else if hop == "CMP_EQ" || hop == "CMP_NE" || hop == "CMP_LT" || hop == "CMP_LE" || hop == "CMP_GT" || hop == "CMP_GE" {
-                if map_get_or(ra, "has_c_" + i64_to_str(hb), 0) == 1 && hloop == 1 {
-                    let cv = map_get_i64(ra, "cval_" + i64_to_str(hb))
+                if ra_has_c(ra, hb) == 1 && hloop == 1 {
+                    let cv = ra_cval(ra, hb)
                     if (cv < 0 || cv > 4095) && !map_has(hoist_seen, i64_to_str(cv)) {
                         map_set_i64(hoist_seen, i64_to_str(cv), 1)
                         push(hv, cv)
@@ -11090,8 +11133,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         cti = cti + 2
                     } else if f_op(f, cti) == "COPY" {
                         let ca1 = f_a(f, cti)
-                        if map_get_or(ra, "has_c_" + i64_to_str(ca1), 0) == 1 {
-                            let cv1 = map_get_i64(ra, "cval_" + i64_to_str(ca1))
+                        if ra_has_c(ra, ca1) == 1 {
+                            let cv1 = ra_cval(ra, ca1)
                             if cv1 != 0 && !map_has(hoist_seen, i64_to_str(cv1)) {
                                 map_set_i64(hoist_seen, i64_to_str(cv1), 1)
                                 push(hv, cv1)
@@ -11109,8 +11152,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             }
                         } else if f_op(f, cei) == "COPY" {
                             let ca2 = f_a(f, cei)
-                            if map_get_or(ra, "has_c_" + i64_to_str(ca2), 0) == 1 {
-                                let cv2 = map_get_i64(ra, "cval_" + i64_to_str(ca2))
+                            if ra_has_c(ra, ca2) == 1 {
+                                let cv2 = ra_cval(ra, ca2)
                                 if cv2 != 0 && !map_has(hoist_seen, i64_to_str(cv2)) {
                                     map_set_i64(hoist_seen, i64_to_str(cv2), 1)
                                     push(hv, cv2)
@@ -11143,12 +11186,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         if max_call_argc > 8 { call_extra_stk = align_up((max_call_argc - 8) * 8, 16) }
         if call_extra_stk > 0 {
             let spill_base = call_extra_stk / 8
+            let v_spill_b = map_get_i64(ra, "v_spill")
+            let vn_s = map_get_i64(ra, "vn")
             var sv_i: i64 = 0
-            let nr_s = map_get_i64(f, "nregs")
-            while sv_i < nr_s {
-                let sk = "spill_" + i64_to_str(sv_i)
-                if map_has(ra, sk) {
-                    map_set_i64(ra, sk, map_get_i64(ra, sk) + spill_base)
+            while sv_i < vn_s {
+                let sv_cur = buf_get(v_spill_b, sv_i)
+                if sv_cur >= 0 {
+                    buf_set(v_spill_b, sv_i, sv_cur + spill_base)
                 }
                 sv_i = sv_i + 1
             }
@@ -11197,13 +11241,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
         // Move incoming args x0..x7 (and stack args for pi >= 8) into allocated registers / spill slots
         var pi: i64 = 0
         while pi < np {
-            let loc = map_get_or(ra, "loc_" + i64_to_str(pi), -1)
-            if map_has(ra, "start_" + i64_to_str(pi)) {
+            let loc = ra_loc(ra, pi)
+            if ra_has_start(ra, pi) {
                 if pi < 8 {
                     if loc >= 0 {
                         if loc != pi { let _mv = ac_emit(st, arm_mov_reg(loc, pi)) }
                     } else {
-                        ac_str_vreg(st, pi, map_get_i64(ra, "spill_" + i64_to_str(pi)))
+                        ac_str_vreg(st, pi, ra_spill(ra, pi))
                     }
                 } else {
                     let caller_slot = (frame + callee_pairs * 16 + save_fp * 16) / 8 + (pi - 8)
@@ -11211,7 +11255,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     if loc >= 0 {
                         let _mv = ac_emit(st, arm_mov_reg(loc, 9))
                     } else {
-                        ac_str_vreg(st, 9, map_get_i64(ra, "spill_" + i64_to_str(pi)))
+                        ac_str_vreg(st, 9, ra_spill(ra, pi))
                     }
                 }
             }
@@ -11263,12 +11307,12 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         let c2_a = f_a(f, k + 4)
                         let c2_b = f_b(f, k + 4)
                         var pk_n: i64 = -1
-                        if map_get_or(ra, "has_c_" + i64_to_str(m_b), 0) == 1 {
-                            pk_n = pow2_exp(map_get_i64(ra, "cval_" + i64_to_str(m_b)))
+                        if ra_has_c(ra, m_b) == 1 {
+                            pk_n = pow2_exp(ra_cval(ra, m_b))
                         }
                         var is_z_n: i64 = 0
-                        if c2_a == m_dst && map_get_or(ra, "has_c_" + i64_to_str(c2_b), 0) == 1 && map_get_i64(ra, "cval_" + i64_to_str(c2_b)) == 0 { is_z_n = 1 }
-                        else if c2_b == m_dst && map_get_or(ra, "has_c_" + i64_to_str(c2_a), 0) == 1 && map_get_i64(ra, "cval_" + i64_to_str(c2_a)) == 0 { is_z_n = 1 }
+                        if c2_a == m_dst && ra_has_c(ra, c2_b) == 1 && ra_cval(ra, c2_b) == 0 { is_z_n = 1 }
+                        else if c2_b == m_dst && ra_has_c(ra, c2_a) == 1 && ra_cval(ra, c2_a) == 0 { is_z_n = 1 }
                         if f_a(f, k + 2) == f_d(f, k + 1) && m_a == iv_n && pk_n >= 1 && pk_n <= 62 && is_z_n == 1 && f_a(f, k + 5) == c2_d {
                             let l_else_n = f_b(f, k + 5)
                             var ni = k + 6
@@ -11281,8 +11325,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 ni = ni + 2
                             } else if f_op(f, ni) == "COPY" {
                                 let ca_n = f_a(f, ni)
-                                if map_get_or(ra, "has_c_" + i64_to_str(ca_n), 0) == 1 {
-                                    nt_cval = map_get_i64(ra, "cval_" + i64_to_str(ca_n))
+                                if ra_has_c(ra, ca_n) == 1 {
+                                    nt_cval = ra_cval(ra, ca_n)
                                     ndst = f_d(f, ni)
                                     ni = ni + 1
                                 } else { nt_ok = 0 }
@@ -11299,8 +11343,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                         ei_n = ei_n + 2
                                     } else if f_op(f, ei_n) == "COPY" {
                                         let cb_n = f_a(f, ei_n)
-                                        if map_get_or(ra, "has_c_" + i64_to_str(cb_n), 0) == 1 {
-                                            nf_cval = map_get_i64(ra, "cval_" + i64_to_str(cb_n))
+                                        if ra_has_c(ra, cb_n) == 1 {
+                                            nf_cval = ra_cval(ra, cb_n)
                                             nfdst = f_d(f, ei_n)
                                             ei_n = ei_n + 1
                                         } else { nt_ok = 0 }
@@ -11317,13 +11361,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                                 if ipos < icnt && f_op(f, ipos) == "CONST_I64" {
                                                     ipos = ipos + 1
                                                 }
-                                                if ipos + 2 < icnt && f_op(f, ipos) == "ADD" && f_d(f, ipos) == iv_n && f_a(f, ipos) == iv_n && map_get_or(ra, "has_c_" + i64_to_str(f_b(f, ipos)), 0) == 1 && map_get_i64(ra, "cval_" + i64_to_str(f_b(f, ipos))) == 1 {
+                                                if ipos + 2 < icnt && f_op(f, ipos) == "ADD" && f_d(f, ipos) == iv_n && f_a(f, ipos) == iv_n && ra_has_c(ra, f_b(f, ipos)) == 1 && ra_cval(ra, f_b(f, ipos)) == 1 {
                                                     if f_op(f, ipos + 1) == "JMP" && f_d(f, ipos + 1) == d && f_op(f, ipos + 2) == "LABEL" && f_d(f, ipos + 2) == l_exit_n {
                                                         // Emit 2x-unrolled 128-bit ARM64 NEON SIMD pre-loop!
                                                         var iv_reg = ra_load(st, ra, iv_n, 9)
                                                         var lim_reg = 10
-                                                        if map_get_or(ra, "has_c_" + i64_to_str(lim_n), 0) == 1 {
-                                                            ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(lim_n)))
+                                                        if ra_has_c(ra, lim_n) == 1 {
+                                                            ac_imm64(st, 10, ra_cval(ra, lim_n))
                                                         } else {
                                                             lim_reg = ra_load(st, ra, lim_n, 10)
                                                         }
@@ -11392,7 +11436,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 map_set_i64(lpc, i64_to_str(d), ac_pc(st))
             } else if op == "CONST_I64" {
                 // Skip materializing constants that are folded into imm12/inline loads
-                if map_get_or(ra, "has_c_" + i64_to_str(d), 0) == 0 {
+                if ra_has_c(ra, d) == 0 {
                     let dr = ra_dst_reg(ra, d, 9)
                     ac_imm64(st, dr, a)
                     ra_store_if_spill(st, ra, d, dr)
@@ -11419,11 +11463,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         ac_imm64(st, 0, a)
                         let bl_gs = ac_emit(st, arm_bl(0))
                         ac_add_fixup(st, bl_gs, "BL", "__ir_get_str")
-                        let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                        let loc_d = ra_loc(ra, d)
                         if loc_d >= 0 {
                             if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
-                        } else if map_has(ra, "start_" + i64_to_str(d)) {
-                            ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                        } else if ra_has_start(ra, d) {
+                            ac_str_vreg(st, 0, ra_spill(ra, d))
                         }
                     }
                 } else {
@@ -11435,11 +11479,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 ra_load_into(st, ra, a, 0)
                 let bl_sl = ac_emit(st, arm_bl(0))
                 ac_add_fixup(st, bl_sl, "BL", "__rt_strlen")
-                let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                let loc_d = ra_loc(ra, d)
                 if loc_d >= 0 {
                     if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
-                } else if map_has(ra, "start_" + i64_to_str(d)) {
-                    ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                } else if ra_has_start(ra, d) {
+                    ac_str_vreg(st, 0, ra_spill(ra, d))
                 }
             } else if op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" {
                 ra_load_into(st, ra, a, 0)
@@ -11448,16 +11492,16 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 if op == "STR_EQ" { ac_add_fixup(st, bl_sp, "BL", "__rt_streq") }
                 else if op == "STR_CAT" { ac_add_fixup(st, bl_sp, "BL", "__rt_strcat") }
                 else { ac_add_fixup(st, bl_sp, "BL", "__rt_str_contains") }
-                let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                let loc_d = ra_loc(ra, d)
                 if loc_d >= 0 {
                     if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
-                } else if map_has(ra, "start_" + i64_to_str(d)) {
-                    ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                } else if ra_has_start(ra, d) {
+                    ac_str_vreg(st, 0, ra_spill(ra, d))
                 }
             } else if op == "COPY" {
                 let dr = ra_dst_reg(ra, d, 9)
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, dr, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, dr, ra_cval(ra, a))
                 } else {
                     let ar = ra_load(st, ra, a, 9)
                     if ar != dr { let _mv = ac_emit(st, arm_mov_reg(dr, ar)) }
@@ -11465,8 +11509,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 ra_store_if_spill(st, ra, d, dr)
             } else if op == "NEG" {
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
@@ -11475,8 +11519,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 ra_store_if_spill(st, ra, d, dr)
             } else if op == "NOT" {
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
@@ -11486,8 +11530,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 ra_store_if_spill(st, ra, d, dr)
             } else if op == "BNOT" {
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
@@ -11497,14 +11541,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             } else if op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" {
                 let dr = ra_dst_reg(ra, d, 9)
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
                 var done_sh: i64 = 0
-                if (op == "SHL" || op == "SHR") && map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                    var shc = map_get_i64(ra, "cval_" + i64_to_str(b)) % 64
+                if (op == "SHL" || op == "SHR") && ra_has_c(ra, b) == 1 {
+                    var shc = ra_cval(ra, b) % 64
                     if shc < 0 { shc = shc + 64 }
                     if shc == 0 {
                         if dr != ar { let _mv = ac_emit(st, arm_mov_reg(dr, ar)) }
@@ -11519,8 +11563,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
                 if done_sh == 0 {
                     var br = 10
-                    if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
+                    if ra_has_c(ra, b) == 1 {
+                        ac_imm64(st, 10, ra_cval(ra, b))
                     } else {
                         br = ra_load(st, ra, b, 10)
                     }
@@ -11536,17 +11580,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 var fused_ret: i64 = 0
                 if k + 1 < icnt {
                     let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "RET" && f_d(f, k + 1) == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                    if f_op(f, k + 1) == "RET" && f_d(f, k + 1) == d && ra_end(ra, d) == k + 1 {
                         let ib = ra_small_imm12(ra, b)
-                        if ib >= 0 && map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 0 {
+                        if ib >= 0 && ra_has_c(ra, a) == 0 {
                             let ar = ra_load(st, ra, a, 9)
                             let _e = ac_emit(st, arm_add_imm(0, ar, ib))
                         } else {
                             var ar = 9
-                            if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 { ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a))) }
+                            if ra_has_c(ra, a) == 1 { ac_imm64(st, 9, ra_cval(ra, a)) }
                             else { ar = ra_load(st, ra, a, 9) }
                             var br = 10
-                            if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 { ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b))) }
+                            if ra_has_c(ra, b) == 1 { ac_imm64(st, 10, ra_cval(ra, b)) }
                             else { br = ra_load(st, ra, b, 10) }
                             let _e = ac_emit(st, arm_add_reg(0, ar, br))
                         }
@@ -11559,22 +11603,22 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let dr = ra_dst_reg(ra, d, 9)
                     let ib = ra_small_imm12(ra, b)
                     let ia = ra_small_imm12(ra, a)
-                    if ib >= 0 && map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 0 {
+                    if ib >= 0 && ra_has_c(ra, a) == 0 {
                         let ar = ra_load(st, ra, a, 9)
                         let _e = ac_emit(st, arm_add_imm(dr, ar, ib))
-                    } else if ia >= 0 && map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 0 {
+                    } else if ia >= 0 && ra_has_c(ra, b) == 0 {
                         let br = ra_load(st, ra, b, 9)
                         let _e = ac_emit(st, arm_add_imm(dr, br, ia))
                     } else {
                         var ar = 9
-                        if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                            ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                        if ra_has_c(ra, a) == 1 {
+                            ac_imm64(st, 9, ra_cval(ra, a))
                         } else {
                             ar = ra_load(st, ra, a, 9)
                         }
                         var br = 10
-                        if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                            let cv_ab = map_get_i64(ra, "cval_" + i64_to_str(b))
+                        if ra_has_c(ra, b) == 1 {
+                            let cv_ab = ra_cval(ra, b)
                             let hr_ab = map_get_or(st, "hreg_" + i64_to_str(cv_ab), -1)
                             if hr_ab >= 0 { br = hr_ab }
                             else { ac_imm64(st, 10, cv_ab) }
@@ -11590,17 +11634,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 var fused_c: i64 = 0
                 if k + 1 < icnt {
                     let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "CALL" && f_ac(f, k + 1) == 1 && f_arg(f, k + 1, 0) == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                    if f_op(f, k + 1) == "CALL" && f_ac(f, k + 1) == 1 && f_arg(f, k + 1, 0) == d && ra_end(ra, d) == k + 1 {
                         let ib = ra_small_imm12(ra, b)
-                        if ib >= 0 && map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 0 {
+                        if ib >= 0 && ra_has_c(ra, a) == 0 {
                             let ar = ra_load(st, ra, a, 9)
                             let _e = ac_emit(st, arm_sub_imm(0, ar, ib))
                         } else {
                             var ar = 9
-                            if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 { ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a))) }
+                            if ra_has_c(ra, a) == 1 { ac_imm64(st, 9, ra_cval(ra, a)) }
                             else { ar = ra_load(st, ra, a, 9) }
                             var br = 10
-                            if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 { ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b))) }
+                            if ra_has_c(ra, b) == 1 { ac_imm64(st, 10, ra_cval(ra, b)) }
                             else { br = ra_load(st, ra, b, 10) }
                             let _e = ac_emit(st, arm_sub_reg(0, ar, br))
                         }
@@ -11611,16 +11655,16 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         // Also fuse CALL result directly into ADD + RET if matching!
                         var fused_ar: i64 = 0
                         if k + 3 < icnt {
-                            if f_op(f, k + 2) == "ADD" && f_op(f, k + 3) == "RET" && f_d(f, k + 2) == f_d(f, k + 3) && map_get_i64(ra, "end_" + i64_to_str(cd)) == k + 2 && map_get_i64(ra, "end_" + i64_to_str(f_d(f, k + 2))) == k + 3 {
+                            if f_op(f, k + 2) == "ADD" && f_op(f, k + 3) == "RET" && f_d(f, k + 2) == f_d(f, k + 3) && ra_end(ra, cd) == k + 2 && ra_end(ra, f_d(f, k + 2)) == k + 3 {
                                 let aa = f_a(f, k + 2)
                                 let ab = f_b(f, k + 2)
-                                if ab == cd && aa != cd && map_get_or(ra, "has_c_" + i64_to_str(aa), 0) == 0 {
+                                if ab == cd && aa != cd && ra_has_c(ra, aa) == 0 {
                                     let aar = ra_load(st, ra, aa, 9)
                                     let _ad = ac_emit(st, arm_add_reg(0, aar, 0))
                                     ac_emit_epilogue(st, save_fp, callee_pairs, frame)
                                     fused_ar = 1
                                     k = k + 3
-                                } else if aa == cd && ab != cd && map_get_or(ra, "has_c_" + i64_to_str(ab), 0) == 0 {
+                                } else if aa == cd && ab != cd && ra_has_c(ra, ab) == 0 {
                                     let abr = ra_load(st, ra, ab, 9)
                                     let _ad = ac_emit(st, arm_add_reg(0, 0, abr))
                                     ac_emit_epilogue(st, save_fp, callee_pairs, frame)
@@ -11630,11 +11674,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             }
                         }
                         if fused_ar == 0 {
-                            let loc_cd = map_get_or(ra, "loc_" + i64_to_str(cd), -1)
+                            let loc_cd = ra_loc(ra, cd)
                             if loc_cd >= 0 {
                                 if loc_cd != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_cd, 0)) }
-                            } else if map_has(ra, "start_" + i64_to_str(cd)) {
-                                ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(cd)))
+                            } else if ra_has_start(ra, cd) {
+                                ac_str_vreg(st, 0, ra_spill(ra, cd))
                             }
                             k = k + 1
                         }
@@ -11644,19 +11688,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 if fused_c == 0 {
                     let dr = ra_dst_reg(ra, d, 9)
                     let ib = ra_small_imm12(ra, b)
-                    if ib >= 0 && map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 0 {
+                    if ib >= 0 && ra_has_c(ra, a) == 0 {
                         let ar = ra_load(st, ra, a, 9)
                         let _e = ac_emit(st, arm_sub_imm(dr, ar, ib))
                     } else {
                         var ar = 9
-                        if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                            ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                        if ra_has_c(ra, a) == 1 {
+                            ac_imm64(st, 9, ra_cval(ra, a))
                         } else {
                             ar = ra_load(st, ra, a, 9)
                         }
                         var br = 10
-                        if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                            ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(b)))
+                        if ra_has_c(ra, b) == 1 {
+                            ac_imm64(st, 10, ra_cval(ra, b))
                         } else {
                             br = ra_load(st, ra, b, 10)
                         }
@@ -11666,15 +11710,15 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
             } else if op == "MUL" || op == "DIV" || op == "MOD" {
                 let dr = ra_dst_reg(ra, d, 9)
-                let hc_a = map_get_or(ra, "has_c_" + i64_to_str(a), 0)
-                let hc_b = map_get_or(ra, "has_c_" + i64_to_str(b), 0)
+                let hc_a = ra_has_c(ra, a)
+                let hc_b = ra_has_c(ra, b)
                 var sr_done: i64 = 0
                 if op == "MUL" && (hc_b == 1 || hc_a == 1) {
                     var cv: i64 = 0
                     var vr: i64 = a
-                    if hc_b == 1 { cv = map_get_i64(ra, "cval_" + i64_to_str(b)) }
-                    else { cv = map_get_i64(ra, "cval_" + i64_to_str(a)); vr = b }
-                    if map_get_or(ra, "has_c_" + i64_to_str(vr), 0) == 0 {
+                    if hc_b == 1 { cv = ra_cval(ra, b) }
+                    else { cv = ra_cval(ra, a); vr = b }
+                    if ra_has_c(ra, vr) == 0 {
                         let ar = ra_load(st, ra, vr, 9)
                         if cv == 0 {
                             let _z = ac_emit(st, arm_movz(dr, 0))
@@ -11697,19 +11741,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                         }
                     }
                 } else if op == "MOD" && hc_b == 1 && hc_a == 0 {
-                    let dv = map_get_i64(ra, "cval_" + i64_to_str(b))
+                    let dv = ra_cval(ra, b)
                     let pk_m = pow2_exp(dv)
                     // Fuse (x % 2^k) == 0 / != 0 directly into TST x, #(2^k - 1) + CSEL/B.cond/CSET!
                     var tst_fused: i64 = 0
-                    if pk_m >= 1 && pk_m <= 63 && k + 1 < icnt && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                    if pk_m >= 1 && pk_m <= 63 && k + 1 < icnt && ra_end(ra, d) == k + 1 {
                         let cop = f_op(f, k + 1)
                         if cop == "CMP_EQ" || cop == "CMP_NE" {
                             let ca = f_a(f, k + 1)
                             let cb = f_b(f, k + 1)
                             let cd_m = f_d(f, k + 1)
                             var is_z_cmp: i64 = 0
-                            if ca == d && map_get_or(ra, "has_c_" + i64_to_str(cb), 0) == 1 && map_get_i64(ra, "cval_" + i64_to_str(cb)) == 0 { is_z_cmp = 1 }
-                            else if cb == d && map_get_or(ra, "has_c_" + i64_to_str(ca), 0) == 1 && map_get_i64(ra, "cval_" + i64_to_str(ca)) == 0 { is_z_cmp = 1 }
+                            if ca == d && ra_has_c(ra, cb) == 1 && ra_cval(ra, cb) == 0 { is_z_cmp = 1 }
+                            else if cb == d && ra_has_c(ra, ca) == 1 && ra_cval(ra, ca) == 0 { is_z_cmp = 1 }
                             if is_z_cmp == 1 {
                                 let ar_t = ra_load(st, ra, a, 9)
                                 let _ts = ac_emit(st, arm_tst_imm_pow2m1(ar_t, pk_m))
@@ -11717,7 +11761,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 let ck = k + 1
                                 var fused_t: i64 = 0
                                 if ck + 6 < icnt {
-                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && map_get_i64(ra, "end_" + i64_to_str(cd_m)) == ck + 1 {
+                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
                                         let l_else_t = f_b(f, ck + 1)
                                         var ti_t = ck + 2
                                         var t_val_r_t: i64 = -1
@@ -11730,14 +11774,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                             t_cval_t = f_a(f, ti_t)
                                             t_val_r_t = f_d(f, ti_t)
                                             dst_cs_t = f_d(f, ti_t + 1)
-                                            if map_get_i64(ra, "end_" + i64_to_str(t_val_r_t)) > ti_t + 1 { ok_cs_t = 0 }
+                                            if ra_end(ra, t_val_r_t) > ti_t + 1 { ok_cs_t = 0 }
                                             ti_t = ti_t + 2
                                         } else if f_op(f, ti_t) == "COPY" {
                                             t_val_r_t = f_a(f, ti_t)
                                             dst_cs_t = f_d(f, ti_t)
-                                            if map_get_or(ra, "has_c_" + i64_to_str(t_val_r_t), 0) == 1 {
+                                            if ra_has_c(ra, t_val_r_t) == 1 {
                                                 t_is_c_t = 1
-                                                t_cval_t = map_get_i64(ra, "cval_" + i64_to_str(t_val_r_t))
+                                                t_cval_t = ra_cval(ra, t_val_r_t)
                                             }
                                             ti_t = ti_t + 1
                                         } else {
@@ -11756,14 +11800,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                                     f_cval_t = f_a(f, ei_t)
                                                     f_val_r_t = f_d(f, ei_t)
                                                     f_dst_t = f_d(f, ei_t + 1)
-                                                    if map_get_i64(ra, "end_" + i64_to_str(f_val_r_t)) > ei_t + 1 { ok_cs_t = 0 }
+                                                    if ra_end(ra, f_val_r_t) > ei_t + 1 { ok_cs_t = 0 }
                                                     ei_t = ei_t + 2
                                                 } else if f_op(f, ei_t) == "COPY" {
                                                     f_val_r_t = f_a(f, ei_t)
                                                     f_dst_t = f_d(f, ei_t)
-                                                    if map_get_or(ra, "has_c_" + i64_to_str(f_val_r_t), 0) == 1 {
+                                                    if ra_has_c(ra, f_val_r_t) == 1 {
                                                         f_is_c_t = 1
-                                                        f_cval_t = map_get_i64(ra, "cval_" + i64_to_str(f_val_r_t))
+                                                        f_cval_t = ra_cval(ra, f_val_r_t)
                                                     }
                                                     ei_t = ei_t + 1
                                                 } else {
@@ -11801,7 +11845,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                     }
                                 }
                                 if fused_t == 0 && ck + 1 < icnt {
-                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && map_get_i64(ra, "end_" + i64_to_str(cd_m)) == ck + 1 {
+                                    if f_op(f, ck + 1) == "JMP_Z" && f_a(f, ck + 1) == cd_m && ra_end(ra, cd_m) == ck + 1 {
                                         let inv_t = arm_inv_cond(cond_t)
                                         let pc_t = ac_emit(st, arm_b_cond(inv_t, 0))
                                         push(lf_pc, pc_t)
@@ -11828,19 +11872,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 } else if op == "DIV" && hc_b == 1 && hc_a == 0 {
                     let ar = ra_load(st, ra, a, 9)
-                    let dv = map_get_i64(ra, "cval_" + i64_to_str(b))
+                    let dv = ra_cval(ra, b)
                     sr_done = try_emit_magic_divmod_arm64(st, op, ar, dv, dr)
                 }
                 if sr_done == 0 {
                     var ar = 9
                     if hc_a == 1 {
-                        ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                        ac_imm64(st, 9, ra_cval(ra, a))
                     } else {
                         ar = ra_load(st, ra, a, 9)
                     }
                     var br = 10
                     if hc_b == 1 {
-                        let cv_mb = map_get_i64(ra, "cval_" + i64_to_str(b))
+                        let cv_mb = ra_cval(ra, b)
                         let hr_mb = map_get_or(st, "hreg_" + i64_to_str(cv_mb), -1)
                         if hr_mb >= 0 { br = hr_mb }
                         else { ac_imm64(st, 10, cv_mb) }
@@ -11850,7 +11894,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     if op == "MUL" {
                         // Fuse MUL + single-use ADD/SUB into MADD/MSUB!
                         var fused_ma: i64 = 0
-                        if k + 1 < icnt && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                        if k + 1 < icnt && ra_end(ra, d) == k + 1 {
                             let nop = f_op(f, k + 1)
                             let nd = f_d(f, k + 1)
                             let na = f_a(f, k + 1)
@@ -11860,17 +11904,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                 if na == d { c_reg_v = nb }
                                 var out_r = nd
                                 var skip_k = k + 1
-                                if k + 2 < icnt && map_get_i64(ra, "end_" + i64_to_str(nd)) == k + 2 {
+                                if k + 2 < icnt && ra_end(ra, nd) == k + 2 {
                                     if f_op(f, k + 2) == "COPY" && f_a(f, k + 2) == nd {
                                         let cd_m2 = f_d(f, k + 2)
-                                        if map_get_or(ra, "has_c_" + i64_to_str(cd_m2), 0) == 0 {
+                                        if ra_has_c(ra, cd_m2) == 0 {
                                             out_r = cd_m2
                                             skip_k = k + 2
                                         }
                                     }
                                 }
-                                if map_get_or(ra, "has_c_" + i64_to_str(c_reg_v), 0) == 1 {
-                                    ac_imm64(st, 11, map_get_i64(ra, "cval_" + i64_to_str(c_reg_v)))
+                                if ra_has_c(ra, c_reg_v) == 1 {
+                                    ac_imm64(st, 11, ra_cval(ra, c_reg_v))
                                     let dr2 = ra_dst_reg(ra, out_r, 9)
                                     let _fm = ac_emit(st, arm_madd(dr2, ar, br, 11))
                                     ra_store_if_spill(st, ra, out_r, dr2)
@@ -11885,17 +11929,17 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             } else if nop == "SUB" && nb == d && na != d {
                                 var out_rs = nd
                                 var skip_ks = k + 1
-                                if k + 2 < icnt && map_get_i64(ra, "end_" + i64_to_str(nd)) == k + 2 {
+                                if k + 2 < icnt && ra_end(ra, nd) == k + 2 {
                                     if f_op(f, k + 2) == "COPY" && f_a(f, k + 2) == nd {
                                         let cd_s2 = f_d(f, k + 2)
-                                        if map_get_or(ra, "has_c_" + i64_to_str(cd_s2), 0) == 0 {
+                                        if ra_has_c(ra, cd_s2) == 0 {
                                             out_rs = cd_s2
                                             skip_ks = k + 2
                                         }
                                     }
                                 }
-                                if map_get_or(ra, "has_c_" + i64_to_str(na), 0) == 1 {
-                                    ac_imm64(st, 11, map_get_i64(ra, "cval_" + i64_to_str(na)))
+                                if ra_has_c(ra, na) == 1 {
+                                    ac_imm64(st, 11, ra_cval(ra, na))
                                     let dr2 = ra_dst_reg(ra, out_rs, 9)
                                     let _fm = ac_emit(st, arm_msub(dr2, ar, br, 11))
                                     ra_store_if_spill(st, ra, out_rs, dr2)
@@ -11926,8 +11970,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
@@ -11936,8 +11980,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let _c = ac_emit(st, arm_cmp_imm(ar, ib))
                 } else {
                     var br = 10
-                    if map_get_or(ra, "has_c_" + i64_to_str(b), 0) == 1 {
-                        let cv_b = map_get_i64(ra, "cval_" + i64_to_str(b))
+                    if ra_has_c(ra, b) == 1 {
+                        let cv_b = ra_cval(ra, b)
                         let hr_b = map_get_or(st, "hreg_" + i64_to_str(cv_b), -1)
                         if hr_b >= 0 { br = hr_b }
                         else { ac_imm64(st, 10, cv_b) }
@@ -11950,7 +11994,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse CMP_* + JMP_Z diamond copy into branchless CSEL!
                 var fused: i64 = 0
                 if k + 6 < icnt {
-                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && ra_end(ra, d) == k + 1 {
                         let l_else = f_b(f, k + 1)
                         var ti = k + 2
                         var t_val_r: i64 = -1
@@ -11963,14 +12007,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             t_cval = f_a(f, ti)
                             t_val_r = f_d(f, ti)
                             dst_cs = f_d(f, ti + 1)
-                            if map_get_i64(ra, "end_" + i64_to_str(t_val_r)) > ti + 1 { ok_cs = 0 }
+                            if ra_end(ra, t_val_r) > ti + 1 { ok_cs = 0 }
                             ti = ti + 2
                         } else if f_op(f, ti) == "COPY" {
                             t_val_r = f_a(f, ti)
                             dst_cs = f_d(f, ti)
-                            if map_get_or(ra, "has_c_" + i64_to_str(t_val_r), 0) == 1 {
+                            if ra_has_c(ra, t_val_r) == 1 {
                                 t_is_c = 1
-                                t_cval = map_get_i64(ra, "cval_" + i64_to_str(t_val_r))
+                                t_cval = ra_cval(ra, t_val_r)
                             }
                             ti = ti + 1
                         } else {
@@ -11989,14 +12033,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                     f_cval = f_a(f, ei)
                                     f_val_r = f_d(f, ei)
                                     f_dst = f_d(f, ei + 1)
-                                    if map_get_i64(ra, "end_" + i64_to_str(f_val_r)) > ei + 1 { ok_cs = 0 }
+                                    if ra_end(ra, f_val_r) > ei + 1 { ok_cs = 0 }
                                     ei = ei + 2
                                 } else if f_op(f, ei) == "COPY" {
                                     f_val_r = f_a(f, ei)
                                     f_dst = f_d(f, ei)
-                                    if map_get_or(ra, "has_c_" + i64_to_str(f_val_r), 0) == 1 {
+                                    if ra_has_c(ra, f_val_r) == 1 {
                                         f_is_c = 1
-                                        f_cval = map_get_i64(ra, "cval_" + i64_to_str(f_val_r))
+                                        f_cval = ra_cval(ra, f_val_r)
                                     }
                                     ei = ei + 1
                                 } else {
@@ -12036,7 +12080,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 // Fuse CMP_* + JMP_Z into a single B.<invcond> (or inverted B.<cond> L_loop skipping JMP)
                 if fused == 0 && k + 1 < icnt {
                     let np_p = "i" + i64_to_str(k + 1)
-                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                    if f_op(f, k + 1) == "JMP_Z" && f_a(f, k + 1) == d && ra_end(ra, d) == k + 1 {
                         let jz_lbl = f_b(f, k + 1)
                         if k + 3 < icnt && f_op(f, k + 2) == "JMP" && f_op(f, k + 3) == "LABEL" && f_d(f, k + 3) == jz_lbl {
                             let loop_lbl = f_d(f, k + 2)
@@ -12069,8 +12113,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 push(lf_kd, 0)
             } else if op == "JMP_Z" {
                 var ar = 9
-                if map_get_or(ra, "has_c_" + i64_to_str(a), 0) == 1 {
-                    ac_imm64(st, 9, map_get_i64(ra, "cval_" + i64_to_str(a)))
+                if ra_has_c(ra, a) == 1 {
+                    ac_imm64(st, 9, ra_cval(ra, a))
                 } else {
                     ar = ra_load(st, ra, a, 9)
                 }
@@ -12100,11 +12144,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
                 ra_load_into(st, ra, a, 16)
                 let _blr = ac_emit(st, 3594453504) // blr x16
-                let loc_ci = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                let loc_ci = ra_loc(ra, d)
                 if loc_ci >= 0 {
                     if loc_ci != 0 { let _mv_ci = ac_emit(st, arm_mov_reg(loc_ci, 0)) }
-                } else if map_has(ra, "start_" + i64_to_str(d)) {
-                    ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                } else if ra_has_start(ra, d) {
+                    ac_str_vreg(st, 0, ra_spill(ra, d))
                 }
             } else if op == "CALL" {
                 let callee = f_s(f, k)
@@ -12126,8 +12170,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let av1 = f_arg(f, k, 1)
                     let vr = ra_load(st, ra, av0, 9)
                     var ir_r = 10
-                    if map_get_or(ra, "has_c_" + i64_to_str(av1), 0) == 1 {
-                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(av1)))
+                    if ra_has_c(ra, av1) == 1 {
+                        ac_imm64(st, 10, ra_cval(ra, av1))
                     } else {
                         ir_r = ra_load(st, ra, av1, 10)
                     }
@@ -12151,14 +12195,14 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let av2 = f_arg(f, k, 2)
                     let vr = ra_load(st, ra, av0, 9)
                     var ir_r = 10
-                    if map_get_or(ra, "has_c_" + i64_to_str(av1), 0) == 1 {
-                        ac_imm64(st, 10, map_get_i64(ra, "cval_" + i64_to_str(av1)))
+                    if ra_has_c(ra, av1) == 1 {
+                        ac_imm64(st, 10, ra_cval(ra, av1))
                     } else {
                         ir_r = ra_load(st, ra, av1, 10)
                     }
                     var val_r = 16
-                    if map_get_or(ra, "has_c_" + i64_to_str(av2), 0) == 1 {
-                        ac_imm64(st, 16, map_get_i64(ra, "cval_" + i64_to_str(av2)))
+                    if ra_has_c(ra, av2) == 1 {
+                        ac_imm64(st, 16, ra_cval(ra, av2))
                     } else {
                         val_r = ra_load(st, ra, av2, 16)
                     }
@@ -12189,19 +12233,19 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 ac_add_fixup(st, bl_pc, "BL", callee)
                 // Fuse CALL d, @f(...); ADD acc, acc, d (or ADD acc, d, acc) into direct `add acc, acc, x0`!
                 var fused_ca: i64 = 0
-                if k + 1 < icnt && map_get_i64(ra, "end_" + i64_to_str(d)) == k + 1 {
+                if k + 1 < icnt && ra_end(ra, d) == k + 1 {
                     if f_op(f, k + 1) == "ADD" {
                         let ad_c = f_d(f, k + 1)
                         let aa_c = f_a(f, k + 1)
                         let ab_c = f_b(f, k + 1)
-                        if aa_c == d && ab_c != d && map_get_or(ra, "has_c_" + i64_to_str(ab_c), 0) == 0 {
+                        if aa_c == d && ab_c != d && ra_has_c(ra, ab_c) == 0 {
                             let br_c = ra_load(st, ra, ab_c, 9)
                             let dr_c = ra_dst_reg(ra, ad_c, 10)
                             let _ac = ac_emit(st, arm_add_reg(dr_c, br_c, 0))
                             ra_store_if_spill(st, ra, ad_c, dr_c)
                             fused_ca = 1
                             k = k + 1
-                        } else if ab_c == d && aa_c != d && map_get_or(ra, "has_c_" + i64_to_str(aa_c), 0) == 0 {
+                        } else if ab_c == d && aa_c != d && ra_has_c(ra, aa_c) == 0 {
                             let ar_c = ra_load(st, ra, aa_c, 9)
                             let dr_c = ra_dst_reg(ra, ad_c, 10)
                             let _ac = ac_emit(st, arm_add_reg(dr_c, ar_c, 0))
@@ -12212,11 +12256,11 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 }
                 if fused_ca == 0 {
-                    let loc_d = map_get_or(ra, "loc_" + i64_to_str(d), -1)
+                    let loc_d = ra_loc(ra, d)
                     if loc_d >= 0 {
                         if loc_d != 0 { let _mv = ac_emit(st, arm_mov_reg(loc_d, 0)) }
-                    } else if map_has(ra, "start_" + i64_to_str(d)) {
-                        ac_str_vreg(st, 0, map_get_i64(ra, "spill_" + i64_to_str(d)))
+                    } else if ra_has_start(ra, d) {
+                        ac_str_vreg(st, 0, ra_spill(ra, d))
                     }
                 }
                 }
@@ -14640,31 +14684,96 @@ fn x64_store_rax_vreg(buf: [i64], v: i64) -> [i64] {
 fn x64_regalloc(f: i64) -> i64 {
     let ra = map_new()
     let np = map_get_i64(f, "nparams")
-    let nregs = map_get_i64(f, "nregs")
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    let nlbls = map_get_i64(f, "nlbls")
     let icnt = map_get_i64(f, "icnt")
+    let v_start = buf_new()
+    let v_end = buf_new()
+    let v_loc = buf_new()
+    let v_spill = buf_new()
+    let v_has_c = buf_new()
+    let v_cval = buf_new()
+    let v_cross = buf_new()
+    var zi: i64 = 0
+    while zi < nr {
+        buf_push(v_start, -1)
+        buf_push(v_end, -1)
+        buf_push(v_loc, -1)
+        buf_push(v_spill, -1)
+        buf_push(v_has_c, 0)
+        buf_push(v_cval, 0)
+        buf_push(v_cross, 0)
+        zi = zi + 1
+    }
+    var fnr = nr
     var p0: i64 = 0
     while p0 < np {
-        ra_extend(ra, p0, 0)
+        buf_set(v_start, p0, 0)
+        buf_set(v_end, p0, 0)
         p0 = p0 + 1
     }
-    let lbl_pos = map_new()
+    var lbl_pos: [i64] = []
+    zi = 0
+    while zi < nlbls { push(lbl_pos, -1); zi = zi + 1 }
     var k: i64 = 0
     while k < icnt {
-        let p = "i" + i64_to_str(k)
         let op = f_op(f, k)
         let d = f_d(f, k)
         let a = f_a(f, k)
         let b = f_b(f, k)
-        if op == "LABEL" { map_set_i64(lbl_pos, i64_to_str(d), k) }
-        if opt_writes_d(op) { ra_extend(ra, d, k) }
-        if opt_uses_a(op) { ra_extend(ra, a, k) }
-        if opt_uses_b(op) { ra_extend(ra, b, k) }
-        if op == "RET" { ra_extend(ra, d, k) }
+        if op == "LABEL" {
+            while d >= len(lbl_pos) { push(lbl_pos, -1) }
+            lbl_pos[d] = k
+        }
+        if opt_writes_d(op) {
+            while d >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, d)
+            if cs < 0 { buf_set(v_start, d, k); buf_set(v_end, d, k) }
+            else { if k < cs { buf_set(v_start, d, k) }; if k > buf_get(v_end, d) { buf_set(v_end, d, k) } }
+        }
+        if opt_uses_a(op) {
+            while a >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, a)
+            if cs < 0 { buf_set(v_start, a, k); buf_set(v_end, a, k) }
+            else { if k < cs { buf_set(v_start, a, k) }; if k > buf_get(v_end, a) { buf_set(v_end, a, k) } }
+        }
+        if opt_uses_b(op) {
+            while b >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, b)
+            if cs < 0 { buf_set(v_start, b, k); buf_set(v_end, b, k) }
+            else { if k < cs { buf_set(v_start, b, k) }; if k > buf_get(v_end, b) { buf_set(v_end, b, k) } }
+        }
+        if op == "RET" {
+            while d >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, d)
+            if cs < 0 { buf_set(v_start, d, k); buf_set(v_end, d, k) }
+            else { if k < cs { buf_set(v_start, d, k) }; if k > buf_get(v_end, d) { buf_set(v_end, d, k) } }
+        }
         if op == "CALL" || op == "CALL_IND" {
             let argc = f_ac(f, k)
             var j: i64 = 0
             while j < argc {
-                ra_extend(ra, f_arg(f, k, j), k)
+                let avj = f_arg(f, k, j)
+                while avj >= fnr {
+                    buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                    buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+                }
+                let cs = buf_get(v_start, avj)
+                if cs < 0 { buf_set(v_start, avj, k); buf_set(v_end, avj, k) }
+                else { if k < cs { buf_set(v_start, avj, k) }; if k > buf_get(v_end, avj) { buf_set(v_end, avj, k) } }
                 j = j + 1
             }
         }
@@ -14672,22 +14781,20 @@ fn x64_regalloc(f: i64) -> i64 {
     }
     k = 0
     while k < icnt {
-        let p = "i" + i64_to_str(k)
         let op = f_op(f, k)
         var tgt: i64 = -1
         if op == "JMP" { tgt = d_or_lbl(f, k, 0) }
         else if op == "JMP_Z" { tgt = d_or_lbl(f, k, 1) }
-        if tgt >= 0 && map_has(lbl_pos, i64_to_str(tgt)) {
-            let lp = map_get_i64(lbl_pos, i64_to_str(tgt))
-            if lp < k {
+        if tgt >= 0 && tgt < len(lbl_pos) {
+            let lp = lbl_pos[tgt]
+            if lp >= 0 && lp < k {
                 var v: i64 = 0
-                while v < nregs {
-                    let vk = i64_to_str(v)
-                    if map_has(ra, "start_" + vk) {
-                        let vs = map_get_i64(ra, "start_" + vk)
-                        let ve = map_get_i64(ra, "end_" + vk)
+                while v < fnr {
+                    let vs = buf_get(v_start, v)
+                    if vs >= 0 {
+                        let ve = buf_get(v_end, v)
                         if vs <= lp && ve >= lp && ve < k {
-                            map_set_i64(ra, "end_" + vk, k)
+                            buf_set(v_end, v, k)
                         }
                     }
                     v = v + 1
@@ -14698,18 +14805,16 @@ fn x64_regalloc(f: i64) -> i64 {
     }
     var ov: [i64] = []
     var v: i64 = 0
-    while v < nregs {
-        let vk = i64_to_str(v)
-        if map_has(ra, "start_" + vk) { push(ov, v) }
-        else { map_set_i64(ra, "loc_" + vk, -1) }
+    while v < fnr {
+        if buf_get(v_start, v) >= 0 { push(ov, v) }
         v = v + 1
     }
     var si: i64 = 1
     while si < len(ov) {
         let cv = ov[si]
-        let cs = map_get_i64(ra, "start_" + i64_to_str(cv))
+        let cs = buf_get(v_start, cv)
         var sj = si - 1
-        while sj >= 0 && map_get_i64(ra, "start_" + i64_to_str(ov[sj])) > cs {
+        while sj >= 0 && buf_get(v_start, ov[sj]) > cs {
             ov[sj + 1] = ov[sj]
             sj = sj - 1
         }
@@ -14719,39 +14824,31 @@ fn x64_regalloc(f: i64) -> i64 {
     var av: [i64] = []
     var ar: [i64] = []
     var ae: [i64] = []
-    let reg_busy = map_new()
+    var av_len: i64 = 0
+    var reg_busy: [i64] = [0, 0, 0, 0, 0]
     var nspills: i64 = 0
     var max_callee: i64 = -1
     var oi: i64 = 0
     while oi < len(ov) {
         let rv = ov[oi]
-        let rvk = i64_to_str(rv)
-        let rs = map_get_i64(ra, "start_" + rvk)
-        let re = map_get_i64(ra, "end_" + rvk)
+        let rs = buf_get(v_start, rv)
+        let re = buf_get(v_end, rv)
         var ai: i64 = 0
         var nw: i64 = 0
-        while ai < len(av) {
+        while ai < av_len {
             if ae[ai] < rs {
-                map_set_i64(reg_busy, i64_to_str(ar[ai]), 0)
+                reg_busy[ar[ai]] = 0
             } else {
-                av[nw] = av[ai]; ar[nw] = ar[ai]; ae[nw] = ae[ai]
+                if nw != ai { av[nw] = av[ai]; ar[nw] = ar[ai]; ae[nw] = ae[ai] }
                 nw = nw + 1
             }
             ai = ai + 1
         }
-        var nav: [i64] = []
-        var nar: [i64] = []
-        var nae: [i64] = []
-        ai = 0
-        while ai < nw {
-            push(nav, av[ai]); push(nar, ar[ai]); push(nae, ae[ai])
-            ai = ai + 1
-        }
-        av = nav; ar = nar; ae = nae
+        av_len = nw
         var chosen: i64 = -1
         var r_try: i64 = 0
         while r_try < 5 {
-            if map_get_or(reg_busy, i64_to_str(r_try), 0) == 0 {
+            if reg_busy[r_try] == 0 {
                 chosen = r_try
                 if r_try > max_callee { max_callee = r_try }
                 break
@@ -14759,16 +14856,26 @@ fn x64_regalloc(f: i64) -> i64 {
             r_try = r_try + 1
         }
         if chosen >= 0 {
-            map_set_i64(ra, "loc_" + rvk, chosen)
-            map_set_i64(reg_busy, i64_to_str(chosen), 1)
-            push(av, rv); push(ar, chosen); push(ae, re)
+            buf_set(v_loc, rv, chosen)
+            reg_busy[chosen] = 1
+            if av_len < len(av) { av[av_len] = rv; ar[av_len] = chosen; ae[av_len] = re }
+            else { push(av, rv); push(ar, chosen); push(ae, re) }
+            av_len = av_len + 1
         } else {
-            map_set_i64(ra, "loc_" + rvk, -1)
-            map_set_i64(ra, "spill_" + rvk, nspills)
+            buf_set(v_loc, rv, -1)
+            buf_set(v_spill, rv, nspills)
             nspills = nspills + 1
         }
         oi = oi + 1
     }
+    map_set_i64(ra, "vn", fnr)
+    map_set_i64(ra, "v_start", v_start)
+    map_set_i64(ra, "v_end", v_end)
+    map_set_i64(ra, "v_loc", v_loc)
+    map_set_i64(ra, "v_spill", v_spill)
+    map_set_i64(ra, "v_has_c", v_has_c)
+    map_set_i64(ra, "v_cval", v_cval)
+    map_set_i64(ra, "v_cross", v_cross)
     map_set_i64(ra, "nspills", nspills)
     map_set_i64(ra, "ncallee", max_callee + 1)
     return ra
@@ -14776,41 +14883,44 @@ fn x64_regalloc(f: i64) -> i64 {
 
 fn x64_ra_load_rax(buf: [i64], ra: i64, v: i64) -> [i64] {
     var out = buf
-    let vk = i64_to_str(v)
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc == 0 { push(out, 76); push(out, 137); push(out, 224); return out }
     if loc == 1 { push(out, 76); push(out, 137); push(out, 232); return out }
     if loc == 2 { push(out, 76); push(out, 137); push(out, 240); return out }
     if loc == 3 { push(out, 76); push(out, 137); push(out, 248); return out }
     if loc == 4 { push(out, 72); push(out, 137); push(out, 216); return out }
-    let slot = map_get_or(ra, "spill_" + vk, 0) + map_get_i64(ra, "ncallee")
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
     return x64_load_vreg_rax(out, slot)
 }
 
 fn x64_ra_load_rcx(buf: [i64], ra: i64, v: i64) -> [i64] {
     var out = buf
-    let vk = i64_to_str(v)
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc == 0 { push(out, 76); push(out, 137); push(out, 225); return out }
     if loc == 1 { push(out, 76); push(out, 137); push(out, 233); return out }
     if loc == 2 { push(out, 76); push(out, 137); push(out, 241); return out }
     if loc == 3 { push(out, 76); push(out, 137); push(out, 249); return out }
     if loc == 4 { push(out, 72); push(out, 137); push(out, 217); return out }
-    let slot = map_get_or(ra, "spill_" + vk, 0) + map_get_i64(ra, "ncallee")
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
     return x64_load_vreg_rcx(out, slot)
 }
 
 fn x64_ra_store_rax(buf: [i64], ra: i64, v: i64) -> [i64] {
     var out = buf
-    let vk = i64_to_str(v)
-    let loc = map_get_or(ra, "loc_" + vk, -1)
+    let loc = ra_loc(ra, v)
     if loc == 0 { push(out, 73); push(out, 137); push(out, 196); return out }
     if loc == 1 { push(out, 73); push(out, 137); push(out, 197); return out }
     if loc == 2 { push(out, 73); push(out, 137); push(out, 198); return out }
     if loc == 3 { push(out, 73); push(out, 137); push(out, 199); return out }
     if loc == 4 { push(out, 72); push(out, 137); push(out, 195); return out }
-    if !map_has(ra, "start_" + vk) { return out }
-    let slot = map_get_or(ra, "spill_" + vk, 0) + map_get_i64(ra, "ncallee")
+    if !ra_has_start(ra, v) { return out }
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
     return x64_store_rax_vreg(out, slot)
 }
 
@@ -16400,7 +16510,6 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         let icnt = map_get_i64(f, "icnt")
         var k: i64 = 0
         while k < icnt {
-            let p = "i" + i64_to_str(k)
             let op = f_op(f, k)
             let d = f_d(f, k)
             let a = f_a(f, k)

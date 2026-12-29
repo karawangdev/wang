@@ -2,7 +2,15 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10`).
+
+## [0.1.10] - 2026-12-29
+- **Flat-array `arm64_regalloc` & `x64_regalloc` + dead `p` string cleanup in `tools/wang_ir.wg`:**
+  - Replaced all 151 string-keyed `ra` hash-map accesses (`loc_*`, `spill_*`, `has_c_*`, `cval_*`, `cross_*`, `start_*`, `end_*`) with flat `buf_*` arrays + O(1) `ra_*` getters (`ra_loc`, `ra_spill`, `ra_has_c`, `ra_cval`, `ra_cross`, `ra_start`, `ra_end`, `ra_has_start`).
+  - Rewrote `x64_regalloc` to use flat `buf_*` arrays and in-place active interval compaction (eliminating `ra_extend` hash maps and per-vreg array reallocations).
+  - Removed 8 dead `let p = "i" + i64_to_str(...)` allocations left inside hot compiler loops.
+  - **Self-compile benchmarks (`tools/wang_ir.wg`, median of 3):** `s0 --opt` `210.1 ms → 204.7 ms` (best **`192.3 ms`**), `s0 --no-opt` `151.5 ms → 134.1 ms` (**1.91× vs v0.1.8**), `ns1 --opt` `531.7 ms → 515.0 ms`, `ns1 --no-opt` `292.1 ms → 275.1 ms`, native code size `504,736 B → 500,336 B` (**-4.4 KB**).
+  - Verified `21/21` ARM64, `58/58` IR parity, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`540,672` B / `0` diffs).
 
 ## [0.1.9] - 2026-12-29
 - **Flat-array `lex_source` & `tk_*` rewrite in `tools/wang_ir.wg`:**
