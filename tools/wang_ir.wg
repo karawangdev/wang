@@ -192,6 +192,14 @@ fn ir_byte_str(b: i64) -> str {
 
 fn lex_source(src: str) -> i64 {
     let lx = map_new()
+    let vk = buf_new()
+    let vs = sbuf_new()
+    let vv = buf_new()
+    let vl = buf_new()
+    map_set_i64(lx, "vk", vk)
+    map_set_i64(lx, "vs", vs)
+    map_set_i64(lx, "vv", vv)
+    map_set_i64(lx, "vl", vl)
     let n = str_len(src)
     var i: i64 = 0
     var line: i64 = 1
@@ -223,7 +231,6 @@ fn lex_source(src: str) -> i64 {
             if i + 1 < n { i = i + 2 }
             continue
         }
-        let pfx = "t" + i64_to_str(tcnt)
         if c == 102 && i + 1 < n && str_byte(src, i + 1) == 34 {
             // f"..." interpolated string literal (token kind 5)
             i = i + 2
@@ -257,9 +264,10 @@ fn lex_source(src: str) -> i64 {
             if i >= n { fail_msg("line " + i64_to_str(line) + ": unterminated f-string") }
             let raw_fs = str_sub(src, raw_st, i)
             i = i + 1
-            map_set_i64(lx, "k" + pfx, 5)
-            map_set_str(lx, "s" + pfx, raw_fs)
-            map_set_i64(lx, "l" + pfx, line)
+            buf_push(vk, 5)
+            sbuf_push(vs, raw_fs)
+            buf_push(vv, 0)
+            buf_push(vl, line)
             tcnt = tcnt + 1
             continue
         }
@@ -303,9 +311,10 @@ fn lex_source(src: str) -> i64 {
             if i > run_start { s = s + str_sub(src, run_start, i) }
             if i >= n { fail_msg("line " + i64_to_str(line) + ": unterminated string") }
             i = i + 1
-            map_set_i64(lx, "k" + pfx, 2)
-            map_set_str(lx, "s" + pfx, s)
-            map_set_i64(lx, "l" + pfx, line)
+            buf_push(vk, 2)
+            sbuf_push(vs, s)
+            buf_push(vv, 0)
+            buf_push(vl, line)
             tcnt = tcnt + 1
             continue
         }
@@ -318,16 +327,18 @@ fn lex_source(src: str) -> i64 {
                 else if ec == 116 { cv = 9 }
                 else if ec == 114 { cv = 13 }
                 else if ec == 48 { cv = 0 }
-                map_set_i64(lx, "k" + pfx, 1)
-                map_set_i64(lx, "v" + pfx, cv)
-                map_set_i64(lx, "l" + pfx, line)
+                buf_push(vk, 1)
+                sbuf_push(vs, "")
+                buf_push(vv, cv)
+                buf_push(vl, line)
                 tcnt = tcnt + 1
                 i = i + 4
                 continue
             } else if str_byte(src, i + 2) == 39 {
-                map_set_i64(lx, "k" + pfx, 1)
-                map_set_i64(lx, "v" + pfx, nb)
-                map_set_i64(lx, "l" + pfx, line)
+                buf_push(vk, 1)
+                sbuf_push(vs, "")
+                buf_push(vv, nb)
+                buf_push(vl, line)
                 tcnt = tcnt + 1
                 i = i + 3
                 continue
@@ -372,9 +383,10 @@ fn lex_source(src: str) -> i64 {
                     i = i + 1
                 }
             }
-            map_set_i64(lx, "k" + pfx, 1)
-            map_set_i64(lx, "v" + pfx, val)
-            map_set_i64(lx, "l" + pfx, line)
+            buf_push(vk, 1)
+            sbuf_push(vs, "")
+            buf_push(vv, val)
+            buf_push(vl, line)
             tcnt = tcnt + 1
             continue
         }
@@ -389,34 +401,38 @@ fn lex_source(src: str) -> i64 {
                 }
             }
             let ident = str_sub(src, start, i)
-            map_set_i64(lx, "k" + pfx, 3)
-            map_set_str(lx, "s" + pfx, ident)
-            map_set_i64(lx, "l" + pfx, line)
+            buf_push(vk, 3)
+            sbuf_push(vs, ident)
+            buf_push(vv, 0)
+            buf_push(vl, line)
             tcnt = tcnt + 1
             continue
         }
         // 3-char operators ..= <<= >>= (byte-checked, zero allocation on miss!)
         if i + 2 < n {
             if c == 46 && str_byte(src, i + 1) == 46 && str_byte(src, i + 2) == 61 {
-                map_set_i64(lx, "k" + pfx, 4)
-                map_set_str(lx, "s" + pfx, "..=")
-                map_set_i64(lx, "l" + pfx, line)
+                buf_push(vk, 4)
+                sbuf_push(vs, "..=")
+                buf_push(vv, 0)
+                buf_push(vl, line)
                 tcnt = tcnt + 1
                 i = i + 3
                 continue
             }
             if c == 60 && str_byte(src, i + 1) == 60 && str_byte(src, i + 2) == 61 {
-                map_set_i64(lx, "k" + pfx, 4)
-                map_set_str(lx, "s" + pfx, "<<=")
-                map_set_i64(lx, "l" + pfx, line)
+                buf_push(vk, 4)
+                sbuf_push(vs, "<<=")
+                buf_push(vv, 0)
+                buf_push(vl, line)
                 tcnt = tcnt + 1
                 i = i + 3
                 continue
             }
             if c == 62 && str_byte(src, i + 1) == 62 && str_byte(src, i + 2) == 61 {
-                map_set_i64(lx, "k" + pfx, 4)
-                map_set_str(lx, "s" + pfx, ">>=")
-                map_set_i64(lx, "l" + pfx, line)
+                buf_push(vk, 4)
+                sbuf_push(vs, ">>=")
+                buf_push(vv, 0)
+                buf_push(vl, line)
                 tcnt = tcnt + 1
                 i = i + 3
                 continue
@@ -428,18 +444,20 @@ fn lex_source(src: str) -> i64 {
             if c2 == 61 || c2 == 38 || c2 == 124 || c2 == 62 || c2 == 60 || c2 == 46 || c2 == 58 || c2 == 42 {
                 let two = str_sub(src, i, i + 2)
                 if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." || two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=" || two == "&=" || two == "|=" || two == "^=" || two == "<<" || two == ">>" || two == "::" || two == "=>" || two == "|>" || two == "**" {
-                    map_set_i64(lx, "k" + pfx, 4)
-                    map_set_str(lx, "s" + pfx, two)
-                    map_set_i64(lx, "l" + pfx, line)
+                    buf_push(vk, 4)
+                    sbuf_push(vs, two)
+                    buf_push(vv, 0)
+                    buf_push(vl, line)
                     tcnt = tcnt + 1
                     i = i + 2
                     continue
                 }
             }
         }
-        map_set_i64(lx, "k" + pfx, 4)
-        map_set_str(lx, "s" + pfx, str_sub(src, i, i + 1))
-        map_set_i64(lx, "l" + pfx, line)
+        buf_push(vk, 4)
+        sbuf_push(vs, str_sub(src, i, i + 1))
+        buf_push(vv, 0)
+        buf_push(vl, line)
         tcnt = tcnt + 1
         i = i + 1
     }
@@ -457,15 +475,14 @@ fn tk_seek(lx: i64, p: i64) -> void {
         map_set_i64(lx, "cl", 0)
         return
     }
-    let pk = "t" + i64_to_str(p)
-    let k = map_get_i64(lx, "k" + pk)
+    let k = buf_get(map_get_i64(lx, "vk"), p)
     map_set_i64(lx, "ck", k)
     if k == 1 {
-        map_set_i64(lx, "cv", map_get_i64(lx, "v" + pk))
+        map_set_i64(lx, "cv", buf_get(map_get_i64(lx, "vv"), p))
     } else {
-        map_set_str(lx, "cs", map_get_str(lx, "s" + pk))
+        map_set_str(lx, "cs", sbuf_get(map_get_i64(lx, "vs"), p))
     }
-    map_set_i64(lx, "cl", map_get_i64(lx, "l" + pk))
+    map_set_i64(lx, "cl", buf_get(map_get_i64(lx, "vl"), p))
 }
 
 fn tk_kind(lx: i64) -> i64 {
@@ -487,13 +504,13 @@ fn tk_line(lx: i64) -> i64 {
 fn tk_peek_kind(lx: i64, off: i64) -> i64 {
     let p = map_get_i64(lx, "pos") + off
     if p >= map_get_i64(lx, "cnt") { return 0 }
-    return map_get_i64(lx, "kt" + i64_to_str(p))
+    return buf_get(map_get_i64(lx, "vk"), p)
 }
 
 fn tk_peek_str(lx: i64, off: i64) -> str {
     let p = map_get_i64(lx, "pos") + off
     if p >= map_get_i64(lx, "cnt") { return "" }
-    return map_get_str(lx, "st" + i64_to_str(p))
+    return sbuf_get(map_get_i64(lx, "vs"), p)
 }
 
 fn tk_adv(lx: i64) -> void {

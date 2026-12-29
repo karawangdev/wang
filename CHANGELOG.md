@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9`).
+
+## [0.1.9] - 2026-12-29
+- **Flat-array `lex_source` & `tk_*` rewrite in `tools/wang_ir.wg`:**
+  - Replaced `"kt*"/"st*"/"vt*"/"lt*"` per-token hash-map entries and `"t" + i64_to_str(tcnt)` key allocations with parallel flat `buf_*`/`sbuf_*` arrays (`vk`, `vs`, `vv`, `vl`) across `lex_source`, `tk_seek`, `tk_peek_kind`, and `tk_peek_str`.
+  - **Self-compile benchmarks (`tools/wang_ir.wg`, 16.6k lines, median of 3):** `s0 --opt` `321.8 ms → 210.1 ms` (**1.53× faster**, best `203.8 ms`), `s0 --no-opt` `256.7 ms → 151.5 ms` (**1.69× faster**), `ns1 --opt` `643.7 ms → 531.7 ms` (**1.21× faster**), `ns1 --no-opt` `407.1 ms → 292.1 ms` (**1.39× faster**).
+  - Verified `21/21` ARM64, `58/58` IR parity, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`540,672` B / `0` diffs).
 
 ## [0.1.8] - 2026-12-29
 - **Native `fn test_*()` auto-runner in `wang_ir` (`58/58` IR parity tests):**
