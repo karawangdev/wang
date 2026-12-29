@@ -11218,9 +11218,9 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u64_le(wb, 0, 1)  // ImageBase = 0x100000000
     wb = emit_u32_le(wb, 4096)  // SectionAlignment
     wb = emit_u32_le(wb, 512)   // FileAlignment
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, 12288) // SizeOfImage = 0x3000
     wb = emit_u32_le(wb, 512)   // SizeOfHeaders
@@ -13650,9 +13650,9 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u64_le(wb, 1073741824, 1) // ImageBase = 0x140000000
     wb = emit_u32_le(wb, 4096)
     wb = emit_u32_le(wb, 512)
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 0)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, size_of_image)
     wb = emit_u32_le(wb, 512)

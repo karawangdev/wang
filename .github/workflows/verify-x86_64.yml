@@ -111,32 +111,12 @@ jobs:
       - name: Execute PE32+ binaries and verify output
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Continue"
+          $ErrorActionPreference = "Stop"
           foreach ($t in @(@("hello.exe","hello_x86_64"), @("fib.exe","832040"), @("ra.exe","379"))) {
             $exe = ".\pe_out\" + $t[0]
             $out = (& $exe | Out-String).Trim()
             $rc = $LASTEXITCODE
             Write-Host "$($t[0]) -> rc=$rc (0x$($rc.ToString('X8'))) out='$out'"
-            if ($rc -ne 0 -or $out -ne $t[1]) {
-              if ($t[0] -eq "hello.exe" -and $rc -eq -1073741701) {
-                $orig = [System.IO.File]::ReadAllBytes($exe)
-                function Test-Patch($name, $fn) {
-                  $b = [byte[]]$orig.Clone()
-                  & $fn $b
-                  $p = ".\pe_out\p_$name.exe"
-                  [System.IO.File]::WriteAllBytes($p, $b)
-                  $po = (& $p | Out-String).Trim()
-                  $prc = $LASTEXITCODE
-                  Write-Host "  patch $name -> rc=$prc (0x$($prc.ToString('X8'))) out='$po'"
-                }
-                Test-Patch "os6" { param($b) $b[0x58+40]=6; $b[0x58+48]=6 }
-                Test-Patch "vsz1000" { param($b) $b[0x170+8]=0; $b[0x170+9]=0x10 }
-                Test-Patch "sec1_ro" { param($b) $b[0x170+39]=0x40 }
-                Test-Patch "dos_hdr" { param($b) $b[2]=0x90; $b[4]=3; $b[8]=4; $b[12]=0xFF; $b[13]=0xFF; $b[16]=0xB8; $b[24]=0x40 }
-                Test-Patch "no_iat_dir" { param($b) for ($i=0;$i -lt 8;$i++) { $b[0x58+112+12*8+$i]=0 } }
-                Test-Patch "no_aslr_reloc" { param($b) $b[0x58+70]=0x00; $b[0x58+71]=0x81; $b[0x44+18]=0x23 }
-              }
-              throw "$($t[0]) failed: rc=$rc out='$out' want='$($t[1])'"
-            }
+            if ($rc -ne 0 -or $out -ne $t[1]) { throw "$($t[0]) failed: rc=$rc out='$out' want='$($t[1])'" }
           }
           Write-Host "windows-x86_64 PE32+ runtime tests: 3/3 PASS"
