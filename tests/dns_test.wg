@@ -1,0 +1,30 @@
+import "../std/dns.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let q = dns_build_query_hex("example.com", 4660) // 0x1234
+    f = f + chk("query header", str_starts_with(q, "123401000001000000000000"))
+    f = f + chk("query qname", str_contains(q, "076578616d706c6503636f6d0000010001"))
+
+    // Valid RFC 1035 response for example.com -> 93.184.216.34 (5db8d822)
+    let resp = "123481800001000100000000076578616d706c6503636f6d0000010001c00c000100010000003c00045db8d822"
+    f = f + chk("parse A record", dns_parse_a_hex(resp) == "93.184.216.34")
+
+    // NXDOMAIN (RCODE=3) fails closed returning ""
+    let nx = "123481830001000000000000076578616d706c6503636f6d0000010001"
+    f = f + chk("nxdomain empty", dns_parse_a_hex(nx) == "")
+
+    // Truncated packet fails closed
+    f = f + chk("truncated empty", dns_parse_a_hex("1234") == "")
+
+    if f == 0 {
+        print("DNS_TEST_ALL_PASS")
+    }
+    return f
+}

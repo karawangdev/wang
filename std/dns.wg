@@ -1,0 +1,115 @@
+// std/dns.wg — Pure-Wang RFC 1035 DNS A-record query builder & response parser.
+// Uses lowercase hex wire format so packet handling is 100% portable across all targets.
+// Pair with net_udp_query_hex(server_ip, port, req_hex, timeout_ms) for live zero-libc DNS!
+
+fn _dns_hex_nibble(n: i64) -> str {
+    let t = "0123456789abcdef"
+    let v = n & 15
+    return str_sub(t, v, v + 1)
+}
+
+fn _dns_hex_byte(b: i64) -> str {
+    return _dns_hex_nibble((b >> 4) & 15) + _dns_hex_nibble(b & 15)
+}
+
+fn _dns_hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return -1
+}
+
+fn _dns_byte_at(hex: str, off: i64) -> i64 {
+    let p = off * 2
+    if p + 2 > str_len(hex) { return -1 }
+    let hi = _dns_hex_val(str_byte(hex, p))
+    let lo = _dns_hex_val(str_byte(hex, p + 1))
+    if hi < 0 || lo < 0 { return -1 }
+    return (hi << 4) | lo
+}
+
+fn _dns_u16_at(hex: str, off: i64) -> i64 {
+    let hi = _dns_byte_at(hex, off)
+    let lo = _dns_byte_at(hex, off + 1)
+    if hi < 0 || lo < 0 { return -1 }
+    return (hi << 8) | lo
+}
+
+// Encodes an RFC 1035 A-record query packet (RD=1, QTYPE=1, QCLASS=1) as lowercase hex.
+fn dns_build_query_hex(domain: str, tx_id: i64) -> str {
+    let id = tx_id & 65535
+    // Header (12 bytes): ID, Flags=0x0100 (RD), QDCOUNT=1, AN/NS/AR=0
+    var h = _dns_hex_byte((id >> 8) & 255) + _dns_hex_byte(id & 255)
+    h = h + "0100" + "0001" + "0000" + "0000" + "0000"
+    let labels = str_split(domain, ".")
+    var i: i64 = 0
+    while i < len(labels) {
+        let lbl = labels[i]
+        let ln = str_len(lbl)
+        if ln > 0 && ln <= 63 {
+            h = h + _dns_hex_byte(ln)
+            var j: i64 = 0
+            while j < ln {
+                h = h + _dns_hex_byte(str_byte(lbl, j))
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    // Root terminator + QTYPE=A (1) + QCLASS=IN (1)
+    return h + "00" + "0001" + "0001"
+}
+
+fn _dns_skip_name(hex: str, start: i64, nbytes: i64) -> i64 {
+    var i = start
+    while i < nbytes {
+        let b = _dns_byte_at(hex, i)
+        if b < 0 { return -1 }
+        if b == 0 { return i + 1 }
+        // Compression pointer (11xxxxxx xxxxxxxx)
+        if (b & 192) == 192 { return i + 2 }
+        i = i + 1 + b
+    }
+    return -1
+}
+
+// Parses the first IPv4 A record from a hex-encoded DNS response packet.
+// Returns dotted-quad IPv4 string (e.g. "93.184.216.34"), or "" if none/invalid.
+fn dns_parse_a_hex(resp_hex: str) -> str {
+    let nbytes = str_len(resp_hex) / 2
+    if nbytes < 12 { return "" }
+    let flags = _dns_u16_at(resp_hex, 2)
+    // Require QR=1 (response) and RCODE=0 (NOERROR)
+    if flags < 0 || (flags & 32768) == 0 || (flags & 15) != 0 { return "" }
+    let qdcount = _dns_u16_at(resp_hex, 4)
+    let ancount = _dns_u16_at(resp_hex, 6)
+    if qdcount < 0 || ancount <= 0 { return "" }
+    var off: i64 = 12
+    var qi: i64 = 0
+    while qi < qdcount {
+        off = _dns_skip_name(resp_hex, off, nbytes)
+        if off < 0 || off + 4 > nbytes { return "" }
+        off = off + 4
+        qi = qi + 1
+    }
+    var ai: i64 = 0
+    while ai < ancount {
+        off = _dns_skip_name(resp_hex, off, nbytes)
+        if off < 0 || off + 10 > nbytes { return "" }
+        let rtype = _dns_u16_at(resp_hex, off)
+        let rclass = _dns_u16_at(resp_hex, off + 2)
+        let rdlen = _dns_u16_at(resp_hex, off + 8)
+        off = off + 10
+        if rdlen < 0 || off + rdlen > nbytes { return "" }
+        if rtype == 1 && rclass == 1 && rdlen == 4 {
+            let b0 = _dns_byte_at(resp_hex, off)
+            let b1 = _dns_byte_at(resp_hex, off + 1)
+            let b2 = _dns_byte_at(resp_hex, off + 2)
+            let b3 = _dns_byte_at(resp_hex, off + 3)
+            return i64_to_str(b0) + "." + i64_to_str(b1) + "." + i64_to_str(b2) + "." + i64_to_str(b3)
+        }
+        off = off + rdlen
+        ai = ai + 1
+    }
+    return ""
+}
