@@ -858,10 +858,23 @@ jobs:
           )
           $pass = 0
           foreach ($t in $cases) {
-            $exe = ".\pe_arm64_out\" + $t[0]
-            $raw = & $exe
-            $rc = $LASTEXITCODE
-            $out = (($raw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+            $exe = (Resolve-Path (".\pe_arm64_out\" + $t[0])).Path
+            $tmpOut = [System.IO.Path]::GetTempFileName()
+            try {
+              $p = Start-Process -FilePath $exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpOut
+              $rc = $p.ExitCode
+              $lines = Get-Content -Path $tmpOut -ErrorAction SilentlyContinue
+              if ($null -eq $lines) { $lines = @() }
+              $out = (($lines | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+            } catch {
+              Write-Host "ERROR launching $($t[0]): $($_.Exception.Message)"
+              Write-Host "Native Win32 code: $($_.Exception.NativeErrorCode)"
+              $hdr = [System.IO.File]::ReadAllBytes($exe)
+              Write-Host "Size=$($hdr.Length) MZ=$([System.Text.Encoding]::ASCII.GetString($hdr[0..1]))"
+              throw
+            } finally {
+              Remove-Item -Path $tmpOut -Force -ErrorAction SilentlyContinue
+            }
             Write-Host "$($t[0]) -> rc=$rc out='$out'"
             if ($rc -ne $t[2] -or $out -ne $t[1]) {
               throw "$($t[0]) failed: rc=$rc (want $($t[2])) out='$out' (want '$($t[1])')"
