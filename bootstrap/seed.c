@@ -4204,7 +4204,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("str_replace"))||wg_str_eq(wg_v_ct, WG_S("str_upper"))||wg_str_eq(wg_v_ct, WG_S("str_lower"))||wg_str_eq(wg_v_ct, WG_S("str_index_of"))||wg_str_eq(wg_v_ct, WG_S("str_repeat"))||wg_str_eq(wg_v_ct, WG_S("str_to_i64"))||wg_str_eq(wg_v_ct, WG_S("str_is_i64"))) {wg_v_u_str_extra=true;wg_v_u_vec_str=true;
                             }
-                                if (wg_str_starts_with(wg_v_ct,WG_S("map_"))||wg_str_starts_with(wg_v_ct,WG_S("buf_"))||wg_str_starts_with(wg_v_ct,WG_S("sbuf_"))) {wg_v_u_map=true;wg_v_u_vec_str=true;
+                                if (wg_str_starts_with(wg_v_ct,WG_S("map_"))||wg_str_starts_with(wg_v_ct,WG_S("buf_"))||wg_str_starts_with(wg_v_ct,WG_S("sbuf_"))) {wg_v_u_map=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("fs_append"))||wg_str_eq(wg_v_ct, WG_S("fs_read_lines"))||wg_str_eq(wg_v_ct, WG_S("fs_write_lines"))||wg_str_eq(wg_v_ct, WG_S("fs_count_lines"))) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
@@ -4445,7 +4445,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("str_replace"))||wg_str_eq(wg_v_tt, WG_S("str_upper"))||wg_str_eq(wg_v_tt, WG_S("str_lower"))||wg_str_eq(wg_v_tt, WG_S("str_index_of"))||wg_str_eq(wg_v_tt, WG_S("str_repeat"))||wg_str_eq(wg_v_tt, WG_S("str_to_i64"))||wg_str_eq(wg_v_tt, WG_S("str_is_i64"))) {wg_v_u_str_extra=true;wg_v_u_vec_str=true;
                 }
-                    if (wg_str_starts_with(wg_v_tt,WG_S("map_"))||wg_str_starts_with(wg_v_tt,WG_S("buf_"))||wg_str_starts_with(wg_v_tt,WG_S("sbuf_"))) {wg_v_u_map=true;wg_v_u_vec_str=true;
+                    if (wg_str_starts_with(wg_v_tt,WG_S("map_"))||wg_str_starts_with(wg_v_tt,WG_S("buf_"))||wg_str_starts_with(wg_v_tt,WG_S("sbuf_"))) {wg_v_u_map=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("fs_append"))||wg_str_eq(wg_v_tt, WG_S("fs_read_lines"))||wg_str_eq(wg_v_tt, WG_S("fs_write_lines"))||wg_str_eq(wg_v_tt, WG_S("fs_count_lines"))) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
@@ -5740,7 +5740,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.74 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.75 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

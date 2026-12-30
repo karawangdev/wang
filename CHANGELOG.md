@@ -2,7 +2,17 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71 → v0.1.72 → v0.1.73 → v0.1.74`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71 → v0.1.72 → v0.1.73 → v0.1.74 → v0.1.75`).
+
+## [0.1.75] - 2026-12-31
+### Added
+- **Pure-Wang RFC 8259 JSON parser, DOM inspector, builder & serializer (`std/json.wg`)** — zero OS syscalls, works across all targets (`macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`, `windows-arm64`, `wasm`, `wasi`):
+  - Full validation: rejects trailing data, leading zeros, invalid fractions/exponents, trailing commas, unescaped control chars `< 0x20`, invalid escapes, lone surrogates, malformed `\uXXXX`, unclosed containers/strings.
+  - DOM & path queries: `json_parse`, `json_ok`, `json_error`, `json_root`, `json_kind`, `json_kind_name`, `json_is_null`, `json_as_bool`, `json_as_str`, `json_as_i64`, `json_len`, `json_at`, `json_has_key`, `json_get_node`, `json_key_at`, `json_path`.
+  - Builder & serializer: `json_new_doc`, `json_new_null/bool/i64/num/str/arr/obj`, `json_arr_push`, `json_obj_set`, `json_set_root`, `json_stringify`, `json_roundtrip`.
+- Added `tests/json_test.wg` verifying primitives, escapes, nested round-trip, builder API, and 19 malformed inputs across `wangc`, `macos-arm64`, `c`, and `wasi`.
+### Fixed
+- **`bootstrap/wangc_mini.wg`**: emit `WgVecI64` (`u_vec_i64 = true`) whenever `map_*`/`buf_*`/`sbuf_*` builtins are used, fixing `unknown type name 'WgVecI64'` in programs that use maps without filesystem/sys builtins.
 
 ## [0.1.74] - 2026-12-30
 - **Fix Stage-0 C bootstrap compatibility in `x64_try_sse2_shift_reduce`:**

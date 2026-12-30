@@ -1,0 +1,72 @@
+import "../std/json.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+
+    // Primitives
+    let d1 = json_parse("  null ")
+    f = f + chk("null", json_ok(d1) && json_is_null(d1, json_root(d1)))
+    let d2 = json_parse("true")
+    f = f + chk("true", json_ok(d2) && json_as_bool(d2, json_root(d2)))
+    let d3 = json_parse("false")
+    f = f + chk("false", json_ok(d3) && !json_as_bool(d3, json_root(d3)) && json_kind_name(d3, json_root(d3)) == "bool")
+    let d4 = json_parse("-42.5e+2")
+    f = f + chk("num", json_ok(d4) && json_as_str(d4, json_root(d4)) == "-42.5e+2")
+    let d5 = json_parse("123456")
+    f = f + chk("i64", json_ok(d5) && json_as_i64(d5, json_root(d5)) == 123456)
+
+    // Escapes & \uXXXX
+    let ds = json_parse("\"a\\nb\\tc\\\"d\\\\e\\u0041\\u001f\"")
+    f = f + chk("str ok", json_ok(ds))
+    let sv = json_as_str(ds, json_root(ds))
+    f = f + chk("str u0041", str_contains(sv, "A"))
+    let rt_s = json_stringify(ds, json_root(ds))
+    f = f + chk("str roundtrip esc", str_contains(rt_s, "\\u001f") && str_contains(rt_s, "\\n") && str_contains(rt_s, "\\t"))
+
+    // Nested object/array + path query + round-trip
+    let sample = "{\"name\":\"wang\",\"ver\":75,\"ok\":true,\"empty\":null,\"items\":[{\"id\":1,\"tag\":\"a\\\"b\"},{\"id\":2,\"tag\":\"c\\nd\"}],\"meta\":{}}"
+    let d = json_parse(sample)
+    f = f + chk("nested ok", json_ok(d))
+    f = f + chk("name", json_as_str(d, json_path(d, "name")) == "wang")
+    f = f + chk("ver", json_as_i64(d, json_path(d, "ver")) == 75)
+    f = f + chk("ok bool", json_as_bool(d, json_path(d, "ok")))
+    f = f + chk("empty null", json_is_null(d, json_path(d, "empty")))
+    f = f + chk("items.1.id", json_as_i64(d, json_path(d, "items.1.id")) == 2)
+    f = f + chk("items.0.tag", json_as_str(d, json_path(d, "items.0.tag")) == "a\"b")
+    f = f + chk("missing path", json_path(d, "items.9.id") == -1 && json_path(d, "nope") == -1)
+    f = f + chk("roundtrip exact", json_roundtrip(sample) == sample)
+    f = f + chk("empty containers", json_roundtrip(" [ ] ") == "[]" && json_roundtrip(" { } ") == "{}")
+
+    // Builder API
+    let bd = json_new_doc()
+    let obj = json_new_obj(bd)
+    json_obj_set(bd, obj, "lang", json_new_str(bd, "wang"))
+    json_obj_set(bd, obj, "wave", json_new_i64(bd, 11))
+    json_obj_set(bd, obj, "wave", json_new_i64(bd, 12))
+    let arr = json_new_arr(bd)
+    json_arr_push(bd, arr, json_new_bool(bd, true))
+    json_arr_push(bd, arr, json_new_null(bd))
+    json_obj_set(bd, obj, "flags", arr)
+    json_set_root(bd, obj)
+    f = f + chk("builder", json_stringify(bd, json_root(bd)) == "{\"lang\":\"wang\",\"wave\":12,\"flags\":[true,null]}")
+
+    // Strict malformed rejection
+    let bads = ["", "   ", "01", "1.", "1e", "tru", "fals", "nul", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "{a:1}", "\"unclosed", "\"a\nb\"", "1 2", "\"\\q\"", "\"\\u123\"", "\"\\uD800\"", "\"\\uDC00\""]
+    var bi: i64 = 0
+    while bi < len(bads) {
+        let bd_i = json_parse(bads[bi])
+        f = f + chk("reject #" + i64_to_str(bi), !json_ok(bd_i) && str_len(json_error(bd_i)) > 0)
+        bi = bi + 1
+    }
+
+    if f == 0 {
+        print("JSON_TEST_ALL_PASS")
+    }
+    return f
+}

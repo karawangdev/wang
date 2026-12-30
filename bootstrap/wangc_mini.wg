@@ -3368,7 +3368,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
-                            if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true }
+                            if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" || ct == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
@@ -3576,7 +3576,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
-                if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true }
+                if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" || tt == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
@@ -4850,7 +4850,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.74 (pure-Wang self-hosted)")
+        print("wangc 0.1.75 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
