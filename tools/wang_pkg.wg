@@ -9,10 +9,36 @@
 //   wang_pkg verify [dir]
 //   wang_pkg list [dir]
 
+import "../std/sha256.wg"
+
 fn _pkg_sha256_dir(dir: str) -> str {
-    let q = shell_quote(dir)
-    let out = proc_capture("cd " + q + " && find . -maxdepth 4 -type f -name '*.wg' ! -path './.wang/*' | LC_ALL=C sort | while IFS= read -r f; do (sha256sum \"$f\" 2>/dev/null || shasum -a 256 \"$f\"); done | (sha256sum 2>/dev/null || shasum -a 256) | awk '{print $1}'")
-    return str_trim(out)
+    let all = fs_find_files(dir)
+    var rels: [str] = []
+    let pfx_len = str_len(dir)
+    var i: i64 = 0
+    while i < len(all) {
+        let p = all[i]
+        if str_ends_with(p, ".wg") {
+            var rel = p
+            if str_starts_with(p, dir) {
+                rel = str_sub(p, pfx_len, str_len(p))
+                if str_starts_with(rel, "/") { rel = str_sub(rel, 1, str_len(rel)) }
+            }
+            if !str_starts_with(rel, ".wang/") && !str_contains(rel, "/.wang/") {
+                push(rels, rel)
+            }
+        }
+        i = i + 1
+    }
+    rels = sort_str(rels)
+    var acc = ""
+    var j: i64 = 0
+    while j < len(rels) {
+        let rel = rels[j]
+        acc = acc + sha256_hex(fs_read(dir + "/" + rel)) + "  " + rel + "\n"
+        j = j + 1
+    }
+    return sha256_hex(acc)
 }
 
 fn _pkg_trim_quotes(s: str) -> str {
