@@ -2,7 +2,14 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32`).
+
+## [0.1.32] - 2026-12-30
+- **Wave 2 documentation, backend matrix & verified benchmark refresh:**
+  - Updated `README.md` with the verified **72/72 IR parity** suite, **29/29** Linux ELF64 & Windows PE32+ CI matrix (SSE2 `f64` + `__rt_i64_to_str`), `windows-arm64` 5-import heap/string runtime, C99 `vec`/`map`/string runtime, `impl` dot-method dispatch, ARM64 `CBZ`/`CBNZ` fusion, and fresh clean-CPU Apple Silicon benchmarks:
+    - `wcount` 1M lines / 51.0 MB: `wc -l` `56.56 ms` · `wangc` **`16.27 ms`** (`50,352 B`, **3.48× faster**) · **`wang_ir` zero-`cc` `14.99 ms`** (min **`14.89 ms`**, **`16,688 B`**, **3.77× faster**, ~3.4 GB/s).
+    - `wang_ir.wg` self-compile (~18.2k lines): `s0 --opt` `209.64 ms`, `s0 --no-opt` `136.28 ms`, `ns1 --opt` `624.98 ms`, `ns1 --no-opt` `293.34 ms`.
+  - Synced `wangc`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `llms.txt`, and `SKILL.md` to `0.1.32` (completing Wave 2 roadmap `v0.1.23 → v0.1.32`).
 
 ## [0.1.31] - 2026-12-30
 - **`impl` struct methods (`self` typing + dot dispatch) & generic guarded `match` parity (`72/72` IR parity):**

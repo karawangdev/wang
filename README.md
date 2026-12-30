@@ -38,6 +38,7 @@ Measured on Apple Silicon macOS (8 cores; `clang 21 -O3`, `rustc 1.98.1 -O`, `no
 | **Sort `100k i64`** (med 15) | `10.42 ms` (`qsort`) | **`4.64 ms`** (radix) | `5.05 ms` | `57.20 ms` | `60.30 ms` |
 | **HashMap `100k`** | — | **`5.18 ms`** | `6.82 ms` | `44.74 ms` | `43.26 ms` |
 | **`wgrep` 46.5 MB** (280 hits, med 15) | — | **`5.09 ms`** (~9.1 GB/s) | `12.07 ms` (`rg`) | — | — |
+| **`wcount` 51.0 MB** (1M lines, med 7) | `56.56 ms` (`wc -l`) | **`14.99 ms`** zero-`cc` (`16.27 ms` `wangc`) | — | — | — |
 | **`wangc run` (cached)** | — | **`7.04 ms`** (`10.5×`) | — | — | — |
 | **Log analyzer** (100k CLF, med 15) | — | **`13.07 ms`** (byte-scan) | `12.70 ms` | `79.53 ms` | `118.43 ms` |
 
@@ -121,26 +122,27 @@ playground/
 └── index.html      # Single-file in-browser Wang Linear IR -> WebAssembly playground
 ```
 
-### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `67/67` IR parity)
+### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `72/72` IR parity)
 
 | Target | Format | Status & Verified Capabilities |
 | :--- | :--- | :--- |
-| `macos-arm64` | Mach-O (zero-`cc`) | Full stdlib shims, `f64` scalar FP, `match` guards, `bool` f-strings, `vec_pop`, tombstone `map_del`, `rmdir`, `35/35` runnable `examples/` |
+| `macos-arm64` | Mach-O (zero-`cc`) | Full stdlib shims, SWAR 64KB `fs_count_lines`, `f64` scalar FP, `match` guards, `impl` dot-methods, `CBZ`/`CBNZ` fusion, `vec_pop`, tombstone `map_del`, `rmdir`, `35/35` runnable `examples/` |
 | `linux-arm64` | ELF64 (zero-`cc`) | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
-| `wasm` | Raw `.wasm` | Full `i64`/`f64` (`reinterpret`), `match` guards, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
-| `linux-x86_64` | ELF64 (zero-`cc`) | `i64`, `FN_ADDR`/`CALL_IND`, string RT (`strlen`/`streq`/`strcat`/`str_contains`/`str_starts`/`str_ends`/`str_index_of`/`strbyte`) — **27/27 CI** |
-| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | `i64`, `FN_ADDR`/`CALL_IND`, `HeapAlloc` + string RT (`strlen`/`streq`/`strcat`/`str_contains`/`str_starts`/`str_ends`/`str_index_of`/`strbyte`) — **27/27 CI** |
-| `windows-arm64` | PE32+ (zero-`cc`) | Multi-page emitter (`i64`, bitwise, control flow, `FN_ADDR`/`CALL_IND`, `print`/`print_num`, `x18` preserved) |
+| `wasm` | Raw `.wasm` | Full `i64`/`f64` (`reinterpret`), `match` guards, `impl` dot-methods, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
+| `linux-x86_64` | ELF64 (zero-`cc`) | `i64`, SSE2 IEEE-754 `f64` (NaN-correct `ucomisd`), `FN_ADDR`/`CALL_IND`, string RT + `__rt_i64_to_str` (`INT64_MIN`-safe) — **29/29 CI** |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | `i64`, SSE2 IEEE-754 `f64` (NaN-correct `ucomisd`), `FN_ADDR`/`CALL_IND`, `HeapAlloc` + string RT + `__rt_i64_to_str` (`INT64_MIN`-safe) — **29/29 CI** |
+| `windows-arm64` | PE32+ (zero-`cc`) | Multi-page emitter (`i64`, bitwise, control flow, `FN_ADDR`/`CALL_IND`, 5-import `.idata` with `GetProcessHeap`/`HeapAlloc`, `__rt_strlen/streq/strcat/str_contains`, `x18` preserved; structurally verified) |
 | `--jit` | `MAP_JIT` | In-memory ARM64 execution (macOS Apple Silicon) |
-| `c` | ISO C99 | Strict-aliasing-safe `memcpy` `f64`, full IR parity |
+| `c` | ISO C99 | Strict-aliasing-safe `memcpy` `f64`, full `vec`/`map`/string/`i64_to_str` runtime (`cc -O2` verified) |
 
-### `wang_ir.wg` Self-Compile Benchmarks (17.5k lines, Apple Silicon, median of 3)
+### `wang_ir.wg` Self-Compile Benchmarks (Apple Silicon)
 
 | Release | `s0 --opt` | `s0 --no-opt` | `ns1 --opt` | `ns1 --no-opt` |
 | :--- | :---: | :---: | :---: | :---: |
 | `v0.1.8` baseline | `321.8 ms` | `256.7 ms` | `643.7 ms` | `407.1 ms` |
 | `v0.1.13` (peak speed) | **`188.0 ms`** (min `185.2 ms`) | **`125.1 ms`** | **`505.6 ms`** (min `501.0 ms`) | **`265.7 ms`** |
-| `v0.1.21` (with `f64`/reachability/`match` guards) | `211.8 ms` | `133.0 ms` | `611.0 ms` | `286.1 ms` |
+| `v0.1.21` (`f64`/reachability/`match` guards) | `211.8 ms` | `133.0 ms` | `611.0 ms` | `286.1 ms` |
+| `v0.1.31` (Wave 2, ~18.2k lines, `CBZ`/`CBNZ`, `impl`, SWAR `fs_count_lines`) | `209.64 ms` | `136.28 ms` | `624.98 ms` | `293.34 ms` |
 
 ## Diagnostics
 
