@@ -245,6 +245,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "net_tcp_accept" { return "wg_net_tcp_accept" }
     if name == "net_tcp_set_timeout" { return "wg_net_tcp_set_timeout" }
     if name == "net_poll_fd" { return "wg_net_poll_fd" }
+    if name == "net_poll_batch" { return "wg_net_poll_batch" }
     if name == "net_udp_query_hex" { return "wgs_net_udp_query_hex" }
     if name == "net_tcp_send" { return "wgs_net_tcp_send" }
     if name == "net_tcp_recv" { return "wgs_net_tcp_recv" }
@@ -3390,6 +3391,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" || ct == "json_get_path" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
+                            if ct == "net_poll_batch" { u_proc = true; u_map = true }
                             if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_listen" || ct == "net_tcp_accept" || ct == "net_tcp_set_timeout" || ct == "net_poll_fd" || ct == "net_udp_query_hex" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
                             if ct == "arena_mark" || ct == "arena_reset" || ct == "arena_used" { u_arena_mark = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
@@ -3601,6 +3603,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" || tt == "json_get_path" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
+                if tt == "net_poll_batch" { u_proc = true; u_map = true }
                 if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_listen" || tt == "net_tcp_accept" || tt == "net_tcp_set_timeout" || tt == "net_poll_fd" || tt == "net_udp_query_hex" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
                 if tt == "arena_mark" || tt == "arena_reset" || tt == "arena_used" { u_arena_mark = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
@@ -4260,6 +4263,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "#include <arpa/inet.h>")
         push(out, "#include <fcntl.h>")
         push(out, "#include <netdb.h>")
+        push(out, "#include <netinet/tcp.h>")
         push(out, "#include <poll.h>")
         push(out, "#include <sys/socket.h>")
         push(out, "#include <sys/stat.h>")
@@ -4340,8 +4344,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE WgStr wgs_http_post_spin(WgStr u, WgStr b, WgStr t, WgStr l) { return wg_from_cstr(wg_http_post_spin(wg_cstr(u), wg_cstr(b), wg_cstr(t), wg_cstr(l))); }")
         push(out, "WG_INLINE bool wgs_http_download(WgStr u, WgStr d) { return wg_http_download(wg_cstr(u), wg_cstr(d)); }")
         push(out, "static long long wg_net_tcp_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) return -1; int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol); if (fd < 0 || connect(fd, res->ai_addr, res->ai_addrlen) != 0) { if (fd >= 0) close(fd); freeaddrinfo(res); return -1; } freeaddrinfo(res); return (long long)fd; }")
-        push(out, "static long long wg_net_tcp_listen(const char *host, long long port) { if (port <= 0 || port > 65535) return -1; int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return -1; int opt = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port); if (!host || !*host || strcmp(host, \"0.0.0.0\") == 0) { addr.sin_addr.s_addr = htonl(INADDR_ANY); } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) { close(fd); return -1; } memcpy(&addr, res->ai_addr, sizeof(addr)); freeaddrinfo(res); } if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) { close(fd); return -1; } return (long long)fd; }")
-        push(out, "static long long wg_net_tcp_accept(long long sfd) { if (sfd < 0) return -1; int cfd = accept((int)sfd, NULL, NULL); return cfd < 0 ? -1LL : (long long)cfd; }")
+        push(out, "static long long wg_net_tcp_listen(const char *host, long long port) { if (port <= 0 || port > 65535) return -1; int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return -1; int opt = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port); if (!host || !*host || strcmp(host, \"0.0.0.0\") == 0) { addr.sin_addr.s_addr = htonl(INADDR_ANY); } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) { close(fd); return -1; } memcpy(&addr, res->ai_addr, sizeof(addr)); freeaddrinfo(res); } if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 512) != 0) { close(fd); return -1; } return (long long)fd; }")
+        push(out, "static long long wg_net_tcp_accept(long long sfd) { if (sfd < 0) return -1; int cfd = accept((int)sfd, NULL, NULL); if (cfd < 0) return -1LL; int nd = 1; setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &nd, sizeof(nd)); return (long long)cfd; }")
         push(out, "static long long wg_net_tcp_set_timeout(long long fd, long long ms) { if (fd < 0 || ms < 0) return -1; struct timeval tv; tv.tv_sec = (long)(ms / 1000); tv.tv_usec = (int)((ms % 1000) * 1000); if (setsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return -1; if (setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) return -1; return 0LL; }")
         push(out, "static long long wg_net_poll_fd(long long fd, long long ms) { if (fd < 0) return -1; struct pollfd pfd; pfd.fd = (int)fd; pfd.events = POLLIN; pfd.revents = 0; int r = poll(&pfd, 1, (int)ms); if (r < 0) return -1; if (r == 0) return 0; return (pfd.revents & (POLLIN | POLLHUP | POLLERR)) ? 1LL : 0LL; }")
         push(out, "static int wg_hx(int c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 'a' + 10; if (c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }")
@@ -4408,6 +4412,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE WgStr wg_sbuf_get(long long id, long long i) { return wg_sbufs[id].data[i]; }")
         push(out, "WG_INLINE void wg_sbuf_set(long long id, long long i, WgStr v) { wg_sbufs[id].data[i] = v; }")
         push(out, "WG_INLINE long long wg_sbuf_len(long long id) { return wg_sbufs[id].len; }")
+    }
+    if u_proc && u_map {
+        push(out, "static long long wg_net_poll_batch(long long fds_id, long long n, long long out_id, long long ms) { if (fds_id < 0 || out_id < 0 || n <= 0 || fds_id >= wg_nbuf || out_id >= wg_nbuf) return -1; WgVecI64 *fv = &wg_bufs[fds_id]; if (n > fv->len) n = fv->len; if (n <= 0) return 0; struct pollfd spfds[256]; struct pollfd *pfds = (n <= 256) ? spfds : (struct pollfd *)malloc((size_t)n * sizeof(struct pollfd)); if (!pfds) return -1; for (long long i = 0; i < n; i++) { pfds[i].fd = (int)fv->data[i]; pfds[i].events = POLLIN; pfds[i].revents = 0; } int r = poll(pfds, (nfds_t)n, (int)ms); if (r <= 0) { if (pfds != spfds) free(pfds); return (long long)r; } WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; long long cnt = 0; for (long long i = 0; i < n; i++) { if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) { wg_vec_i64_push(ov, i); cnt++; } } if (pfds != spfds) free(pfds); return cnt; }")
     }
     if u_sys {
         push(out, "#include <sys/stat.h>")
@@ -4992,7 +4999,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.106 (pure-Wang self-hosted)")
+        print("wangc 0.1.107 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

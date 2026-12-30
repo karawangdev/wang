@@ -1,0 +1,90 @@
+// wapi_batch_server.wg — Single-syscall batch poll(2) HTTP/1.1 keep-alive server.
+// Uses net_poll_batch(fds, n, ready, ms) so 20+ clients + listener take 1 syscall/tick.
+// Usage: wapi_batch_server [port]   (default: 8080)
+import "../std/http_server.wg"
+
+fn _bs_handle(cfd: i64) -> bool {
+    let req = http_read_request(cfd)
+    if str_len(req) == 0 { return false }
+    let method = http_req_method(req)
+    let path = http_req_path(req)
+    let body = http_req_body(req)
+    let keep = !http_req_wants_close(req)
+    var sent: i64 = -1
+    if method == "GET" && path == "/health" {
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"ok\":true,\"server\":\"wang\"}", keep)
+    } else if method == "GET" && http_route_match("/users/:id", path) {
+        let uid = http_route_param("/users/:id", path, "id")
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"id\":\"" + uid + "\"}", keep)
+    } else if method == "POST" && path == "/echo" {
+        sent = http_resp_keepalive_send(cfd, 201, "application/json", body, keep)
+    } else {
+        sent = http_resp_keepalive_send(cfd, 404, "application/json", "{\"error\":\"not found\"}", keep)
+    }
+    return keep && sent >= 0
+}
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    if args_count() >= 2 { port = str_to_i64(arg(1)) }
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        print("error: failed to bind 127.0.0.1:" + i64_to_str(port))
+        return 1
+    }
+    // fds[0] is always the listening socket; fds[1..nfds-1] are active client sockets.
+    let fds = buf_new()
+    let ready = buf_new()
+    let close_idxs = buf_new()
+    buf_push(fds, sfd)
+    var nfds: i64 = 1
+    while true {
+        let nr = net_poll_batch(fds, nfds, ready, 50)
+        if nr <= 0 { continue }
+        var nclose: i64 = 0
+        var ri: i64 = 0
+        while ri < nr {
+            let idx = buf_get(ready, ri)
+            if idx == 0 {
+                // Accept all queued connections immediately without extra blocking.
+                var ar = net_poll_fd(sfd, 0)
+                while ar == 1 {
+                    let cfd = net_tcp_accept(sfd)
+                    if cfd < 0 { break }
+                    let _to = net_tcp_set_timeout(cfd, 5000)
+                    if nfds < buf_len(fds) {
+                        buf_set(fds, nfds, cfd)
+                    } else {
+                        buf_push(fds, cfd)
+                    }
+                    nfds = nfds + 1
+                    ar = net_poll_fd(sfd, 0)
+                }
+            } else if idx > 0 && idx < nfds {
+                let cfd = buf_get(fds, idx)
+                if !_bs_handle(cfd) {
+                    if nclose < buf_len(close_idxs) {
+                        buf_set(close_idxs, nclose, idx)
+                    } else {
+                        buf_push(close_idxs, idx)
+                    }
+                    nclose = nclose + 1
+                }
+            }
+            ri = ri + 1
+        }
+        // Swap-remove closed clients in descending index order so indices stay valid.
+        var ci: i64 = nclose - 1
+        while ci >= 0 {
+            let idx = buf_get(close_idxs, ci)
+            if idx > 0 && idx < nfds {
+                let _cl = net_tcp_close(buf_get(fds, idx))
+                nfds = nfds - 1
+                buf_set(fds, idx, buf_get(fds, nfds))
+            }
+            ci = ci - 1
+        }
+    }
+    let _sc = net_tcp_close(sfd)
+    return 0
+}
