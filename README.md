@@ -66,10 +66,10 @@ fn main() {
 
 ## CLI Examples (`examples/`)
 
-22 ready-to-build `w*` CLI utilities (plus 15 demos/tests and 1 library module — **37/37 runnable examples** compile natively on `wang_ir` for macOS ARM64, Linux x86_64/ARM64, and C99; `36/37` on Windows x86_64/ARM64; `22/37` on WASM/WASI):
+22 ready-to-build `w*` CLI utilities (plus 15 demos/tests and 1 library module — **37/37 runnable examples** compile natively on **all 6 native/C targets**: `macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`, and `windows-arm64`; `22/37` on `wasm`/`wasi`):
 `wapi_client`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
 
-Pure-Wang stdlib modules live in `std/`: `std/json.wg` (RFC 8259), `std/regex.wg` (Thompson NFA, ReDoS-immune), and `std/http.wg` (HTTP/1.1 client with chunked decoding). Tooling includes `wangc pkg` (`tools/wang_pkg.wg`, SHA-256 `wang.lock`) and `wangc lsp` (`tools/wang_lsp.wg`, stdio JSON-RPC 2.0). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix.
+Pure-Wang zero-syscall stdlib modules live in `std/`: `json.wg` (RFC 8259), `regex.wg` (Thompson NFA, ReDoS-immune), `http.wg` (HTTP/1.1 + chunked), `base64.wg` (RFC 4648), `url.wg`, `csv.wg` (RFC 4180), and `sha256.wg` (FIPS 180-4). Tooling includes `wangc pkg` (`tools/wang_pkg.wg`, pure-Wang SHA-256 `wang.lock`) and `wangc lsp` (`tools/wang_lsp.wg`, stdio JSON-RPC 2.0). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix (CI run [`52826556071`](https://github.com/karawangdev/wang/actions/runs/52826556071)).
 
 ## Install
 
