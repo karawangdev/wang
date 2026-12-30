@@ -884,7 +884,7 @@ fn emit_ir_call(lx: i64, ps: i64, name: str, args: [i64]) -> i64 {
         let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
         return dst
     }
-    if name == "str_len" {
+    if name == "str_len" || (name == "len" && len(args) == 1 && ps_is_str(ps, args[0])) {
         map_set_i64(ir, "needs_str_rt", 1)
         map_set_i64(ir, "needs_rt", 1)
         let dst = fn_new_reg(f)
@@ -1123,6 +1123,16 @@ fn ps_is_f64(ps: i64, reg: i64) -> bool {
     return map_get_or(ps, "rf64_" + i64_to_str(reg), 0) == 1
 }
 
+fn ps_mark_bool(ps: i64, reg: i64) -> void {
+    let rk = i64_to_str(reg)
+    map_set_i64(ps, "rbool_" + rk, 1)
+    map_set_i64(map_get_i64(ps, "f"), "rbool_" + rk, 1)
+}
+
+fn ps_is_bool(ps: i64, reg: i64) -> bool {
+    return map_get_or(ps, "rbool_" + i64_to_str(reg), 0) == 1
+}
+
 fn ir_f64_str_to_bits(s: str) -> i64 {
     let n = str_len(s)
     var i: i64 = 0
@@ -1321,6 +1331,7 @@ fn parse_type_kind(lx: i64) -> i64 {
         tk_adv(lx)
         if t == "str" { return 3 }
         if t == "f64" { return 5 }
+        if t == "bool" { return 6 }
     }
     return 0
 }
@@ -1529,6 +1540,7 @@ fn parse_eq(lx: i64, ps: i64) -> i64 {
             if op == "==" { let _e = fn_emit(f, "CMP_EQ", dst, lhs, rhs) }
             else { let _e = fn_emit(f, "CMP_NE", dst, lhs, rhs) }
         }
+        ps_mark_bool(ps, dst)
         lhs = dst
     }
     return lhs
@@ -1553,6 +1565,7 @@ fn parse_rel(lx: i64, ps: i64) -> i64 {
             else if op == ">" { let _e = fn_emit(f, "CMP_GT", dst, lhs, rhs) }
             else { let _e = fn_emit(f, "CMP_GE", dst, lhs, rhs) }
         }
+        ps_mark_bool(ps, dst)
         lhs = dst
     }
     return lhs
@@ -1676,6 +1689,7 @@ fn parse_unary(lx: i64, ps: i64) -> i64 {
         let r = parse_unary(lx, ps)
         let dst = fn_new_reg(f)
         let _e = fn_emit(f, "NOT", dst, r, 0)
+        ps_mark_bool(ps, dst)
         return dst
     }
     if tk_is_op(lx, "~") {
@@ -1792,16 +1806,34 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 let sub_lx = lex_source(ex_src)
                 var vr = parse_expr(sub_lx, ps)
                 if !ps_is_str(ps, vr) {
-                    var ia: [i64] = []
-                    push(ia, vr)
-                    let sr = fn_new_reg(f)
-                    if ps_is_f64(ps, vr) {
-                        let _is = fn_emit_call(f, sr, "f64_to_str", ia)
+                    if ps_is_bool(ps, vr) {
+                        let sr = fn_new_reg(f)
+                        let lf = fn_new_lbl(f)
+                        let le = fn_new_lbl(f)
+                        let _jz = fn_emit(f, "JMP_Z", 0, vr, lf)
+                        let tr = fn_new_reg(f)
+                        let _ct = fn_emit(f, "CONST_STR", tr, ir_intern_str(ir, "true"), 0)
+                        let _cpt = fn_emit(f, "COPY", sr, tr, 0)
+                        let _je = fn_emit(f, "JMP", le, 0, 0)
+                        let _lf = fn_emit(f, "LABEL", lf, 0, 0)
+                        let fr = fn_new_reg(f)
+                        let _cf = fn_emit(f, "CONST_STR", fr, ir_intern_str(ir, "false"), 0)
+                        let _cpf = fn_emit(f, "COPY", sr, fr, 0)
+                        let _le = fn_emit(f, "LABEL", le, 0, 0)
+                        ps_mark_str(ps, sr)
+                        vr = sr
                     } else {
-                        let _is = fn_emit_call(f, sr, "__rt_i64_to_str", ia)
+                        var ia: [i64] = []
+                        push(ia, vr)
+                        let sr = fn_new_reg(f)
+                        if ps_is_f64(ps, vr) {
+                            let _is = fn_emit_call(f, sr, "f64_to_str", ia)
+                        } else {
+                            let _is = fn_emit_call(f, sr, "__rt_i64_to_str", ia)
+                        }
+                        ps_mark_str(ps, sr)
+                        vr = sr
                     }
-                    ps_mark_str(ps, sr)
-                    vr = sr
                 }
                 if acc < 0 { acc = vr }
                 else {
@@ -1906,11 +1938,13 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
         if name == "true" {
             let dst = fn_new_reg(f)
             let _e = fn_emit(f, "CONST_I64", dst, 1, 0)
+            ps_mark_bool(ps, dst)
             return dst
         }
         if name == "false" {
             let dst = fn_new_reg(f)
             let _e = fn_emit(f, "CONST_I64", dst, 0, 0)
+            ps_mark_bool(ps, dst)
             return dst
         }
         var res_reg: i64 = -1
@@ -2278,6 +2312,7 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
         let _cp = fn_emit(f, "COPY", slot, val, 0)
         if ann_k == 3 || ps_is_str(ps, val) { ps_mark_str(ps, slot) }
         if ann_k == 5 || ps_is_f64(ps, val) { ps_mark_f64(ps, slot) }
+        if ann_k == 6 || ps_is_bool(ps, val) { ps_mark_bool(ps, slot) }
         if ann_k == 4 || ps_is_fnptr(ps, val) { ps_mark_fnptr(ps, slot) }
         if ann_k == 1 || ann_k == 2 {
             ps_mark_arr(ps, slot, ann_k)
@@ -3652,6 +3687,7 @@ fn parse_program(src: str) -> i64 {
             let preg = fn_new_reg(f)
             if pk == 3 { ps_mark_str(ps, preg) }
             else if pk == 5 { ps_mark_f64(ps, preg) }
+            else if pk == 6 { ps_mark_bool(ps, preg) }
             else if pk == 1 || pk == 2 { ps_mark_arr(ps, preg, pk) }
             else if pk == 4 { ps_mark_fnptr(ps, preg) }
             if ptn != "" {
@@ -4279,6 +4315,10 @@ fn opt_fn(f: i64) -> void {
                     continue
                 }
                 let op = ops[i]
+                if op == "NOP" {
+                    i = i - 1
+                    continue
+                }
                 let d = ds[i]
                 let a = as_[i]
                 let b = bs_[i]

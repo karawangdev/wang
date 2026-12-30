@@ -1855,4 +1855,32 @@ GOT_V10=$("$TMPD/v10_demo.arm64" | tr '\n' ',')
 echo "$GOT_V10" | grep -q 'parts=3,pi=3.14,Wang,' || fail "v10_demo (arm64) got [$GOT_V10]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 65. v0.1.19: bool f-string formatting ("true"/"false") + examples/v16_test.wg 100% native
+cat << 'EOF' > "$TMPD/bool_fstr.wg"
+fn fmt_b(b: bool) -> str { return f"b={b}" }
+fn main() -> i64 {
+    let ok = true
+    let bad = false
+    print(f"ok={ok} bad={bad} cmp={1 < 2} not={!ok}")
+    print(fmt_b(3 > 5))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/bool_fstr.wg" --target=macos-arm64 -o "$TMPD/bool_fstr.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/bool_fstr.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/bool_fstr.wg" --target=wasm -o "$TMPD/bool_fstr.wasm" >/dev/null
+WANT_BF="ok=true bad=false cmp=true not=false,b=false,"
+GOT_BF=$("$TMPD/bool_fstr.arm64" | tr '\n' ',')
+test "$GOT_BF" = "$WANT_BF" || fail "bool_fstr (arm64) got [$GOT_BF] want [$WANT_BF]"
+if command -v node >/dev/null 2>&1; then
+    GOT_BFW=$(run_wasm "$TMPD/bool_fstr.wasm" | tr '\n' ',')
+    test "$GOT_BFW" = "$WANT_BF" || fail "bool_fstr (wasm) got [$GOT_BFW] want [$WANT_BF]"
+fi
+"$WANG_IR" examples/v16_test.wg --target=macos-arm64 -o "$TMPD/v16_test.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/v16_test.arm64" >/dev/null 2>&1 || true
+GOT_V16=$("$TMPD/v16_test.arm64")
+! echo "$GOT_V16" | grep -q 'ASSERT FAILED' || fail "v16_test (arm64) failed: [$GOT_V16]"
+echo "$GOT_V16" | grep -q '^\[PASS\] test_mod_assign$' || fail "v16_test incomplete: [$GOT_V16]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
