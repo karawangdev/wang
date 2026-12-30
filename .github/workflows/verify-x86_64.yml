@@ -786,6 +786,25 @@ jobs:
           SE_OUT="$(printf '  hello stdin\n' | WG_TEST_KEY=Karawang /tmp/x64tests/stdin_env_lin_elf | tr '\n' ',')"
           test "$SE_OUT" = "Karawang,,hello stdin," || { echo "FAIL linux-x86_64 stdin_env_lin: got '$SE_OUT'" >&2; exit 1; }
           echo "PASS linux-x86_64 stdin_env_lin"
+          # proc_run + proc_last_code + fs_cat raw Linux syscalls
+          cat <<'EOF' > /tmp/x64tests/proc_cat_lin.wg
+          fn main() -> i64 {
+              let o1 = proc_run("echo Karawang_OK")
+              let c1 = proc_last_code()
+              let _o2 = proc_run("exit 5")
+              let c2 = proc_last_code()
+              let p = "/tmp/wg_lin_cat_test.txt"
+              let _w = fs_write(p, "CAT_OK")
+              let ok_c = fs_cat(p)
+              let _rm = fs_remove(p)
+              print(o1)
+              print_num(c1)
+              print_num(c2)
+              print_num(ok_c)
+              return 0
+          }
+          EOF
+          check_elf proc_cat_lin /tmp/x64tests/proc_cat_lin.wg "CAT_OKKarawang_OK,0,5,1,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -795,7 +814,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 38/38 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 39/39 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
