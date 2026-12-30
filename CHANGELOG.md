@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21`).
+
+## [0.1.21] - 2026-12-30
+- **Cross-backend IEEE-754 `f64` parity on WASM & C99 (`67/67` IR parity tests):**
+  - Added `FADD`/`FSUB`/`FMUL`/`FDIV` and `FCMP_EQ/NE/LT/LE/GT/GE` to `wasm_emit_inst` using zero-overhead `f64.reinterpret_i64` / `i64.reinterpret_f64`.
+  - Added strict-aliasing-safe `memcpy` `wg_i2d`/`wg_d2i` helpers and all `F*`/`FCMP_*` opcodes to `emit_c99` (`--target=c`).
+  - Added test #67 (`f64_multi_backend`) verifying bit-identical IEEE-754 `f64` execution across ARM64 zero-cc, Node WASM, and compiled C99 (`67/67`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `589,824 B / 0 diffs`).
 
 ## [0.1.20] - 2026-12-30
 - **`match` guards & scrutinee identifier bindings in `wang_ir` (`66/66` IR parity tests):**

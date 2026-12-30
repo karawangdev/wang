@@ -13266,6 +13266,40 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         out = emit_uleb(out, d)
         return out
     }
+    if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+        push(out, 32)
+        out = emit_uleb(out, a)
+        push(out, 191) // f64.reinterpret_i64
+        push(out, 32)
+        out = emit_uleb(out, b)
+        push(out, 191) // f64.reinterpret_i64
+        if op == "FADD" { push(out, 160) }
+        else if op == "FSUB" { push(out, 161) }
+        else if op == "FMUL" { push(out, 162) }
+        else { push(out, 163) } // f64.div
+        push(out, 189) // i64.reinterpret_f64
+        push(out, 33)
+        out = emit_uleb(out, d)
+        return out
+    }
+    if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+        push(out, 32)
+        out = emit_uleb(out, a)
+        push(out, 191) // f64.reinterpret_i64
+        push(out, 32)
+        out = emit_uleb(out, b)
+        push(out, 191) // f64.reinterpret_i64
+        if op == "FCMP_EQ" { push(out, 97) }
+        else if op == "FCMP_NE" { push(out, 98) }
+        else if op == "FCMP_LT" { push(out, 99) }
+        else if op == "FCMP_GT" { push(out, 100) }
+        else if op == "FCMP_LE" { push(out, 101) }
+        else { push(out, 102) } // f64.ge
+        push(out, 173) // i64.extend_i32_u
+        push(out, 33)
+        out = emit_uleb(out, d)
+        return out
+    }
     if op == "STR_LEN" {
         push(out, 32); out = emit_uleb(out, a)
         push(out, 16); out = emit_uleb(out, 4 + imp_shift) // __w_strlen
@@ -17136,11 +17170,10 @@ fn c_i64_lit(v: i64) -> str {
 fn emit_c99(ir: i64, out_path: str) -> void {
     let needs_str_rt = map_get_or(ir, "needs_str_rt", 0)
     var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
-    out = out + "#include <stdio.h>\n#include <stdlib.h>\n"
-    if needs_str_rt == 1 {
-        out = out + "#include <string.h>\n"
-    }
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
     out = out + "\n"
+    out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
+    out = out + "static long long wg_d2i(double d) { long long x; memcpy(&x, &d, 8); return x; }\n"
     if needs_str_rt == 1 {
         out = out + "static long long wg_is_ws(unsigned char c) { return c == ' ' || c == '\\t' || c == '\\r' || c == '\\n'; }\n"
         out = out + "static long long wg_fn___rt_str_slice_len(long long s, long long lo, long long hi) { long long n = (long long)strlen((const char *)s); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; return hi > lo ? hi - lo : 0; }\n"
@@ -17242,6 +17275,16 @@ fn emit_c99(ir: i64, out_path: str) -> void {
             else if op == "CMP_LE" { out = out + "    " + ds + " = (" + as_ + " <= " + bs + ");\n" }
             else if op == "CMP_GT" { out = out + "    " + ds + " = (" + as_ + " > " + bs + ");\n" }
             else if op == "CMP_GE" { out = out + "    " + ds + " = (" + as_ + " >= " + bs + ");\n" }
+            else if op == "FADD" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") + wg_i2d(" + bs + "));\n" }
+            else if op == "FSUB" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") - wg_i2d(" + bs + "));\n" }
+            else if op == "FMUL" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") * wg_i2d(" + bs + "));\n" }
+            else if op == "FDIV" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") / wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_EQ" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") == wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_NE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") != wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_LT" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") < wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_LE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") <= wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_GT" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") > wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_GE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") >= wg_i2d(" + bs + "));\n" }
             else if op == "JMP" { out = out + "    goto L" + i64_to_str(d) + ";\n" }
             else if op == "JMP_Z" { out = out + "    if (!" + as_ + ") goto L" + i64_to_str(b) + ";\n" }
             else if op == "PRINT_I64" { out = out + "    printf(\"%lld\\n\", " + as_ + ");\n" }

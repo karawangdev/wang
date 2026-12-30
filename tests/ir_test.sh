@@ -1931,4 +1931,42 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 67. v0.1.21: cross-backend IEEE-754 f64 parity (ARM64 + WASM Node + C99)
+cat << 'EOF' > "$TMPD/f64_mb.wg"
+fn mix(a: f64, b: f64) -> f64 {
+    let s = a + b
+    let d = a - b
+    let p = a * b
+    return (s + p - d) / 2.0
+}
+fn main() -> i64 {
+    let r: f64 = mix(10.0, 2.5)
+    print_num(r == 15.0)
+    print_num(r > 14.5)
+    print_num(r >= 15.0)
+    print_num(r < 15.0)
+    print_num(r <= 15.0)
+    print_num(r != 15.0)
+    let neg: f64 = -r
+    print_num(neg + r == 0.0)
+    print_num(10.0 / 4.0 == 2.5)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/f64_mb.wg" --target=macos-arm64 -o "$TMPD/f64_mb.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/f64_mb.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/f64_mb.wg" --target=wasm -o "$TMPD/f64_mb.wasm" >/dev/null
+"$WANG_IR" "$TMPD/f64_mb.wg" --target=c -o "$TMPD/f64_mb.c" >/dev/null
+cc -O2 "$TMPD/f64_mb.c" -o "$TMPD/f64_mb.cbin"
+WANT_F64MB="1,1,1,0,1,0,1,1,"
+for tag in arm64 cbin; do
+    GOT_F64MB=$("$TMPD/f64_mb.$tag" | tr '\n' ',')
+    test "$GOT_F64MB" = "$WANT_F64MB" || fail "f64_mb ($tag) got [$GOT_F64MB] want [$WANT_F64MB]"
+done
+if command -v node >/dev/null 2>&1; then
+    GOT_F64MBW=$(run_wasm "$TMPD/f64_mb.wasm" | tr '\n' ',')
+    test "$GOT_F64MBW" = "$WANT_F64MB" || fail "f64_mb (wasm) got [$GOT_F64MBW] want [$WANT_F64MB]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
