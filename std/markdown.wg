@@ -1,0 +1,198 @@
+// std/markdown.wg — Zero-dep XSS-safe Markdown -> HTML converter.
+// Supports: ATX headings (#..######), fenced code blocks (```), blockquotes (>),
+// unordered lists (- / *), paragraphs, inline `code`, **bold**, *italic*, and [text](url).
+// All raw text & URLs are HTML-escaped; javascript:/data: links are neutralized.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn _md_esc(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 38 {
+            out = out + "&amp;"
+        } else if c == 60 {
+            out = out + "&lt;"
+        } else if c == 62 {
+            out = out + "&gt;"
+        } else if c == 34 {
+            out = out + "&quot;"
+        } else {
+            out = out + str_sub(s, i, i + 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn _md_safe_url(u: str) -> str {
+    if str_starts_with(u, "https://") || str_starts_with(u, "http://") || str_starts_with(u, "/") || str_starts_with(u, "#") || str_starts_with(u, "./") {
+        return _md_esc(u)
+    }
+    return "#"
+}
+
+fn _md_inline(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        // Inline code `...`
+        if c == 96 {
+            var j = i + 1
+            var found = false
+            while j < n {
+                if str_byte(s, j) == 96 { found = true; break }
+                j = j + 1
+            }
+            if found {
+                out = out + "<code>" + _md_esc(str_sub(s, i + 1, j)) + "</code>"
+                i = j + 1
+            } else {
+                out = out + "`"
+                i = i + 1
+            }
+        // Link [text](url)
+        } else if c == 91 {
+            var rb = i + 1
+            var ok_rb = false
+            while rb < n {
+                if str_byte(s, rb) == 93 { ok_rb = true; break }
+                rb = rb + 1
+            }
+            if ok_rb && rb + 1 < n && str_byte(s, rb + 1) == 40 {
+                var rp = rb + 2
+                var ok_rp = false
+                while rp < n {
+                    if str_byte(s, rp) == 41 { ok_rp = true; break }
+                    rp = rp + 1
+                }
+                if ok_rp {
+                    let lbl = str_sub(s, i + 1, rb)
+                    let url = str_sub(s, rb + 2, rp)
+                    out = out + "<a href=\"" + _md_safe_url(url) + "\">" + _md_esc(lbl) + "</a>"
+                    i = rp + 1
+                } else {
+                    out = out + "["
+                    i = i + 1
+                }
+            } else {
+                out = out + "["
+                i = i + 1
+            }
+        // Bold **...**
+        } else if c == 42 && i + 1 < n && str_byte(s, i + 1) == 42 {
+            var j = i + 2
+            var found = false
+            while j + 1 < n {
+                if str_byte(s, j) == 42 && str_byte(s, j + 1) == 42 { found = true; break }
+                j = j + 1
+            }
+            if found {
+                out = out + "<strong>" + _md_esc(str_sub(s, i + 2, j)) + "</strong>"
+                i = j + 2
+            } else {
+                out = out + "**"
+                i = i + 2
+            }
+        // Italic *...*
+        } else if c == 42 {
+            var j = i + 1
+            var found = false
+            while j < n {
+                if str_byte(s, j) == 42 { found = true; break }
+                j = j + 1
+            }
+            if found {
+                out = out + "<em>" + _md_esc(str_sub(s, i + 1, j)) + "</em>"
+                i = j + 1
+            } else {
+                out = out + "*"
+                i = i + 1
+            }
+        } else {
+            out = out + _md_esc(str_sub(s, i, i + 1))
+            i = i + 1
+        }
+    }
+    return out
+}
+
+fn md_to_html(md: str) -> str {
+    var out = ""
+    let n = str_len(md)
+    var i: i64 = 0
+    var in_code = false
+    var in_list = false
+    while i < n {
+        var e = i
+        while e < n && str_byte(md, e) != 10 {
+            e = e + 1
+        }
+        var line = str_sub(md, i, e)
+        let ln = str_len(line)
+        if ln > 0 && str_byte(line, ln - 1) == 13 {
+            line = str_sub(line, 0, ln - 1)
+        }
+        if str_starts_with(line, "```") {
+            if in_list {
+                out = out + "</ul>\n"
+                in_list = false
+            }
+            if !in_code {
+                out = out + "<pre><code>"
+                in_code = true
+            } else {
+                out = out + "</code></pre>\n"
+                in_code = false
+            }
+        } else if in_code {
+            out = out + _md_esc(line) + "\n"
+        } else if str_len(line) == 0 {
+            if in_list {
+                out = out + "</ul>\n"
+                in_list = false
+            }
+        } else if str_byte(line, 0) == 35 {
+            if in_list {
+                out = out + "</ul>\n"
+                in_list = false
+            }
+            var lvl: i64 = 0
+            while lvl < str_len(line) && lvl < 6 && str_byte(line, lvl) == 35 {
+                lvl = lvl + 1
+            }
+            if lvl < str_len(line) && str_byte(line, lvl) == 32 {
+                let txt = str_sub(line, lvl + 1, str_len(line))
+                let tag = "h" + i64_to_str(lvl)
+                out = out + "<" + tag + ">" + _md_inline(txt) + "</" + tag + ">\n"
+            } else {
+                out = out + "<p>" + _md_inline(line) + "</p>\n"
+            }
+        } else if str_starts_with(line, "> ") {
+            if in_list {
+                out = out + "</ul>\n"
+                in_list = false
+            }
+            out = out + "<blockquote>" + _md_inline(str_sub(line, 2, str_len(line))) + "</blockquote>\n"
+        } else if str_starts_with(line, "- ") || str_starts_with(line, "* ") {
+            if !in_list {
+                out = out + "<ul>\n"
+                in_list = true
+            }
+            out = out + "<li>" + _md_inline(str_sub(line, 2, str_len(line))) + "</li>\n"
+        } else {
+            if in_list {
+                out = out + "</ul>\n"
+                in_list = false
+            }
+            out = out + "<p>" + _md_inline(line) + "</p>\n"
+        }
+        if e < n { i = e + 1 } else { i = n }
+    }
+    if in_list { out = out + "</ul>\n" }
+    if in_code { out = out + "</code></pre>\n" }
+    return out
+}

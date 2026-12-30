@@ -1,0 +1,26 @@
+import "../std/markdown.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let src = "# Hello\n\nThis is **bold**, *it*, `code`, and [Wang](https://wang.dev).\n\n- one\n- two\n\n> quote\n\n```\nlet x = a < b\n```\n\n[xss](javascript:alert(1))\n<script>x</script>"
+    let h = md_to_html(src)
+    f = f + chk("md h1", str_contains(h, "<h1>Hello</h1>\n"))
+    f = f + chk("md bold+it+code", str_contains(h, "<strong>bold</strong>") && str_contains(h, "<em>it</em>") && str_contains(h, "<code>code</code>"))
+    f = f + chk("md link safe", str_contains(h, "<a href=\"https://wang.dev\">Wang</a>"))
+    f = f + chk("md list", str_contains(h, "<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"))
+    f = f + chk("md blockquote", str_contains(h, "<blockquote>quote</blockquote>\n"))
+    f = f + chk("md fence esc", str_contains(h, "<pre><code>let x = a &lt; b\n</code></pre>\n"))
+    f = f + chk("md xss link", str_contains(h, "<a href=\"#\">xss</a>"))
+    f = f + chk("md xss tag", str_contains(h, "&lt;script&gt;x&lt;/script&gt;"))
+
+    if f == 0 {
+        print("MARKDOWN_TEST_ALL_PASS")
+    }
+    return f
+}
