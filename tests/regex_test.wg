@@ -1,0 +1,58 @@
+import "../std/regex.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+
+    // Basic literals, dot, quantifiers
+    f = f + chk("lit hit", regex_match("wang", "hello wang lang"))
+    f = f + chk("lit miss", !regex_match("rust", "hello wang lang"))
+    f = f + chk("dot", regex_match("w.ng", "wang") && !regex_match("w.ng", "w\nng"))
+    f = f + chk("star", regex_full_match("ab*c", "ac") && regex_full_match("ab*c", "abbbbc"))
+    f = f + chk("plus", !regex_full_match("ab+c", "ac") && regex_full_match("ab+c", "abc"))
+    f = f + chk("opt", regex_full_match("colou?r", "color") && regex_full_match("colou?r", "colour"))
+
+    // Grouping, alternation, anchors
+    f = f + chk("alt", regex_full_match("cat|dog", "dog") && !regex_full_match("cat|dog", "fox"))
+    f = f + chk("group", regex_full_match("(ab|cd)+", "ababcd") && !regex_full_match("(ab|cd)+", "abx"))
+    f = f + chk("anchor ^$", regex_match("^wang$", "wang") && !regex_match("^wang$", "xwang"))
+    f = f + chk("anchor ^", regex_match("^hi", "hi there") && !regex_match("^hi", "say hi"))
+    f = f + chk("anchor $", regex_match("end$", "the end") && !regex_match("end$", "end now"))
+
+    // Character classes & escapes
+    f = f + chk("class range", regex_full_match("[a-z]+", "karawang") && !regex_full_match("[a-z]+", "Wang"))
+    f = f + chk("class neg", regex_full_match("[^0-9]+", "abc") && !regex_full_match("[^0-9]+", "a5b"))
+    f = f + chk("\\d+", regex_find("\\d+", "ver 0.1.76") == "0")
+    f = f + chk("\\w+\\s+\\d+", regex_find("\\w+\\s+\\d+", "wave 11!") == "wave 11")
+    f = f + chk("esc dot", regex_full_match("\\d+\\.\\d+\\.\\d+", "0.1.76") && !regex_full_match("\\d+\\.\\d+\\.\\d+", "0a1b76"))
+    f = f + chk("class w/ esc", regex_full_match("[\\d_-]+", "42_9-1"))
+
+    // Find & replace
+    f = f + chk("find span", regex_find_start("[0-9]+", "abc123def") == 3 && regex_find_end("[0-9]+", "abc123def") == 6)
+    f = f + chk("find miss", regex_find_start("[0-9]+", "abcdef") == -1 && regex_find("[0-9]+", "abcdef") == "")
+    f = f + chk("replace all", regex_replace("\\d+", "a1b22c333", "#") == "a#b#c#")
+    f = f + chk("replace email-like", regex_replace("[\\w.]+@[\\w.]+", "hi a@b.id and x@y.com!", "<E>") == "hi <E> and <E>!")
+
+    // ReDoS immunity: classical catastrophic backtracking pattern a?^25 a^25
+    let pat_evil = "a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?a?aaaaaaaaaaaaaaaaaaaaaaaaa"
+    let txt_evil = "aaaaaaaaaaaaaaaaaaaaaaaaa"
+    f = f + chk("redos match", regex_full_match(pat_evil, txt_evil))
+    f = f + chk("redos miss", !regex_full_match(pat_evil, "aaaaaaaaaaaaaaaaaaaaaaaa"))
+
+    // Invalid patterns fail cleanly
+    let bad1 = regex_compile("(abc")
+    let bad2 = regex_compile("[abc")
+    let bad3 = regex_compile("*abc")
+    let bad4 = regex_compile("abc)")
+    f = f + chk("bad patterns", !regex_ok(bad1) && !regex_ok(bad2) && !regex_ok(bad3) && !regex_ok(bad4))
+
+    if f == 0 {
+        print("REGEX_TEST_ALL_PASS")
+    }
+    return f
+}

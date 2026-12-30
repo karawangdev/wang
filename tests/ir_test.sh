@@ -2386,4 +2386,27 @@ wasi.start(inst);
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
+# v0.1.76: Pure-Wang linear-time Thompson NFA regex (std/regex.wg) across ARM64, C99, WASM, WASI
+"$WANG_IR" "$REPO_ROOT/tests/regex_test.wg" -o "$TMPD/rxtest_arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/rxtest_arm64" >/dev/null 2>&1 || true
+test "$("$TMPD/rxtest_arm64")" = "REGEX_TEST_ALL_PASS" || fail "std_regex arm64 failed"
+"$WANG_IR" "$REPO_ROOT/tests/regex_test.wg" --target=c -o "$TMPD/rxtest_c.c" >/dev/null
+cc -O2 "$TMPD/rxtest_c.c" -o "$TMPD/rxtest_c"
+test "$("$TMPD/rxtest_c")" = "REGEX_TEST_ALL_PASS" || fail "std_regex c99 failed"
+"$WANG_IR" "$REPO_ROOT/tests/regex_test.wg" --target=wasm -o "$TMPD/rxtest.wasm" >/dev/null
+"$WANG_IR" "$REPO_ROOT/tests/regex_test.wg" --target=wasi -o "$TMPD/rxtest_wasi.wasm" >/dev/null
+if command -v node >/dev/null 2>&1; then
+    test "$(run_wasm "$TMPD/rxtest.wasm")" = "REGEX_TEST_ALL_PASS" || fail "std_regex wasm failed"
+fi
+if command -v node >/dev/null 2>&1 && node --input-type=module -e 'import("node:wasi").then(()=>process.exit(0)).catch(()=>process.exit(1))' >/dev/null 2>&1; then
+    GOT_RXW=$(node --input-type=module -e '
+import { WASI } from "node:wasi"; import fs from "node:fs";
+const wasi = new WASI({ version: "preview1" });
+const inst = await WebAssembly.instantiate(new WebAssembly.Module(fs.readFileSync(process.argv[1])), wasi.getImportObject());
+wasi.start(inst);
+' "$TMPD/rxtest_wasi.wasm" 2>/dev/null)
+    test "$GOT_RXW" = "REGEX_TEST_ALL_PASS" || fail "std_regex wasi got [$GOT_RXW]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + std_regex_nfa + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."

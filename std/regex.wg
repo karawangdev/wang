@@ -1,0 +1,530 @@
+// std/regex.wg — Pure-Wang linear-time Thompson NFA regex engine (ReDoS-immune).
+// Zero OS syscalls: works on all targets (macos-arm64, c, linux, windows, wasm, wasi).
+//
+// Supported syntax:
+//   literals, escapes (\. \* \+ \? \( \) \| \[ \] \\ \^ \$ \n \t \r)
+//   wildcards/classes: . [abc] [a-z] [^abc] \d \D \w \W \s \S
+//   quantifiers: * + ?
+//   grouping & alternation: ( ... ) |
+//   anchors: ^ $
+//
+// State kinds:
+//   0 = MATCH, 1 = CHAR, 2 = ANY, 3 = CLASS, 4 = SPLIT, 5 = JMP, 6 = BOL, 7 = EOL
+
+fn _rx_digit(c: i64) -> bool { return c >= 48 && c <= 57 }
+fn _rx_word(c: i64) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+fn _rx_space(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12
+}
+
+fn _rx_fail(re: i64, msg: str) -> i64 {
+    if map_get_i64(re, "ok") == 1 {
+        map_set_i64(re, "ok", 0)
+        map_set_str(re, "err", msg)
+    }
+    return -1
+}
+
+fn _rx_new_state(re: i64, kind: i64, arg: i64, out1: i64, out2: i64) -> i64 {
+    let id = map_get_i64(re, "ns")
+    map_set_i64(re, "ns", id + 1)
+    let sid = i64_to_str(id)
+    map_set_i64(re, "k:" + sid, kind)
+    map_set_i64(re, "a:" + sid, arg)
+    map_set_i64(re, "o1:" + sid, out1)
+    map_set_i64(re, "o2:" + sid, out2)
+    return id
+}
+
+fn _rx_set_o1(re: i64, id: i64, out1: i64) -> void {
+    map_set_i64(re, "o1:" + i64_to_str(id), out1)
+}
+
+fn _rx_set_o2(re: i64, id: i64, out2: i64) -> void {
+    map_set_i64(re, "o2:" + i64_to_str(id), out2)
+}
+
+// Class matcher: spec encoded as semicolon-separated tokens:
+//   "R:lo:hi" (byte range), "D" (\d), "ND" (\D), "W" (\w), "NW" (\W), "S" (\s), "NS" (\S)
+fn _rx_class_match(spec: str, neg: i64, c: i64) -> bool {
+    var matched = false
+    let n = str_len(spec)
+    var i: i64 = 0
+    while i < n && !matched {
+        let s = i
+        while i < n && str_byte(spec, i) != 59 { i = i + 1 }
+        let tok = str_sub(spec, s, i)
+        if i < n { i = i + 1 }
+        if tok == "D" {
+            if _rx_digit(c) { matched = true }
+        } else if tok == "ND" {
+            if !_rx_digit(c) { matched = true }
+        } else if tok == "W" {
+            if _rx_word(c) { matched = true }
+        } else if tok == "NW" {
+            if !_rx_word(c) { matched = true }
+        } else if tok == "S" {
+            if _rx_space(c) { matched = true }
+        } else if tok == "NS" {
+            if !_rx_space(c) { matched = true }
+        } else if str_starts_with(tok, "R:") {
+            let p1 = str_sub(tok, 2, str_len(tok))
+            let col = str_index_of(p1, ":")
+            if col > 0 {
+                let lo = str_to_i64(str_sub(p1, 0, col))
+                let hi = str_to_i64(str_sub(p1, col + 1, str_len(p1)))
+                if c >= lo && c <= hi { matched = true }
+            }
+        }
+    }
+    if neg == 1 { return !matched }
+    return matched
+}
+
+fn _rx_esc_byte(e: i64) -> i64 {
+    if e == 110 { return 10 }
+    if e == 116 { return 9 }
+    if e == 114 { return 13 }
+    return e
+}
+
+fn _rx_new_class(re: i64, spec: str, neg: i64) -> i64 {
+    let id = _rx_new_state(re, 3, neg, -1, -1)
+    map_set_str(re, "c:" + i64_to_str(id), spec)
+    return id
+}
+
+fn _rx_parse_class(re: i64, pat: str, n: i64) -> i64 {
+    var i = map_get_i64(re, "p") + 1
+    var neg: i64 = 0
+    if i < n && str_byte(pat, i) == 94 {
+        neg = 1
+        i = i + 1
+    }
+    var parts: [str] = []
+    var first = true
+    while i < n {
+        let c = str_byte(pat, i)
+        if c == 93 && !first {
+            map_set_i64(re, "p", i + 1)
+            return _rx_new_class(re, str_join(parts, ";"), neg)
+        }
+        first = false
+        if c == 92 {
+            i = i + 1
+            if i >= n { return _rx_fail(re, "unterminated escape in class") }
+            let e = str_byte(pat, i)
+            i = i + 1
+            if e == 100 { push(parts, "D"); continue }
+            if e == 68 { push(parts, "ND"); continue }
+            if e == 119 { push(parts, "W"); continue }
+            if e == 87 { push(parts, "NW"); continue }
+            if e == 115 { push(parts, "S"); continue }
+            if e == 83 { push(parts, "NS"); continue }
+            let b = _rx_esc_byte(e)
+            push(parts, "R:" + i64_to_str(b) + ":" + i64_to_str(b))
+            continue
+        }
+        let lo = c
+        i = i + 1
+        if i + 1 < n && str_byte(pat, i) == 45 && str_byte(pat, i + 1) != 93 {
+            i = i + 1
+            var hi = str_byte(pat, i)
+            if hi == 92 && i + 1 < n {
+                i = i + 1
+                hi = _rx_esc_byte(str_byte(pat, i))
+            }
+            i = i + 1
+            if hi < lo { return _rx_fail(re, "invalid char range in class") }
+            push(parts, "R:" + i64_to_str(lo) + ":" + i64_to_str(hi))
+        } else {
+            push(parts, "R:" + i64_to_str(lo) + ":" + i64_to_str(lo))
+        }
+    }
+    return _rx_fail(re, "unterminated '[' class")
+}
+
+// Fragment return convention: stored in re["fs"], re["fe"] after each _rx_parse_* call.
+fn _rx_set_frag(re: i64, s: i64, e: i64) -> void {
+    map_set_i64(re, "fs", s)
+    map_set_i64(re, "fe", e)
+}
+
+fn _rx_parse_atom(re: i64, pat: str, n: i64) -> bool {
+    let i = map_get_i64(re, "p")
+    if i >= n { return false }
+    let c = str_byte(pat, i)
+    if c == 40 {
+        map_set_i64(re, "p", i + 1)
+        if !_rx_parse_alt(re, pat, n) { return false }
+        let p2 = map_get_i64(re, "p")
+        if p2 >= n || str_byte(pat, p2) != 41 {
+            _rx_fail(re, "unmatched '('")
+            return false
+        }
+        map_set_i64(re, "p", p2 + 1)
+        return true
+    }
+    if c == 91 {
+        let cid = _rx_parse_class(re, pat, n)
+        if cid < 0 { return false }
+        _rx_set_frag(re, cid, cid)
+        return true
+    }
+    if c == 46 {
+        map_set_i64(re, "p", i + 1)
+        let id = _rx_new_state(re, 2, 0, -1, -1)
+        _rx_set_frag(re, id, id)
+        return true
+    }
+    if c == 94 {
+        map_set_i64(re, "p", i + 1)
+        let id = _rx_new_state(re, 6, 0, -1, -1)
+        _rx_set_frag(re, id, id)
+        return true
+    }
+    if c == 36 {
+        map_set_i64(re, "p", i + 1)
+        let id = _rx_new_state(re, 7, 0, -1, -1)
+        _rx_set_frag(re, id, id)
+        return true
+    }
+    if c == 92 {
+        if i + 1 >= n {
+            _rx_fail(re, "trailing backslash")
+            return false
+        }
+        let e = str_byte(pat, i + 1)
+        map_set_i64(re, "p", i + 2)
+        if e == 100 { let id = _rx_new_class(re, "D", 0); _rx_set_frag(re, id, id); return true }
+        if e == 68 { let id = _rx_new_class(re, "ND", 0); _rx_set_frag(re, id, id); return true }
+        if e == 119 { let id = _rx_new_class(re, "W", 0); _rx_set_frag(re, id, id); return true }
+        if e == 87 { let id = _rx_new_class(re, "NW", 0); _rx_set_frag(re, id, id); return true }
+        if e == 115 { let id = _rx_new_class(re, "S", 0); _rx_set_frag(re, id, id); return true }
+        if e == 83 { let id = _rx_new_class(re, "NS", 0); _rx_set_frag(re, id, id); return true }
+        let id = _rx_new_state(re, 1, _rx_esc_byte(e), -1, -1)
+        _rx_set_frag(re, id, id)
+        return true
+    }
+    if c == 42 || c == 43 || c == 63 {
+        _rx_fail(re, "quantifier without preceding atom")
+        return false
+    }
+    map_set_i64(re, "p", i + 1)
+    let id = _rx_new_state(re, 1, c, -1, -1)
+    _rx_set_frag(re, id, id)
+    return true
+}
+
+fn _rx_parse_rep(re: i64, pat: str, n: i64) -> bool {
+    if !_rx_parse_atom(re, pat, n) { return false }
+    var s = map_get_i64(re, "fs")
+    var e = map_get_i64(re, "fe")
+    while map_get_i64(re, "p") < n {
+        let q = str_byte(pat, map_get_i64(re, "p"))
+        if q == 42 {
+            map_set_i64(re, "p", map_get_i64(re, "p") + 1)
+            let end_s = _rx_new_state(re, 5, 0, -1, -1)
+            let sp = _rx_new_state(re, 4, 0, s, end_s)
+            _rx_set_o1(re, e, sp)
+            s = sp
+            e = end_s
+        } else if q == 43 {
+            map_set_i64(re, "p", map_get_i64(re, "p") + 1)
+            let end_s = _rx_new_state(re, 5, 0, -1, -1)
+            let sp = _rx_new_state(re, 4, 0, s, end_s)
+            _rx_set_o1(re, e, sp)
+            e = end_s
+        } else if q == 63 {
+            map_set_i64(re, "p", map_get_i64(re, "p") + 1)
+            let end_s = _rx_new_state(re, 5, 0, -1, -1)
+            let sp = _rx_new_state(re, 4, 0, s, end_s)
+            _rx_set_o1(re, e, end_s)
+            s = sp
+            e = end_s
+        } else {
+            break
+        }
+    }
+    _rx_set_frag(re, s, e)
+    return true
+}
+
+fn _rx_parse_cat(re: i64, pat: str, n: i64) -> bool {
+    var has_any = false
+    var s: i64 = -1
+    var e: i64 = -1
+    while map_get_i64(re, "p") < n {
+        let c = str_byte(pat, map_get_i64(re, "p"))
+        if c == 124 || c == 41 { break }
+        if !_rx_parse_rep(re, pat, n) { return false }
+        let rs = map_get_i64(re, "fs")
+        let re_end = map_get_i64(re, "fe")
+        if !has_any {
+            s = rs
+            e = re_end
+            has_any = true
+        } else {
+            _rx_set_o1(re, e, rs)
+            e = re_end
+        }
+    }
+    if !has_any {
+        let eps = _rx_new_state(re, 5, 0, -1, -1)
+        _rx_set_frag(re, eps, eps)
+    } else {
+        _rx_set_frag(re, s, e)
+    }
+    return true
+}
+
+fn _rx_parse_alt(re: i64, pat: str, n: i64) -> bool {
+    if !_rx_parse_cat(re, pat, n) { return false }
+    var s = map_get_i64(re, "fs")
+    var e = map_get_i64(re, "fe")
+    while map_get_i64(re, "p") < n && str_byte(pat, map_get_i64(re, "p")) == 124 {
+        map_set_i64(re, "p", map_get_i64(re, "p") + 1)
+        if !_rx_parse_cat(re, pat, n) { return false }
+        let rs = map_get_i64(re, "fs")
+        let re_end = map_get_i64(re, "fe")
+        let sp = _rx_new_state(re, 4, 0, s, rs)
+        let jn = _rx_new_state(re, 5, 0, -1, -1)
+        _rx_set_o1(re, e, jn)
+        _rx_set_o1(re, re_end, jn)
+        s = sp
+        e = jn
+    }
+    _rx_set_frag(re, s, e)
+    return true
+}
+
+fn regex_compile(pat: str) -> i64 {
+    let re = map_new()
+    map_set_i64(re, "ok", 1)
+    map_set_str(re, "err", "")
+    map_set_i64(re, "ns", 0)
+    map_set_i64(re, "p", 0)
+    let n = str_len(pat)
+    if !_rx_parse_alt(re, pat, n) { return re }
+    if map_get_i64(re, "p") != n {
+        _rx_fail(re, "unexpected ')' at " + i64_to_str(map_get_i64(re, "p")))
+        return re
+    }
+    let m = _rx_new_state(re, 0, 0, -1, -1)
+    _rx_set_o1(re, map_get_i64(re, "fe"), m)
+    map_set_i64(re, "start", map_get_i64(re, "fs"))
+    return re
+}
+
+fn regex_ok(re: i64) -> bool { return map_get_i64(re, "ok") == 1 }
+fn regex_error(re: i64) -> str { return map_get_str(re, "err") }
+
+fn _rx_add_state(kinds: i64, o1s: i64, o2s: i64, list: i64, list_n: i64, vis: i64, gen: i64, sid: i64, pos: i64, tlen: i64) -> i64 {
+    var ln = list_n
+    let stk = buf_new()
+    var sn: i64 = 0
+    buf_push(stk, sid)
+    sn = 1
+    while sn > 0 {
+        sn = sn - 1
+        let cur = buf_get(stk, sn)
+        if cur < 0 || buf_get(vis, cur) == gen { continue }
+        buf_set(vis, cur, gen)
+        let k = buf_get(kinds, cur)
+        if k == 4 {
+            let v2 = buf_get(o2s, cur)
+            if sn < buf_len(stk) { buf_set(stk, sn, v2) } else { buf_push(stk, v2) }
+            sn = sn + 1
+            let v1 = buf_get(o1s, cur)
+            if sn < buf_len(stk) { buf_set(stk, sn, v1) } else { buf_push(stk, v1) }
+            sn = sn + 1
+        } else if k == 5 {
+            let v1 = buf_get(o1s, cur)
+            if sn < buf_len(stk) { buf_set(stk, sn, v1) } else { buf_push(stk, v1) }
+            sn = sn + 1
+        } else if k == 6 {
+            if pos == 0 {
+                let v1 = buf_get(o1s, cur)
+                if sn < buf_len(stk) { buf_set(stk, sn, v1) } else { buf_push(stk, v1) }
+                sn = sn + 1
+            }
+        } else if k == 7 {
+            if pos == tlen {
+                let v1 = buf_get(o1s, cur)
+                if sn < buf_len(stk) { buf_set(stk, sn, v1) } else { buf_push(stk, v1) }
+                sn = sn + 1
+            }
+        } else {
+            if ln < buf_len(list) { buf_set(list, ln, cur) } else { buf_push(list, cur) }
+            ln = ln + 1
+        }
+    }
+    return ln
+}
+
+fn _rx_has_match(kinds: i64, list: i64, list_n: i64) -> bool {
+    var i: i64 = 0
+    while i < list_n {
+        if buf_get(kinds, buf_get(list, i)) == 0 { return true }
+        i = i + 1
+    }
+    return false
+}
+
+// Returns exclusive end position of longest match starting strictly at `start_pos`, or -1.
+fn _rx_match_from(re: i64, text: str, start_pos: i64, tlen: i64) -> i64 {
+    let ns = map_get_i64(re, "ns")
+    let kinds = buf_new()
+    let args = buf_new()
+    let o1s = buf_new()
+    let o2s = buf_new()
+    var cspecs: [str] = []
+    let vis = buf_new()
+    var vi: i64 = 0
+    while vi < ns {
+        let sk = i64_to_str(vi)
+        let k = map_get_i64(re, "k:" + sk)
+        buf_push(kinds, k)
+        buf_push(args, map_get_i64(re, "a:" + sk))
+        buf_push(o1s, map_get_i64(re, "o1:" + sk))
+        buf_push(o2s, map_get_i64(re, "o2:" + sk))
+        if k == 3 { push(cspecs, map_get_str(re, "c:" + sk)) }
+        else { push(cspecs, "") }
+        buf_push(vis, 0)
+        vi = vi + 1
+    }
+    var gen: i64 = 1
+    let cur = buf_new()
+    let nxt = buf_new()
+    var cur_n: i64 = 0
+    var nxt_n: i64 = 0
+    cur_n = _rx_add_state(kinds, o1s, o2s, cur, cur_n, vis, gen, map_get_i64(re, "start"), start_pos, tlen)
+    var last_end: i64 = -1
+    if _rx_has_match(kinds, cur, cur_n) { last_end = start_pos }
+    var pos = start_pos
+    while pos < tlen && cur_n > 0 {
+        let c = str_byte(text, pos)
+        gen = gen + 1
+        nxt_n = 0
+        var i: i64 = 0
+        while i < cur_n {
+            let sid = buf_get(cur, i)
+            let k = buf_get(kinds, sid)
+            var hit = false
+            if k == 1 {
+                if buf_get(args, sid) == c { hit = true }
+            } else if k == 2 {
+                if c != 10 { hit = true }
+            } else if k == 3 {
+                if _rx_class_match(cspecs[sid], buf_get(args, sid), c) { hit = true }
+            }
+            if hit {
+                nxt_n = _rx_add_state(kinds, o1s, o2s, nxt, nxt_n, vis, gen, buf_get(o1s, sid), pos + 1, tlen)
+            }
+            i = i + 1
+        }
+        cur_n = 0
+        var ni: i64 = 0
+        while ni < nxt_n {
+            let nv = buf_get(nxt, ni)
+            if cur_n < buf_len(cur) { buf_set(cur, cur_n, nv) } else { buf_push(cur, nv) }
+            cur_n = cur_n + 1
+            ni = ni + 1
+        }
+        pos = pos + 1
+        if _rx_has_match(kinds, cur, cur_n) { last_end = pos }
+    }
+    return last_end
+}
+
+fn regex_find_at_start(re: i64, text: str, from: i64) -> i64 {
+    if !regex_ok(re) { return -1 }
+    let tlen = str_len(text)
+    var s = from
+    if s < 0 { s = 0 }
+    while s <= tlen {
+        let e = _rx_match_from(re, text, s, tlen)
+        if e >= 0 { return s }
+        s = s + 1
+    }
+    return -1
+}
+
+fn regex_find_at_end(re: i64, text: str, from: i64) -> i64 {
+    if !regex_ok(re) { return -1 }
+    let tlen = str_len(text)
+    var s = from
+    if s < 0 { s = 0 }
+    while s <= tlen {
+        let e = _rx_match_from(re, text, s, tlen)
+        if e >= 0 { return e }
+        s = s + 1
+    }
+    return -1
+}
+
+fn regex_match_compiled(re: i64, text: str) -> bool {
+    return regex_find_at_start(re, text, 0) >= 0
+}
+
+fn regex_match(pat: str, text: str) -> bool {
+    let re = regex_compile(pat)
+    if !regex_ok(re) { return false }
+    return regex_match_compiled(re, text)
+}
+
+fn regex_full_match(pat: str, text: str) -> bool {
+    let re = regex_compile(pat)
+    if !regex_ok(re) { return false }
+    let tlen = str_len(text)
+    return _rx_match_from(re, text, 0, tlen) == tlen
+}
+
+fn regex_find_start(pat: str, text: str) -> i64 {
+    let re = regex_compile(pat)
+    return regex_find_at_start(re, text, 0)
+}
+
+fn regex_find_end(pat: str, text: str) -> i64 {
+    let re = regex_compile(pat)
+    return regex_find_at_end(re, text, 0)
+}
+
+fn regex_find(pat: str, text: str) -> str {
+    let re = regex_compile(pat)
+    if !regex_ok(re) { return "" }
+    let tlen = str_len(text)
+    var s: i64 = 0
+    while s <= tlen {
+        let e = _rx_match_from(re, text, s, tlen)
+        if e >= 0 { return str_sub(text, s, e) }
+        s = s + 1
+    }
+    return ""
+}
+
+fn regex_replace(pat: str, text: str, repl: str) -> str {
+    let re = regex_compile(pat)
+    if !regex_ok(re) { return text }
+    let tlen = str_len(text)
+    var out = ""
+    var pos: i64 = 0
+    while pos <= tlen {
+        let e = _rx_match_from(re, text, pos, tlen)
+        if e >= 0 {
+            out = out + repl
+            if e == pos {
+                if pos < tlen { out = out + str_sub(text, pos, pos + 1) }
+                pos = pos + 1
+            } else {
+                pos = e
+            }
+        } else {
+            if pos < tlen { out = out + str_sub(text, pos, pos + 1) }
+            pos = pos + 1
+        }
+    }
+    return out
+}
