@@ -966,6 +966,7 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_shims.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_shims.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/f64_sse2.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_f64.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1115,7 +1116,8 @@ jobs:
             @("wa64_str_rt.exe", "Hello, Karawang!,16,1,1,0", 0),
             @("wa64_vec_i64_slice.exe", "11,162,42,0,-9223372036854775808,9223372036854775807,Karawang,Dev,0", 0),
             @("wa64_cli_args.exe", "3,alpha,beta gamma,0", 0, 'alpha "beta gamma"'),
-            @("wa64_shims.exe", "KARAWANG DEV,1,1,9,Karawang|Dev,11,a,m,z", 0, '')
+            @("wa64_shims.exe", "KARAWANG DEV,1,1,9,Karawang|Dev,11,a,m,z", 0, ''),
+            @("wa64_f64.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0, '')
           )
           $pass = 0
           foreach ($t in $cases) {

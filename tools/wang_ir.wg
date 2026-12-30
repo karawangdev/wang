@@ -14777,6 +14777,31 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
                 push(code, arm_cmp_reg(9, 10))
                 push(code, arm_cset(9, arm_cmp_op_cond(op)))
                 push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_fmov_dx(0, 9))
+                push(code, arm_fmov_dx(1, 10))
+                if op == "FADD" { push(code, arm_fadd_d(2, 0, 1)) }
+                else if op == "FSUB" { push(code, arm_fsub_d(2, 0, 1)) }
+                else if op == "FMUL" { push(code, arm_fmul_d(2, 0, 1)) }
+                else { push(code, arm_fdiv_d(2, 0, 1)) }
+                push(code, arm_fmov_xd(9, 2))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_fmov_dx(0, 9))
+                push(code, arm_fmov_dx(1, 10))
+                push(code, arm_fcmp_d(0, 1))
+                var wfc_cond: i64 = 0
+                if op == "FCMP_NE" { wfc_cond = 1 }
+                else if op == "FCMP_LT" { wfc_cond = 4 }
+                else if op == "FCMP_LE" { wfc_cond = 9 }
+                else if op == "FCMP_GT" { wfc_cond = 12 }
+                else if op == "FCMP_GE" { wfc_cond = 10 }
+                push(code, arm_cset(9, wfc_cond))
+                push(code, arm_str_slot(9, 31, base_slot + d))
             } else if op == "JMP" {
                 push(j_pc, len(code)); push(j_lbl, d); push(j_kind, 0)
                 push(code, arm_b(0))
@@ -14832,6 +14857,10 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
                 code = wa64_emit_add_sp(code, frame)
                 push(code, arm_ldp_fp_lr_post())
                 push(code, arm_ret())
+            } else if op == "ARENA_MARK" {
+                push(code, arm_str_slot(31, 31, base_slot + d))
+            } else if op == "ARENA_RESET" {
+                // HeapAlloc-backed backend: loop scratch reset is a no-op
             } else {
                 fail_msg("windows-arm64 backend: unsupported IR op '" + op + "'")
             }
