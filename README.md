@@ -66,10 +66,10 @@ fn main() {
 
 ## CLI Examples (`examples/`)
 
-25 ready-to-build `w*` CLI/server utilities (plus 15 demos/tests and 1 library module — **39/39** portable examples compile natively on **all 6 native/C targets** incl. `windows-x86_64`/`windows-arm64` via 11-import `ws2_32.dll` `WSAPoll`; `wapi_batch_server` adds single-syscall `net_poll_batch` in `wangc` at **`10,815 RPS`** vs `clang -O3` `poll` batch `11,061 RPS`; `22/39` on `wasm`/`wasi`):
-`wapi_batch_server`, `wapi_client`, `wapi_poll_server`, `wapi_server`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
+27 ready-to-build `w*` CLI/server utilities (plus 15 demos/tests and 1 library module — **40/40** portable examples compile natively on **all 6 native/C targets** incl. `wapi_fullstack.wg` combining 9 `std/` modules and `windows-x86_64`/`windows-arm64` via 11-import `ws2_32.dll` `WSAPoll`; `wapi_batch_server` & `wapi_ev_server` add single-syscall `net_poll_batch` and O(ready) `kqueue`/`epoll` in `wangc` at **`10,815` / `10,551 RPS`** vs `clang -O3` `11,061` / `10,790 RPS`; `22/40` on `wasm`/`wasi`):
+`wapi_batch_server`, `wapi_client`, `wapi_ev_server`, `wapi_fullstack`, `wapi_poll_server`, `wapi_server`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
 
-Pure-Wang stdlib modules live in `std/` (**22 modules**): `base64.wg`, `csv.wg`, `datetime.wg`, `dns.wg`, `dotenv.wg`, `hmac.wg`, `http.wg`, `http_server.wg`, `http_tls.wg`, `json.wg`, `jwt.wg`, `kv.wg`, `log.wg`, `markdown.wg`, `path.wg`, `regex.wg`, `semver.wg`, `sha256.wg`, `template.wg`, `toml.wg`, `url.wg`, and `uuid.wg`. `wangc` also provides **selective opt-in** SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, strict `SSL_VERIFY_PEER` + SNI + hostname check). Zero-`cc` `macos-arm64` & `linux-arm64` also include raw UDP syscalls (`net_udp_query_hex`, `16 KB` Mach-O / `15 KB` ELF64). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix.
+Pure-Wang stdlib modules live in `std/` (**25 modules**): `base64.wg`, `cookie.wg`, `csv.wg`, `datetime.wg`, `diff.wg`, `dns.wg`, `dotenv.wg`, `hmac.wg`, `http.wg`, `http_server.wg`, `http_tls.wg`, `json.wg`, `jwt.wg`, `kv.wg`, `log.wg`, `markdown.wg`, `path.wg`, `rate_limit.wg`, `regex.wg`, `semver.wg`, `sha256.wg`, `template.wg`, `toml.wg`, `url.wg`, and `uuid.wg`. `wangc` also provides **selective opt-in** SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, strict `SSL_VERIFY_PEER` + SNI + hostname check). Zero-`cc` `macos-arm64` & `linux-arm64` also include raw UDP syscalls (`net_udp_query_hex`, `16 KB` Mach-O / `15 KB` ELF64). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix.
 
 ## Install
 
@@ -130,14 +130,14 @@ See [`docs/support-matrix.md`](docs/support-matrix.md) for the full evidence-bac
 
 | Target | Format | `examples/` | Status & Verified Capabilities |
 | :--- | :--- | :---: | :--- |
-| `macos-arm64` | Mach-O (zero-`cc`) | **`39/39`** | Full stdlib shims, SWAR 64KB `fs_count_lines`, NEON+`USRA.2D`, `arena_*`, TCP client & server (`wapi_poll_server` `32 KB`), zero-`cc` raw UDP DNS (`16 KB`), `868,352 B / 0 diffs` self-host |
-| `c` | ISO C99 (`cc -O2`) | **`39/39`** | Full POSIX/C99 runtime incl. `fs_append`, `poll`, `getaddrinfo` DNS, live UDP DNS, TCP client & server |
-| `linux-x86_64` | ELF64 (zero-`cc`) | **`39/39`** | SSE2 `f64` (`7.60×`), `arena_*`, `poll`, TCP client & server (`wapi_server` `20 KB`), live `http_server` CI (`45/45` PASS) |
-| `linux-arm64` | ELF64 (zero-`cc`) | **`39/39`** | NEON+`USRA.2D` (`5.15×`), `arena_*`, `ppoll`, zero-`cc` raw UDP DNS (`15 KB`), live `http_server` CI (`10/10 + 39/39` PASS) |
-| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`39/39`** | 11-import `ws2_32.dll` TCP client/server + live **`WSAPoll`** (`poll_test.exe` PASS on `windows-latest`) |
-| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`39/39`** | `DYNAMIC_BASE`, `.reloc`, 11-import `ws2_32.dll` TCP client/server + live **`WSAPoll`** (`poll_test.exe` PASS on `windows-11-arm`) |
-| `wasm` | Raw `.wasm` | **`22/39`** | Zero-syscall stdlib incl. `uuid`, `semver`, `template`, `log`, `markdown`, `json`, `regex`, `base64`, `url`, `csv`, `sha256`, `hmac`, `jwt` |
-| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`22/39`** | 15 WASI imports incl. CLI args; `template_log` `12 KB`, `markdown` `12 KB`, `uuid_semver` `12.2 KB`, `dns` `9.8 KB`, `auth` `17.5 KB` |
+| `macos-arm64` | Mach-O (zero-`cc`) | **`40/40`** | Full stdlib shims, `TCP_NODELAY` + `listen(512)`, `wapi_fullstack` `48 KB`, zero-`cc` raw UDP DNS (`16 KB`), `868,352 B / 0 diffs` self-host |
+| `c` | ISO C99 (`cc -O2`) | **`40/40`** | Full POSIX/C99 runtime incl. `fs_append`, `poll`, `getaddrinfo` DNS, live UDP DNS, TCP client & server |
+| `linux-x86_64` | ELF64 (zero-`cc`) | **`40/40`** | SSE2 `f64` (`7.60×`), `TCP_NODELAY` + `listen(512)`, `poll`, `wapi_fullstack` `88 KB`, live `http_server` CI (`45/45` PASS) |
+| `linux-arm64` | ELF64 (zero-`cc`) | **`40/40`** | NEON+`USRA.2D` (`5.15×`), `TCP_NODELAY` + `listen(512)`, `ppoll`, `wapi_fullstack` `42 KB`, zero-`cc` raw UDP DNS (`15 KB`) |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`40/40`** | 11-import `ws2_32.dll`, `listen(512)`, `wapi_fullstack.exe` `92 KB`, live **`WSAPoll`** (`poll_test.exe` PASS on `windows-latest`) |
+| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`40/40`** | `DYNAMIC_BASE`, `.reloc`, 11-import `ws2_32.dll`, `listen(512)`, `wapi_fullstack.exe` `67 KB`, live **`WSAPoll`** (`windows-11-arm`) |
+| `wasm` | Raw `.wasm` | **`22/40`** | Zero-syscall stdlib incl. `cookie`, `rate_limit`, `diff`, `uuid`, `semver`, `template`, `log`, `markdown`, `json`, `dns`, `jwt` |
+| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`22/40`** | 15 WASI imports incl. CLI args; `web_sec` `9.3 KB`, `diff` `8.6 KB`, `template_log` `12 KB`, `markdown` `12 KB`, `dns` `9.8 KB` |
 | `--jit` | `MAP_JIT` | — | In-memory ARM64 execution (macOS Apple Silicon) |
 
 ### `wang_ir.wg` Self-Compile Benchmarks (Apple Silicon)
