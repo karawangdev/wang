@@ -2326,4 +2326,40 @@ wasi.start(inst);
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
+# v0.1.70: WASM/WASI tombstone map_del parity (delete, miss, re-insert, rehash across tombstones)
+cat << 'EOF' > "$TMPD/wmap_del.wg"
+fn main() -> i64 {
+    let m = map_new()
+    map_set_i64(m, "a", 10); map_set_i64(m, "b", 20); map_set_i64(m, "c", 30)
+    print_num(map_len(m)); print_num(map_del(m, "b")); print_num(map_del(m, "missing"))
+    print_num(map_len(m)); print_num(map_has(m, "b")); print_num(len(map_keys(m)))
+    map_set_i64(m, "b", 99); print_num(map_get_i64(m, "b")); print_num(map_len(m))
+    var i: i64 = 0
+    while i < 40 {
+        let k = "k" + i64_to_str(i)
+        map_set_i64(m, k, i)
+        if i % 2 == 0 { let _d = map_del(m, k) }
+        i = i + 1
+    }
+    print_num(map_len(m)); print_num(map_has(m, "k0")); print_num(map_get_i64(m, "k39"))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wmap_del.wg" --target=wasm -o "$TMPD/wmap_del.wasm" >/dev/null
+"$WANG_IR" "$TMPD/wmap_del.wg" --target=wasi -o "$TMPD/wmap_del_wasi.wasm" >/dev/null
+if command -v node >/dev/null 2>&1; then
+    GOT_WMD=$(run_wasm "$TMPD/wmap_del.wasm" | tr '\n' ',')
+    test "$GOT_WMD" = "3,1,0,2,0,2,99,3,23,0,39," || fail "wmap_del wasm got [$GOT_WMD]"
+fi
+if command -v node >/dev/null 2>&1 && node --input-type=module -e 'import("node:wasi").then(()=>process.exit(0)).catch(()=>process.exit(1))' >/dev/null 2>&1; then
+    GOT_WMDW=$(node --input-type=module -e '
+import { WASI } from "node:wasi"; import fs from "node:fs";
+const wasi = new WASI({ version: "preview1" });
+const inst = await WebAssembly.instantiate(new WebAssembly.Module(fs.readFileSync(process.argv[1])), wasi.getImportObject());
+wasi.start(inst);
+' "$TMPD/wmap_del_wasi.wasm" 2>/dev/null | tr '\n' ',')
+    test "$GOT_WMDW" = "3,1,0,2,0,2,99,3,23,0,39," || fail "wmap_del wasi got [$GOT_WMDW]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."

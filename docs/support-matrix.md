@@ -1,4 +1,4 @@
-# Wang (`.wg`) Support Matrix (`v0.1.67`)
+# Wang (`.wg`) Support Matrix (`v0.1.70`)
 
 Evidence-backed matrix per backend target and capability. Every **pass** cell links to an executable check (local suite or GitHub Actions CI run). **unported** means the backend fails closed with a named error (`fail_msg`), never silent miscompilation.
 
@@ -16,8 +16,8 @@ Evidence-backed matrix per backend target and capability. Every **pass** cell li
 | **`windows-x86_64`** | Raw PE32+ `.exe` (zero-`cc`) | **`35/35`** | GitHub Actions `windows-latest` (`v0.1.62` run `52703984479`: **`40/40 PASS`**) |
 | **`windows-arm64`** | Raw PE32+ `0xAA64` (zero-`cc`) | **`35/35`** | GitHub Actions `windows-11-arm` (`10.0.26200.0`) (`v0.1.62` runs `52703984479`, `52703973245`: **`21/21 PASS`**) |
 | **`wasm`** | Raw `.wasm` (3/6/12 host imports) | **`21/35`** | 100% of non-`proc_run` examples; live Node.js execution (`tests/ir_test.sh`, `77/77`) |
-| **`wasi`** | Raw `.wasm` (`wasi_snapshot_preview1`) | **`21/35`** | 100% of non-`proc_run` examples; live Node.js `node:wasi` execution (`tests/ir_test.sh`, `77/77`, zero custom host shims) |
-| **`linux-arm64`** | Raw ELF64 (zero-`cc`) | — | Structural & syscall checks in `tests/ir_test.sh` (untested on Linux ARM64 CI) |
+| **`wasi`** | Raw `.wasm` (`wasi_snapshot_preview1`) | **`21/35`** | 100% of non-`proc_run` examples; 15 WASI imports incl. `args_sizes_get`/`args_get`; live `node:wasi` execution (`wcount.wasm` `6,425 B`, `tests/ir_test.sh`, `78/78`) |
+| **`linux-arm64`** | Raw ELF64 (zero-`cc`) | **`35/35`** | Real `ubuntu-24.04-arm` CI job added in `v0.1.69` (`verify-x86_64.yml`); `tests/ir_test.sh` checks |
 | **`--jit`** | In-memory `MAP_JIT` | — | Apple Silicon macOS (`tests/ir_test.sh`) |
 
 ## Capability Matrix (`tools/wang_ir.wg`)
@@ -29,9 +29,9 @@ Evidence-backed matrix per backend target and capability. Every **pass** cell li
 | `struct`, `enum`, `match` guards, generic `impl` | pass | pass | pass | pass | pass | pass |
 | `vec_*` (`new/clone/len/get/set/push/pop`) | pass | pass | pass | pass | pass | pass |
 | `i64_to_str` (`INT64_MIN`-safe) & `strslice` | pass | pass | pass | pass | pass | pass |
-| CLI args (`args_count`, `arg`) | pass | pass | pass (`_start`) | pass (`GetCommandLineA`) | pass (`GetCommandLineA`) | unported |
+| CLI args (`args_count`, `arg`) | pass | pass | pass (`_start`) | pass (`GetCommandLineA`) | pass (`GetCommandLineA`) | `wasm`: stub / `wasi`: pass |
 | `strbyte`, `str_starts`, `str_ends`, `str_trim`, `str_upper`, `str_lower`, `str_join`, `str_split`, `str_index_of` | pass (native) | pass | pass (native+shim) | pass (native+shim) | pass (native+shim) | pass (native+shim) |
-| `map_*` (`new/len/has/get/set/inc/del/keys`) & `sort_{str,i64}` | pass | pass | pass (shim) | pass (shim) | pass (shim) | pass (except `map_del`) |
+| `map_*` (`new/len/has/get/set/inc/del/keys`) & `sort_{str,i64}` | pass | pass | pass (shim) | pass (shim) | pass (shim) | pass |
 | `fs_exists`, `fs_write`, `fs_remove`, `fs_count_lines` | pass (SWAR) | pass | pass (syscalls) | pass (Win32) | pass (Win32) | pass (host / WASI) |
 | `fs_read`, `fs_size`, `fs_append`, `fs_cat`, `time_ms` | pass | pass | pass (syscalls) | pass (Win32) | pass (Win32) | pass (host / WASI) |
 | `read_all_stdin`, `env_get` | pass | pass | pass (syscalls/`envp`) | pass (Win32) | pass (Win32) | pass (host / WASI) |

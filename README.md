@@ -134,7 +134,8 @@ See [`docs/support-matrix.md`](docs/support-matrix.md) for the full evidence-bac
 | `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`35/35`** | Full parity! `i64`, SSE2 `f64`, `vec_*`, `strslice`, `GetCommandLineA` CLI `args`, 21-import Win32 `fs_*`/`fs_cat`/`time_ms`/`read_all_stdin`/`env_get`/`proc_run`/`proc_last_code`, pure-Wang `str_*`/`map_*`/`sort_*` shims — **`40/40` CI** |
 | `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`35/35`** | Full parity! `DYNAMIC_BASE` (`0x8140`), `.reloc`, OS/Subsys `6.2`, 21-import `.idata`, scalar `f64`, `vec_*`, `INT64_MIN`-safe `i64_to_str`, `strslice`, `__rt_strbyte`, CLI `args`, Win32 `fs_*`/`fs_cat`/`time_ms`/`read_all_stdin`/`env_get`/`proc_run`/`proc_last_code`, pure-Wang `str_*`/`map_*`/`sort_*` shims, `x18` preserved — **`21/21` real `windows-11-arm` (`10.0.26200.0`) CI** |
 | `wasm` | Raw `.wasm` | **`21/35`** | 100% of non-`proc_run` examples! 3/6/12-import modes (`env.fs_*` + `env.read_all_stdin` + `fs_cat`/`fs_count_lines` shims), `i64`/`f64`, `vec_pop`, `match` guards, generic `impl` dot-methods (Node-verified) |
-| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`21/35`** | 100% of non-`proc_run` examples! Standard 13-import WASI Preview 1 + `_start` + preopen prefix stripping, zero custom JS host shims (live `node:wasi` verified) |
+| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`21/35`** | 100% of non-`proc_run` examples! Standard 15-import WASI Preview 1 (`args`, `fs_*`, `env`, `time_ms`, `stdin`) + `_start` + preopen prefix stripping, tombstone `map_del`, zero custom JS host shims (`wcount.wasm` `6.4 KB`, live `node:wasi` verified) |
+| `linux-arm64` | ELF64 (zero-`cc`) | **`35/35`** | Full raw ARM64 Linux syscalls; real `ubuntu-24.04-arm` CI runtime job added in `v0.1.69` |
 | `linux-arm64` | ELF64 (zero-`cc`) | — | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
 | `--jit` | `MAP_JIT` | — | In-memory ARM64 execution (macOS Apple Silicon) |
 
