@@ -1,0 +1,33 @@
+import "../std/template.wg"
+import "../std/log.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let ctx = map_new()
+    map_set_str(ctx, "name", "Wang <script>")
+    map_set_str(ctx, "raw", "<b>ok</b>")
+    let r = tpl_render("Hi {{ name }}, {{{raw}}}, {{missing}}!", ctx)
+    f = f + chk("tpl escape+raw+missing", r == "Hi Wang &lt;script&gt;, <b>ok</b>, !")
+    f = f + chk("tpl one", tpl_render_one("v={{v}}", "v", "a&b") == "v=a&amp;b")
+    f = f + chk("tpl unclosed", tpl_render("a{{b", ctx) == "a{{b")
+
+    f = f + chk("log parse", log_level_parse("warn") == 2 && log_level_parse("ERROR") == 3)
+    f = f + chk("log filter", log_should_emit(1, 2) && !log_should_emit(2, 1))
+    let j = log_format_json_kv(1, "hello \"w\"", "req", "r1", 12345)
+    f = f + chk("log json", j == "{\"level\":\"INFO\",\"msg\":\"hello \\\"w\\\"\",\"req\":\"r1\",\"ts_ms\":12345}")
+    let cli = log_format_cli(2, "careful", false)
+    f = f + chk("log cli plain", cli == "[WARN] careful")
+    let cc = log_format_cli(3, "boom", true)
+    f = f + chk("log cli ansi", str_contains(cc, "[31m[ERROR]") && str_contains(cc, "boom"))
+
+    if f == 0 {
+        print("TEMPLATE_LOG_TEST_ALL_PASS")
+    }
+    return f
+}

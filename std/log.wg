@@ -1,0 +1,82 @@
+// std/log.wg — Zero-dep structured JSON & CLI level logger.
+// Levels: 0=DEBUG, 1=INFO, 2=WARN, 3=ERROR.
+// Zero OS syscalls for formatting: works on ALL 8 targets including Windows & WASI.
+
+fn log_level_name(level: i64) -> str {
+    if level <= 0 { return "DEBUG" }
+    if level == 1 { return "INFO" }
+    if level == 2 { return "WARN" }
+    return "ERROR"
+}
+
+fn log_level_parse(name: str) -> i64 {
+    if name == "DEBUG" || name == "debug" { return 0 }
+    if name == "INFO" || name == "info" { return 1 }
+    if name == "WARN" || name == "warn" || name == "WARNING" { return 2 }
+    if name == "ERROR" || name == "error" || name == "ERR" { return 3 }
+    return 1
+}
+
+fn log_should_emit(min_level: i64, msg_level: i64) -> bool {
+    return msg_level >= min_level
+}
+
+fn _log_json_esc(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 34 {
+            out = out + "\\\""
+        } else if c == 92 {
+            out = out + "\\\\"
+        } else if c == 10 {
+            out = out + "\\n"
+        } else if c == 13 {
+            out = out + "\\r"
+        } else if c == 9 {
+            out = out + "\\t"
+        } else {
+            out = out + str_sub(s, i, i + 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Formats a single structured JSON log line: {"level":"INFO","msg":"...","ts_ms":123}
+fn log_format_json(level: i64, msg: str, ts_ms: i64) -> str {
+    return "{\"level\":\"" + log_level_name(level) + "\",\"msg\":\"" + _log_json_esc(msg) + "\",\"ts_ms\":" + i64_to_str(ts_ms) + "}"
+}
+
+// Formats a structured JSON log line with one extra string key/value field.
+fn log_format_json_kv(level: i64, msg: str, key: str, val: str, ts_ms: i64) -> str {
+    return "{\"level\":\"" + log_level_name(level) + "\",\"msg\":\"" + _log_json_esc(msg) + "\",\"" + _log_json_esc(key) + "\":\"" + _log_json_esc(val) + "\",\"ts_ms\":" + i64_to_str(ts_ms) + "}"
+}
+
+// Formats a concise CLI log line (optionally with ANSI color codes).
+fn log_format_cli(level: i64, msg: str, use_color: bool) -> str {
+    let lbl = log_level_name(level)
+    if !use_color {
+        return "[" + lbl + "] " + msg
+    }
+    var col = chr(27) + "[36m"
+    if level == 1 { col = chr(27) + "[32m" }
+    if level == 2 { col = chr(27) + "[33m" }
+    if level >= 3 { col = chr(27) + "[31m" }
+    let rst = chr(27) + "[0m"
+    return col + "[" + lbl + "]" + rst + " " + msg
+}
+
+fn log_info_json(msg: str) -> void {
+    print(log_format_json(1, msg, time_ms()))
+}
+
+fn log_warn_json(msg: str) -> void {
+    print(log_format_json(2, msg, time_ms()))
+}
+
+fn log_error_json(msg: str) -> void {
+    print(log_format_json(3, msg, time_ms()))
+}

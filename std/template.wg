@@ -1,0 +1,108 @@
+// std/template.wg — Zero-dep Mustache-subset HTML-escaped template engine.
+// Supports {{var}} (HTML-escaped), {{{var}}} (raw unescaped), and missing-key fallback ("").
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn tpl_escape_html(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 38 {
+            out = out + "&amp;"
+        } else if c == 60 {
+            out = out + "&lt;"
+        } else if c == 62 {
+            out = out + "&gt;"
+        } else if c == 34 {
+            out = out + "&quot;"
+        } else if c == 39 {
+            out = out + "&#39;"
+        } else {
+            out = out + str_sub(s, i, i + 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn _tpl_trim_ws(s: str) -> str {
+    let n = str_len(s)
+    var a: i64 = 0
+    while a < n && (str_byte(s, a) == 32 || str_byte(s, a) == 9 || str_byte(s, a) == 10 || str_byte(s, a) == 13) {
+        a = a + 1
+    }
+    var b = n
+    while b > a && (str_byte(s, b - 1) == 32 || str_byte(s, b - 1) == 9 || str_byte(s, b - 1) == 10 || str_byte(s, b - 1) == 13) {
+        b = b - 1
+    }
+    return str_sub(s, a, b)
+}
+
+fn _tpl_lookup(ctx: i64, key: str) -> str {
+    if map_has(ctx, key) {
+        return map_get_str(ctx, key)
+    }
+    return ""
+}
+
+// Render a template string with a map_new() string context.
+// {{name}} -> HTML-escaped value; {{{name}}} -> raw unescaped value.
+fn tpl_render(tpl: str, ctx: i64) -> str {
+    var out = ""
+    let n = str_len(tpl)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(tpl, i)
+        if c == 123 && i + 2 < n && str_byte(tpl, i + 1) == 123 && str_byte(tpl, i + 2) == 123 {
+            // Raw {{{key}}}
+            var j = i + 3
+            var found = false
+            while j + 2 < n {
+                if str_byte(tpl, j) == 125 && str_byte(tpl, j + 1) == 125 && str_byte(tpl, j + 2) == 125 {
+                    found = true
+                    break
+                }
+                j = j + 1
+            }
+            if found {
+                let key = _tpl_trim_ws(str_sub(tpl, i + 3, j))
+                out = out + _tpl_lookup(ctx, key)
+                i = j + 3
+            } else {
+                out = out + "{{{"
+                i = i + 3
+            }
+        } else if c == 123 && i + 1 < n && str_byte(tpl, i + 1) == 123 {
+            // Escaped {{key}}
+            var j = i + 2
+            var found = false
+            while j + 1 < n {
+                if str_byte(tpl, j) == 125 && str_byte(tpl, j + 1) == 125 {
+                    found = true
+                    break
+                }
+                j = j + 1
+            }
+            if found {
+                let key = _tpl_trim_ws(str_sub(tpl, i + 2, j))
+                out = out + tpl_escape_html(_tpl_lookup(ctx, key))
+                i = j + 2
+            } else {
+                out = out + "{{"
+                i = i + 2
+            }
+        } else {
+            out = out + str_sub(tpl, i, i + 1)
+            i = i + 1
+        }
+    }
+    return out
+}
+
+// Single-pair convenience helper: tpl_render_one("Hi {{name}}", "name", "Wang").
+fn tpl_render_one(tpl: str, key: str, val: str) -> str {
+    let ctx = map_new()
+    map_set_str(ctx, key, val)
+    return tpl_render(tpl, ctx)
+}
