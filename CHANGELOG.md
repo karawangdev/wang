@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40`).
+
+## [0.1.40] - 2026-12-30
+- **Real Windows 11 ARM64 (`windows-11-arm`) CI execution for PE32+ `0xAA64` binaries (`14/14`):**
+  - Added `Emit win-arm64 PE32+ parity binaries` and `windows-arm64` job (`runs-on: windows-11-arm`) to `.github/workflows/verify-x86_64.yml`.
+  - Executes 14 emitted zero-`cc` ARM64 PE32+ binaries (`repo_hello`, `repo_fib`, `hello`, `fib`, `ra`, `ctrl`, `expr`, `fns_i64`, `fold`, `exit7`, `bitwise`, `args12`, `fn_ptr`, `wa64_str_rt`) directly on real Windows 11 ARM64 hardware.
 
 ## [0.1.39] - 2026-12-30
 - **Generic struct `impl` methods (`impl Box[T]`, `impl Pair[A, B]`) in `wang_ir` (`74/74` IR parity):**

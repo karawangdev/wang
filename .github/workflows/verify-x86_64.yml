@@ -727,6 +727,34 @@ jobs:
           name: win-x86_64-pe
           path: /tmp/pe_out/*.exe
 
+      - name: Emit win-arm64 PE32+ parity binaries
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pe_arm64_out
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 bitwise args12 fn_ptr; do
+            /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-arm64 -o "/tmp/pe_arm64_out/${name}.exe" >/dev/null
+          done
+          /tmp/wang_ir examples/hello.wg --target=windows-arm64 -o /tmp/pe_arm64_out/repo_hello.exe >/dev/null
+          /tmp/wang_ir examples/fib.wg --target=windows-arm64 -o /tmp/pe_arm64_out/repo_fib.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/wa64_str_rt.wg
+          fn main() -> i64 {
+              let g = "Hello, " + "Karawang!"
+              print(g)
+              print_num(str_len(g))
+              print_num(g == "Hello, Karawang!")
+              print_num(str_contains(g, "raw"))
+              print_num(str_contains(g, "xyz"))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/wa64_str_rt.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_str_rt.exe >/dev/null
+
+      - name: Upload Windows ARM64 PE32+ test binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-arm64-pe
+          path: /tmp/pe_arm64_out/*.exe
+
   windows-x86_64:
     name: Execute PE32+ Parity Suite on Real Windows (windows-latest)
     needs: linux-x86_64
@@ -796,3 +824,48 @@ jobs:
           }
           $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
+
+  windows-arm64:
+    name: Execute PE32+ Parity Suite on Real Windows ARM64 (windows-11-arm)
+    needs: linux-x86_64
+    runs-on: windows-11-arm
+    steps:
+      - name: Download Windows ARM64 PE32+ test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: win-arm64-pe
+          path: pe_arm64_out
+
+      - name: Execute ARM64 PE32+ parity binaries and verify output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cases = @(
+            @("repo_hello.exe", "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.", 0),
+            @("repo_fib.exe", "102334155", 0),
+            @("hello.exe", "hello_x86_64", 0),
+            @("fib.exe", "832040", 0),
+            @("ra.exe", "379", 0),
+            @("ctrl.exe", "-1,0,1,25,120,91,8", 0),
+            @("expr.exe", "14,20,5,2,2,-2,7,1,0,111,222,25,1,1,1,0,1,0,9223372036854775807,-9223372036854775808", 0),
+            @("fns_i64.exe", "36,1,0,1", 0),
+            @("fold.exe", "42", 0),
+            @("exit7.exe", "", 7),
+            @("bitwise.exe", "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291", 0),
+            @("args12.exe", "217,1", 0),
+            @("fn_ptr.exe", "10,42,12,37,42", 0),
+            @("wa64_str_rt.exe", "Hello, Karawang!,16,1,1,0", 0)
+          )
+          $pass = 0
+          foreach ($t in $cases) {
+            $exe = ".\pe_arm64_out\" + $t[0]
+            $raw = & $exe
+            $rc = $LASTEXITCODE
+            $out = (($raw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+            Write-Host "$($t[0]) -> rc=$rc out='$out'"
+            if ($rc -ne $t[2] -or $out -ne $t[1]) {
+              throw "$($t[0]) failed: rc=$rc (want $($t[2])) out='$out' (want '$($t[1])')"
+            }
+            $pass++
+          }
+          Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
