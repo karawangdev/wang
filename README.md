@@ -66,10 +66,10 @@ fn main() {
 
 ## CLI Examples (`examples/`)
 
-23 ready-to-build `w*` CLI/server utilities (plus 15 demos/tests and 1 library module — **38/38 runnable examples** compile natively on **all 6 native/C targets**: `macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`, and `windows-arm64`; `22/38` on `wasm`/`wasi`):
-`wapi_client`, `wapi_server`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
+24 ready-to-build `w*` CLI/server utilities (plus 15 demos/tests and 1 library module — **39/39 runnable examples** compile natively on `macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`; `38/39` on `windows-x86_64`/`windows-arm64` pending `WSAPoll` for `wapi_poll_server`; `22/39` on `wasm`/`wasi`):
+`wapi_client`, `wapi_poll_server`, `wapi_server`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
 
-Pure-Wang stdlib modules live in `std/` (**11 modules**): `json.wg` (RFC 8259), `regex.wg` (Thompson NFA, ReDoS-immune), `http.wg` (HTTP/1.1 + chunked), `http_server.wg` (HTTP/1.1 server, `:param` router, CORS/Bearer/log middleware), `base64.wg` (RFC 4648), `url.wg`, `csv.wg` (RFC 4180), `sha256.wg` (FIPS 180-4), `hmac.wg` (RFC 2104), `jwt.wg` (HS256), and `kv.wg` (append-only WAL KV store). `wangc` also provides **selective opt-in** SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, strict `SSL_VERIFY_PEER` + SNI + hostname check). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix (CI run [`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)).
+Pure-Wang stdlib modules live in `std/` (**17 modules**): `base64.wg`, `csv.wg`, `datetime.wg`, `dns.wg`, `dotenv.wg`, `hmac.wg`, `http.wg`, `http_server.wg`, `http_tls.wg`, `json.wg`, `jwt.wg`, `kv.wg`, `path.wg`, `regex.wg`, `sha256.wg`, `toml.wg`, and `url.wg`. `wangc` also provides **selective opt-in** SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, strict `SSL_VERIFY_PEER` + SNI + hostname check). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix (CI run [`5285485`](https://github.com/karawangdev/wang/actions/runs/5285485)).
 
 ## Install
 
