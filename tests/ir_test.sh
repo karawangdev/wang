@@ -2170,4 +2170,43 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 74) Generic struct impl methods (impl Box[T] { fn get(self) -> T }) across ARM64, WASM & C99
+cat <<'EOF' > "$TMPD/gen_impl_box.wg"
+struct Box[T] { val: T }
+impl Box[T] {
+    fn get(self) -> T { return self.val }
+    fn make(v: T) -> Box[T] { return Box[T] { val: v } }
+}
+struct Pair[A, B] { first: A, second: B }
+impl Pair[A, B] {
+    fn fst(self) -> A { return self.first }
+    fn snd(self) -> B { return self.second }
+}
+fn main() -> i64 {
+    let bi = Box[i64]::make(42)
+    let bs = Box[str] { val: "karawang" }
+    print_num(bi.get())
+    print(bs.get())
+    let p = Pair[i64, str] { first: 7, second: "wang" }
+    print_num(p.fst())
+    print(p.snd())
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/gen_impl_box.wg" --target=macos-arm64 -o "$TMPD/gen_impl_box.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/gen_impl_box.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/gen_impl_box.wg" --target=wasm -o "$TMPD/gen_impl_box.wasm" >/dev/null
+"$WANG_IR" "$TMPD/gen_impl_box.wg" --target=c -o "$TMPD/gen_impl_box.c" >/dev/null
+cc -O2 "$TMPD/gen_impl_box.c" -o "$TMPD/gen_impl_box.cbin"
+WANT_GIB="42,karawang,7,wang,"
+for tag in arm64 cbin; do
+    GOT_GIB=$("$TMPD/gen_impl_box.$tag" | tr '\n' ',')
+    test "$GOT_GIB" = "$WANT_GIB" || fail "gen_impl_box ($tag) got [$GOT_GIB] want [$WANT_GIB]"
+done
+if command -v node >/dev/null 2>&1; then
+    GOT_GIBW=$(run_wasm "$TMPD/gen_impl_box.wasm" | tr '\n' ',')
+    test "$GOT_GIBW" = "$WANT_GIB" || fail "gen_impl_box (wasm) got [$GOT_GIBW] want [$WANT_GIB]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

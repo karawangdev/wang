@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39`).
+
+## [0.1.39] - 2026-12-30
+- **Generic struct `impl` methods (`impl Box[T]`, `impl Pair[A, B]`) in `wang_ir` (`74/74` IR parity):**
+  - Extended `ir_monomorphize_generics` to extract and instantiate `impl` blocks alongside matching `struct`/`enum`/`fn` declarations (keyed by `kind:mangled` in `inst_seen`).
+  - Reordered `parse_program` preprocessing to `ir_desugar_impl(ir_monomorphize_generics(...))` so generic `impl` blocks specialize cleanly before `self: <Type>` annotation and dot-method desugaring.
+  - Added test #74 (`gen_impl_box`) verifying `Box[i64]::make(42).get()`, `Box[str].get()`, and `Pair[i64, str]` methods across ARM64 zero-cc, Node WASM, and C99 (`cc -O2`).
 
 ## [0.1.38] - 2026-12-30
 - **Raw Linux x86_64 filesystem syscalls (`__rt_fs_exists`, `__rt_fs_write`, `__rt_fs_remove`, `__rt_fs_count_lines`) (`34/34` Linux CI):**

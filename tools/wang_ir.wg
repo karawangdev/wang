@@ -3365,7 +3365,7 @@ fn ir_monomorphize_generics(src: str) -> str {
             let kw_st = i
             while i < n && ir_is_lam_ident_ch(str_byte(src, i)) { i = i + 1 }
             let kw = str_sub(src, kw_st, i)
-            if kw == "struct" || kw == "enum" || kw == "fn" {
+            if kw == "struct" || kw == "enum" || kw == "fn" || kw == "impl" {
                 var j = i
                 while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9) { j = j + 1 }
                 let nm_st = j
@@ -3445,13 +3445,13 @@ fn ir_monomorphize_generics(src: str) -> str {
                 let id_st = ci
                 while ci < cn && ir_is_lam_ident_ch(str_byte(cur, ci)) { ci = ci + 1 }
                 let id_nm = str_sub(cur, id_st, ci)
-                var gi: i64 = -1
+                var has_g: i64 = 0
                 var gq: i64 = 0
                 while gq < len(g_names) {
-                    if g_names[gq] == id_nm { gi = gq; break }
+                    if g_names[gq] == id_nm { has_g = 1; break }
                     gq = gq + 1
                 }
-                if gi >= 0 && ci < cn && str_byte(cur, ci) == 91 {
+                if has_g == 1 && ci < cn && str_byte(cur, ci) == 91 {
                     var bd_a: i64 = 1
                     var ae = ci + 1
                     while ae < cn && bd_a > 0 {
@@ -3470,12 +3470,19 @@ fn ir_monomorphize_generics(src: str) -> str {
                             si_g = si_g + 1
                         }
                         let mangled = id_nm + "__" + str_join(san_args, "_")
-                        if !ir_str_vec_has(inst_seen, mangled) {
-                            push(inst_seen, mangled)
-                            let tparams = ir_gen_split_args(g_tparams[gi])
-                            let nhdr = ir_gen_subst_body(g_hdr_rest[gi], tparams, targs)
-                            let nbod = ir_gen_subst_body(g_bodies[gi], tparams, targs)
-                            push(new_defs, g_kinds[gi] + " " + mangled + nhdr + nbod)
+                        var gi2: i64 = 0
+                        while gi2 < len(g_names) {
+                            if g_names[gi2] == id_nm {
+                                let seen_key = g_kinds[gi2] + ":" + mangled
+                                if !ir_str_vec_has(inst_seen, seen_key) {
+                                    push(inst_seen, seen_key)
+                                    let tparams = ir_gen_split_args(g_tparams[gi2])
+                                    let nhdr = ir_gen_subst_body(g_hdr_rest[gi2], tparams, targs)
+                                    let nbod = ir_gen_subst_body(g_bodies[gi2], tparams, targs)
+                                    push(new_defs, g_kinds[gi2] + " " + mangled + nhdr + nbod)
+                                }
+                            }
+                            gi2 = gi2 + 1
                         }
                         if id_st > rst { push(out_p, str_sub(cur, rst, id_st)) }
                         push(out_p, mangled)
@@ -3689,7 +3696,7 @@ fn ir_synthesize_test_main(src: str) -> str {
 }
 
 fn parse_program(src: str) -> i64 {
-    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(ir_monomorphize_generics(ir_desugar_impl(ir_synthesize_test_main(src))))))
+    let lx = lex_source(ir_append_needed_shims(ir_desugar_lambdas(ir_desugar_impl(ir_monomorphize_generics(ir_synthesize_test_main(src))))))
     let ir = ir_new()
     prescan_fns(lx, ir)
     while tk_kind(lx) != 0 {
