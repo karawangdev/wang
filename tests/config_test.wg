@@ -1,0 +1,31 @@
+import "../std/toml.wg"
+import "../std/dotenv.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let tsrc = "# app config\nname = \"wang-api\" # inline\n[server]\nhost = '127.0.0.1'\nport = 8080\ntls = true\n"
+    let t = toml_parse(tsrc)
+    f = f + chk("toml name", toml_get_str(t, "name", "") == "wang-api")
+    f = f + chk("toml host", toml_get_str(t, "server.host", "") == "127.0.0.1")
+    f = f + chk("toml port", toml_get_i64(t, "server.port", 0) == 8080)
+    f = f + chk("toml tls", toml_get_bool(t, "server.tls", false))
+    f = f + chk("toml def", toml_get_str(t, "missing", "fb") == "fb")
+
+    let esrc = "# env\nexport PORT=9090\nAPI_KEY=\"secret#123\"\nRAW=hello # comment\n"
+    let e = dotenv_parse(esrc)
+    f = f + chk("env port", dotenv_get(e, "PORT", "") == "9090")
+    f = f + chk("env key", dotenv_get(e, "API_KEY", "") == "secret#123")
+    f = f + chk("env raw", dotenv_get(e, "RAW", "") == "hello")
+    f = f + chk("env def", dotenv_get(e, "NOPE", "x") == "x")
+
+    if f == 0 {
+        print("CONFIG_TEST_ALL_PASS")
+    }
+    return f
+}

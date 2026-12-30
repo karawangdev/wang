@@ -1,0 +1,115 @@
+// std/toml.wg — Pure-Wang TOML config parser (tables, strings, ints, bools, comments).
+// Stores flattened keys in a map: "section.key" (or "key" at root).
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn _tm_strip_comment(line: str) -> str {
+    let n = str_len(line)
+    var in_q: bool = false
+    var esc: bool = false
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(line, i)
+        if esc {
+            esc = false
+            i = i + 1
+            continue
+        }
+        if c == 92 && in_q {
+            esc = true
+            i = i + 1
+            continue
+        }
+        if c == 34 {
+            in_q = !in_q
+            i = i + 1
+            continue
+        }
+        if c == 35 && !in_q {
+            return str_sub(line, 0, i)
+        }
+        i = i + 1
+    }
+    return line
+}
+
+fn _tm_unquote(raw: str) -> str {
+    let s = str_trim(raw)
+    let n = str_len(s)
+    if n >= 2 && str_byte(s, 0) == 34 && str_byte(s, n - 1) == 34 {
+        let inner = str_sub(s, 1, n - 1)
+        var parts: [str] = []
+        var i: i64 = 0
+        let m = str_len(inner)
+        while i < m {
+            let c = str_byte(inner, i)
+            if c == 92 && i + 1 < m {
+                let e = str_byte(inner, i + 1)
+                if e == 110 { push(parts, "\n") }
+                else if e == 116 { push(parts, "\t") }
+                else if e == 114 { push(parts, "\r") }
+                else if e == 34 { push(parts, "\"") }
+                else if e == 92 { push(parts, "\\") }
+                else { push(parts, str_sub(inner, i + 1, i + 2)) }
+                i = i + 2
+            } else {
+                push(parts, str_sub(inner, i, i + 1))
+                i = i + 1
+            }
+        }
+        return str_join(parts, "")
+    }
+    if n >= 2 && str_byte(s, 0) == 39 && str_byte(s, n - 1) == 39 {
+        return str_sub(s, 1, n - 1)
+    }
+    return s
+}
+
+fn toml_parse(src: str) -> i64 {
+    let m = map_new()
+    let lines = str_split(src, "\n")
+    var section = ""
+    var i: i64 = 0
+    while i < len(lines) {
+        let ln = str_trim(_tm_strip_comment(lines[i]))
+        let n = str_len(ln)
+        if n == 0 {
+            i = i + 1
+            continue
+        }
+        if str_byte(ln, 0) == 91 && str_byte(ln, n - 1) == 93 {
+            section = str_trim(str_sub(ln, 1, n - 1))
+            i = i + 1
+            continue
+        }
+        let eq = str_index_of(ln, "=")
+        if eq > 0 {
+            let k = str_trim(str_sub(ln, 0, eq))
+            let v = _tm_unquote(str_sub(ln, eq + 1, n))
+            var fk = k
+            if str_len(section) > 0 {
+                fk = section + "." + k
+            }
+            map_set_str(m, fk, v)
+        }
+        i = i + 1
+    }
+    return m
+}
+
+fn toml_get_str(doc: i64, key: str, fallback: str) -> str {
+    if !map_has(doc, key) { return fallback }
+    return map_get_str(doc, key)
+}
+
+fn toml_get_i64(doc: i64, key: str, fallback: i64) -> i64 {
+    if !map_has(doc, key) { return fallback }
+    return str_to_i64(map_get_str(doc, key))
+}
+
+fn toml_get_bool(doc: i64, key: str, fallback: bool) -> bool {
+    if !map_has(doc, key) { return fallback }
+    let v = str_lower(str_trim(map_get_str(doc, key)))
+    if v == "true" { return true }
+    if v == "false" { return false }
+    return fallback
+}

@@ -1,0 +1,40 @@
+// std/dotenv.wg — Pure-Wang .env parser (comments, export prefix, single/double quotes).
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn dotenv_parse(src: str) -> i64 {
+    let m = map_new()
+    let lines = str_split(src, "\n")
+    var i: i64 = 0
+    while i < len(lines) {
+        var ln = str_trim(lines[i])
+        if str_len(ln) == 0 || str_starts_with(ln, "#") {
+            i = i + 1
+            continue
+        }
+        if str_starts_with(ln, "export ") {
+            ln = str_trim(str_sub(ln, 7, str_len(ln)))
+        }
+        let eq = str_index_of(ln, "=")
+        if eq > 0 {
+            let k = str_trim(str_sub(ln, 0, eq))
+            var v = str_trim(str_sub(ln, eq + 1, str_len(ln)))
+            let vn = str_len(v)
+            if vn >= 2 && str_byte(v, 0) == 34 && str_byte(v, vn - 1) == 34 {
+                v = str_sub(v, 1, vn - 1)
+            } else if vn >= 2 && str_byte(v, 0) == 39 && str_byte(v, vn - 1) == 39 {
+                v = str_sub(v, 1, vn - 1)
+            } else {
+                let h = str_index_of(v, " #")
+                if h >= 0 { v = str_trim(str_sub(v, 0, h)) }
+            }
+            map_set_str(m, k, v)
+        }
+        i = i + 1
+    }
+    return m
+}
+
+fn dotenv_get(env: i64, key: str, fallback: str) -> str {
+    if !map_has(env, key) { return fallback }
+    return map_get_str(env, key)
+}
