@@ -1,0 +1,46 @@
+// examples/wjson_lint.wg — Flagship WASI CLI utility (Wave 13 dogfood app #1).
+// Uses: CLI args (args_count/arg) + fs_read + std/json.wg (RFC 8259) + std/regex.wg (Thompson NFA).
+// Runs on macos-arm64, linux, c, wasm, AND standard WASI Preview 1 (node:wasi, zero JS shims).
+//
+// Usage: wjson_lint <file.json> [key-regex]
+
+import "../std/json.wg"
+import "../std/regex.wg"
+
+fn main() -> i64 {
+    if args_count() < 2 {
+        print("usage: wjson_lint <file.json> [key-regex]")
+        return 2
+    }
+    let path = arg(1)
+    let raw = fs_read(path)
+    if str_len(raw) == 0 {
+        print("error: empty or unreadable file: " + path)
+        return 1
+    }
+    let doc = json_parse(raw)
+    if !json_ok(doc) {
+        print("invalid JSON: " + json_error(doc))
+        return 1
+    }
+    let root = json_root(doc)
+    if args_count() >= 3 && json_kind(doc, root) == 6 {
+        let pat = arg(2)
+        let cnt = json_len(doc, root)
+        var i: i64 = 0
+        var matched: i64 = 0
+        while i < cnt {
+            let k = json_key_at(doc, root, i)
+            if regex_match(pat, k) {
+                let v = json_get_node(doc, root, k)
+                print(k + "=" + json_stringify(doc, v))
+                matched = matched + 1
+            }
+            i = i + 1
+        }
+        print("matched=" + i64_to_str(matched))
+        return 0
+    }
+    print(json_stringify(doc, root))
+    return 0
+}

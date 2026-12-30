@@ -5793,7 +5793,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.81 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.82 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

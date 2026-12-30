@@ -1,0 +1,50 @@
+// examples/wapi_client.wg — Flagship native HTTP/JSON API client (Wave 13 dogfood app #2).
+// Uses: std/http.wg (native zero-libc TCP) + std/json.wg + std/regex.wg + arena_mark/arena_reset.
+//
+// Usage: wapi_client <http://host[:port]/path> <json.path> [expected-regex]
+
+import "../std/http.wg"
+import "../std/json.wg"
+import "../std/regex.wg"
+
+fn main() -> i64 {
+    if args_count() < 3 {
+        print("usage: wapi_client <url> <json.path> [regex]")
+        return 2
+    }
+    let url = arg(1)
+    let jpath = arg(2)
+    let m = arena_mark()
+    let raw = http_get_raw(url)
+    let st = http_status(raw)
+    if st < 200 || st >= 300 {
+        arena_reset(m)
+        print("http_error status=" + i64_to_str(st))
+        return 1
+    }
+    let body = http_body(raw)
+    let doc = json_parse(body)
+    if !json_ok(doc) {
+        let err = json_error(doc)
+        arena_reset(m)
+        print("json_error " + err)
+        return 1
+    }
+    let node = json_path(doc, jpath)
+    if node < 0 {
+        arena_reset(m)
+        print("missing_path " + jpath)
+        return 1
+    }
+    let val = json_as_str(doc, node)
+    var ok = true
+    if args_count() >= 4 {
+        ok = regex_match(arg(3), val)
+    }
+    var ms = "false"
+    if ok { ms = "true" }
+    print("status=" + i64_to_str(st) + " value=" + val + " match=" + ms)
+    arena_reset(m)
+    if !ok { return 1 }
+    return 0
+}
