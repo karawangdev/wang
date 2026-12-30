@@ -13872,8 +13872,8 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
-                        fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported (string/heap/vec/i64_to_str/strslice supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" {
+                        fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported (string/heap/vec/i64_to_str/strslice/args supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -13887,16 +13887,16 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     var fxp: [i64] = []        // BL instruction indices
     var fxt: [str] = []        // target function names
     var iat_pc: [i64] = []     // ADRP instruction indices for IAT
-    var iat_off: [i64] = []    // offset inside .idata (88=ExitProcess, 96=GetStdHandle, 104=WriteFile, 112=GetProcessHeap, 120=HeapAlloc)
+    var iat_off: [i64] = []    // offset inside .idata (96=ExitProcess, 104=GetStdHandle, 112=WriteFile, 120=GetProcessHeap, 128=HeapAlloc, 136=GetCommandLineA)
     var fa_pc: [i64] = []      // ADRP instruction indices for FN_ADDR
     var fa_tgt: [str] = []     // target function names for FN_ADDR
     var fa_rd: [i64] = []      // dest reg (x9)
     var str_adr_pc: i64 = -1
     let fn_pc = map_new()
 
-    // _start: bl main; adrp x16, .idata; ldr x16, [x16, #88]; br x16 (ExitProcess(x0))
+    // _start: bl main; adrp x16, .idata; ldr x16, [x16, #96]; br x16 (ExitProcess(x0))
     push(fxp, len(code)); push(fxt, "main"); push(code, arm_bl(0))
-    push(iat_pc, len(code)); push(iat_off, 88); push(code, 2415919120); push(code, 4181721104)
+    push(iat_pc, len(code)); push(iat_off, 96); push(code, 2415919120); push(code, 4181721104)
     push(code, 3592356352) // br x16
 
     // __win_a64_write(x0 = ptr, x1 = len) — never touches x18 (Windows TEB)
@@ -13907,13 +13907,13 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     push(code, arm_str_slot(0, 31, 0))
     push(code, arm_str_slot(1, 31, 1))
     push(code, 310378816) // mov w0, #-11 (STD_OUTPUT_HANDLE)
-    push(iat_pc, len(code)); push(iat_off, 96); push(code, 2415919120); push(code, 4181721104)
+    push(iat_pc, len(code)); push(iat_off, 104); push(code, 2415919120); push(code, 4181721104)
     push(code, 3594453504) // blr x16 (GetStdHandle)
     push(code, arm_ldr_slot(1, 31, 0))
     push(code, arm_ldr_slot(2, 31, 1))
     push(code, arm_add_imm(3, 31, 16))
     push(code, arm_movz(4, 0))
-    push(iat_pc, len(code)); push(iat_off, 104); push(code, 2415919120); push(code, 4181721104)
+    push(iat_pc, len(code)); push(iat_off, 112); push(code, 2415919120); push(code, 4181721104)
     push(code, 3594453504) // blr x16 (WriteFile)
     push(code, arm_add_sp(32))
     push(code, arm_ldp_fp_lr_post())
@@ -13964,11 +13964,11 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         push(code, arm_mov_fp_sp())
         push(code, arm_sub_sp(16))
         push(code, arm_str_slot(0, 31, 0))
-        push(iat_pc, len(code)); push(iat_off, 112); push(code, 2415919120); push(code, 4181721104)
+        push(iat_pc, len(code)); push(iat_off, 120); push(code, 2415919120); push(code, 4181721104)
         push(code, 3594453504) // blr x16 (GetProcessHeap)
         push(code, arm_movz(1, 8)) // HEAP_ZERO_MEMORY
         push(code, arm_ldr_slot(2, 31, 0))
-        push(iat_pc, len(code)); push(iat_off, 120); push(code, 2415919120); push(code, 4181721104)
+        push(iat_pc, len(code)); push(iat_off, 128); push(code, 2415919120); push(code, 4181721104)
         push(code, 3594453504) // blr x16 (HeapAlloc)
         push(code, arm_add_sp(16))
         push(code, arm_ldp_fp_lr_post())
@@ -14403,6 +14403,132 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         push(code, arm_add_sp(16))
         push(code, arm_ldp_fp_lr_post())
         push(code, arm_ret())
+
+        // __win_a64_parse_args() -> x0 (vec of NUL-terminated args from GetCommandLineA)
+        map_set_i64(fn_pc, "__win_a64_parse_args", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48))
+        push(iat_pc, len(code)); push(iat_off, 136); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)             // blr x16 (GetCommandLineA)
+        push(code, arm_str_slot(0, 31, 0)) // slot 0 = cursor p
+        push(fxp, len(code)); push(fxt, "__rt_vec_new"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // slot 1 = vec
+        let wpa_skip = len(code)
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, 960495616 + 9 * 32 + 10) // ldrb w10, [x9]
+        let wpa_done = len(code)
+        push(code, arm_cbz(10, 0))
+        push(code, arm_cmp_imm(10, 32))
+        let wpa_sp1 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(10, 9))
+        let wpa_sp2 = len(code)
+        push(code, arm_b_cond(0, 0))
+        let wpa_ns = len(code)
+        push(code, arm_b(0))
+        let wpa_incsp = len(code)
+        code[wpa_sp1] = arm_b_cond(0, wpa_incsp - wpa_sp1)
+        code[wpa_sp2] = arm_b_cond(0, wpa_incsp - wpa_sp2)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_str_slot(9, 31, 0))
+        push(code, arm_b(wpa_skip - len(code)))
+        code[wpa_ns] = arm_b(len(code) - wpa_ns)
+        push(code, arm_movz(11, 0)) // in_quote
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_nq = len(code)
+        push(code, arm_b_cond(1, 0))
+        push(code, arm_movz(11, 1))
+        push(code, arm_add_imm(9, 9, 1))
+        code[wpa_nq] = arm_b_cond(1, len(code) - wpa_nq)
+        push(code, arm_str_slot(9, 31, 2)) // slot 2 = tok_start
+        let wpa_scan = len(code)
+        push(code, 960495616 + 9 * 32 + 10)
+        let wpa_e1 = len(code)
+        push(code, arm_cbz(10, 0))
+        let wpa_uq = len(code)
+        push(code, arm_cbz(11, 0))
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_e2 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wpa_scan - len(code)))
+        code[wpa_uq] = arm_cbz(11, len(code) - wpa_uq)
+        push(code, arm_cmp_imm(10, 32))
+        let wpa_e3 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(10, 9))
+        let wpa_e4 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wpa_scan - len(code)))
+        let wpa_te = len(code)
+        code[wpa_e1] = arm_cbz(10, wpa_te - wpa_e1)
+        code[wpa_e2] = arm_b_cond(0, wpa_te - wpa_e2)
+        code[wpa_e3] = arm_b_cond(0, wpa_te - wpa_e3)
+        code[wpa_e4] = arm_b_cond(0, wpa_te - wpa_e4)
+        push(code, arm_ldr_slot(12, 31, 2)) // tok_start
+        push(code, arm_sub_reg(13, 9, 12))  // tok_len
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_ncq = len(code)
+        push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(9, 9, 1))    // skip closing '"'
+        code[wpa_ncq] = arm_b_cond(1, len(code) - wpa_ncq)
+        push(code, arm_str_slot(9, 31, 0))  // save updated cursor
+        push(code, arm_str_slot(13, 31, 3)) // slot 3 = tok_len
+        push(code, arm_add_imm(0, 13, 1))   // tok_len + 1
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 2))  // tok_start
+        push(code, arm_ldr_slot(10, 31, 3)) // tok_len
+        push(code, arm_mov_reg(11, 0))      // dst
+        push(code, arm_movz(12, 0))         // i
+        let wpa_cp = len(code)
+        push(code, arm_cmp_reg(12, 10))
+        let wpa_cd = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, 960495616 + 9 * 32 + 13)
+        push(code, 956301312 + 11 * 32 + 13)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wpa_cp - len(code)))
+        code[wpa_cd] = arm_b_cond(10, len(code) - wpa_cd)
+        push(code, arm_mov_reg(1, 0))
+        push(code, arm_ldr_slot(0, 31, 1))  // vec
+        push(fxp, len(code)); push(fxt, "__rt_vec_push"); push(code, arm_bl(0))
+        push(code, arm_b(wpa_skip - len(code)))
+        code[wpa_done] = arm_cbz(10, len(code) - wpa_done)
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_args_count() -> x0
+        map_set_i64(fn_pc, "__rt_args_count", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(fxp, len(code)); push(fxt, "__win_a64_parse_args"); push(code, arm_bl(0))
+        push(fxp, len(code)); push(fxt, "__rt_vec_len"); push(code, arm_bl(0))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_arg(x0 = idx) -> x0 (returns "" if OOB)
+        map_set_i64(fn_pc, "__rt_arg", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(fxp, len(code)); push(fxt, "__win_a64_parse_args"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(1, 31, 0))
+        push(fxp, len(code)); push(fxt, "__rt_vec_get"); push(code, arm_bl(0))
+        let wa_nz = len(code)
+        push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wa_nz] = arm_cbnz(0, len(code) - wa_nz)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
     }
 
     // __win_a64_get_str(x0 = str_id) -> x0 OR __win_a64_print_str(x0 = str_id)
@@ -14598,7 +14724,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
                 }
             } else if op == "EXIT" {
                 push(code, arm_ldr_slot(0, 31, base_slot + a))
-                push(iat_pc, len(code)); push(iat_off, 88); push(code, 2415919120); push(code, 4181721104)
+                push(iat_pc, len(code)); push(iat_off, 96); push(code, 2415919120); push(code, 4181721104)
                 push(code, 3592356352) // br x16
             } else if op == "RET" {
                 push(code, arm_ldr_slot(0, 31, base_slot + d))
@@ -14747,8 +14873,8 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, reloc_rva)     // Dir 5: Base Relocation Table
     wb = emit_u32_le(wb, 12)
     wb = emit_zeros(wb, 8 * 6)          // Dir 6..11
-    wb = emit_u32_le(wb, idata_rva + 88) // Dir 12: IAT (5 entries + null = 48B)
-    wb = emit_u32_le(wb, 48)
+    wb = emit_u32_le(wb, idata_rva + 96) // Dir 12: IAT (6 entries + null = 56B)
+    wb = emit_u32_le(wb, 56)
     wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
     // Section 1: .text
     wb = emit_ascii_pad(wb, ".text", 8)
@@ -14779,34 +14905,37 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     for insn in code { wb = emit_u32_le(wb, insn) }
     for b in sdata { push(wb, b) }
     wb = emit_zeros(wb, text_raw_sz - text_used)
-    // .idata payload (5 kernel32.dll imports: ExitProcess, GetStdHandle, WriteFile, GetProcessHeap, HeapAlloc)
+    // .idata payload (6 kernel32.dll imports: ExitProcess, GetStdHandle, WriteFile, GetProcessHeap, HeapAlloc, GetCommandLineA)
     wb = emit_u32_le(wb, idata_rva + 40)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, idata_rva + 136)
-    wb = emit_u32_le(wb, idata_rva + 88)
+    wb = emit_u32_le(wb, idata_rva + 152)
+    wb = emit_u32_le(wb, idata_rva + 96)
     wb = emit_zeros(wb, 20)
-    // ILT @ +40 (48B)
-    wb = emit_u64_le(wb, idata_rva + 152, 0)
+    // ILT @ +40 (56B)
     wb = emit_u64_le(wb, idata_rva + 168, 0)
     wb = emit_u64_le(wb, idata_rva + 184, 0)
     wb = emit_u64_le(wb, idata_rva + 200, 0)
-    wb = emit_u64_le(wb, idata_rva + 218, 0)
+    wb = emit_u64_le(wb, idata_rva + 216, 0)
+    wb = emit_u64_le(wb, idata_rva + 236, 0)
+    wb = emit_u64_le(wb, idata_rva + 252, 0)
     wb = emit_u64_le(wb, 0, 0)
-    // IAT @ +88 (48B)
-    wb = emit_u64_le(wb, idata_rva + 152, 0)
+    // IAT @ +96 (56B)
     wb = emit_u64_le(wb, idata_rva + 168, 0)
     wb = emit_u64_le(wb, idata_rva + 184, 0)
     wb = emit_u64_le(wb, idata_rva + 200, 0)
-    wb = emit_u64_le(wb, idata_rva + 218, 0)
+    wb = emit_u64_le(wb, idata_rva + 216, 0)
+    wb = emit_u64_le(wb, idata_rva + 236, 0)
+    wb = emit_u64_le(wb, idata_rva + 252, 0)
     wb = emit_u64_le(wb, 0, 0)
-    // DLL name @ +136 (16B)
+    // DLL name @ +152 (16B)
     wb = emit_ascii_pad(wb, "kernel32.dll", 16)
-    // Hint/Name entries @ +152, +168, +184, +200, +218
+    // Hint/Name entries @ +168, +184, +200, +216, +236, +252
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 16)
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 12)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 18)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 14)
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetCommandLineA", 16)
     wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
     // .reloc payload (empty 12B block: PageRVA=0x1000, BlockSize=12, 2x IMAGE_REL_BASED_ABSOLUTE)
     wb = emit_u32_le(wb, 4096)
