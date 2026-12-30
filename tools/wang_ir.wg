@@ -2132,6 +2132,39 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 tk_adv(lx)
                 let fld = tk_expect_ident(lx)
                 let sn = ps_get_stype(ps, res_reg)
+                if tk_is_op(lx, "(") && sn != "" {
+                    tk_adv(lx)
+                    let m_fn = sn + "__" + fld
+                    var m_args: [i64] = []
+                    push(m_args, res_reg)
+                    if !tk_is_op(lx, ")") {
+                        push(m_args, parse_expr(lx, ps))
+                        while tk_is_op(lx, ",") {
+                            tk_adv(lx)
+                            if tk_is_op(lx, ")") { break }
+                            push(m_args, parse_expr(lx, ps))
+                        }
+                    }
+                    tk_expect_op(lx, ")")
+                    let m_dst = fn_new_reg(f)
+                    let _mc = fn_emit_call(f, m_dst, m_fn, m_args)
+                    if map_get_or(ir, "fn_ret_str_" + m_fn, 0) == 1 { ps_mark_str(ps, m_dst) }
+                    if map_get_or(ir, "fn_ret_f64_" + m_fn, 0) == 1 { ps_mark_f64(ps, m_dst) }
+                    let mfr_a = map_get_or(ir, "fn_ret_arr_" + m_fn, 0)
+                    if mfr_a > 0 { ps_mark_arr(ps, m_dst, mfr_a) }
+                    let mfr_s = "fn_ret_stype_" + m_fn
+                    if map_has(ir, mfr_s) { ps_mark_stype(ps, m_dst, map_get_str(ir, mfr_s)) }
+                    let mfr_e = "fn_ret_etype_" + m_fn
+                    if map_has(ir, mfr_e) {
+                        let mren = map_get_str(ir, mfr_e)
+                        ps_mark_etype(ps, m_dst, mren)
+                        if map_get_or(ir, "enum_has_payload_" + mren, 0) == 1 {
+                            map_set_i64(ps, "epay_" + i64_to_str(m_dst), 1)
+                        }
+                    }
+                    res_reg = m_dst
+                    continue
+                }
                 if sn == "" || !map_has(ir, "struct_fidx_" + sn + "_" + fld) {
                     fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown field '" + fld + "' on value")
                 }
@@ -3576,6 +3609,23 @@ fn ir_desugar_impl(src: str) -> str {
                                         push(qual_to, mang)
                                         if mn_st > brs { push(bparts, str_sub(body, brs, mn_st)) }
                                         push(bparts, mang)
+                                        var sp = mj
+                                        while sp < bn && (str_byte(body, sp) == 32 || str_byte(body, sp) == 9) { sp = sp + 1 }
+                                        if sp < bn && str_byte(body, sp) == 40 {
+                                            var sp2 = sp + 1
+                                            while sp2 < bn && (str_byte(body, sp2) == 32 || str_byte(body, sp2) == 9) { sp2 = sp2 + 1 }
+                                            if sp2 + 4 <= bn && str_sub(body, sp2, sp2 + 4) == "self" {
+                                                var sp3 = sp2 + 4
+                                                while sp3 < bn && (str_byte(body, sp3) == 32 || str_byte(body, sp3) == 9) { sp3 = sp3 + 1 }
+                                                if sp3 < bn && (str_byte(body, sp3) == 41 || str_byte(body, sp3) == 44) {
+                                                    push(bparts, str_sub(body, mj, sp2 + 4))
+                                                    push(bparts, ": " + tname)
+                                                    bi = sp2 + 4
+                                                    brs = sp2 + 4
+                                                    continue
+                                                }
+                                            }
+                                        }
                                         bi = mj
                                         brs = mj
                                         continue

@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31`).
+
+## [0.1.31] - 2026-12-30
+- **`impl` struct methods (`self` typing + dot dispatch) & generic guarded `match` parity (`72/72` IR parity):**
+  - Fixed `ir_desugar_impl` in `tools/wang_ir.wg` to annotate untyped `self` parameters as `self: <Type>` (fixing `unknown field '...' on value`).
+  - Added postfix method call dispatch (`val.method(args...)` → `Type__method(val, args...)`) with full return-type propagation (`str`, `f64`, array, struct, enum) in `parse_primary`.
+  - Added test #72 (`impl_gen_match`) verifying `impl Pair { fn sum(self); fn scale_add(self, k, off) }`, chained generic calls (`id[i64](pick_max[i64](7, 19))`), and `Opt[i64]` guarded `match` across ARM64 zero-cc and Node WASM.
 
 ## [0.1.30] - 2026-12-30
 - **ARM64 `CMP_EQ/NE x, 0; JMP_Z` → `CBZ`/`CBNZ` branch fusion (`71/71` IR parity):**
