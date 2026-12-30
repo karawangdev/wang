@@ -3058,16 +3058,16 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
         if use_str_shims {
-            if str_contains(cur, "str_join(") && !str_contains(cur, "fn str_join(") {
+            if (str_contains(cur, "str_join(") || str_contains(cur, "|> str_join")) && !str_contains(cur, "fn str_join(") {
                 extra = extra + "\nfn str_join(parts: [str], sep: str) -> str {\n    let n = len(parts)\n    var out = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { out = out + sep }\n        out = out + parts[i]\n        i = i + 1\n    }\n    return out\n}\n"
             }
-            if str_contains(cur, "str_index_of(") && !str_contains(cur, "fn str_index_of(") {
+            if (str_contains(cur, "str_index_of(") || str_contains(cur, "|> str_index_of")) && !str_contains(cur, "fn str_index_of(") {
                 extra = extra + "\nfn str_index_of(hay: str, ndl: str) -> i64 {\n    let hn = str_len(hay)\n    let nn = str_len(ndl)\n    if nn == 0 { return 0 }\n    if nn > hn { return -1 }\n    var i: i64 = 0\n    while i <= hn - nn {\n        var j: i64 = 0\n        while j < nn && str_byte(hay, i + j) == str_byte(ndl, j) { j = j + 1 }\n        if j == nn { return i }\n        i = i + 1\n    }\n    return -1\n}\n"
             }
-            if str_contains(cur, "str_upper(") && !str_contains(cur, "fn str_upper(") {
+            if (str_contains(cur, "str_upper(") || str_contains(cur, "|> str_upper")) && !str_contains(cur, "fn str_upper(") {
                 extra = extra + "\nfn str_upper(s: str) -> str {\n    let up = \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 97 && c <= 122 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(up, c - 97, c - 96)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
             }
-            if str_contains(cur, "str_lower(") && !str_contains(cur, "fn str_lower(") {
+            if (str_contains(cur, "str_lower(") || str_contains(cur, "|> str_lower")) && !str_contains(cur, "fn str_lower(") {
                 extra = extra + "\nfn str_lower(s: str) -> str {\n    let lo = \"abcdefghijklmnopqrstuvwxyz\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 65 && c <= 90 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(lo, c - 65, c - 64)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
             }
         }
@@ -3080,10 +3080,10 @@ fn ir_append_needed_shims(src: str) -> str {
             }
         }
         if is_x64_t {
-            if str_contains(cur, "str_trim(") && !str_contains(cur, "fn str_trim(") {
+            if (str_contains(cur, "str_trim(") || str_contains(cur, "|> str_trim")) && !str_contains(cur, "fn str_trim(") {
                 extra = extra + "\nfn str_trim(s: str) -> str {\n    let n = str_len(s)\n    var lo: i64 = 0\n    while lo < n && (str_byte(s, lo) == 32 || str_byte(s, lo) == 9 || str_byte(s, lo) == 10 || str_byte(s, lo) == 13) { lo = lo + 1 }\n    var hi = n\n    while hi > lo && (str_byte(s, hi - 1) == 32 || str_byte(s, hi - 1) == 9 || str_byte(s, hi - 1) == 10 || str_byte(s, hi - 1) == 13) { hi = hi - 1 }\n    return str_sub(s, lo, hi)\n}\n"
             }
-            if str_contains(cur, "str_split(") && !str_contains(cur, "fn str_split(") {
+            if (str_contains(cur, "str_split(") || str_contains(cur, "|> str_split")) && !str_contains(cur, "fn str_split(") {
                 extra = extra + "\nfn str_split(s: str, sep: str) -> [str] {\n    var out: [str] = []\n    let sn = str_len(s)\n    let dn = str_len(sep)\n    if dn == 0 {\n        var i: i64 = 0\n        while i < sn { push(out, str_sub(s, i, i + 1)); i = i + 1 }\n        return out\n    }\n    var st: i64 = 0\n    var i: i64 = 0\n    while i <= sn - dn {\n        if str_sub(s, i, i + dn) == sep {\n            push(out, str_sub(s, st, i))\n            i = i + dn\n            st = i\n        } else {\n            i = i + 1\n        }\n    }\n    push(out, str_sub(s, st, sn))\n    return out\n}\n"
             }
             if !str_contains(cur, "fn map_new(") && (str_contains(cur, "map_new(") || str_contains(cur, "map_len(") || str_contains(cur, "map_has(") || str_contains(cur, "map_get_i64(") || str_contains(cur, "map_get_or(") || str_contains(cur, "map_set_i64(") || str_contains(cur, "map_inc(") || str_contains(cur, "map_del(") || str_contains(cur, "map_set_str(") || str_contains(cur, "map_get_str(") || str_contains(cur, "map_keys(")) {
@@ -10772,6 +10772,8 @@ fn emit_runtime_routines(st: i64) -> void {
     let md_miss = ac_emit(st, arm_cbz(0, 0))
     let _md3 = ac_emit(st, arm_movz(9, 1))
     let _md4 = ac_emit(st, arm_str_slot(9, 0, 0))
+    let _md4b = ac_emit(st, arm_str_slot(31, 0, 2))
+    let _md4c = ac_emit(st, arm_str_slot(31, 0, 3))
     let _md5 = ac_emit(st, arm_ldr_slot(10, 6, 1))
     let _md6 = ac_emit(st, arm_sub_imm(10, 10, 1))
     let _md7 = ac_emit(st, arm_str_slot(10, 6, 1))
