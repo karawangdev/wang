@@ -1,0 +1,32 @@
+import "../std/http_server.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let raw = "GET /search?q=wang+lang%21&page=2&empty= HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    f = f + chk("query q decode", http_query_get(raw, "q") == "wang lang!")
+    f = f + chk("query page", http_query_get(raw, "page") == "2")
+    f = f + chk("query empty", http_query_get(raw, "empty") == "")
+    f = f + chk("query missing", http_query_get(raw, "nope") == "")
+
+    let red = http_resp_redirect_raw(301, "/new-home")
+    f = f + chk("redirect 301", str_starts_with(red, "HTTP/1.1 301 Moved Permanently\r\nLocation: /new-home\r\n"))
+    let nc = http_resp_no_content_raw()
+    f = f + chk("204 raw", str_starts_with(nc, "HTTP/1.1 204 No Content\r\n"))
+
+    f = f + chk("mime html", http_mime_type("/index.HTML") == "text/html; charset=utf-8")
+    f = f + chk("mime wasm", http_mime_type("app.wasm") == "application/wasm")
+    f = f + chk("mime svg", http_mime_type("logo.svg") == "image/svg+xml")
+    f = f + chk("mime js", http_mime_type("main.mjs") == "application/javascript; charset=utf-8")
+    f = f + chk("mime fallback", http_mime_type("data.bin") == "application/octet-stream")
+
+    if f == 0 {
+        print("HTTP_SERVER_EXTRAS_TEST_ALL_PASS")
+    }
+    return f
+}
