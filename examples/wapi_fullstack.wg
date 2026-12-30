@@ -1,0 +1,113 @@
+// wapi_fullstack.wg — Zero-dep pure-Wang full-stack web app demo.
+// Combines 9 std/ modules: http_server, template, markdown, cookie, jwt,
+// rate_limit, kv (WAL), uuid, and log — portable across ALL 6 native/C targets!
+// Usage: wapi_fullstack [port] [max_reqs] [db_path]
+import "../std/http_server.wg"
+import "../std/template.wg"
+import "../std/markdown.wg"
+import "../std/cookie.wg"
+import "../std/jwt.wg"
+import "../std/rate_limit.wg"
+import "../std/kv.wg"
+import "../std/uuid.wg"
+import "../std/log.wg"
+
+fn _fs_send_with_cookie(cfd: i64, status: i64, ct: str, set_cookie: str, body: str) -> i64 {
+    var r = "HTTP/1.1 " + i64_to_str(status) + " " + http_reason(status) + "\r\n"
+    r = r + "Content-Type: " + ct + "\r\n"
+    if str_len(set_cookie) > 0 {
+        r = r + "Set-Cookie: " + set_cookie + "\r\n"
+    }
+    r = r + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    r = r + "Connection: close\r\n\r\n" + body
+    return net_tcp_send(cfd, r)
+}
+
+fn _fs_extract_token(raw: str) -> str {
+    let bearer = http_bearer_token(raw)
+    if str_len(bearer) > 0 { return bearer }
+    let ch = http_req_header(raw, "cookie")
+    return cookie_get(ch, "wg_sid")
+}
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    var max_reqs: i64 = 0
+    var db_path = "/tmp/wapi_fullstack.wal"
+    if args_count() >= 2 { port = str_to_i64(arg(1)) }
+    if args_count() >= 3 { max_reqs = str_to_i64(arg(2)) }
+    if args_count() >= 4 { db_path = arg(3) }
+
+    let secret = "wang-demo-secret-key-change-me"
+    let db = kv_open(db_path)
+    let rl = rl_new(20, 60000)
+
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        print("error: failed to bind 127.0.0.1:" + i64_to_str(port))
+        return 1
+    }
+    let page_tpl = "<!doctype html><html><body><h1>{{title}}</h1><main>{{{content}}}</main><footer>req={{req_id}}</footer></body></html>"
+    var served: i64 = 0
+    while max_reqs == 0 || served < max_reqs {
+        let cfd = net_tcp_accept(sfd)
+        if cfd < 0 { continue }
+        let _to = net_tcp_set_timeout(cfd, 3000)
+        let req = http_read_request(cfd)
+        if str_len(req) == 0 {
+            let _c0 = net_tcp_close(cfd)
+            continue
+        }
+        served = served + 1
+        let req_id = uuid_v4_seeded(served * 7919 + time_ms())
+        let method = http_req_method(req)
+        let path = http_req_path(req)
+        let now = time_ms()
+        var status: i64 = 200
+
+        if !rl_allow(rl, "local", now) {
+            status = 429
+            let _s = http_resp_error(cfd, 429, "rate limit exceeded")
+        } else if method == "GET" && path == "/health" {
+            let _s = http_resp_json(cfd, 200, "{\"ok\":true,\"req_id\":\"" + req_id + "\"}")
+        } else if method == "GET" && path == "/" {
+            let note = kv_get(db, "home_md")
+            var md_src = note
+            if str_len(md_src) == 0 { md_src = "# Welcome to Wang\n\nBuilt with **9 pure-Wang modules**." }
+            let ctx = map_new()
+            map_set_str(ctx, "title", "Wang Full-Stack")
+            map_set_str(ctx, "content", md_to_html(md_src))
+            map_set_str(ctx, "req_id", req_id)
+            let _s = http_resp_html(cfd, 200, tpl_render(page_tpl, ctx))
+        } else if method == "POST" && path == "/login" {
+            let user = http_query_get(req, "user")
+            var u = user
+            if str_len(u) == 0 { u = "guest" }
+            let tok = jwt_sign_hs256("{\"sub\":\"" + u + "\"}", secret)
+            let sc = cookie_session_header("wg_sid", tok, 3600)
+            let _s = _fs_send_with_cookie(cfd, 200, "application/json", sc, "{\"ok\":true,\"token\":\"" + tok + "\"}")
+        } else if method == "POST" && path == "/notes" {
+            let tok = _fs_extract_token(req)
+            let claims = jwt_verify_hs256(tok, secret)
+            if str_len(claims) == 0 {
+                status = 401
+                let _s = http_resp_error(cfd, 401, "unauthorized")
+            } else {
+                let body = http_req_body(req)
+                let _ok = kv_set(db, "home_md", body)
+                status = 201
+                let _s = http_resp_json(cfd, 201, "{\"saved\":true,\"req_id\":\"" + req_id + "\"}")
+            }
+        } else if method == "GET" && path == "/old" {
+            status = 301
+            let _s = http_resp_redirect(cfd, 301, "/")
+        } else {
+            status = 404
+            let _s = http_resp_error(cfd, 404, "not found")
+        }
+        let _log = log_format_json_kv(1, method + " " + path, "req_id", req_id, now)
+        let _cl = net_tcp_close(cfd)
+    }
+    let _sc = net_tcp_close(sfd)
+    return 0
+}
