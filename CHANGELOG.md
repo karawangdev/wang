@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33`).
+
+## [0.1.33] - 2026-12-30
+- **Hand-assembled dynamic vectors (`__rt_vec_*`) on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`30/30` CI):**
+  - Added `__rt_vec_{new,clone,len,get,set,push,pop}` (`{data, len, cap}` 24B layout, auto-doubling realloc copy) to both Linux System V ABI and Windows MS x64 ABI (preserving callee-saved `rsi`/`rdi` via volatile `r9` on Windows and 16B stack alignment before every allocator call).
+  - Unlocks arrays, `struct` + `impl` dot-methods, tagged `enum`, `match`, and tuples natively on zero-`cc` x86_64 Linux & Windows.
+  - Added `vec_struct_enum` parity binary (growth past cap `8→16`, `push`/`pop`/`get`/`set`/`len`, `impl Point`, `enum Res` + `match`) to `.github/workflows/verify-x86_64.yml` (**30/30 Linux ELF64 + 30/30 Windows PE32+**).
 
 ## [0.1.32] - 2026-12-30
 - **Wave 2 documentation, backend matrix & verified benchmark refresh:**

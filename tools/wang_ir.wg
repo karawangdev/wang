@@ -16377,6 +16377,154 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 198); push(code, 6); push(code, 45)                       // mov byte [rsi], '-'
     push(code, 72); push(code, 137); push(code, 240)                     // mov rax, rsi
     push(code, 91); push(code, 195)                                      // pop rbx; ret
+
+    // __rt_vec_new() -> rax ({data, len, cap}, cap=8)
+    map_set_i64(fn_off, "__rt_vec_new", len(code))
+    push(code, 83)                                                       // push rbx
+    push(code, 191); code = x64_u32_le(code, 24)                         // mov edi, 24
+    push(code, 232); let lvn_a1 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvn_a1, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 72); push(code, 137); push(code, 195)                     // mov rbx, rax
+    push(code, 191); code = x64_u32_le(code, 64)                         // mov edi, 64
+    push(code, 232); let lvn_a2 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvn_a2, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 72); push(code, 137); push(code, 3)                       // mov [rbx], rax
+    push(code, 72); push(code, 199); push(code, 67); push(code, 8); code = x64_u32_le(code, 0)
+    push(code, 72); push(code, 199); push(code, 67); push(code, 16); code = x64_u32_le(code, 8)
+    push(code, 72); push(code, 137); push(code, 216)                     // mov rax, rbx
+    push(code, 91); push(code, 195)                                      // pop rbx; ret
+
+    // __rt_vec_len(rdi = v) -> rax
+    map_set_i64(fn_off, "__rt_vec_len", len(code))
+    push(code, 72); push(code, 133); push(code, 255)                     // test rdi, rdi
+    push(code, 116); push(code, 5)                                       // je +5
+    push(code, 72); push(code, 139); push(code, 71); push(code, 8)       // mov rax, [rdi+8]
+    push(code, 195)
+    push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
+
+    // __rt_vec_get(rdi = v, rsi = i) -> rax
+    map_set_i64(fn_off, "__rt_vec_get", len(code))
+    push(code, 72); push(code, 133); push(code, 255)
+    push(code, 116); push(code, 19)
+    push(code, 72); push(code, 133); push(code, 246)
+    push(code, 120); push(code, 14)
+    push(code, 72); push(code, 59); push(code, 119); push(code, 8)       // cmp rsi, [rdi+8]
+    push(code, 125); push(code, 8)
+    push(code, 72); push(code, 139); push(code, 7)                       // mov rax, [rdi]
+    push(code, 72); push(code, 139); push(code, 4); push(code, 240)      // mov rax, [rax+rsi*8]
+    push(code, 195)
+    push(code, 49); push(code, 192); push(code, 195)
+
+    // __rt_vec_set(rdi = v, rsi = i, rdx = val) -> 0
+    map_set_i64(fn_off, "__rt_vec_set", len(code))
+    push(code, 72); push(code, 133); push(code, 255)
+    push(code, 116); push(code, 18)
+    push(code, 72); push(code, 133); push(code, 246)
+    push(code, 120); push(code, 13)
+    push(code, 72); push(code, 59); push(code, 119); push(code, 8)
+    push(code, 125); push(code, 7)
+    push(code, 72); push(code, 139); push(code, 7)
+    push(code, 72); push(code, 137); push(code, 20); push(code, 240)     // mov [rax+rsi*8], rdx
+    push(code, 49); push(code, 192); push(code, 195)
+
+    // __rt_vec_pop(rdi = v) -> rax
+    map_set_i64(fn_off, "__rt_vec_pop", len(code))
+    push(code, 72); push(code, 133); push(code, 255)
+    push(code, 116); push(code, 24)
+    push(code, 72); push(code, 139); push(code, 71); push(code, 8)
+    push(code, 72); push(code, 133); push(code, 192)
+    push(code, 126); push(code, 15)
+    push(code, 72); push(code, 255); push(code, 200)                     // dec rax
+    push(code, 72); push(code, 137); push(code, 71); push(code, 8)
+    push(code, 72); push(code, 139); push(code, 15)                      // mov rcx, [rdi]
+    push(code, 72); push(code, 139); push(code, 4); push(code, 193)      // mov rax, [rcx+rax*8]
+    push(code, 195)
+    push(code, 49); push(code, 192); push(code, 195)
+
+    // __rt_vec_push(rdi = v, rsi = val) -> 0 (auto-grows cap*2)
+    map_set_i64(fn_off, "__rt_vec_push", len(code))
+    push(code, 83); push(code, 65); push(code, 84)                       // push rbx; push r12
+    push(code, 72); push(code, 131); push(code, 236); push(code, 8)      // sub rsp, 8 (16B align)
+    push(code, 72); push(code, 137); push(code, 251)                     // mov rbx, rdi
+    push(code, 73); push(code, 137); push(code, 244)                     // mov r12, rsi
+    push(code, 72); push(code, 133); push(code, 219)                     // test rbx, rbx
+    push(code, 116); let lvp_done = len(code); push(code, 0)
+    push(code, 72); push(code, 139); push(code, 67); push(code, 8)       // mov rax, [rbx+8]
+    push(code, 72); push(code, 59); push(code, 67); push(code, 16)       // cmp rax, [rbx+16]
+    push(code, 124); let lvp_store = len(code); push(code, 0)            // jl store
+    push(code, 72); push(code, 139); push(code, 123); push(code, 16)     // mov rdi, [rbx+16]
+    push(code, 72); push(code, 133); push(code, 255)
+    push(code, 117); push(code, 5)
+    push(code, 191); code = x64_u32_le(code, 4)
+    push(code, 72); push(code, 209); push(code, 231)                     // shl rdi, 1
+    push(code, 72); push(code, 137); push(code, 123); push(code, 16)
+    push(code, 72); push(code, 193); push(code, 231); push(code, 3)      // shl rdi, 3
+    push(code, 232); let lvp_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvp_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 72); push(code, 139); push(code, 51)                      // mov rsi, [rbx]
+    push(code, 72); push(code, 139); push(code, 75); push(code, 8)       // mov rcx, [rbx+8]
+    push(code, 72); push(code, 137); push(code, 3)                       // mov [rbx], rax
+    push(code, 72); push(code, 133); push(code, 201)                     // test rcx, rcx
+    push(code, 116); let lvp_s2 = len(code); push(code, 0)
+    push(code, 49); push(code, 210)                                      // xor edx, edx
+    let lvp_cp = len(code)
+    push(code, 76); push(code, 139); push(code, 4); push(code, 214)      // mov r8, [rsi+rdx*8]
+    push(code, 76); push(code, 137); push(code, 4); push(code, 208)      // mov [rax+rdx*8], r8
+    push(code, 72); push(code, 255); push(code, 194)                     // inc rdx
+    push(code, 72); push(code, 57); push(code, 202)                      // cmp rdx, rcx
+    push(code, 124); push(code, 256 - ((len(code) + 1) - lvp_cp))
+    let lvp_st_at = len(code)
+    code[lvp_store] = lvp_st_at - (lvp_store + 1)
+    code[lvp_s2] = lvp_st_at - (lvp_s2 + 1)
+    push(code, 72); push(code, 139); push(code, 67); push(code, 8)
+    push(code, 72); push(code, 139); push(code, 11)
+    push(code, 76); push(code, 137); push(code, 36); push(code, 193)     // mov [rcx+rax*8], r12
+    push(code, 72); push(code, 255); push(code, 192)
+    push(code, 72); push(code, 137); push(code, 67); push(code, 8)
+    code[lvp_done] = len(code) - (lvp_done + 1)
+    push(code, 49); push(code, 192)
+    push(code, 72); push(code, 131); push(code, 196); push(code, 8)
+    push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+    // __rt_vec_clone(rdi = v) -> rax
+    map_set_i64(fn_off, "__rt_vec_clone", len(code))
+    push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85) // push rbx, r12, r13
+    push(code, 72); push(code, 137); push(code, 251)
+    push(code, 72); push(code, 133); push(code, 219)
+    push(code, 117); let lvc_nz = len(code); push(code, 0)
+    push(code, 232); let lvc_nw = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvc_nw, map_get_i64(fn_off, "__rt_vec_new"))
+    push(code, 235); let lvc_ret = len(code); push(code, 0)
+    code[lvc_nz] = len(code) - (lvc_nz + 1)
+    push(code, 191); code = x64_u32_le(code, 24)
+    push(code, 232); let lvc_a1 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvc_a1, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 73); push(code, 137); push(code, 196)                     // mov r12, rax
+    push(code, 76); push(code, 139); push(code, 107); push(code, 8)      // mov r13, [rbx+8]
+    push(code, 77); push(code, 137); push(code, 108); push(code, 36); push(code, 8) // mov [r12+8], r13
+    push(code, 72); push(code, 139); push(code, 123); push(code, 16)     // mov rdi, [rbx+16]
+    push(code, 72); push(code, 131); push(code, 255); push(code, 8)      // cmp rdi, 8
+    push(code, 125); push(code, 5)
+    push(code, 191); code = x64_u32_le(code, 8)
+    push(code, 73); push(code, 137); push(code, 124); push(code, 36); push(code, 16) // mov [r12+16], rdi
+    push(code, 72); push(code, 193); push(code, 231); push(code, 3)
+    push(code, 232); let lvc_a2 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lvc_a2, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 73); push(code, 137); push(code, 4); push(code, 36)       // mov [r12], rax
+    push(code, 72); push(code, 139); push(code, 51)                      // mov rsi, [rbx]
+    push(code, 49); push(code, 210)
+    push(code, 77); push(code, 133); push(code, 237)                     // test r13, r13
+    push(code, 126); let lvc_dn = len(code); push(code, 0)
+    let lvc_cp = len(code)
+    push(code, 76); push(code, 139); push(code, 4); push(code, 214)
+    push(code, 76); push(code, 137); push(code, 4); push(code, 208)
+    push(code, 72); push(code, 255); push(code, 194)
+    push(code, 76); push(code, 57); push(code, 234)                      // cmp rdx, r13
+    push(code, 124); push(code, 256 - ((len(code) + 1) - lvc_cp))
+    code[lvc_dn] = len(code) - (lvc_dn + 1)
+    push(code, 76); push(code, 137); push(code, 224)                     // mov rax, r12
+    code[lvc_ret] = len(code) - (lvc_ret + 1)
+    push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
     return code
 }
 
@@ -16392,8 +16540,8 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" {
-                        fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string ops supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                        fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -16951,8 +17099,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" {
-                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/heap ops supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -17284,6 +17432,158 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 76); push(code, 137); push(code, 200)                     // mov rax, r9
         push(code, 72); push(code, 131); push(code, 196); push(code, 32)     // add rsp, 32
         push(code, 91); push(code, 195)                                      // pop rbx; ret
+
+        // __rt_vec_new() -> rax (MS x64 ABI, {data, len, cap}, cap=8)
+        map_set_i64(fn_off, "__rt_vec_new", len(code))
+        push(code, 83)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 32)
+        push(code, 185); code = x64_u32_le(code, 24)
+        push(code, 232); let wvn_a1 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvn_a1, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 72); push(code, 137); push(code, 195)
+        push(code, 185); code = x64_u32_le(code, 64)
+        push(code, 232); let wvn_a2 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvn_a2, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 72); push(code, 137); push(code, 3)
+        push(code, 72); push(code, 199); push(code, 67); push(code, 8); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 199); push(code, 67); push(code, 16); code = x64_u32_le(code, 8)
+        push(code, 72); push(code, 137); push(code, 216)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 32)
+        push(code, 91); push(code, 195)
+
+        // __rt_vec_len(rcx = v) -> rax
+        map_set_i64(fn_off, "__rt_vec_len", len(code))
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 116); push(code, 5)
+        push(code, 72); push(code, 139); push(code, 65); push(code, 8)
+        push(code, 195)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_vec_get(rcx = v, rdx = i) -> rax
+        map_set_i64(fn_off, "__rt_vec_get", len(code))
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 116); push(code, 19)
+        push(code, 72); push(code, 133); push(code, 210)
+        push(code, 120); push(code, 14)
+        push(code, 72); push(code, 59); push(code, 81); push(code, 8)
+        push(code, 125); push(code, 8)
+        push(code, 72); push(code, 139); push(code, 1)
+        push(code, 72); push(code, 139); push(code, 4); push(code, 208)
+        push(code, 195)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_vec_set(rcx = v, rdx = i, r8 = val) -> 0
+        map_set_i64(fn_off, "__rt_vec_set", len(code))
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 116); push(code, 18)
+        push(code, 72); push(code, 133); push(code, 210)
+        push(code, 120); push(code, 13)
+        push(code, 72); push(code, 59); push(code, 81); push(code, 8)
+        push(code, 125); push(code, 7)
+        push(code, 72); push(code, 139); push(code, 1)
+        push(code, 76); push(code, 137); push(code, 4); push(code, 208)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_vec_pop(rcx = v) -> rax
+        map_set_i64(fn_off, "__rt_vec_pop", len(code))
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 116); push(code, 24)
+        push(code, 72); push(code, 139); push(code, 65); push(code, 8)
+        push(code, 72); push(code, 133); push(code, 192)
+        push(code, 126); push(code, 15)
+        push(code, 72); push(code, 255); push(code, 200)
+        push(code, 72); push(code, 137); push(code, 65); push(code, 8)
+        push(code, 72); push(code, 139); push(code, 9)
+        push(code, 72); push(code, 139); push(code, 4); push(code, 193)
+        push(code, 195)
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_vec_push(rcx = v, rdx = val) -> 0 (uses volatile r9 instead of callee-saved rsi!)
+        map_set_i64(fn_off, "__rt_vec_push", len(code))
+        push(code, 83); push(code, 65); push(code, 84)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40)
+        push(code, 72); push(code, 137); push(code, 203)
+        push(code, 73); push(code, 137); push(code, 212)
+        push(code, 72); push(code, 133); push(code, 219)
+        push(code, 116); let wvp_done = len(code); push(code, 0)
+        push(code, 72); push(code, 139); push(code, 67); push(code, 8)
+        push(code, 72); push(code, 59); push(code, 67); push(code, 16)
+        push(code, 124); let wvp_store = len(code); push(code, 0)
+        push(code, 72); push(code, 139); push(code, 75); push(code, 16)
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 117); push(code, 5)
+        push(code, 185); code = x64_u32_le(code, 4)
+        push(code, 72); push(code, 209); push(code, 225)
+        push(code, 72); push(code, 137); push(code, 75); push(code, 16)
+        push(code, 72); push(code, 193); push(code, 225); push(code, 3)
+        push(code, 232); let wvp_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvp_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 76); push(code, 139); push(code, 11)                      // mov r9, [rbx]
+        push(code, 72); push(code, 139); push(code, 75); push(code, 8)       // mov rcx, [rbx+8]
+        push(code, 72); push(code, 137); push(code, 3)
+        push(code, 72); push(code, 133); push(code, 201)
+        push(code, 116); let wvp_s2 = len(code); push(code, 0)
+        push(code, 49); push(code, 210)
+        let wvp_cp = len(code)
+        push(code, 77); push(code, 139); push(code, 4); push(code, 209)      // mov r8, [r9+rdx*8]
+        push(code, 76); push(code, 137); push(code, 4); push(code, 208)      // mov [rax+rdx*8], r8
+        push(code, 72); push(code, 255); push(code, 194)
+        push(code, 72); push(code, 57); push(code, 202)
+        push(code, 124); push(code, 256 - ((len(code) + 1) - wvp_cp))
+        let wvp_st_at = len(code)
+        code[wvp_store] = wvp_st_at - (wvp_store + 1)
+        code[wvp_s2] = wvp_st_at - (wvp_s2 + 1)
+        push(code, 72); push(code, 139); push(code, 67); push(code, 8)
+        push(code, 72); push(code, 139); push(code, 11)
+        push(code, 76); push(code, 137); push(code, 36); push(code, 193)
+        push(code, 72); push(code, 255); push(code, 192)
+        push(code, 72); push(code, 137); push(code, 67); push(code, 8)
+        code[wvp_done] = len(code) - (wvp_done + 1)
+        push(code, 49); push(code, 192)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_vec_clone(rcx = v) -> rax (MS x64 ABI, uses volatile r9)
+        map_set_i64(fn_off, "__rt_vec_clone", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 32)
+        push(code, 72); push(code, 137); push(code, 203)
+        push(code, 72); push(code, 133); push(code, 219)
+        push(code, 117); let wvc_nz = len(code); push(code, 0)
+        push(code, 232); let wvc_nw = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvc_nw, map_get_i64(fn_off, "__rt_vec_new"))
+        push(code, 235); let wvc_ret = len(code); push(code, 0)
+        code[wvc_nz] = len(code) - (wvc_nz + 1)
+        push(code, 185); code = x64_u32_le(code, 24)
+        push(code, 232); let wvc_a1 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvc_a1, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 196)
+        push(code, 76); push(code, 139); push(code, 107); push(code, 8)
+        push(code, 77); push(code, 137); push(code, 108); push(code, 36); push(code, 8)
+        push(code, 72); push(code, 139); push(code, 75); push(code, 16)
+        push(code, 72); push(code, 131); push(code, 249); push(code, 8)
+        push(code, 125); push(code, 5)
+        push(code, 185); code = x64_u32_le(code, 8)
+        push(code, 73); push(code, 137); push(code, 76); push(code, 36); push(code, 16)
+        push(code, 72); push(code, 193); push(code, 225); push(code, 3)
+        push(code, 232); let wvc_a2 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wvc_a2, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 4); push(code, 36)
+        push(code, 76); push(code, 139); push(code, 11)                      // mov r9, [rbx]
+        push(code, 49); push(code, 210)
+        push(code, 77); push(code, 133); push(code, 237)
+        push(code, 126); let wvc_dn = len(code); push(code, 0)
+        let wvc_cp = len(code)
+        push(code, 77); push(code, 139); push(code, 4); push(code, 209)      // mov r8, [r9+rdx*8]
+        push(code, 76); push(code, 137); push(code, 4); push(code, 208)
+        push(code, 72); push(code, 255); push(code, 194)
+        push(code, 76); push(code, 57); push(code, 234)
+        push(code, 124); push(code, 256 - ((len(code) + 1) - wvc_cp))
+        code[wvc_dn] = len(code) - (wvc_dn + 1)
+        push(code, 76); push(code, 137); push(code, 224)
+        code[wvc_ret] = len(code) - (wvc_ret + 1)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 32)
+        push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)
