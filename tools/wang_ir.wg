@@ -1255,6 +1255,10 @@ fn ir_map_rt(name: str) -> str {
     }
     if name == "time_ms" { return "__rt_time_ms" }
     if name == "env_get" { return "__rt_env_get" }
+    if name == "net_tcp_connect" { return "__rt_net_tcp_connect" }
+    if name == "net_tcp_send" { return "__rt_net_tcp_send" }
+    if name == "net_tcp_recv" { return "__rt_net_tcp_recv" }
+    if name == "net_tcp_close" { return "__rt_net_tcp_close" }
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
     if name == "pop" { return "__rt_vec_pop" }
@@ -1318,7 +1322,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "f64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
+    if name == "arg" || name == "env_get" || name == "net_tcp_recv" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "f64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
         return 1
     }
     return 0
@@ -10458,6 +10462,226 @@ fn emit_runtime_routines(st: i64) -> void {
     let _fcx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _fcx2 = ac_emit(st, arm_ret())
 
+    // __rt_net_tcp_connect(host_ipv4: x0, port: x1) -> fd: x0 (-1 on failure)
+    // Pure zero-libc syscalls; parses strict IPv4 dotted-quad (a.b.c.d) directly into sockaddr_in.
+    ac_reg_fn(st, "__rt_net_tcp_connect")
+    let _nc0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _nc1 = ac_emit(st, arm_sub_sp(32))
+    let _nc2 = ac_emit(st, arm_str_slot(31, 31, 0))   // sockaddr_in[0..7] = 0
+    let _nc3 = ac_emit(st, arm_str_slot(31, 31, 1))   // sockaddr_in[8..15] = 0
+    let _nc4 = ac_emit(st, arm_str_slot(0, 31, 2))    // save host ptr
+    let _nc5 = ac_emit(st, arm_str_slot(1, 31, 3))    // save port
+    // Check host != null && 1 <= port <= 65535
+    let nc_h0 = ac_emit(st, arm_cbz(0, 0))
+    let _nc6 = ac_emit(st, arm_cmp_imm(1, 1))
+    let nc_p1 = ac_emit(st, arm_b_cond(11, 0))        // b.lt fail
+    ac_imm64(st, 9, 65535)
+    let _nc7 = ac_emit(st, arm_cmp_reg(1, 9))
+    let nc_p2 = ac_emit(st, arm_b_cond(12, 0))        // b.gt fail
+    // sockaddr_in header: Darwin {len=16, family=2}, Linux {family_le=2}
+    if is_linux == 1 {
+        let _nl0 = ac_emit(st, arm_movz(9, 2))
+        let _nl1 = ac_emit(st, arm_movz(10, 0))
+        let _nl2 = ac_emit(st, arm_strb_idx(9, 31, 10))
+    } else {
+        let _nd0 = ac_emit(st, arm_movz(9, 16))
+        let _nd1 = ac_emit(st, arm_movz(10, 0))
+        let _nd2 = ac_emit(st, arm_strb_idx(9, 31, 10))
+        let _nd3 = ac_emit(st, arm_movz(9, 2))
+        let _nd4 = ac_emit(st, arm_movz(10, 1))
+        let _nd5 = ac_emit(st, arm_strb_idx(9, 31, 10))
+    }
+    // sin_port big-endian at [sp+2..sp+3]
+    let _np0 = ac_emit(st, arm_movz(15, 8))
+    let _np1 = ac_emit(st, arm_lsrv(9, 1, 15))
+    let _np2 = ac_emit(st, arm_movz(10, 2))
+    let _np3 = ac_emit(st, arm_strb_idx(9, 31, 10))
+    let _np4 = ac_emit(st, arm_movz(10, 3))
+    let _np5 = ac_emit(st, arm_strb_idx(1, 31, 10))
+    // Parse IPv4 dotted-quad into [sp+4..sp+7]
+    let _ntip0 = ac_emit(st, arm_movz(11, 0))           // i = 0 (index in host)
+    let _ntip1 = ac_emit(st, arm_movz(12, 0))           // oct = 0 (0..3)
+    let _ntip2 = ac_emit(st, arm_movz(15, 10))          // base 10
+    let nc_oct_lp = ac_pc(st)
+    let _ntip3 = ac_emit(st, arm_movz(13, 0))           // val = 0
+    let _ntip4 = ac_emit(st, arm_movz(14, 0))           // ndig = 0
+    let nc_dig_lp = ac_pc(st)
+    let _ntip5 = ac_emit(st, arm_ldrb_idx(9, 0, 11))    // ch = host[i]
+    let _ntip6 = ac_emit(st, arm_cmp_imm(9, 48))        // '0'
+    let nc_nd1 = ac_emit(st, arm_b_cond(11, 0))       // b.lt dig_end
+    let _ntip7 = ac_emit(st, arm_cmp_imm(9, 57))        // '9'
+    let nc_nd2 = ac_emit(st, arm_b_cond(12, 0))       // b.gt dig_end
+    let _ntip8 = ac_emit(st, arm_sub_imm(9, 9, 48))
+    let _ntip9 = ac_emit(st, arm_mul_reg(13, 13, 15))
+    let _ntipa = ac_emit(st, arm_add_reg(13, 13, 9))
+    let _ntipb = ac_emit(st, arm_cmp_imm(13, 255))
+    let nc_ov = ac_emit(st, arm_b_cond(12, 0))        // b.gt fail
+    let _ntipc = ac_emit(st, arm_add_imm(14, 14, 1))
+    let _ntipd = ac_emit(st, arm_add_imm(11, 11, 1))
+    let _ntipe = ac_emit(st, arm_b(nc_dig_lp - ac_pc(st)))
+    let nc_dig_end = ac_pc(st)
+    ac_patch(st, nc_nd1, arm_b_cond(11, nc_dig_end - nc_nd1))
+    ac_patch(st, nc_nd2, arm_b_cond(12, nc_dig_end - nc_nd2))
+    let nc_no_d = ac_emit(st, arm_cbz(14, 0))         // require >= 1 digit
+    let _ntipf = ac_emit(st, arm_add_imm(10, 12, 4))    // sp + 4 + oct
+    let _ntipg = ac_emit(st, arm_strb_idx(13, 31, 10))
+    let _ntiph = ac_emit(st, arm_ldrb_idx(9, 0, 11))    // delimiter
+    let _ntipi = ac_emit(st, arm_cmp_imm(12, 3))
+    let nc_last = ac_emit(st, arm_b_cond(0, 0))       // b.eq check_nul
+    let _ntipj = ac_emit(st, arm_cmp_imm(9, 46))        // '.'
+    let nc_ndot = ac_emit(st, arm_b_cond(1, 0))       // b.ne fail
+    let _ntipk = ac_emit(st, arm_add_imm(11, 11, 1))
+    let _ntipl = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _ntipm = ac_emit(st, arm_b(nc_oct_lp - ac_pc(st)))
+    let nc_chk_nul = ac_pc(st)
+    ac_patch(st, nc_last, arm_b_cond(0, nc_chk_nul - nc_last))
+    let _ntipn = ac_emit(st, arm_cmp_imm(9, 0))
+    let nc_nnul = ac_emit(st, arm_b_cond(1, 0))       // b.ne fail
+    // SYS_socket(AF_INET=2, SOCK_STREAM=1, 0)
+    let _sk0 = ac_emit(st, arm_movz(0, 2))
+    let _sk1 = ac_emit(st, arm_movz(1, 1))
+    let _sk2 = ac_emit(st, arm_movz(2, 0))
+    if is_linux == 1 { let _sk3 = ac_emit(st, arm_movz(sys_reg, 198)) }
+    else { let _sk3 = ac_emit(st, arm_movz(sys_reg, 97)) }
+    let _sk4 = ac_emit(st, svc_insn)
+    let nc_sk_e = emit_sys_err_branch(st)
+    let _sk5 = ac_emit(st, arm_str_slot(0, 31, 2))    // save fd in slot 2
+    // SYS_connect(fd, sp, 16)
+    let _ntcn0 = ac_emit(st, arm_add_imm(1, 31, 0))
+    let _ntcn1 = ac_emit(st, arm_movz(2, 16))
+    if is_linux == 1 { let _ntcn2 = ac_emit(st, arm_movz(sys_reg, 203)) }
+    else { let _ntcn2 = ac_emit(st, arm_movz(sys_reg, 98)) }
+    let _ntcn3 = ac_emit(st, svc_insn)
+    let nc_cn_e = emit_sys_err_branch(st)
+    let _ntcn4 = ac_emit(st, arm_ldr_slot(0, 31, 2))    // return fd
+    let nc_done = ac_emit(st, arm_b(0))
+    let nc_cn_fail = ac_pc(st)
+    patch_sys_err_branch(st, nc_cn_e, nc_cn_fail)
+    let _cf0 = ac_emit(st, arm_ldr_slot(0, 31, 2))
+    let _cf1 = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _cf2 = ac_emit(st, svc_insn)
+    let nc_fail = ac_pc(st)
+    ac_patch(st, nc_h0, arm_cbz(0, nc_fail - nc_h0))
+    ac_patch(st, nc_p1, arm_b_cond(11, nc_fail - nc_p1))
+    ac_patch(st, nc_p2, arm_b_cond(12, nc_fail - nc_p2))
+    ac_patch(st, nc_ov, arm_b_cond(12, nc_fail - nc_ov))
+    ac_patch(st, nc_no_d, arm_cbz(14, nc_fail - nc_no_d))
+    ac_patch(st, nc_ndot, arm_b_cond(1, nc_fail - nc_ndot))
+    ac_patch(st, nc_nnul, arm_b_cond(1, nc_fail - nc_nnul))
+    patch_sys_err_branch(st, nc_sk_e, nc_fail)
+    ac_imm64(st, 0, -1)
+    ac_patch(st, nc_done, arm_b(ac_pc(st) - nc_done))
+    let _ncx0 = ac_emit(st, arm_add_sp(32))
+    let _ncx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _ncx2 = ac_emit(st, arm_ret())
+
+    // __rt_net_tcp_send(fd: x0, data: x1) -> bytes_sent: x0 (-1 on failure)
+    ac_reg_fn(st, "__rt_net_tcp_send")
+    let _ns0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _ns1 = ac_emit(st, arm_sub_sp(32))
+    let _ns2 = ac_emit(st, arm_cmp_reg(0, 31))
+    let ns_bad1 = ac_emit(st, arm_b_cond(11, 0))
+    let ns_bad2 = ac_emit(st, arm_cbz(1, 0))
+    let _ns3 = ac_emit(st, arm_str_slot(0, 31, 0))    // fd
+    let _ns4 = ac_emit(st, arm_str_slot(1, 31, 1))    // data ptr
+    let _ns5 = ac_emit(st, arm_mov_reg(0, 1))
+    let bl_nsl = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_nsl, "__rt_strlen", 0)
+    let _ns6 = ac_emit(st, arm_str_slot(0, 31, 2))    // remaining len
+    let _ns7 = ac_emit(st, arm_str_slot(31, 31, 3))   // total sent = 0
+    let ns_lp = ac_pc(st)
+    let _ns8 = ac_emit(st, arm_ldr_slot(2, 31, 2))
+    let ns_ok = ac_emit(st, arm_cbz(2, 0))
+    let _ns9 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _nsa = ac_emit(st, arm_ldr_slot(1, 31, 1))
+    let _nsb = ac_emit(st, arm_movz(sys_reg, sys_write))
+    let _nsc = ac_emit(st, svc_insn)
+    let ns_err = emit_sys_err_branch(st)
+    let _nsd = ac_emit(st, arm_cmp_imm(0, 0))
+    let ns_zero = ac_emit(st, arm_b_cond(13, 0))      // b.le fail
+    let _nse = ac_emit(st, arm_ldr_slot(9, 31, 1))
+    let _nsf = ac_emit(st, arm_add_reg(9, 9, 0))
+    let _nsg = ac_emit(st, arm_str_slot(9, 31, 1))
+    let _nsh = ac_emit(st, arm_ldr_slot(9, 31, 2))
+    let _nsi = ac_emit(st, arm_sub_reg(9, 9, 0))
+    let _nsj = ac_emit(st, arm_str_slot(9, 31, 2))
+    let _nsk = ac_emit(st, arm_ldr_slot(9, 31, 3))
+    let _nsl = ac_emit(st, arm_add_reg(9, 9, 0))
+    let _nsm = ac_emit(st, arm_str_slot(9, 31, 3))
+    let _nsn = ac_emit(st, arm_b(ns_lp - ac_pc(st)))
+    ac_patch(st, ns_ok, arm_cbz(2, ac_pc(st) - ns_ok))
+    let _nso = ac_emit(st, arm_ldr_slot(0, 31, 3))
+    let ns_end = ac_emit(st, arm_b(0))
+    let ns_fail = ac_pc(st)
+    ac_patch(st, ns_bad1, arm_b_cond(11, ns_fail - ns_bad1))
+    ac_patch(st, ns_bad2, arm_cbz(1, ns_fail - ns_bad2))
+    patch_sys_err_branch(st, ns_err, ns_fail)
+    ac_patch(st, ns_zero, arm_b_cond(13, ns_fail - ns_zero))
+    ac_imm64(st, 0, -1)
+    ac_patch(st, ns_end, arm_b(ac_pc(st) - ns_end))
+    let _nsx0 = ac_emit(st, arm_add_sp(32))
+    let _nsx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _nsx2 = ac_emit(st, arm_ret())
+
+    // __rt_net_tcp_recv(fd: x0, max_bytes: x1) -> str: x0 ("" on EOF/error)
+    ac_reg_fn(st, "__rt_net_tcp_recv")
+    let _nr0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _nr1 = ac_emit(st, arm_sub_sp(32))
+    let _nr2 = ac_emit(st, arm_cmp_reg(0, 31))
+    let nr_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _nr3 = ac_emit(st, arm_str_slot(0, 31, 0))    // fd
+    // Clamp max_bytes to [1, 65536]
+    let _nr4 = ac_emit(st, arm_cmp_imm(1, 1))
+    let nr_d1 = ac_emit(st, arm_b_cond(10, 0))        // b.ge ok_lo
+    let _nr5 = ac_emit(st, arm_movz(1, 4096))
+    ac_patch(st, nr_d1, arm_b_cond(10, ac_pc(st) - nr_d1))
+    ac_imm64(st, 9, 65536)
+    let _nr6 = ac_emit(st, arm_cmp_reg(1, 9))
+    let nr_d2 = ac_emit(st, arm_b_cond(13, 0))        // b.le ok_hi
+    let _nr7 = ac_emit(st, arm_mov_reg(1, 9))
+    ac_patch(st, nr_d2, arm_b_cond(13, ac_pc(st) - nr_d2))
+    let _nr8 = ac_emit(st, arm_str_slot(1, 31, 1))    // save max_bytes
+    let _nr9 = ac_emit(st, arm_add_imm(0, 1, 1))      // alloc max_bytes + 1
+    let bl_nra = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_nra, "__rt_alloc", 0)
+    let _nra = ac_emit(st, arm_str_slot(0, 31, 2))    // save buf
+    let _nrb = ac_emit(st, arm_mov_reg(1, 0))
+    let _nrc = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _nrd = ac_emit(st, arm_ldr_slot(2, 31, 1))
+    let _nre = ac_emit(st, arm_movz(sys_reg, sys_read))
+    let _nrf = ac_emit(st, svc_insn)
+    let nr_err = emit_sys_err_branch(st)
+    let _nrg = ac_emit(st, arm_cmp_imm(0, 0))
+    let nr_eof = ac_emit(st, arm_b_cond(13, 0))       // b.le eof
+    let _nrh = ac_emit(st, arm_ldr_slot(9, 31, 2))
+    let _nri = ac_emit(st, arm_strb_idx(31, 9, 0))    // buf[n] = '\0'
+    let _nrj = ac_emit(st, arm_mov_reg(0, 9))
+    let nr_done = ac_emit(st, arm_b(0))
+    let nr_empty = ac_pc(st)
+    ac_patch(st, nr_bad, arm_b_cond(11, nr_empty - nr_bad))
+    patch_sys_err_branch(st, nr_err, nr_empty)
+    ac_patch(st, nr_eof, arm_b_cond(13, nr_empty - nr_eof))
+    ac_emit_adr_empty(st, 0)
+    ac_patch(st, nr_done, arm_b(ac_pc(st) - nr_done))
+    let _nrx0 = ac_emit(st, arm_add_sp(32))
+    let _nrx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _nrx2 = ac_emit(st, arm_ret())
+
+    // __rt_net_tcp_close(fd: x0) -> i64: x0 (0 ok, -1 err)
+    ac_reg_fn(st, "__rt_net_tcp_close")
+    let _ntcl0 = ac_emit(st, arm_cmp_reg(0, 31))
+    let cl_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _ntcl1 = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _ntcl2 = ac_emit(st, svc_insn)
+    let cl_err = emit_sys_err_branch(st)
+    let _ntcl3 = ac_emit(st, arm_movz(0, 0))
+    let _ntcl4 = ac_emit(st, arm_ret())
+    let cl_fail = ac_pc(st)
+    ac_patch(st, cl_bad, arm_b_cond(11, cl_fail - cl_bad))
+    patch_sys_err_branch(st, cl_err, cl_fail)
+    ac_imm64(st, 0, -1)
+    let _ntcl5 = ac_emit(st, arm_ret())
+
     // __rt_fs_count_lines(path: x0) -> i64: x0 (64KB streaming read + 8-byte SWAR newline skip, zero heap growth!)
     ac_reg_fn(st, "__rt_fs_count_lines")
     let _fcl0 = ac_emit(st, arm_stp_fp_lr_pre())
@@ -18934,6 +19158,189 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 72); push(code, 131); push(code, 196); push(code, 16) // add rsp, 16
     push(code, 195)
 
+    // __rt_net_tcp_connect(rdi = host_ipv4, rsi = port) -> rax (fd or -1)
+    map_set_i64(fn_off, "__rt_net_tcp_connect", len(code))
+    push(code, 65); push(code, 84)                                   // push r12
+    push(code, 72); push(code, 131); push(code, 236); push(code, 16) // sub rsp, 16 (sockaddr_in)
+    push(code, 72); push(code, 199); push(code, 4); push(code, 36); code = x64_u32_le(code, 0)         // qword [rsp] = 0
+    push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 8); code = x64_u32_le(code, 0) // qword [rsp+8] = 0
+    push(code, 72); push(code, 133); push(code, 255)                 // test rdi, rdi
+    let lnc_f1 = len(code); push(code, 15); push(code, 132); code = x64_u32_le(code, 0) // je fail
+    push(code, 72); push(code, 131); push(code, 254); push(code, 1)  // cmp rsi, 1
+    let lnc_f2 = len(code); push(code, 15); push(code, 140); code = x64_u32_le(code, 0) // jl fail
+    push(code, 72); push(code, 129); push(code, 254); code = x64_u32_le(code, 65535)    // cmp rsi, 65535
+    let lnc_f3 = len(code); push(code, 15); push(code, 143); code = x64_u32_le(code, 0) // jg fail
+    // sin_family = AF_INET (2 LE), sin_port = BE
+    push(code, 198); push(code, 4); push(code, 36); push(code, 2)    // mov byte [rsp], 2
+    push(code, 137); push(code, 240)                                 // mov eax, esi
+    push(code, 193); push(code, 232); push(code, 8)                  // shr eax, 8
+    push(code, 136); push(code, 68); push(code, 36); push(code, 2)   // mov [rsp+2], al
+    push(code, 137); push(code, 240)                                 // mov eax, esi
+    push(code, 136); push(code, 68); push(code, 36); push(code, 3)   // mov [rsp+3], al
+    // Parse IPv4 dotted-quad into [rsp+4..rsp+7]
+    push(code, 49); push(code, 201)                                  // xor ecx, ecx (oct=0)
+    push(code, 73); push(code, 137); push(code, 252)                 // mov r12, rdi (cursor)
+    let lnc_oct = len(code)
+    push(code, 49); push(code, 192)                                  // xor eax, eax (val=0)
+    push(code, 49); push(code, 210)                                  // xor edx, edx (ndig=0)
+    let lnc_dig = len(code)
+    push(code, 65); push(code, 15); push(code, 182); push(code, 52); push(code, 36) // movzx esi, byte [r12]
+    push(code, 131); push(code, 238); push(code, 48)                 // sub esi, '0'
+    push(code, 131); push(code, 254); push(code, 9)                  // cmp esi, 9
+    let lnc_de = len(code); push(code, 119); push(code, 0)           // ja dig_end
+    push(code, 107); push(code, 192); push(code, 10)                 // imul eax, eax, 10
+    push(code, 1); push(code, 240)                                   // add eax, esi
+    push(code, 61); code = x64_u32_le(code, 255)                     // cmp eax, 255
+    let lnc_f4 = len(code); push(code, 15); push(code, 135); code = x64_u32_le(code, 0) // ja fail
+    push(code, 255); push(code, 194)                                 // inc edx
+    push(code, 73); push(code, 255); push(code, 196)                 // inc r12
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lnc_dig))   // jmp dig
+    code[lnc_de + 1] = len(code) - (lnc_de + 2)
+    push(code, 133); push(code, 210)                                 // test edx, edx
+    let lnc_f5 = len(code); push(code, 15); push(code, 132); code = x64_u32_le(code, 0) // je fail
+    push(code, 136); push(code, 68); push(code, 12); push(code, 4)   // mov [rsp+rcx+4], al
+    push(code, 65); push(code, 15); push(code, 182); push(code, 52); push(code, 36) // movzx esi, byte [r12]
+    push(code, 131); push(code, 249); push(code, 3)                  // cmp ecx, 3
+    let lnc_last = len(code); push(code, 116); push(code, 0)         // je check_nul
+    push(code, 131); push(code, 254); push(code, 46)                 // cmp esi, '.'
+    let lnc_f6 = len(code); push(code, 15); push(code, 133); code = x64_u32_le(code, 0) // jne fail
+    push(code, 73); push(code, 255); push(code, 196)                 // inc r12
+    push(code, 255); push(code, 193)                                 // inc ecx
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lnc_oct))   // jmp oct
+    code[lnc_last + 1] = len(code) - (lnc_last + 2)
+    push(code, 133); push(code, 246)                                 // test esi, esi
+    let lnc_f7 = len(code); push(code, 15); push(code, 133); code = x64_u32_le(code, 0) // jne fail
+    // SYS_socket(2, 1, 0)
+    push(code, 191); code = x64_u32_le(code, 2)
+    push(code, 190); code = x64_u32_le(code, 1)
+    push(code, 49); push(code, 210)
+    push(code, 184); code = x64_u32_le(code, 41)
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)                 // test rax, rax
+    let lnc_f8 = len(code); push(code, 15); push(code, 136); code = x64_u32_le(code, 0) // js fail
+    push(code, 73); push(code, 137); push(code, 196)                 // mov r12, rax (fd)
+    // SYS_connect(fd, rsp, 16)
+    push(code, 76); push(code, 137); push(code, 231)                 // mov rdi, r12
+    push(code, 72); push(code, 137); push(code, 230)                 // mov rsi, rsp
+    push(code, 186); code = x64_u32_le(code, 16)
+    push(code, 184); code = x64_u32_le(code, 42)
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)
+    let lnc_cf = len(code); push(code, 120); push(code, 0)           // js close_fail
+    push(code, 76); push(code, 137); push(code, 224)                 // mov rax, r12
+    let lnc_ok = len(code); push(code, 235); push(code, 0)           // jmp done
+    code[lnc_cf + 1] = len(code) - (lnc_cf + 2)
+    push(code, 76); push(code, 137); push(code, 231)                 // mov rdi, r12
+    push(code, 184); code = x64_u32_le(code, 3)                      // SYS_close
+    push(code, 15); push(code, 5)
+    let lnc_fail_off = len(code)
+    code = x64_patch_rel32(code, lnc_f1 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f2 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f3 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f4 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f5 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f6 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f7 + 2, lnc_fail_off)
+    code = x64_patch_rel32(code, lnc_f8 + 2, lnc_fail_off)
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1) // mov rax, -1
+    code[lnc_ok + 1] = len(code) - (lnc_ok + 2)
+    push(code, 72); push(code, 131); push(code, 196); push(code, 16) // add rsp, 16
+    push(code, 65); push(code, 92); push(code, 195)                  // pop r12; ret
+
+    // __rt_net_tcp_send(rdi = fd, rsi = data) -> rax (bytes sent or -1)
+    map_set_i64(fn_off, "__rt_net_tcp_send", len(code))
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86); push(code, 65); push(code, 87) // push r12..r15
+    push(code, 72); push(code, 133); push(code, 255)
+    let lns_f1 = len(code); push(code, 120); push(code, 0)           // js fail
+    push(code, 72); push(code, 133); push(code, 246)
+    let lns_f2 = len(code); push(code, 116); push(code, 0)           // je fail
+    push(code, 73); push(code, 137); push(code, 252)                 // r12 = fd
+    push(code, 73); push(code, 137); push(code, 245)                 // r13 = data
+    push(code, 72); push(code, 137); push(code, 247)                 // rdi = data
+    push(code, 232); let lns_sl = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lns_sl, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 73); push(code, 137); push(code, 198)                 // r14 = rem
+    push(code, 69); push(code, 49); push(code, 255)                  // r15 = total (0)
+    let lns_lp = len(code)
+    push(code, 77); push(code, 133); push(code, 246)                 // test r14, r14
+    let lns_ok = len(code); push(code, 126); push(code, 0)           // jle ok
+    push(code, 76); push(code, 137); push(code, 231)                 // rdi = r12
+    push(code, 76); push(code, 137); push(code, 238)                 // rsi = r13
+    push(code, 76); push(code, 137); push(code, 242)                 // rdx = r14
+    push(code, 184); code = x64_u32_le(code, 1)                      // SYS_write
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)
+    let lns_f3 = len(code); push(code, 126); push(code, 0)           // jle fail
+    push(code, 73); push(code, 1); push(code, 197)                   // add r13, rax
+    push(code, 73); push(code, 41); push(code, 198)                  // sub r14, rax
+    push(code, 73); push(code, 1); push(code, 199)                   // add r15, rax
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lns_lp))
+    code[lns_ok + 1] = len(code) - (lns_ok + 2)
+    push(code, 76); push(code, 137); push(code, 248)                 // mov rax, r15
+    let lns_dn = len(code); push(code, 235); push(code, 0)
+    let lns_fail_off = len(code)
+    code[lns_f1 + 1] = lns_fail_off - (lns_f1 + 2)
+    code[lns_f2 + 1] = lns_fail_off - (lns_f2 + 2)
+    code[lns_f3 + 1] = lns_fail_off - (lns_f3 + 2)
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+    code[lns_dn + 1] = len(code) - (lns_dn + 2)
+    push(code, 65); push(code, 95); push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+    // __rt_net_tcp_recv(rdi = fd, rsi = max_bytes) -> rax (NUL-terminated buf or "")
+    map_set_i64(fn_off, "__rt_net_tcp_recv", len(code))
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push r12..r14
+    push(code, 72); push(code, 133); push(code, 255)
+    let lnr_e1 = len(code); push(code, 120); push(code, 0)           // js empty
+    push(code, 73); push(code, 137); push(code, 252)                 // r12 = fd
+    push(code, 72); push(code, 131); push(code, 254); push(code, 1)
+    let lnr_lo = len(code); push(code, 125); push(code, 0)
+    push(code, 190); code = x64_u32_le(code, 4096)
+    code[lnr_lo + 1] = len(code) - (lnr_lo + 2)
+    push(code, 72); push(code, 129); push(code, 254); code = x64_u32_le(code, 65536)
+    let lnr_hi = len(code); push(code, 126); push(code, 0)
+    push(code, 190); code = x64_u32_le(code, 65536)
+    code[lnr_hi + 1] = len(code) - (lnr_hi + 2)
+    push(code, 73); push(code, 137); push(code, 245)                 // r13 = max_bytes
+    push(code, 72); push(code, 141); push(code, 126); push(code, 1)  // lea rdi, [rsi+1]
+    push(code, 232); let lnr_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lnr_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 73); push(code, 137); push(code, 198)                 // r14 = buf
+    push(code, 76); push(code, 137); push(code, 231)                 // rdi = r12
+    push(code, 76); push(code, 137); push(code, 246)                 // rsi = r14
+    push(code, 76); push(code, 137); push(code, 234)                 // rdx = r13
+    push(code, 49); push(code, 192)                                  // SYS_read = 0
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)
+    let lnr_e2 = len(code); push(code, 126); push(code, 0)           // jle empty
+    push(code, 67); push(code, 198); push(code, 4); push(code, 6); push(code, 0) // mov byte [r14+rax], 0
+    push(code, 76); push(code, 137); push(code, 240)                 // mov rax, r14
+    let lnr_dn = len(code); push(code, 235); push(code, 0)
+    let lnr_emp = len(code)
+    code[lnr_e1 + 1] = lnr_emp - (lnr_e1 + 2)
+    code[lnr_e2 + 1] = lnr_emp - (lnr_e2 + 2)
+    push(code, 191); code = x64_u32_le(code, 1)
+    push(code, 232); let lnr_a2 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lnr_a2, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 198); push(code, 0); push(code, 0)                    // mov byte [rax], 0
+    code[lnr_dn + 1] = len(code) - (lnr_dn + 2)
+    push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+    // __rt_net_tcp_close(rdi = fd) -> rax (0 ok, -1 err)
+    map_set_i64(fn_off, "__rt_net_tcp_close", len(code))
+    push(code, 72); push(code, 133); push(code, 255)
+    let lcl_f1 = len(code); push(code, 120); push(code, 0)           // js fail
+    push(code, 184); code = x64_u32_le(code, 3)                      // SYS_close
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)
+    let lcl_f2 = len(code); push(code, 120); push(code, 0)           // js fail
+    push(code, 49); push(code, 192)
+    push(code, 195)
+    let lcl_fail = len(code)
+    code[lcl_f1 + 1] = lcl_fail - (lcl_f1 + 2)
+    code[lcl_f2 + 1] = lcl_fail - (lcl_f2 + 2)
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+    push(code, 195)
+
     // __rt_read_all_stdin() -> rax (reads fd 0 up to 1MB-1 into NUL-terminated heap buf)
     map_set_i64(fn_off, "__rt_read_all_stdin", len(code))
     push(code, 65); push(code, 84); push(code, 65); push(code, 85)   // push r12; push r13
@@ -19191,7 +19598,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -21562,7 +21969,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
     var use_c_rt: i64 = 0
     if needs_str_rt == 1 || needs_rt_c == 1 { use_c_rt = 1 }
     var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
-    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\n#include <netdb.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
     out = out + "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n"
     out = out + "\n"
     out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
@@ -21627,6 +22034,10 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_fs_count_lines(long long p) { if (!p) return -1LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return -1LL; unsigned char buf[65536]; long long lines = 0, tot = 0; unsigned char last = 0; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { tot += r; last = buf[r - 1]; for (ssize_t i = 0; i < r; i++) lines += (buf[i] == '\\n'); } close(fd); if (tot > 0 && last != '\\n') lines++; return lines; }\n"
         out = out + "static long long wg_fn___rt_fs_cat(long long p) { if (!p) return 0LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return 0LL; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t w = write(1, buf, (size_t)r); (void)w; } close(fd); return 1LL; }\n"
         out = out + "static long long wg_fn___rt_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_connect(long long h, long long p) { const char *host = (const char *)h; if (!host || !*host || p <= 0 || p > 65535) return -1LL; char pb[16]; snprintf(pb, sizeof(pb), \"%lld\", p); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pb, &hints, &res) != 0 || !res) return -1LL; int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol); if (fd < 0 || connect(fd, res->ai_addr, res->ai_addrlen) != 0) { if (fd >= 0) close(fd); freeaddrinfo(res); return -1LL; } freeaddrinfo(res); return (long long)fd; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_send(long long fd, long long d) { const char *s = (const char *)d; if (fd < 0 || !s) return -1LL; size_t len = strlen(s), off = 0; while (off < len) { ssize_t w = write((int)fd, s + off, len - off); if (w <= 0) return -1LL; off += (size_t)w; } return (long long)off; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_recv(long long fd, long long m) { if (fd < 0) return (long long)\"\"; if (m <= 0) m = 4096; if (m > 65536) m = 65536; char *b = (char *)malloc((size_t)m + 1); ssize_t r = read((int)fd, b, (size_t)m); if (r <= 0) { b[0] = '\\0'; return (long long)b; } b[r] = '\\0'; return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_close(long long fd) { if (fd < 0) return -1LL; return close((int)fd) == 0 ? 0LL : -1LL; }\n"
         out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n"
         out = out + "static long long wg_last_rc = 0;\n"
         out = out + "static long long wg_fn___rt_proc_run(long long c) { if (!c) return (long long)\"\"; FILE *fp = popen((const char *)c, \"r\"); if (!fp) { wg_last_rc = -1; return (long long)\"\"; } size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), fp)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; wg_last_rc = (long long)pclose(fp); while (len > 0 && (b[len - 1] == '\\n' || b[len - 1] == '\\r')) b[--len] = '\\0'; return (long long)b; }\n"

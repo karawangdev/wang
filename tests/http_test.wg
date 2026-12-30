@@ -1,0 +1,52 @@
+import "../std/http.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    if args_count() < 2 {
+        print("usage: http_test <port>")
+        return 2
+    }
+    let port = arg(1)
+    let base = "http://127.0.0.1:" + port
+
+    // URL parsing
+    f = f + chk("url host", http_url_host(base + "/hello?x=1") == "127.0.0.1")
+    f = f + chk("url port", http_url_port(base + "/hello") == str_to_i64(port))
+    f = f + chk("url def port", http_url_port("http://127.0.0.1/a") == 80)
+    f = f + chk("url path", http_url_path(base + "/hello?x=1") == "/hello?x=1")
+
+    // GET
+    let rg = http_get_raw(base + "/ping")
+    f = f + chk("get status 200", http_status(rg) == 200)
+    f = f + chk("get header", http_header(rg, "x-wang") == "wave11")
+    f = f + chk("get body", http_body(rg) == "pong-wang")
+
+    // POST JSON
+    let rp = http_post_raw(base + "/echo", "{\"ok\":true}", "application/json")
+    f = f + chk("post status 201", http_status(rp) == 201)
+    f = f + chk("post body", http_body(rp) == "ECHO:{\"ok\":true}")
+
+    // Chunked transfer encoding
+    let rc = http_get_raw(base + "/chunked")
+    f = f + chk("chunked status", http_status(rc) == 200)
+    f = f + chk("chunked body", http_body(rc) == "hello-chunked-world")
+
+    // 404
+    let r4 = http_get_raw(base + "/missing")
+    f = f + chk("404 status", http_status(r4) == 404)
+
+    // Connection refused fails closed
+    let bad = net_tcp_connect("127.0.0.1", 1)
+    f = f + chk("refused fd < 0", bad < 0)
+
+    if f == 0 {
+        print("HTTP_TEST_ALL_PASS")
+    }
+    return f
+}

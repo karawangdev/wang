@@ -863,7 +863,49 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 40/40 PASS"
+          # Wave 11: std/json.wg, std/regex.wg, and live loopback TCP/HTTP (std/http.wg) on real linux-x86_64
+          /tmp/wang_ir tests/json_test.wg --target=linux-x86_64 -o /tmp/x64tests/jtest_elf >/dev/null
+          chmod +x /tmp/x64tests/jtest_elf
+          test "$(/tmp/x64tests/jtest_elf)" = "JSON_TEST_ALL_PASS" || { echo "FAIL linux-x86_64 std_json" >&2; exit 1; }
+          echo "PASS linux-x86_64 std_json"
+          /tmp/wang_ir tests/regex_test.wg --target=linux-x86_64 -o /tmp/x64tests/rxtest_elf >/dev/null
+          chmod +x /tmp/x64tests/rxtest_elf
+          test "$(/tmp/x64tests/rxtest_elf)" = "REGEX_TEST_ALL_PASS" || { echo "FAIL linux-x86_64 std_regex" >&2; exit 1; }
+          echo "PASS linux-x86_64 std_regex"
+          /tmp/wang_ir tests/http_test.wg --target=linux-x86_64 -o /tmp/x64tests/htest_elf >/dev/null
+          chmod +x /tmp/x64tests/htest_elf
+          python3 - /tmp/x64tests/htest_elf << 'PYEOF'
+          import http.server, subprocess, sys, threading
+          class H(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_GET(self):
+                  if self.path == "/ping":
+                      b = b"pong-wang"
+                      self.send_response(200); self.send_header("X-Wang", "wave11")
+                      self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+                  elif self.path == "/chunked":
+                      self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+                      for ch in (b"hello-", b"chunked-", b"world"):
+                          self.wfile.write(f"{len(ch):x}\r\n".encode() + ch + b"\r\n")
+                      self.wfile.write(b"0\r\n\r\n")
+                  else:
+                      b = b"nope"
+                      self.send_response(404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length", "0"))
+                  body = b"ECHO:" + self.rfile.read(n)
+                  self.send_response(201); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+          srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+          port = str(srv.server_address[1])
+          t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+          try:
+              out = subprocess.check_output([sys.argv[1], port], text=True).strip()
+              assert out == "HTTP_TEST_ALL_PASS", f"linux-x86_64 http got {out!r}"
+          finally:
+              srv.shutdown()
+          PYEOF
+          echo "PASS linux-x86_64 net_tcp_http"
+          echo "linux-x86_64 ELF64 parity suite: 43/43 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -1378,6 +1420,48 @@ jobs:
           test "$(/tmp/la64_out/lb_on 50000000)" = "98368"
           test "$(/tmp/la64_out/lb_off 50000000)" = "98368"
           python3 -c 'import subprocess,time; b=lambda p: min((t0:=time.perf_counter(),subprocess.check_call([p,"50000000"],stdout=-3),(time.perf_counter()-t0)*1000)[2] for _ in range(3)); on,off=b("/tmp/la64_out/lb_on"),b("/tmp/la64_out/lb_off"); print(f"linux-arm64 50M XOR: NEON+USRA {on:.2f} ms vs scalar {off:.2f} ms ({off/on:.2f}x)")'
+          # Wave 11: std/json.wg, std/regex.wg, and live loopback TCP/HTTP (std/http.wg) on real linux-arm64
+          /tmp/wang_ir tests/json_test.wg --target=linux-arm64 -o /tmp/la64_out/jtest_elf >/dev/null
+          chmod +x /tmp/la64_out/jtest_elf
+          test "$(/tmp/la64_out/jtest_elf)" = "JSON_TEST_ALL_PASS"
+          echo "PASS linux-arm64 std_json"
+          /tmp/wang_ir tests/regex_test.wg --target=linux-arm64 -o /tmp/la64_out/rxtest_elf >/dev/null
+          chmod +x /tmp/la64_out/rxtest_elf
+          test "$(/tmp/la64_out/rxtest_elf)" = "REGEX_TEST_ALL_PASS"
+          echo "PASS linux-arm64 std_regex"
+          /tmp/wang_ir tests/http_test.wg --target=linux-arm64 -o /tmp/la64_out/htest_elf >/dev/null
+          chmod +x /tmp/la64_out/htest_elf
+          python3 - /tmp/la64_out/htest_elf << 'PYEOF'
+          import http.server, subprocess, sys, threading
+          class H(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_GET(self):
+                  if self.path == "/ping":
+                      b = b"pong-wang"
+                      self.send_response(200); self.send_header("X-Wang", "wave11")
+                      self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+                  elif self.path == "/chunked":
+                      self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+                      for ch in (b"hello-", b"chunked-", b"world"):
+                          self.wfile.write(f"{len(ch):x}\r\n".encode() + ch + b"\r\n")
+                      self.wfile.write(b"0\r\n\r\n")
+                  else:
+                      b = b"nope"
+                      self.send_response(404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length", "0"))
+                  body = b"ECHO:" + self.rfile.read(n)
+                  self.send_response(201); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+          srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+          port = str(srv.server_address[1])
+          t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+          try:
+              out = subprocess.check_output([sys.argv[1], port], text=True).strip()
+              assert out == "HTTP_TEST_ALL_PASS", f"linux-arm64 http got {out!r}"
+          finally:
+              srv.shutdown()
+          PYEOF
+          echo "PASS linux-arm64 net_tcp_http"
           # Compile check all 35 runnable examples on linux-arm64
           pass=0
           for f in examples/*.wg; do
@@ -1386,4 +1470,4 @@ jobs:
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
-          echo "linux-arm64 ELF64 CI: 5/5 runtime PASS + $pass/35 compile PASS"
+          echo "linux-arm64 ELF64 CI: 8/8 runtime PASS + $pass/35 compile PASS"

@@ -1,0 +1,184 @@
+// std/http.wg — Pure-Wang HTTP/1.1 client built on native zero-dependency TCP sockets.
+// Requires: net_tcp_connect, net_tcp_send, net_tcp_recv, net_tcp_close
+// Supported targets: macos-arm64, linux-arm64, linux-x86_64, c, wangc.
+// (Note: plain HTTP/1.1; HTTPS/TLS is out of scope pre-1.0. Direct IPv4 works zero-libc;
+//  DNS hostnames work on C99/wangc via getaddrinfo.)
+
+fn _hp_strip_scheme(url: str) -> str {
+    if str_starts_with(url, "http://") {
+        return str_sub(url, 7, str_len(url))
+    }
+    return url
+}
+
+fn _hp_authority(url: str) -> str {
+    let rest = _hp_strip_scheme(url)
+    let sl = str_index_of(rest, "/")
+    if sl >= 0 { return str_sub(rest, 0, sl) }
+    return rest
+}
+
+fn http_url_host(url: str) -> str {
+    let auth = _hp_authority(url)
+    let col = str_index_of(auth, ":")
+    if col >= 0 { return str_sub(auth, 0, col) }
+    return auth
+}
+
+fn http_url_port(url: str) -> i64 {
+    let auth = _hp_authority(url)
+    let col = str_index_of(auth, ":")
+    if col >= 0 {
+        let p = str_sub(auth, col + 1, str_len(auth))
+        if str_len(p) > 0 { return str_to_i64(p) }
+    }
+    return 80
+}
+
+fn http_url_path(url: str) -> str {
+    let rest = _hp_strip_scheme(url)
+    let sl = str_index_of(rest, "/")
+    if sl >= 0 { return str_sub(rest, sl, str_len(rest)) }
+    return "/"
+}
+
+fn _hp_split_pos(raw: str) -> i64 {
+    let idx = str_index_of(raw, "\r\n\r\n")
+    if idx >= 0 { return idx }
+    return str_index_of(raw, "\n\n")
+}
+
+fn _hp_sep_len(raw: str) -> i64 {
+    if str_index_of(raw, "\r\n\r\n") >= 0 { return 4 }
+    if str_index_of(raw, "\n\n") >= 0 { return 2 }
+    return 0
+}
+
+fn http_status(raw: str) -> i64 {
+    let sp = str_index_of(raw, " ")
+    if sp < 0 || !str_starts_with(raw, "HTTP/") { return -1 }
+    let s = sp + 1
+    if s + 3 > str_len(raw) { return -1 }
+    return str_to_i64(str_sub(raw, s, s + 3))
+}
+
+fn http_headers(raw: str) -> str {
+    let p = _hp_split_pos(raw)
+    if p < 0 { return "" }
+    return str_sub(raw, 0, p)
+}
+
+fn http_header(raw: str, name: str) -> str {
+    let hdrs = http_headers(raw)
+    if str_len(hdrs) == 0 { return "" }
+    let want = str_lower(name)
+    let lines = str_split(hdrs, "\n")
+    var i: i64 = 1
+    while i < len(lines) {
+        let ln = str_trim(lines[i])
+        let col = str_index_of(ln, ":")
+        if col > 0 {
+            let k = str_lower(str_trim(str_sub(ln, 0, col)))
+            if k == want {
+                return str_trim(str_sub(ln, col + 1, str_len(ln)))
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn _hp_hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return -1
+}
+
+fn _hp_dechunk(body: str) -> str {
+    let n = str_len(body)
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let le = str_index_of(str_sub(body, i, n), "\r\n")
+        if le < 0 { break }
+        var sz: i64 = 0
+        var j: i64 = 0
+        while j < le {
+            let c = str_byte(body, i + j)
+            if c == 59 { break }
+            let d = _hp_hex_val(c)
+            if d < 0 { break }
+            sz = sz * 16 + d
+            j = j + 1
+        }
+        i = i + le + 2
+        if sz == 0 { break }
+        if i + sz > n { sz = n - i }
+        out = out + str_sub(body, i, i + sz)
+        i = i + sz
+        if i + 2 <= n && str_byte(body, i) == 13 && str_byte(body, i + 1) == 10 {
+            i = i + 2
+        }
+    }
+    return out
+}
+
+fn http_body(raw: str) -> str {
+    let p = _hp_split_pos(raw)
+    if p < 0 { return "" }
+    let sl = _hp_sep_len(raw)
+    let body = str_sub(raw, p + sl, str_len(raw))
+    let te = str_lower(http_header(raw, "transfer-encoding"))
+    if str_contains(te, "chunked") {
+        return _hp_dechunk(body)
+    }
+    return body
+}
+
+fn http_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+    let host = http_url_host(url)
+    let port = http_url_port(url)
+    let path = http_url_path(url)
+    let fd = net_tcp_connect(host, port)
+    if fd < 0 { return "" }
+    var req = method + " " + path + " HTTP/1.1\r\n"
+    req = req + "Host: " + host + "\r\n"
+    req = req + "Connection: close\r\n"
+    if str_len(body) > 0 || method == "POST" || method == "PUT" {
+        var ct = content_type
+        if str_len(ct) == 0 { ct = "text/plain" }
+        req = req + "Content-Type: " + ct + "\r\n"
+        req = req + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    }
+    req = req + "\r\n" + body
+    let sent = net_tcp_send(fd, req)
+    if sent < 0 {
+        let _c = net_tcp_close(fd)
+        return ""
+    }
+    var out = ""
+    while true {
+        let chunk = net_tcp_recv(fd, 4096)
+        if str_len(chunk) == 0 { break }
+        out = out + chunk
+    }
+    let _c = net_tcp_close(fd)
+    return out
+}
+
+fn http_get_raw(url: str) -> str {
+    return http_request_raw("GET", url, "", "")
+}
+
+fn http_post_raw(url: str, body: str, content_type: str) -> str {
+    return http_request_raw("POST", url, body, content_type)
+}
+
+fn http_client_get(url: str) -> str {
+    return http_body(http_get_raw(url))
+}
+
+fn http_client_post(url: str, body: str, content_type: str) -> str {
+    return http_body(http_post_raw(url, body, content_type))
+}

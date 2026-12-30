@@ -2409,4 +2409,42 @@ wasi.start(inst);
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + std_regex_nfa + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
+# v0.1.77: Native TCP sockets + pure-Wang HTTP/1.1 client (std/http.wg) against live loopback server
+"$WANG_IR" "$REPO_ROOT/tests/http_test.wg" -o "$TMPD/htest_arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/htest_arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$REPO_ROOT/tests/http_test.wg" --target=c -o "$TMPD/htest_c.c" >/dev/null
+cc -O2 "$TMPD/htest_c.c" -o "$TMPD/htest_c"
+python3 - "$TMPD/htest_arm64" "$TMPD/htest_c" << 'PYEOF'
+import http.server, subprocess, sys, threading
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/ping":
+            b = b"pong-wang"
+            self.send_response(200); self.send_header("X-Wang", "wave11")
+            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif self.path == "/chunked":
+            self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+            for ch in (b"hello-", b"chunked-", b"world"):
+                self.wfile.write(f"{len(ch):x}\r\n".encode() + ch + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        else:
+            b = b"nope"
+            self.send_response(404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        body = b"ECHO:" + self.rfile.read(n)
+        self.send_response(201); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+port = str(srv.server_address[1])
+t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+try:
+    for binp in sys.argv[1:]:
+        out = subprocess.check_output([binp, port], text=True).strip()
+        assert out == "HTTP_TEST_ALL_PASS", f"{binp} got {out!r}"
+finally:
+    srv.shutdown()
+PYEOF
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + std_regex_nfa + net_tcp_http + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
