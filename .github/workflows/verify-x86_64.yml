@@ -1007,6 +1007,7 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/sse2_sr.wg --target=windows-x86_64 -o /tmp/pe_out/sse2_sr.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_test.exe >/dev/null
           /tmp/wang_ir tests/http_server_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_server_test.exe >/dev/null
+          /tmp/wang_ir tests/poll_test.wg --target=windows-x86_64 -o /tmp/pe_out/poll_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-x86_64 -o /tmp/pe_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-x86_64 -o /tmp/pe_out/csv_test.exe >/dev/null
           /tmp/wang_ir tests/sha256_test.wg --target=windows-x86_64 -o /tmp/pe_out/sha256_test.exe >/dev/null
@@ -1150,6 +1151,7 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/wa64_proc.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_proc.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_test.exe >/dev/null
           /tmp/wang_ir tests/http_server_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_server_test.exe >/dev/null
+          /tmp/wang_ir tests/poll_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/poll_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/csv_test.exe >/dev/null
           /tmp/wang_ir tests/sha256_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/sha256_test.exe >/dev/null
@@ -1348,6 +1350,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "win-x64 http_server_test.exe failed" }
           Write-Host "PASS windows-x86_64 ws2_32 http_server"
           $pass++
+          $po = & .\pe_out\poll_test.exe 19841
+          if ($LASTEXITCODE -ne 0 -or ($po -join "") -notmatch "POLL_TEST_ALL_PASS") { throw "win-x64 poll_test.exe failed: $po" }
+          Write-Host "PASS windows-x86_64 WSAPoll"
+          $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
 
   windows-arm64:
@@ -1503,6 +1509,10 @@ jobs:
           '@
           if ($LASTEXITCODE -ne 0) { throw "win-arm64 http_server_test.exe failed" }
           Write-Host "PASS windows-arm64 ws2_32 http_server"
+          $pass++
+          $po = & .\pe_arm64_out\poll_test.exe 19842
+          if ($LASTEXITCODE -ne 0 -or ($po -join "") -notmatch "POLL_TEST_ALL_PASS") { throw "win-arm64 poll_test.exe failed: $po" }
+          Write-Host "PASS windows-arm64 WSAPoll"
           $pass++
           Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
 
