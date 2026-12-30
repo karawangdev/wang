@@ -986,6 +986,21 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_fs_time.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_fs_time.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/wa64_cat_env.wg
+          fn main() -> i64 {
+              let v = env_get("WG_WA64_KEY")
+              let m = env_get("WG_NO_SUCH_KEY")
+              let p = "wg_wa64_cat.txt"
+              let _w = fs_write(p, "CAT_A64")
+              let ok_c = fs_cat(p)
+              let _rm = fs_remove(p)
+              print(v)
+              print(m)
+              print_num(ok_c)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/wa64_cat_env.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_cat_env.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1168,4 +1183,18 @@ jobs:
             }
             $pass++
           }
+          $env:WG_WA64_KEY = "Karawang"
+          $ceExe = (Resolve-Path ".\pe_arm64_out\wa64_cat_env.exe").Path
+          $ceTmp = [System.IO.Path]::GetTempFileName()
+          $cp = Start-Process -FilePath $ceExe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $ceTmp
+          $ceLines = Get-Content -Path $ceTmp -ErrorAction SilentlyContinue
+          if ($null -eq $ceLines) { $ceLines = @() }
+          $ceOut = (($ceLines | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Remove-Item -Path $ceTmp -Force -ErrorAction SilentlyContinue
+          Remove-Item Env:WG_WA64_KEY -ErrorAction SilentlyContinue
+          Write-Host "wa64_cat_env.exe -> rc=$($cp.ExitCode) out='$ceOut'"
+          if ($cp.ExitCode -ne 0 -or $ceOut -ne "CAT_A64Karawang,,1") {
+            throw "wa64_cat_env.exe failed: rc=$($cp.ExitCode) out='$ceOut'"
+          }
+          $pass++
           Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
