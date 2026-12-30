@@ -14356,7 +14356,9 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     let text_vsz = pe_align_up(text_used, 4096)
     let idata_rva = 4096 + text_vsz
     let idata_raw_off = 512 + text_raw_sz
-    let size_of_image = idata_rva + 4096
+    let reloc_rva = idata_rva + 4096
+    let reloc_raw_off = idata_raw_off + 512
+    let size_of_image = reloc_rva + 4096
 
     // Patch string table ADRP + ADD
     if str_adr_pc >= 0 {
@@ -14381,13 +14383,13 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     }
 
     var wb: [i64] = []
-    // DOS header + PE signature + COFF header (ARM64 0xAA64, 2 sections)
+    // DOS header + PE signature + COFF header (ARM64 0xAA64, 3 sections: .text, .idata, .reloc)
     push(wb, 77); push(wb, 90)
     wb = emit_zeros(wb, 58)
     wb = emit_u32_le(wb, 64)
     push(wb, 80); push(wb, 69); push(wb, 0); push(wb, 0)
     wb = emit_u16_le(wb, 43620) // IMAGE_FILE_MACHINE_ARM64
-    wb = emit_u16_le(wb, 2)
+    wb = emit_u16_le(wb, 3)     // .text, .idata, .reloc
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
     wb = emit_u16_le(wb, 240)
     wb = emit_u16_le(wb, 34)
@@ -14395,29 +14397,32 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 523)
     push(wb, 14); push(wb, 0)
     wb = emit_u32_le(wb, text_raw_sz)
-    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 1024)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
     wb = emit_u32_le(wb, 4096)          // BaseOfCode
     wb = emit_u64_le(wb, 1073741824, 1) // ImageBase = 0x140000000
     wb = emit_u32_le(wb, 4096)
     wb = emit_u32_le(wb, 512)
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0) // MajorOperatingSystemVersion = 10
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 2) // OS 6.2 (required on Win11 ARM64 without LoadConfig)
     wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
-    wb = emit_u16_le(wb, 10); wb = emit_u16_le(wb, 0) // MajorSubsystemVersion = 10
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 2) // Subsystem 6.2
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, size_of_image)
     wb = emit_u32_le(wb, 512)
     wb = emit_u32_le(wb, 0)
     wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
-    wb = emit_u16_le(wb, 33024) // NX_COMPAT | TERMINAL_SERVER_AWARE
+    wb = emit_u16_le(wb, 33088) // DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE (0x8140)
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
     wb = emit_zeros(wb, 8)              // Dir 0: Export
     wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
     wb = emit_u32_le(wb, 40)
-    wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
+    wb = emit_zeros(wb, 8 * 3)          // Dir 2..4
+    wb = emit_u32_le(wb, reloc_rva)     // Dir 5: Base Relocation Table
+    wb = emit_u32_le(wb, 12)
+    wb = emit_zeros(wb, 8 * 6)          // Dir 6..11
     wb = emit_u32_le(wb, idata_rva + 88) // Dir 12: IAT (5 entries + null = 48B)
     wb = emit_u32_le(wb, 48)
     wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
@@ -14437,6 +14442,14 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, idata_raw_off)
     wb = emit_zeros(wb, 12)
     wb = emit_u32_le(wb, 3221225536)
+    // Section 3: .reloc
+    wb = emit_ascii_pad(wb, ".reloc", 8)
+    wb = emit_u32_le(wb, 12)
+    wb = emit_u32_le(wb, reloc_rva)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, reloc_raw_off)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 1107296320)    // DISCARDABLE | MEM_READ | INITIALIZED_DATA (0x42000040)
     wb = emit_zeros(wb, 512 - len(wb))
     // .text payload
     for insn in code { wb = emit_u32_le(wb, insn) }
@@ -14471,6 +14484,10 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 16)
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 12)
     wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
+    // .reloc payload (empty 12B block: PageRVA=0x1000, BlockSize=12, 2x IMAGE_REL_BASED_ABSOLUTE)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 12)
+    wb = emit_zeros(wb, 504)
     if !fs_write_bytes(out_path, wb) {
         fail_msg("failed to write " + out_path)
     }

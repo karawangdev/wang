@@ -495,12 +495,15 @@ assert b[:2] == b"MZ"
 pe = struct.unpack_from("<I", b, 60)[0]
 assert b[pe:pe+4] == b"PE\x00\x00"
 machine, nsec = struct.unpack_from("<HH", b, pe+4)
-assert machine == 0xAA64 and nsec == 2, f"machine={hex(machine)} nsec={nsec}"
+assert machine == 0xAA64 and nsec == 3, f"machine={hex(machine)} nsec={nsec}"
 opt = pe + 24
 assert struct.unpack_from("<H", b, opt)[0] == 0x020B  # PE32+
 assert struct.unpack_from("<I", b, opt+16)[0] == 0x1000  # entry RVA
+assert struct.unpack_from("<HH", b, opt+40) == (6, 2)  # OS 6.2
+assert struct.unpack_from("<HH", b, opt+48) == (6, 2)  # Subsystem 6.2
 assert struct.unpack_from("<H", b, opt+68)[0] == 3  # CUI console
-assert b"kernel32.dll" in b and b"ExitProcess" in b and b"GetStdHandle" in b and b"WriteFile" in b
+assert struct.unpack_from("<H", b, opt+70)[0] == 0x8140  # DYNAMIC_BASE | NX_COMPAT | TSA
+assert b".reloc" in b and b"kernel32.dll" in b and b"ExitProcess" in b and b"GetStdHandle" in b and b"WriteFile" in b
 assert b"hello from wang windows arm64\n" in b
 PY
 ok
@@ -1468,13 +1471,15 @@ def chk_pe(path, machine, req):
     pe = struct.unpack_from("<I", b, 60)[0]
     assert b[pe:pe+4] == b"PE\x00\x00", path
     m, nsec = struct.unpack_from("<HH", b, pe+4)
-    assert m == machine and nsec == 2, (path, hex(m), nsec)
+    want_nsec = 3 if machine == 0xAA64 else 2
+    assert m == machine and nsec == want_nsec, (path, hex(m), nsec)
     opt = pe + 24
     assert struct.unpack_from("<H", b, opt)[0] == 0x020B, path
     size_img = struct.unpack_from("<I", b, opt+56)[0]
     idata_rva = struct.unpack_from("<I", b, opt+112+8)[0]
     iat_rva = struct.unpack_from("<I", b, opt+112+12*8)[0]
-    assert idata_rva >= 0x2000 and iat_rva > idata_rva and size_img == idata_rva + 4096, (path, hex(idata_rva), hex(iat_rva), hex(size_img))
+    want_img = idata_rva + (8192 if machine == 0xAA64 else 4096)
+    assert idata_rva >= 0x2000 and iat_rva > idata_rva and size_img == want_img, (path, hex(idata_rva), hex(iat_rva), hex(size_img))
     for s in req:
         assert s in b, (path, s)
 chk_pe(sys.argv[2], 0x8664, [b"kernel32.dll", b"ExitProcess", b"GetProcessHeap", b"HeapAlloc"])
@@ -2053,7 +2058,7 @@ assert b[:2] == b"MZ"
 pe = struct.unpack_from("<I", b, 60)[0]
 assert b[pe:pe+4] == b"PE\0\0"
 mach, nsec = struct.unpack_from("<HH", b, pe+4)
-assert mach == 0xAA64 and nsec == 2, (hex(mach), nsec)
+assert mach == 0xAA64 and nsec == 3, (hex(mach), nsec)
 for sym in [b"ExitProcess", b"GetStdHandle", b"WriteFile", b"GetProcessHeap", b"HeapAlloc"]:
     assert sym in b, f"missing import {sym}"
 assert b"Hello, " in b and b"Karawang!" in b
