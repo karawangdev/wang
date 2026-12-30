@@ -4861,7 +4861,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.78 (pure-Wang self-hosted)")
+        print("wangc 0.1.79 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
@@ -4921,6 +4921,27 @@ fn main() {
             os_exit(1)
         }
         let _ro = proc_run(shell_quote(tool) + " --repl")
+        return
+    }
+    if src_p == "pkg" {
+        var tool = ""
+        let home = env_get("HOME")
+        if fs_exists("./tools/wang_pkg") {
+            tool = "./tools/wang_pkg"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_pkg") {
+            tool = home + "/.local/bin/wang_pkg"
+        } else {
+            eprint("wangc: pkg requires wang_pkg (run: make install-pkg)")
+            os_exit(1)
+        }
+        var cmdline = shell_quote(tool)
+        var pi: i64 = 1
+        while pi < len(pos) {
+            cmdline = cmdline + " " + shell_quote(pos[pi])
+            pi = pi + 1
+        }
+        let _po = proc_system(cmdline)
+        if proc_last_code() != 0 { os_exit(1) }
         return
     }
     if src_p == "lsp" {

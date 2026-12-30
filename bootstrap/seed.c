@@ -5762,7 +5762,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.78 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.79 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
@@ -5829,6 +5829,28 @@ int main(int argc, char **argv) {
             wg_exit(1LL);
         }
         WgStr wg_v__ro=wgs_proc_run(wg_str_cat(wgs_shell_quote(wg_v_tool), WG_S(" --repl")));
+        return 0;
+    }
+        if (wg_str_eq(wg_v_src_p, WG_S("pkg"))) {
+        WgStr wg_v_tool=WG_S("");
+        WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
+            if (wgs_fs_exists(WG_S("./tools/wang_pkg"))) {
+            wg_v_tool=WG_S("./tools/wang_pkg");
+            }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_pkg")))) {
+            wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_pkg"));
+            }else  {
+            wg_eprint(WG_S("wangc: pkg requires wang_pkg (run: make install-pkg)"));
+            wg_exit(1LL);
+        }
+        WgStr wg_v_cmdline=wgs_shell_quote(wg_v_tool);
+        long long wg_v_pi=1LL;
+            while (wg_v_pi<wg_v_pos.len) {
+            wg_v_cmdline=wg_str_cat(wg_str_cat(wg_v_cmdline, WG_S(" ")), wgs_shell_quote(wg_v_pos.data[wg_v_pi]));
+            wg_v_pi=wg_v_pi+1LL;
+        }
+        long long wg_v__po=wgs_proc_system(wg_v_cmdline);
+            if (wg_proc_last_code()!=0LL) {wg_exit(1LL);
+        }
         return 0;
     }
         if (wg_str_eq(wg_v_src_p, WG_S("lsp"))) {

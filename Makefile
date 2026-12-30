@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 clean
+.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 install-pkg clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -67,6 +67,12 @@ install-ir: wangc
 	@echo "Installed Wang Linear IR multi-target zero-cc compiler to $(PREFIX)/wang_ir and $(PREFIX)/wang_arm64"
 
 install-arm64: install-ir
+
+install-pkg: wangc
+	mkdir -p $(PREFIX)
+	./wangc build --strip tools/wang_pkg.wg -o $(PREFIX)/wang_pkg
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_pkg >/dev/null 2>&1 || true
+	@echo "Installed Wang package manager to $(PREFIX)/wang_pkg"
 
 clean:
 	rm -f wangc wangc.new bootstrap/seed_new.c bootstrap/seed_check.c a.out
