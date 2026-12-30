@@ -1883,4 +1883,52 @@ GOT_V16=$("$TMPD/v16_test.arm64")
 echo "$GOT_V16" | grep -q '^\[PASS\] test_mod_assign$' || fail "v16_test incomplete: [$GOT_V16]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 66. v0.1.20: match guards (x if x > 0 =>, Enum::Variant(v) if v > 10 =>, _ if flag =>) & scrutinee bindings
+cat << 'EOF' > "$TMPD/match_guards.wg"
+enum Maybe { Some(i64), None }
+fn classify(n: i64) -> str {
+    return match n {
+        x if x < 0 => "neg",
+        x if x == 0 => "zero",
+        x if x > 100 => "big",
+        _ => "pos",
+    }
+}
+fn score(m: Maybe) -> i64 {
+    return match m {
+        Maybe::Some(v) if v > 10 => v * 2,
+        Maybe::Some(v) => v,
+        Maybe::None => 0,
+    }
+}
+fn main() -> i64 {
+    print(classify(-5))
+    print(classify(0))
+    print(classify(7))
+    print(classify(200))
+    print_num(score(Maybe::Some(15)))
+    print_num(score(Maybe::Some(4)))
+    print_num(score(Maybe::None))
+    let flag = 1
+    let g = match 9 {
+        _ if flag == 0 => 100,
+        _ if flag == 1 => 200,
+        _ => 300,
+    }
+    print_num(g)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/match_guards.wg" --target=macos-arm64 -o "$TMPD/match_guards.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/match_guards.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/match_guards.wg" --target=wasm -o "$TMPD/match_guards.wasm" >/dev/null
+WANT_MG="neg,zero,pos,big,30,4,0,200,"
+GOT_MG=$("$TMPD/match_guards.arm64" | tr '\n' ',')
+test "$GOT_MG" = "$WANT_MG" || fail "match_guards (arm64) got [$GOT_MG] want [$WANT_MG]"
+if command -v node >/dev/null 2>&1; then
+    GOT_MGW=$(run_wasm "$TMPD/match_guards.wasm" | tr '\n' ',')
+    test "$GOT_MGW" = "$WANT_MG" || fail "match_guards (wasm) got [$GOT_MGW] want [$WANT_MG]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

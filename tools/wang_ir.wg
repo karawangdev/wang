@@ -1372,6 +1372,7 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
         var has_bind: i64 = 0
         var bind_name = ""
         var bind_pk: i64 = 0
+        var pat_bind = ""
         var l_next = fn_new_lbl(f)
         if tk_kind(lx) == 3 && tk_str(lx) == "_" {
             tk_adv(lx)
@@ -1403,9 +1404,10 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
             let _cm = fn_emit(f, "STR_EQ", cr, scrut, pr)
             let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
         } else {
-            // Enum::Variant[(bind)] or .Variant[(bind)]
+            // Enum::Variant[(bind)], .Variant[(bind)], or identifier binding (x [if guard] =>)
             var v_ename = ename
             var vname = ""
+            var is_pat_bind: i64 = 0
             if tk_is_op(lx, ".") {
                 tk_adv(lx)
                 vname = tk_expect_ident(lx)
@@ -1415,45 +1417,54 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
                     tk_adv(lx)
                     v_ename = first
                     vname = tk_expect_ident(lx)
+                } else if (v_ename == "" || !map_has(ir, "enum_vtag_" + v_ename + "_" + first)) && !tk_is_op(lx, "(") {
+                    pat_bind = first
+                    is_wild = 1
+                    is_pat_bind = 1
                 } else {
                     vname = first
                 }
             }
-            if v_ename == "" || map_get_or(ir, "enum_exists_" + v_ename, 0) != 1 {
-                fail_msg("line " + i64_to_str(tk_line(lx)) + ": cannot resolve enum variant '" + vname + "' in match")
+            if is_pat_bind == 0 {
+                if v_ename == "" || map_get_or(ir, "enum_exists_" + v_ename, 0) != 1 {
+                    fail_msg("line " + i64_to_str(tk_line(lx)) + ": cannot resolve enum variant '" + vname + "' in match")
+                }
+                let vk = "enum_vtag_" + v_ename + "_" + vname
+                if !map_has(ir, vk) {
+                    fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown variant '" + v_ename + "::" + vname + "'")
+                }
+                let vtag = map_get_i64(ir, vk)
+                let vhp = map_get_or(ir, "enum_vhp_" + v_ename + "_" + vname, 0)
+                bind_pk = map_get_or(ir, "enum_vpk_" + v_ename + "_" + vname, 0)
+                if vhp == 1 && is_epay == 0 {
+                    // Re-read tag slot if enum name came from arm instead of scrutinee annotation
+                    is_epay = 1
+                    let z0 = fn_new_reg(f)
+                    let _cz = fn_emit(f, "CONST_I64", z0, 0, 0)
+                    var targs: [i64] = []
+                    push(targs, scrut)
+                    push(targs, z0)
+                    tag_reg = fn_new_reg(f)
+                    let _tg = fn_emit_call(f, tag_reg, "__rt_vec_get", targs)
+                }
+                if tk_is_op(lx, "(") {
+                    tk_adv(lx)
+                    bind_name = tk_expect_ident(lx)
+                    tk_expect_op(lx, ")")
+                    has_bind = 1
+                }
+                let pr = fn_new_reg(f)
+                let _cp = fn_emit(f, "CONST_I64", pr, vtag, 0)
+                let cr = fn_new_reg(f)
+                let _cm = fn_emit(f, "CMP_EQ", cr, tag_reg, pr)
+                let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
             }
-            let vk = "enum_vtag_" + v_ename + "_" + vname
-            if !map_has(ir, vk) {
-                fail_msg("line " + i64_to_str(tk_line(lx)) + ": unknown variant '" + v_ename + "::" + vname + "'")
-            }
-            let vtag = map_get_i64(ir, vk)
-            let vhp = map_get_or(ir, "enum_vhp_" + v_ename + "_" + vname, 0)
-            bind_pk = map_get_or(ir, "enum_vpk_" + v_ename + "_" + vname, 0)
-            if vhp == 1 && is_epay == 0 {
-                // Re-read tag slot if enum name came from arm instead of scrutinee annotation
-                is_epay = 1
-                let z0 = fn_new_reg(f)
-                let _cz = fn_emit(f, "CONST_I64", z0, 0, 0)
-                var targs: [i64] = []
-                push(targs, scrut)
-                push(targs, z0)
-                tag_reg = fn_new_reg(f)
-                let _tg = fn_emit_call(f, tag_reg, "__rt_vec_get", targs)
-            }
-            if tk_is_op(lx, "(") {
-                tk_adv(lx)
-                bind_name = tk_expect_ident(lx)
-                tk_expect_op(lx, ")")
-                has_bind = 1
-            }
-            let pr = fn_new_reg(f)
-            let _cp = fn_emit(f, "CONST_I64", pr, vtag, 0)
-            let cr = fn_new_reg(f)
-            let _cm = fn_emit(f, "CMP_EQ", cr, tag_reg, pr)
-            let _jz = fn_emit(f, "JMP_Z", 0, cr, l_next)
         }
-        tk_expect_op(lx, "=>")
         ps_scope_push(ps)
+        if pat_bind != "" {
+            if ps_is_str(ps, scrut) { ps_mark_str(ps, scrut) }
+            ps_bind_var(ps, pat_bind, scrut)
+        }
         if has_bind == 1 && bind_name != "_" {
             let one_r = fn_new_reg(f)
             let _co = fn_emit(f, "CONST_I64", one_r, 1, 0)
@@ -1463,9 +1474,18 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
             let pay_r = fn_new_reg(f)
             let _pg = fn_emit_call(f, pay_r, "__rt_vec_get", pargs)
             if bind_pk == 3 { ps_mark_str(ps, pay_r) }
+            else if bind_pk == 5 { ps_mark_f64(ps, pay_r) }
+            else if bind_pk == 6 { ps_mark_bool(ps, pay_r) }
             else if bind_pk == 1 || bind_pk == 2 { ps_mark_arr(ps, pay_r, bind_pk) }
             ps_bind_var(ps, bind_name, pay_r)
         }
+        if tk_is_kw(lx, "if") {
+            tk_adv(lx)
+            let gr = parse_expr(lx, ps)
+            let _gjz = fn_emit(f, "JMP_Z", 0, gr, l_next)
+            is_wild = 0
+        }
+        tk_expect_op(lx, "=>")
         if tk_is_op(lx, "{") {
             tk_adv(lx)
             var last_v = -1

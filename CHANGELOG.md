@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20`).
+
+## [0.1.20] - 2026-12-30
+- **`match` guards & scrutinee identifier bindings in `wang_ir` (`66/66` IR parity tests):**
+  - Added `if guard` clauses on `match` arms (`x if x < 0 =>`, `Maybe::Some(v) if v > 10 =>`, `_ if flag == 1 =>`) plus identifier bindings (`x => ...`) and `f64`/`bool` payload type propagation in `parse_match_expr`.
+  - Added test #66 (`match_guards`) verifying ARM64 and Node-WASM parity (`66/66`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `573,440 B / 0 diffs`).
 
 ## [0.1.19] - 2026-12-30
 - **`bool` f-string formatting, `len(str)` fix, & `NOP` DCE cleanup (`65/65` IR parity tests):**
