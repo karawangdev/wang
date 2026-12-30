@@ -17422,13 +17422,22 @@ fn c_i64_lit(v: i64) -> str {
 
 fn emit_c99(ir: i64, out_path: str) -> void {
     let needs_str_rt = map_get_or(ir, "needs_str_rt", 0)
+    let needs_rt_c = map_get_or(ir, "needs_rt", 0)
+    var use_c_rt: i64 = 0
+    if needs_str_rt == 1 || needs_rt_c == 1 { use_c_rt = 1 }
     var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
-    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n"
     out = out + "\n"
     out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
     out = out + "static long long wg_d2i(double d) { long long x; memcpy(&x, &d, 8); return x; }\n"
-    if needs_str_rt == 1 {
+    if use_c_rt == 1 {
         out = out + "static long long wg_is_ws(unsigned char c) { return c == ' ' || c == '\\t' || c == '\\r' || c == '\\n'; }\n"
+        out = out + "static long long wg_fn___rt_strlen(long long s) { return s ? (long long)strlen((const char *)s) : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_streq(long long a, long long b) { if (!a || !b) return a == b; return strcmp((const char *)a, (const char *)b) == 0 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_contains(long long a, long long b) { if (!a || !b) return 0LL; return strstr((const char *)a, (const char *)b) != NULL ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_index_of(long long a, long long b) { if (!a || !b) return -1LL; const char *sa = (const char *)a, *sb = (const char *)b; if (!*sb) return 0LL; const char *p = strstr(sa, sb); return p ? (long long)(p - sa) : -1LL; }\n"
+        out = out + "static long long wg_fn___rt_strbyte(long long s, long long i) { if (!s || i < 0) return 0LL; const char *p = (const char *)s; if ((size_t)i >= strlen(p)) return 0LL; return (long long)(unsigned char)p[i]; }\n"
+        out = out + "static long long wg_fn___rt_i64_to_str(long long v) { char *b = (char *)malloc(32); snprintf(b, 32, \"%lld\", v); return (long long)b; }\n"
         out = out + "static long long wg_fn___rt_str_slice_len(long long s, long long lo, long long hi) { long long n = (long long)strlen((const char *)s); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; return hi > lo ? hi - lo : 0; }\n"
         out = out + "static long long wg_fn___rt_str_trim_len(long long s) { const char *p = (const char *)s; if (!p) return 0; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
         out = out + "static long long wg_fn___rt_str_trim_slice_len(long long s, long long lo, long long hi) { const char *p = (const char *)s; if (!p) return 0; long long n = (long long)strlen(p); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
@@ -17436,11 +17445,36 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_str_ends(long long s, long long sfx) { const char *a = (const char *)s, *b = (const char *)sfx; if (!a || !b) return 0; size_t la = strlen(a), lb = strlen(b); return (la >= lb && memcmp(a + la - lb, b, lb) == 0) ? 1LL : 0LL; }\n"
         out = out + "static long long wg_fn___rt_strslice(long long s, long long lo, long long hi) { const char *p = (const char *)s; if (!p) return (long long)\"\"; long long n = (long long)strlen(p); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; if (hi < lo) hi = lo; size_t sl = (size_t)(hi - lo); char *o = (char *)malloc(sl + 1); memcpy(o, p + lo, sl); o[sl] = '\\0'; return (long long)o; }\n"
         out = out + "static long long wg_s_cat(long long a, long long b) {\n"
-        out = out + "    const char *sa = (const char *)a, *sb = (const char *)b;\n"
+        out = out + "    const char *sa = a ? (const char *)a : \"\", *sb = b ? (const char *)b : \"\";\n"
         out = out + "    size_t la = strlen(sa), lb = strlen(sb);\n"
         out = out + "    char *p = (char *)malloc(la + lb + 1);\n"
         out = out + "    memcpy(p, sa, la); memcpy(p + la, sb, lb + 1);\n"
-        out = out + "    return (long long)p;\n}\n\n"
+        out = out + "    return (long long)p;\n}\n"
+        out = out + "static long long wg_fn___rt_strcat(long long a, long long b) { return wg_s_cat(a, b); }\n"
+        out = out + "typedef struct { long long len, cap, *data; } WgCVec;\n"
+        out = out + "static long long wg_fn___rt_vec_new(void) { WgCVec *v = (WgCVec *)calloc(1, sizeof(WgCVec)); v->cap = 8; v->data = (long long *)calloc(8, sizeof(long long)); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_vec_clone(long long p) { WgCVec *s = (WgCVec *)p; if (!s) return wg_fn___rt_vec_new(); WgCVec *v = (WgCVec *)calloc(1, sizeof(WgCVec)); v->len = s->len; v->cap = s->cap > 0 ? s->cap : 8; v->data = (long long *)calloc((size_t)v->cap, sizeof(long long)); if (s->len > 0) memcpy(v->data, s->data, (size_t)s->len * sizeof(long long)); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_vec_len(long long p) { return p ? ((WgCVec *)p)->len : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_get(long long p, long long i) { WgCVec *v = (WgCVec *)p; if (!v || i < 0 || i >= v->len) return 0LL; return v->data[i]; }\n"
+        out = out + "static long long wg_fn___rt_vec_set(long long p, long long i, long long x) { WgCVec *v = (WgCVec *)p; if (v && i >= 0 && i < v->len) v->data[i] = x; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_push(long long p, long long x) { WgCVec *v = (WgCVec *)p; if (!v) return 0LL; if (v->len >= v->cap) { v->cap = v->cap ? v->cap * 2 : 8; v->data = (long long *)realloc(v->data, (size_t)v->cap * sizeof(long long)); } v->data[v->len++] = x; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_pop(long long p) { WgCVec *v = (WgCVec *)p; if (!v || v->len <= 0) return 0LL; return v->data[--v->len]; }\n"
+        out = out + "typedef struct { char *k; long long v; unsigned char st; } WgCME;\n"
+        out = out + "typedef struct { long long len, cap; WgCME *e; } WgCM;\n"
+        out = out + "static uint64_t wg_ch(const char *s) { uint64_t h = 1469598103934665603ULL; while (*s) { h ^= (unsigned char)*s++; h *= 1099511628211ULL; } return h; }\n"
+        out = out + "static void wg_cm_grow(WgCM *m) { long long oc = m->cap; WgCME *oe = m->e; m->cap = oc ? oc * 2 : 64; m->e = (WgCME *)calloc((size_t)m->cap, sizeof(WgCME)); m->len = 0; for (long long i = 0; i < oc; i++) if (oe[i].st == 1) { uint64_t idx = wg_ch(oe[i].k) & (uint64_t)(m->cap - 1); while (m->e[idx].st == 1) idx = (idx + 1) & (uint64_t)(m->cap - 1); m->e[idx] = oe[i]; m->len++; } free(oe); }\n"
+        out = out + "static long long wg_cm_slot(WgCM *m, const char *k, int ins) { if (ins && m->len * 2 >= m->cap) wg_cm_grow(m); uint64_t idx = wg_ch(k) & (uint64_t)(m->cap - 1); long long td = -1; for (;;) { if (m->e[idx].st == 0) return (ins && td >= 0) ? td : (long long)idx; if (m->e[idx].st == 2 && td < 0) td = (long long)idx; if (m->e[idx].st == 1 && strcmp(m->e[idx].k, k) == 0) return (long long)idx; idx = (idx + 1) & (uint64_t)(m->cap - 1); } }\n"
+        out = out + "static long long wg_fn___rt_map_new(void) { WgCM *m = (WgCM *)calloc(1, sizeof(WgCM)); m->cap = 64; m->e = (WgCME *)calloc(64, sizeof(WgCME)); return (long long)m; }\n"
+        out = out + "static long long wg_fn___rt_map_set_i64(long long p, long long k, long long v) { WgCM *m = (WgCM *)p; const char *ks = (const char *)k; long long i = wg_cm_slot(m, ks, 1); if (m->e[i].st != 1) { m->e[i].k = strdup(ks); m->e[i].st = 1; m->len++; } m->e[i].v = v; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_get_i64(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_get_or(long long p, long long k, long long d) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : d; }\n"
+        out = out + "static long long wg_fn___rt_map_inc(long long p, long long k) { WgCM *m = (WgCM *)p; const char *ks = (const char *)k; long long i = wg_cm_slot(m, ks, 1); if (m->e[i].st != 1) { m->e[i].k = strdup(ks); m->e[i].st = 1; m->e[i].v = 0; m->len++; } return ++m->e[i].v; }\n"
+        out = out + "static long long wg_fn___rt_map_has(long long p, long long k) { WgCM *m = (WgCM *)p; return m->e[wg_cm_slot(m, (const char *)k, 0)].st == 1 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_len(long long p) { return p ? ((WgCM *)p)->len : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_del(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); if (m->e[i].st == 1) { free(m->e[i].k); m->e[i].k = NULL; m->e[i].v = 0; m->e[i].st = 2; m->len--; } return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_set_str(long long p, long long k, long long v) { return wg_fn___rt_map_set_i64(p, k, (long long)strdup((const char *)v)); }\n"
+        out = out + "static long long wg_fn___rt_map_get_str(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : (long long)\"\"; }\n"
+        out = out + "static long long wg_fn___rt_map_keys(long long p) { WgCM *m = (WgCM *)p; long long v = wg_fn___rt_vec_new(); if (!m) return v; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_fn___rt_vec_push(v, (long long)m->e[i].k); return v; }\n\n"
     }
     let sc = map_get_i64(ir, "str_cnt")
     if sc > 0 {
@@ -17501,7 +17535,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
             if op == "LABEL" { out = out + "L" + i64_to_str(d) + ":;\n" }
             else if op == "CONST_I64" { out = out + "    " + ds + " = " + c_i64_lit(a) + ";\n" }
             else if op == "CONST_STR" {
-                if needs_str_rt == 1 { out = out + "    " + ds + " = (long long)wg_strs[" + i64_to_str(a) + "];\n" }
+                if use_c_rt == 1 { out = out + "    " + ds + " = (long long)wg_strs[" + i64_to_str(a) + "];\n" }
                 else { out = out + "    " + ds + " = " + i64_to_str(a) + "LL;\n" }
             }
             else if op == "STR_LEN" { out = out + "    " + ds + " = (long long)strlen((const char *)" + as_ + ");\n" }
@@ -17542,7 +17576,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
             else if op == "JMP_Z" { out = out + "    if (!" + as_ + ") goto L" + i64_to_str(b) + ";\n" }
             else if op == "PRINT_I64" { out = out + "    printf(\"%lld\\n\", " + as_ + ");\n" }
             else if op == "PRINT_STR" {
-                if needs_str_rt == 1 {
+                if use_c_rt == 1 {
                     if b == 2 { out = out + "    fprintf(stderr, \"%s\\n\", (const char *)" + as_ + ");\n" }
                     else { out = out + "    puts((const char *)" + as_ + ");\n" }
                 } else {

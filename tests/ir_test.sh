@@ -1969,4 +1969,45 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 68) C99 backend vector/map/string/i64_to_str runtime parity
+cat <<'EOF' > "$TMPD/c99_data_rt.wg"
+fn main() -> i64 {
+    var xs: [i64] = [10, 20, 30]
+    push(xs, 40)
+    print_num(len(xs))
+    print_num(xs[2])
+    print_num(pop(xs))
+    print_num(len(xs))
+    xs[0] = 99
+    print_num(xs[0])
+    let m = map_new()
+    map_set_i64(m, "alpha", 7)
+    map_set_i64(m, "beta", 42)
+    print_num(map_inc(m, "alpha"))
+    print_num(map_get_or(m, "missing", -5))
+    print_num(map_has(m, "beta"))
+    print_num(map_len(m))
+    map_del(m, "beta")
+    print_num(map_has(m, "beta"))
+    print_num(map_len(m))
+    map_set_str(m, "k", "karawang")
+    print(map_get_str(m, "k"))
+    print_num(len(map_keys(m)))
+    print(i64_to_str(-9223372036854775807 - 1))
+    print_num(str_index_of("karawangdev", "wang"))
+    print_num(str_byte("ABC", 1))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/c99_data_rt.wg" --target=macos-arm64 -o "$TMPD/c99_data_rt.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/c99_data_rt.arm64" >/dev/null 2>&1 || true
+"$WANG_IR" "$TMPD/c99_data_rt.wg" --target=c -o "$TMPD/c99_data_rt.c" >/dev/null
+cc -O2 "$TMPD/c99_data_rt.c" -o "$TMPD/c99_data_rt.cbin"
+WANT_C99DRT="4,30,40,3,99,8,-5,1,2,0,1,karawang,2,-9223372036854775808,4,66,"
+for tag in arm64 cbin; do
+    GOT_C99DRT=$("$TMPD/c99_data_rt.$tag" | tr '\n' ',')
+    test "$GOT_C99DRT" = "$WANT_C99DRT" || fail "c99_data_rt ($tag) got [$GOT_C99DRT] want [$WANT_C99DRT]"
+done
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

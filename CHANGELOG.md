@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27`).
+
+## [0.1.27] - 2026-12-30
+- **C99 backend (`--target=c`) vector, hash-map, and string runtime parity (`68/68` IR parity):**
+  - Gated C99 runtime helpers on `use_c_rt = (needs_str_rt == 1 || needs_rt == 1)` so `CONST_STR` and `PRINT_STR` handle `wg_strs[]` cleanly for data-structure programs.
+  - Added compact C99 helpers in `emit_c99`: `__rt_strlen`, `__rt_streq`, `__rt_strcat`, `__rt_str_contains`, `__rt_str_index_of`, `__rt_strbyte`, `__rt_i64_to_str`, `__rt_vec_{new,clone,len,get,set,push,pop}`, and FNV-1a tombstone `__rt_map_{new,set_i64,get_i64,get_or,inc,has,len,del,set_str,get_str,keys}`.
+  - Added test #68 (`c99_data_rt`) in `tests/ir_test.sh` verifying identical output across ARM64 zero-cc and `cc -O2` compiled C99.
 
 ## [0.1.26] - 2026-12-30
 - **Hand-assembled `__rt_i64_to_str` on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`29/29` CI):**
