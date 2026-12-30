@@ -2887,6 +2887,8 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
 }
 
 fn ir_append_needed_shims(src: str) -> str {
+    let tgt_arg = ir_arg_val("--target", "macos-arm64")
+    let is_wasm_t: bool = tgt_arg == "wasm"
     var cur = src
     var round: i64 = 0
     while round < 3 {
@@ -3002,7 +3004,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
         }
-        if ir_arg_val("--target", "macos-arm64") == "wasm" && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
+        if is_wasm_t && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
             extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
         }
         if str_contains(cur, "fs_mkdir(") && !str_contains(cur, "fn fs_mkdir(") {
@@ -3020,7 +3022,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
             extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
-        if ir_arg_val("--target", "macos-arm64") == "wasm" {
+        if is_wasm_t {
             if str_contains(cur, "str_join(") && !str_contains(cur, "fn str_join(") {
                 extra = extra + "\nfn str_join(parts: [str], sep: str) -> str {\n    let n = len(parts)\n    var out = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { out = out + sep }\n        out = out + parts[i]\n        i = i + 1\n    }\n    return out\n}\n"
             }
@@ -3361,17 +3363,22 @@ fn ir_monomorphize_generics(src: str) -> str {
         }
         if c == 123 { depth = depth + 1; i = i + 1; continue }
         if c == 125 { depth = depth - 1; i = i + 1; continue }
-        if depth == 0 && ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95) {
-            let kw_st = i
-            while i < n && ir_is_lam_ident_ch(str_byte(src, i)) { i = i + 1 }
-            let kw = str_sub(src, kw_st, i)
-            if kw == "struct" || kw == "enum" || kw == "fn" || kw == "impl" {
-                var j = i
+        if depth == 0 && (c == 115 || c == 101 || c == 102 || c == 105) {
+            if i > 0 && ir_is_lam_ident_ch(str_byte(src, i - 1)) { i = i + 1; continue }
+            var kw_len: i64 = 0
+            if c == 102 && i + 3 < n && str_byte(src, i + 1) == 110 && (str_byte(src, i + 2) == 32 || str_byte(src, i + 2) == 9) { kw_len = 2 }
+            else if c == 101 && i + 5 < n && str_byte(src, i + 1) == 110 && str_byte(src, i + 2) == 117 && str_byte(src, i + 3) == 109 && (str_byte(src, i + 4) == 32 || str_byte(src, i + 4) == 9) { kw_len = 4 }
+            else if c == 105 && i + 5 < n && str_byte(src, i + 1) == 109 && str_byte(src, i + 2) == 112 && str_byte(src, i + 3) == 108 && (str_byte(src, i + 4) == 32 || str_byte(src, i + 4) == 9) { kw_len = 4 }
+            else if c == 115 && i + 7 < n && str_byte(src, i + 1) == 116 && str_byte(src, i + 2) == 114 && str_byte(src, i + 3) == 117 && str_byte(src, i + 4) == 99 && str_byte(src, i + 5) == 116 && (str_byte(src, i + 6) == 32 || str_byte(src, i + 6) == 9) { kw_len = 6 }
+            if kw_len > 0 {
+                let kw_st = i
+                let kw = str_sub(src, kw_st, kw_st + kw_len)
+                var j = kw_st + kw_len
                 while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9) { j = j + 1 }
                 let nm_st = j
                 while j < n && ir_is_lam_ident_ch(str_byte(src, j)) { j = j + 1 }
-                let nm = str_sub(src, nm_st, j)
-                if nm != "" && j < n && str_byte(src, j) == 91 {
+                if j > nm_st && j < n && str_byte(src, j) == 91 {
+                    let nm = str_sub(src, nm_st, j)
                     let tp_st = j + 1
                     var tp_en = tp_st
                     while tp_en < n && str_byte(src, tp_en) != 93 { tp_en = tp_en + 1 }
@@ -3410,6 +3417,7 @@ fn ir_monomorphize_generics(src: str) -> str {
                 i = j
                 continue
             }
+            i = i + 1
             continue
         }
         i = i + 1
@@ -6573,12 +6581,16 @@ fn opt_dead_write_fn(f: i64) -> void {
     var ds: [i64] = []
     var as_: [i64] = []
     var bs_: [i64] = []
+    let _dw_op = map_get_i64(f, "v_op")
+    let _dw_d = map_get_i64(f, "v_d")
+    let _dw_a = map_get_i64(f, "v_a")
+    let _dw_b = map_get_i64(f, "v_b")
     var k: i64 = 0
     while k < icnt {
-        let op = f_op(f, k)
-        let d = f_d(f, k)
-        let a = f_a(f, k)
-        let b = f_b(f, k)
+        let op = sbuf_get(_dw_op, k)
+        let d = buf_get(_dw_d, k)
+        let a = buf_get(_dw_a, k)
+        let b = buf_get(_dw_b, k)
         push(ops, op)
         push(ds, d)
         push(as_, a)
@@ -7281,10 +7293,10 @@ fn opt_ctfe_program(ir: i64) -> void {
         if fn_name != "main" {
             var ok_p: i64 = 1
             let icnt = map_get_i64(f, "icnt")
+            let _fop = map_get_i64(f, "v_op")
             var k: i64 = 0
             while k < icnt {
-                let op = f_op(f, k)
-                if !ctfe_is_pure_op(op) { ok_p = 0; break }
+                if !ctfe_is_pure_op(sbuf_get(_fop, k)) { ok_p = 0; break }
                 k = k + 1
             }
             if ok_p == 1 {
@@ -7305,10 +7317,12 @@ fn opt_ctfe_program(ir: i64) -> void {
             let fn_name = map_get_str(f, "name")
             if map_get_or(pure_fns, fn_name, 0) == 1 {
                 let icnt = map_get_i64(f, "icnt")
+                let _fop = map_get_i64(f, "v_op")
+                let _fs = map_get_i64(f, "v_s")
                 var k: i64 = 0
                 while k < icnt {
-                    if f_op(f, k) == "CALL" {
-                        let cn = f_s(f, k)
+                    if sbuf_get(_fop, k) == "CALL" {
+                        let cn = sbuf_get(_fs, k)
                         if map_get_or(pure_fns, cn, 0) == 0 {
                             map_set_i64(pure_fns, fn_name, 0)
                             pure_cnt = pure_cnt - 1
@@ -7332,14 +7346,14 @@ fn opt_ctfe_program(ir: i64) -> void {
             continue
         }
         let icnt = map_get_i64(f, "icnt")
-        var ops: [str] = []
+        let _fop = map_get_i64(f, "v_op")
+        let _fs = map_get_i64(f, "v_s")
         var has_pure_call: i64 = 0
         var k: i64 = 0
         while k < icnt {
-            let op = f_op(f, k)
-            push(ops, op)
-            if op == "CALL" && map_get_or(pure_fns, f_s(f, k), 0) == 1 {
+            if sbuf_get(_fop, k) == "CALL" && map_get_or(pure_fns, sbuf_get(_fs, k), 0) == 1 {
                 has_pure_call = 1
+                break
             }
             k = k + 1
         }
@@ -7347,6 +7361,9 @@ fn opt_ctfe_program(ir: i64) -> void {
             i = i + 1
             continue
         }
+        var ops: [str] = []
+        k = 0
+        while k < icnt { push(ops, sbuf_get(_fop, k)); k = k + 1 }
         var nr = map_get_i64(f, "nregs")
         let np = map_get_i64(f, "nparams")
         if np > nr { nr = np }
@@ -8200,14 +8217,17 @@ fn arm64_regalloc(f: i64) -> i64 {
             let vs = vs_arr[v]
             let ve = ve_arr[v]
             var cross: i64 = 0
-            var ci: i64 = 0
-            while ci < ncalls {
-                let cs = calls[ci]
-                if (vs < cs || (v < np && cs == 0)) && ve > cs {
-                    cross = 1
-                    break
+            if ncalls > 0 && ve > 0 {
+                var min_cs = vs + 1
+                if v < np && vs == 0 { min_cs = 0 }
+                var lo: i64 = 0
+                var hi = ncalls
+                while lo < hi {
+                    let mid = lo + ((hi - lo) >> 1)
+                    if calls[mid] < min_cs { lo = mid + 1 }
+                    else { hi = mid }
                 }
-                ci = ci + 1
+                if lo < ncalls && calls[lo] < ve { cross = 1 }
             }
             push(cross_arr, cross)
             push(ov, v)
