@@ -18335,7 +18335,8 @@ fn emit_c99(ir: i64, out_path: str) -> void {
     var use_c_rt: i64 = 0
     if needs_str_rt == 1 || needs_rt_c == 1 { use_c_rt = 1 }
     var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
-    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
+    out = out + "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n"
     out = out + "\n"
     out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
     out = out + "static long long wg_d2i(double d) { long long x; memcpy(&x, &d, 8); return x; }\n"
@@ -18383,7 +18384,23 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_map_del(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); if (m->e[i].st == 1) { free(m->e[i].k); m->e[i].k = NULL; m->e[i].v = 0; m->e[i].st = 2; m->len--; } return 0LL; }\n"
         out = out + "static long long wg_fn___rt_map_set_str(long long p, long long k, long long v) { return wg_fn___rt_map_set_i64(p, k, (long long)strdup((const char *)v)); }\n"
         out = out + "static long long wg_fn___rt_map_get_str(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : (long long)\"\"; }\n"
-        out = out + "static long long wg_fn___rt_map_keys(long long p) { WgCM *m = (WgCM *)p; long long v = wg_fn___rt_vec_new(); if (!m) return v; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_fn___rt_vec_push(v, (long long)m->e[i].k); return v; }\n\n"
+        out = out + "static long long wg_fn___rt_map_keys(long long p) { WgCM *m = (WgCM *)p; long long v = wg_fn___rt_vec_new(); if (!m) return v; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_fn___rt_vec_push(v, (long long)m->e[i].k); return v; }\n"
+        out = out + "static long long wg_fn___rt_args_count(void) { return (long long)wg_argc; }\n"
+        out = out + "static long long wg_fn___rt_arg(long long i) { return (i >= 0 && i < wg_argc) ? (long long)wg_argv[i] : (long long)\"\"; }\n"
+        out = out + "static long long wg_fn___rt_str_trim(long long s) { const char *p = s ? (const char *)s : \"\"; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return wg_fn___rt_strslice((long long)p, lo, hi); }\n"
+        out = out + "static long long wg_fn___rt_str_upper(long long s) { const char *p = s ? (const char *)s : \"\"; size_t n = strlen(p); char *o = (char *)malloc(n + 1); for (size_t i = 0; i < n; i++) o[i] = (char)toupper((unsigned char)p[i]); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_str_lower(long long s) { const char *p = s ? (const char *)s : \"\"; size_t n = strlen(p); char *o = (char *)malloc(n + 1); for (size_t i = 0; i < n; i++) o[i] = (char)tolower((unsigned char)p[i]); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_str_split(long long s, long long sep) { long long v = wg_fn___rt_vec_new(); const char *p = s ? (const char *)s : \"\"; const char *d = sep ? (const char *)sep : \"\"; size_t dl = strlen(d); if (dl == 0) { wg_fn___rt_vec_push(v, wg_fn___rt_strcat(s, (long long)\"\")); return v; } const char *cur = p; for (;;) { const char *hit = strstr(cur, d); if (!hit) { wg_fn___rt_vec_push(v, wg_fn___rt_strslice((long long)cur, 0, (long long)strlen(cur))); break; } wg_fn___rt_vec_push(v, wg_fn___rt_strslice((long long)cur, 0, (long long)(hit - cur))); cur = hit + dl; } return v; }\n"
+        out = out + "static long long wg_fn___rt_str_join(long long vp, long long sep) { WgCVec *v = (WgCVec *)vp; const char *d = sep ? (const char *)sep : \"\"; if (!v || v->len <= 0) return (long long)\"\"; size_t dl = strlen(d), tot = 0; for (long long i = 0; i < v->len; i++) { const char *s = v->data[i] ? (const char *)v->data[i] : \"\"; tot += strlen(s) + (i ? dl : 0); } char *o = (char *)malloc(tot + 1), *q = o; for (long long i = 0; i < v->len; i++) { if (i && dl) { memcpy(q, d, dl); q += dl; } const char *s = v->data[i] ? (const char *)v->data[i] : \"\"; size_t l = strlen(s); if (l) { memcpy(q, s, l); q += l; } } *q = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_fs_exists(long long p) { return (p && access((const char *)p, F_OK) == 0) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_size(long long p) { struct stat st; return (p && stat((const char *)p, &st) == 0) ? (long long)st.st_size : -1LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_remove(long long p) { if (!p) return 0LL; const char *s = (const char *)p; return (unlink(s) == 0 || rmdir(s) == 0) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_read(long long p) { if (!p) return (long long)\"\"; FILE *f = fopen((const char *)p, \"rb\"); if (!f) return (long long)\"\"; fseek(f, 0, SEEK_END); long n = ftell(f); if (n < 0) { fclose(f); return (long long)\"\"; } fseek(f, 0, SEEK_SET); char *b = (char *)malloc((size_t)n + 1); size_t r = n ? fread(b, 1, (size_t)n, f) : 0; b[r] = '\\0'; fclose(f); return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_fs_write(long long p, long long s) { if (!p) return 0LL; FILE *f = fopen((const char *)p, \"wb\"); if (!f) return 0LL; const char *d = s ? (const char *)s : \"\"; size_t l = strlen(d); int ok = (!l || fwrite(d, 1, l, f) == l); fclose(f); return ok ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_count_lines(long long p) { if (!p) return -1LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return -1LL; unsigned char buf[65536]; long long lines = 0, tot = 0; unsigned char last = 0; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { tot += r; last = buf[r - 1]; for (ssize_t i = 0; i < r; i++) lines += (buf[i] == '\\n'); } close(fd); if (tot > 0 && last != '\\n') lines++; return lines; }\n"
+        out = out + "static long long wg_fn___rt_fs_cat(long long p) { if (!p) return 0LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return 0LL; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t w = write(1, buf, (size_t)r); (void)w; } close(fd); return 1LL; }\n"
+        out = out + "static long long wg_fn___rt_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }\n"
+        out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n\n"
     }
     let sc = map_get_i64(ir, "str_cnt")
     if sc > 0 {
@@ -18535,7 +18552,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "}\n\n"
         fi = fi + 1
     }
-    out = out + "int main(void) { return (int)wg_fn_main(); }\n"
+    out = out + "int main(int argc, char **argv) { wg_argc = argc; wg_argv = argv; return (int)wg_fn_main(); }\n"
     if !fs_write(out_path, out) {
         fail_msg("failed to write " + out_path)
     }
