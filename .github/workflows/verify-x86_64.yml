@@ -1212,3 +1212,67 @@ jobs:
           }
           $pass++
           Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
+
+  linux-arm64:
+    name: Build & Execute ELF64 Parity Suite on Real Linux ARM64 (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install gcc
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: Build wangc and wang_ir
+        run: make && ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir
+
+      - name: Compile and execute linux-arm64 ELF64 parity suite
+        run: |
+          set -euo pipefail
+          uname -m
+          mkdir -p /tmp/la64_out
+          cat << 'EOF' > /tmp/la64_rt.wg
+          fn main() -> i64 {
+              let p = "/tmp/wang_la64_rt.txt"
+              let _w = fs_write(p, "alpha\nbeta\n")
+              let _a = fs_append(p, "gamma\n")
+              print_num(fs_exists(p))
+              print_num(fs_size(p))
+              print_num(fs_count_lines(p))
+              let _rm = fs_remove(p)
+              print_num(fs_exists(p))
+              print_num(time_ms() > 1700000000000)
+              print("env=" + env_get("KW_LA64"))
+              let out = proc_run("echo Karawang_LA64")
+              print(out + "," + i64_to_str(proc_last_code()))
+              let m = map_new()
+              map_set_i64(m, "k", 42)
+              print_num(map_get_i64(m, "k"))
+              let _d = map_del(m, "k")
+              print_num(map_has(m, "k"))
+              print("str=" + str_upper("ok") + "|" + str_lower("HI") + "|" + i64_to_str(str_index_of("karawang", "wang")))
+              print_num(args_count())
+              print("arg1=" + arg(1))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir examples/hello.wg --target=linux-arm64 -o /tmp/la64_out/hello
+          /tmp/wang_ir examples/fib.wg --target=linux-arm64 -o /tmp/la64_out/fib
+          /tmp/wang_ir /tmp/la64_rt.wg --target=linux-arm64 -o /tmp/la64_out/rt
+          chmod +x /tmp/la64_out/hello /tmp/la64_out/fib /tmp/la64_out/rt
+          H_OUT=$(/tmp/la64_out/hello | tr '\n' ',')
+          test "$H_OUT" = "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.," || { echo "hello mismatch: $H_OUT"; exit 1; }
+          F_OUT=$(/tmp/la64_out/fib)
+          test "$F_OUT" = "102334155" || { echo "fib mismatch: $F_OUT"; exit 1; }
+          R_OUT=$(KW_LA64="mantap" /tmp/la64_out/rt cli_arg1 | tr '\n' ',')
+          test "$R_OUT" = "1,17,3,0,1,env=mantap,Karawang_LA64,0,42,0,str=OK|hi|4,2,arg1=cli_arg1," || { echo "rt mismatch: $R_OUT"; exit 1; }
+          # Compile check all 35 runnable examples on linux-arm64
+          pass=0
+          for f in examples/*.wg; do
+              b=$(basename "$f")
+              [ "$b" = "math_mod.wg" ] && continue
+              /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
+              pass=$((pass+1))
+          done
+          echo "linux-arm64 ELF64 CI: 3/3 runtime PASS + $pass/35 compile PASS"
