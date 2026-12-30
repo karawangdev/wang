@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46`).
+
+## [0.1.46] - 2026-12-30
+- **`linux-x86_64` ELF64 raw syscalls `__rt_fs_size`, `__rt_fs_read`, `__rt_fs_append`, & `__rt_time_ms`:**
+  - Hand-assembled Linux x86_64 syscalls (`openat` `257`, `lseek` `8`, `read` `0`, `write` `1`, `close` `3`, `clock_gettime` `228`) using syscall-safe callee-saved registers (`r12`–`r15`).
+  - Added `fs_read_time_lin` to `.github/workflows/verify-x86_64.yml` (**`35/35` Linux ELF64 CI**).
 
 ## [0.1.45] - 2026-12-30
 - **`windows-x86_64` PE32+ raw Win32 filesystem APIs (unlocks native `examples/wcount.wg` on Windows!):**

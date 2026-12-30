@@ -701,6 +701,22 @@ jobs:
           }
           EOF
           check_elf fs_ops_lin /tmp/x64tests/fs_ops_lin.wg "0,1,1,2,1,0,"
+          # fs_read / fs_size / fs_append / time_ms
+          cat <<'EOF' > /tmp/x64tests/fs_read_time_lin.wg
+          fn main() -> i64 {
+              let p = "/tmp/wg_lin_fs_read.txt"
+              print_num(fs_size(p))
+              print_num(fs_write(p, "hello "))
+              print_num(fs_append(p, "wang"))
+              print_num(fs_size(p))
+              print(fs_read(p))
+              let t = time_ms()
+              print_num(t > 1700000000000)
+              print_num(fs_remove(p))
+              return 0
+          }
+          EOF
+          check_elf fs_read_time_lin /tmp/x64tests/fs_read_time_lin.wg "-1,1,1,10,hello wang,1,1,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -710,7 +726,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 34/34 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 35/35 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
