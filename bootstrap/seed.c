@@ -762,6 +762,14 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
     }
         if (wg_str_eq(wg_v_name, WG_S("net_poll_batch"))) {return WG_S("wg_net_poll_batch");
     }
+        if (wg_str_eq(wg_v_name, WG_S("net_ev_create"))) {return WG_S("wg_net_ev_create");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_ev_add"))) {return WG_S("wg_net_ev_add");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_ev_del"))) {return WG_S("wg_net_ev_del");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_ev_wait"))) {return WG_S("wg_net_ev_wait");
+    }
         if (wg_str_eq(wg_v_name, WG_S("net_udp_query_hex"))) {return WG_S("wgs_net_udp_query_hex");
     }
         if (wg_str_eq(wg_v_name, WG_S("net_tcp_send"))) {return WG_S("wgs_net_tcp_send");
@@ -4273,7 +4281,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("args_count"))||wg_str_eq(wg_v_ct, WG_S("arg"))||wg_str_eq(wg_v_ct, WG_S("arg_has"))||wg_str_eq(wg_v_ct, WG_S("arg_val"))||wg_str_eq(wg_v_ct, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                             }
-                                if (wg_str_eq(wg_v_ct, WG_S("net_poll_batch"))) {wg_v_u_proc=true;wg_v_u_map=true;
+                                if (wg_str_eq(wg_v_ct, WG_S("net_poll_batch"))||wg_str_eq(wg_v_ct, WG_S("net_ev_create"))||wg_str_eq(wg_v_ct, WG_S("net_ev_add"))||wg_str_eq(wg_v_ct, WG_S("net_ev_del"))||wg_str_eq(wg_v_ct, WG_S("net_ev_wait"))) {wg_v_u_proc=true;wg_v_u_map=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("proc_run"))||wg_str_eq(wg_v_ct, WG_S("proc_capture"))||wg_str_eq(wg_v_ct, WG_S("proc_system"))||wg_str_eq(wg_v_ct, WG_S("shell_quote"))||wg_str_eq(wg_v_ct, WG_S("http_get"))||wg_str_eq(wg_v_ct, WG_S("http_post"))||wg_str_eq(wg_v_ct, WG_S("http_post_spin"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_listen"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_accept"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_set_timeout"))||wg_str_eq(wg_v_ct, WG_S("net_poll_fd"))||wg_str_eq(wg_v_ct, WG_S("net_udp_query_hex"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_send"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_close"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_line"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_n"))||wg_str_eq(wg_v_ct, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_ct, WG_S("sleep_ms"))||wg_str_eq(wg_v_ct, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_ct, WG_S("http_download"))||wg_str_eq(wg_v_ct, WG_S("proc_last_code"))) {wg_v_u_proc=true;
                             }
@@ -4522,7 +4530,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("args_count"))||wg_str_eq(wg_v_tt, WG_S("arg"))||wg_str_eq(wg_v_tt, WG_S("arg_has"))||wg_str_eq(wg_v_tt, WG_S("arg_val"))||wg_str_eq(wg_v_tt, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                 }
-                    if (wg_str_eq(wg_v_tt, WG_S("net_poll_batch"))) {wg_v_u_proc=true;wg_v_u_map=true;
+                    if (wg_str_eq(wg_v_tt, WG_S("net_poll_batch"))||wg_str_eq(wg_v_tt, WG_S("net_ev_create"))||wg_str_eq(wg_v_tt, WG_S("net_ev_add"))||wg_str_eq(wg_v_tt, WG_S("net_ev_del"))||wg_str_eq(wg_v_tt, WG_S("net_ev_wait"))) {wg_v_u_proc=true;wg_v_u_map=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("proc_run"))||wg_str_eq(wg_v_tt, WG_S("proc_capture"))||wg_str_eq(wg_v_tt, WG_S("proc_system"))||wg_str_eq(wg_v_tt, WG_S("shell_quote"))||wg_str_eq(wg_v_tt, WG_S("http_get"))||wg_str_eq(wg_v_tt, WG_S("http_post"))||wg_str_eq(wg_v_tt, WG_S("http_post_spin"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_listen"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_accept"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_set_timeout"))||wg_str_eq(wg_v_tt, WG_S("net_poll_fd"))||wg_str_eq(wg_v_tt, WG_S("net_udp_query_hex"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_send"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_close"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_line"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_n"))||wg_str_eq(wg_v_tt, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_tt, WG_S("sleep_ms"))||wg_str_eq(wg_v_tt, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_tt, WG_S("http_download"))||wg_str_eq(wg_v_tt, WG_S("proc_last_code"))) {wg_v_u_proc=true;
                 }
@@ -5358,6 +5366,24 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
     }
         if (wg_v_u_proc&&wg_v_u_map) {
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_poll_batch(long long fds_id, long long n, long long out_id, long long ms) { if (fds_id < 0 || out_id < 0 || n <= 0 || fds_id >= wg_nbuf || out_id >= wg_nbuf) return -1; WgVecI64 *fv = &wg_bufs[fds_id]; if (n > fv->len) n = fv->len; if (n <= 0) return 0; struct pollfd spfds[256]; struct pollfd *pfds = (n <= 256) ? spfds : (struct pollfd *)malloc((size_t)n * sizeof(struct pollfd)); if (!pfds) return -1; for (long long i = 0; i < n; i++) { pfds[i].fd = (int)fv->data[i]; pfds[i].events = POLLIN; pfds[i].revents = 0; } int r = poll(pfds, (nfds_t)n, (int)ms); if (r <= 0) { if (pfds != spfds) free(pfds); return (long long)r; } WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; long long cnt = 0; for (long long i = 0; i < n; i++) { if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) { wg_vec_i64_push(ov, i); cnt++; } } if (pfds != spfds) free(pfds); return cnt; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("#if defined(__APPLE__) || defined(__FreeBSD__)"));
+        wg_vec_str_push(&wg_v_out,WG_S("#include <sys/event.h>"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_create(void) { return (long long)kqueue(); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_add(long long ev, long long fd) { struct kevent ke; EV_SET(&ke, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL); return (long long)kevent((int)ev, &ke, 1, NULL, 0, NULL); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_del(long long ev, long long fd) { struct kevent ke; EV_SET(&ke, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL); return (long long)kevent((int)ev, &ke, 1, NULL, 0, NULL); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { if (ev < 0 || out_id < 0 || out_id >= wg_nbuf || max_ev <= 0) return -1; if (max_ev > 128) max_ev = 128; struct kevent evs[128]; struct timespec ts; ts.tv_sec = ms / 1000; ts.tv_nsec = (ms % 1000) * 1000000L; int n = kevent((int)ev, NULL, 0, evs, (int)max_ev, ms >= 0 ? &ts : NULL); if (n <= 0) return (long long)n; WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; for (int i = 0; i < n; i++) wg_vec_i64_push(ov, (long long)evs[i].ident); return (long long)n; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("#elif defined(__linux__)"));
+        wg_vec_str_push(&wg_v_out,WG_S("#include <sys/epoll.h>"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_create(void) { return (long long)epoll_create1(0); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_add(long long ev, long long fd) { struct epoll_event e; e.events = EPOLLIN; e.data.fd = (int)fd; return (long long)epoll_ctl((int)ev, EPOLL_CTL_ADD, (int)fd, &e); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_del(long long ev, long long fd) { return (long long)epoll_ctl((int)ev, EPOLL_CTL_DEL, (int)fd, NULL); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { if (ev < 0 || out_id < 0 || out_id >= wg_nbuf || max_ev <= 0) return -1; if (max_ev > 128) max_ev = 128; struct epoll_event evs[128]; int n = epoll_wait((int)ev, evs, (int)max_ev, (int)ms); if (n <= 0) return (long long)n; WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; for (int i = 0; i < n; i++) wg_vec_i64_push(ov, (long long)evs[i].data.fd); return (long long)n; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("#else"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_create(void) { return -1; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_add(long long ev, long long fd) { (void)ev; (void)fd; return -1; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_del(long long ev, long long fd) { (void)ev; (void)fd; return -1; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { (void)ev; (void)out_id; (void)max_ev; (void)ms; return -1; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("#endif"));
     }
         if (wg_v_u_sys) {
         wg_vec_str_push(&wg_v_out,WG_S("#include <sys/stat.h>"));
@@ -5949,7 +5975,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.110 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.111 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

@@ -1,0 +1,68 @@
+// wapi_ev_server.wg — O(ready) kqueue (macOS) / epoll (Linux) HTTP/1.1 keep-alive server.
+// Usage: wapi_ev_server [port]   (default: 8080)
+import "../std/http_server.wg"
+
+fn _ev_handle(cfd: i64) -> bool {
+    let req = http_read_request(cfd)
+    if str_len(req) == 0 { return false }
+    let method = http_req_method(req)
+    let path = http_req_path(req)
+    let body = http_req_body(req)
+    let keep = !http_req_wants_close(req)
+    var sent: i64 = -1
+    if method == "GET" && path == "/health" {
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"ok\":true,\"server\":\"wang\"}", keep)
+    } else if method == "GET" && http_route_match("/users/:id", path) {
+        let uid = http_route_param("/users/:id", path, "id")
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"id\":\"" + uid + "\"}", keep)
+    } else if method == "POST" && path == "/echo" {
+        sent = http_resp_keepalive_send(cfd, 201, "application/json", body, keep)
+    } else {
+        sent = http_resp_keepalive_send(cfd, 404, "application/json", "{\"error\":\"not found\"}", keep)
+    }
+    return keep && sent >= 0
+}
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    if args_count() >= 2 { port = str_to_i64(arg(1)) }
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        print("error: failed to bind 127.0.0.1:" + i64_to_str(port))
+        return 1
+    }
+    let ev = net_ev_create()
+    if ev < 0 {
+        print("error: event loop unsupported on this OS")
+        return 1
+    }
+    let _ea = net_ev_add(ev, sfd)
+    let ready = buf_new()
+    while true {
+        let nr = net_ev_wait(ev, ready, 128, 50)
+        if nr <= 0 { continue }
+        var ri: i64 = 0
+        while ri < nr {
+            let fd = buf_get(ready, ri)
+            if fd == sfd {
+                var ar = net_poll_fd(sfd, 0)
+                while ar == 1 {
+                    let cfd = net_tcp_accept(sfd)
+                    if cfd < 0 { break }
+                    let _to = net_tcp_set_timeout(cfd, 5000)
+                    let _ca = net_ev_add(ev, cfd)
+                    ar = net_poll_fd(sfd, 0)
+                }
+            } else {
+                if !_ev_handle(fd) {
+                    let _ed = net_ev_del(ev, fd)
+                    let _cl = net_tcp_close(fd)
+                }
+            }
+            ri = ri + 1
+        }
+    }
+    let _sc = net_tcp_close(sfd)
+    let _ec = net_tcp_close(ev)
+    return 0
+}

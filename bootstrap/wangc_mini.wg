@@ -246,6 +246,10 @@ fn c_builtin_name(name: str) -> str {
     if name == "net_tcp_set_timeout" { return "wg_net_tcp_set_timeout" }
     if name == "net_poll_fd" { return "wg_net_poll_fd" }
     if name == "net_poll_batch" { return "wg_net_poll_batch" }
+    if name == "net_ev_create" { return "wg_net_ev_create" }
+    if name == "net_ev_add" { return "wg_net_ev_add" }
+    if name == "net_ev_del" { return "wg_net_ev_del" }
+    if name == "net_ev_wait" { return "wg_net_ev_wait" }
     if name == "net_udp_query_hex" { return "wgs_net_udp_query_hex" }
     if name == "net_tcp_send" { return "wgs_net_tcp_send" }
     if name == "net_tcp_recv" { return "wgs_net_tcp_recv" }
@@ -3391,7 +3395,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" || ct == "json_get_path" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
-                            if ct == "net_poll_batch" { u_proc = true; u_map = true }
+                            if ct == "net_poll_batch" || ct == "net_ev_create" || ct == "net_ev_add" || ct == "net_ev_del" || ct == "net_ev_wait" { u_proc = true; u_map = true }
                             if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_listen" || ct == "net_tcp_accept" || ct == "net_tcp_set_timeout" || ct == "net_poll_fd" || ct == "net_udp_query_hex" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
                             if ct == "arena_mark" || ct == "arena_reset" || ct == "arena_used" { u_arena_mark = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
@@ -3603,7 +3607,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" || tt == "json_get_path" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
-                if tt == "net_poll_batch" { u_proc = true; u_map = true }
+                if tt == "net_poll_batch" || tt == "net_ev_create" || tt == "net_ev_add" || tt == "net_ev_del" || tt == "net_ev_wait" { u_proc = true; u_map = true }
                 if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_listen" || tt == "net_tcp_accept" || tt == "net_tcp_set_timeout" || tt == "net_poll_fd" || tt == "net_udp_query_hex" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
                 if tt == "arena_mark" || tt == "arena_reset" || tt == "arena_used" { u_arena_mark = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
@@ -4415,6 +4419,24 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
     if u_proc && u_map {
         push(out, "static long long wg_net_poll_batch(long long fds_id, long long n, long long out_id, long long ms) { if (fds_id < 0 || out_id < 0 || n <= 0 || fds_id >= wg_nbuf || out_id >= wg_nbuf) return -1; WgVecI64 *fv = &wg_bufs[fds_id]; if (n > fv->len) n = fv->len; if (n <= 0) return 0; struct pollfd spfds[256]; struct pollfd *pfds = (n <= 256) ? spfds : (struct pollfd *)malloc((size_t)n * sizeof(struct pollfd)); if (!pfds) return -1; for (long long i = 0; i < n; i++) { pfds[i].fd = (int)fv->data[i]; pfds[i].events = POLLIN; pfds[i].revents = 0; } int r = poll(pfds, (nfds_t)n, (int)ms); if (r <= 0) { if (pfds != spfds) free(pfds); return (long long)r; } WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; long long cnt = 0; for (long long i = 0; i < n; i++) { if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) { wg_vec_i64_push(ov, i); cnt++; } } if (pfds != spfds) free(pfds); return cnt; }")
+        push(out, "#if defined(__APPLE__) || defined(__FreeBSD__)")
+        push(out, "#include <sys/event.h>")
+        push(out, "static long long wg_net_ev_create(void) { return (long long)kqueue(); }")
+        push(out, "static long long wg_net_ev_add(long long ev, long long fd) { struct kevent ke; EV_SET(&ke, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL); return (long long)kevent((int)ev, &ke, 1, NULL, 0, NULL); }")
+        push(out, "static long long wg_net_ev_del(long long ev, long long fd) { struct kevent ke; EV_SET(&ke, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL); return (long long)kevent((int)ev, &ke, 1, NULL, 0, NULL); }")
+        push(out, "static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { if (ev < 0 || out_id < 0 || out_id >= wg_nbuf || max_ev <= 0) return -1; if (max_ev > 128) max_ev = 128; struct kevent evs[128]; struct timespec ts; ts.tv_sec = ms / 1000; ts.tv_nsec = (ms % 1000) * 1000000L; int n = kevent((int)ev, NULL, 0, evs, (int)max_ev, ms >= 0 ? &ts : NULL); if (n <= 0) return (long long)n; WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; for (int i = 0; i < n; i++) wg_vec_i64_push(ov, (long long)evs[i].ident); return (long long)n; }")
+        push(out, "#elif defined(__linux__)")
+        push(out, "#include <sys/epoll.h>")
+        push(out, "static long long wg_net_ev_create(void) { return (long long)epoll_create1(0); }")
+        push(out, "static long long wg_net_ev_add(long long ev, long long fd) { struct epoll_event e; e.events = EPOLLIN; e.data.fd = (int)fd; return (long long)epoll_ctl((int)ev, EPOLL_CTL_ADD, (int)fd, &e); }")
+        push(out, "static long long wg_net_ev_del(long long ev, long long fd) { return (long long)epoll_ctl((int)ev, EPOLL_CTL_DEL, (int)fd, NULL); }")
+        push(out, "static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { if (ev < 0 || out_id < 0 || out_id >= wg_nbuf || max_ev <= 0) return -1; if (max_ev > 128) max_ev = 128; struct epoll_event evs[128]; int n = epoll_wait((int)ev, evs, (int)max_ev, (int)ms); if (n <= 0) return (long long)n; WgVecI64 *ov = &wg_bufs[out_id]; ov->len = 0; for (int i = 0; i < n; i++) wg_vec_i64_push(ov, (long long)evs[i].data.fd); return (long long)n; }")
+        push(out, "#else")
+        push(out, "static long long wg_net_ev_create(void) { return -1; }")
+        push(out, "static long long wg_net_ev_add(long long ev, long long fd) { (void)ev; (void)fd; return -1; }")
+        push(out, "static long long wg_net_ev_del(long long ev, long long fd) { (void)ev; (void)fd; return -1; }")
+        push(out, "static long long wg_net_ev_wait(long long ev, long long out_id, long long max_ev, long long ms) { (void)ev; (void)out_id; (void)max_ev; (void)ms; return -1; }")
+        push(out, "#endif")
     }
     if u_sys {
         push(out, "#include <sys/stat.h>")
@@ -4999,7 +5021,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.110 (pure-Wang self-hosted)")
+        print("wangc 0.1.111 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

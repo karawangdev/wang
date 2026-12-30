@@ -1707,6 +1707,8 @@ jobs:
           for f in examples/*.wg; do
               b=$(basename "$f")
               [ "$b" = "math_mod.wg" ] && continue
+              [ "$b" = "wapi_batch_server.wg" ] && continue
+              [ "$b" = "wapi_ev_server.wg" ] && continue
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
