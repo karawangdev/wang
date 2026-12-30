@@ -1,0 +1,76 @@
+// std/diff.wg — Pure-Wang LCS line diff & unified diff formatter.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn _df_split_lines(s: str) -> i64 {
+    let sb = sbuf_new()
+    let n = str_len(s)
+    if n == 0 { return sb }
+    var i: i64 = 0
+    while i < n {
+        var e = i
+        while e < n && str_byte(s, e) != 10 {
+            e = e + 1
+        }
+        var ln = str_sub(s, i, e)
+        let ll = str_len(ln)
+        if ll > 0 && str_byte(ln, ll - 1) == 13 {
+            ln = str_sub(ln, 0, ll - 1)
+        }
+        sbuf_push(sb, ln)
+        if e < n { i = e + 1 } else { i = n }
+    }
+    return sb
+}
+
+// Compute simplified unified diff between two multiline strings (a -> b).
+// Uses O(n*m) LCS DP table backed by buf_new(); safe for files/snippets up to ~500 lines.
+fn diff_unified(a: str, b: str, name_a: str, name_b: str) -> str {
+    let la = _df_split_lines(a)
+    let lb = _df_split_lines(b)
+    let na = sbuf_len(la)
+    let nb = sbuf_len(lb)
+    if a == b { return "" }
+    let w = nb + 1
+    let dp = buf_new()
+    var k: i64 = 0
+    let tot = (na + 1) * (nb + 1)
+    while k < tot {
+        buf_push(dp, 0)
+        k = k + 1
+    }
+    var i = na - 1
+    while i >= 0 {
+        let sa = sbuf_get(la, i)
+        var j = nb - 1
+        while j >= 0 {
+            if sa == sbuf_get(lb, j) {
+                buf_set(dp, i * w + j, buf_get(dp, (i + 1) * w + (j + 1)) + 1)
+            } else {
+                let d1 = buf_get(dp, (i + 1) * w + j)
+                let d2 = buf_get(dp, i * w + (j + 1))
+                if d1 >= d2 { buf_set(dp, i * w + j, d1) }
+                else { buf_set(dp, i * w + j, d2) }
+            }
+            j = j - 1
+        }
+        i = i - 1
+    }
+    var out = "--- " + name_a + "\n+++ " + name_b + "\n"
+    out = out + "@@ -1," + i64_to_str(na) + " +1," + i64_to_str(nb) + " @@\n"
+    var p: i64 = 0
+    var q: i64 = 0
+    while p < na || q < nb {
+        if p < na && q < nb && sbuf_get(la, p) == sbuf_get(lb, q) {
+            out = out + " " + sbuf_get(la, p) + "\n"
+            p = p + 1
+            q = q + 1
+        } else if q < nb && (p == na || buf_get(dp, p * w + (q + 1)) >= buf_get(dp, (p + 1) * w + q)) {
+            out = out + "+" + sbuf_get(lb, q) + "\n"
+            q = q + 1
+        } else {
+            out = out + "-" + sbuf_get(la, p) + "\n"
+            p = p + 1
+        }
+    }
+    return out
+}

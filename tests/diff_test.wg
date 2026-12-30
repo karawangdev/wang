@@ -1,0 +1,22 @@
+import "../std/diff.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("diff identical empty", diff_unified("a\nb", "a\nb", "a", "b") == "")
+    let d = diff_unified("line1\nold\nline3", "line1\nnew\nadded\nline3", "old.txt", "new.txt")
+    f = f + chk("diff header", str_starts_with(d, "--- old.txt\n+++ new.txt\n@@ -1,3 +1,4 @@\n"))
+    f = f + chk("diff ctx", str_contains(d, " line1\n") && str_contains(d, " line3\n"))
+    f = f + chk("diff del", str_contains(d, "-old\n"))
+    f = f + chk("diff add", str_contains(d, "+new\n") && str_contains(d, "+added\n"))
+
+    if f == 0 {
+        print("DIFF_TEST_ALL_PASS")
+    }
+    return f
+}
