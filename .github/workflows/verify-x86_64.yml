@@ -805,6 +805,55 @@ jobs:
           }
           EOF
           check_elf proc_cat_lin /tmp/x64tests/proc_cat_lin.wg "CAT_OKKarawang_OK,0,5,1,"
+          cat <<'EOF' > /tmp/x64tests/sse2_sr.wg
+          fn xor_add(n: i64, start: i64) -> i64 {
+              var acc: i64 = 1234567
+              var i: i64 = start
+              while i < n { acc = acc ^ (i + (i / 8)); i = i + 1 }
+              return acc
+          }
+          fn xor_sub(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc ^ (i - (i / 2)); i = i + 1 }
+              return acc
+          }
+          fn add_xor(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc + (i ^ (i / 4)); i = i + 1 }
+              return acc
+          }
+          fn main() -> i64 {
+              print_num(xor_add(0, 0))
+              print_num(xor_add(7, 0))
+              print_num(xor_add(8, 0))
+              print_num(xor_add(17, -5))
+              print_num(xor_add(1000, 0))
+              print_num(xor_sub(1000))
+              print_num(add_xor(1000))
+              return 0
+          }
+          EOF
+          check_elf sse2_sr /tmp/x64tests/sse2_sr.wg "1234567,1234560,1234567,-1234570,1233031,500,505068,"
+          # Timed 50M SSE2 vs scalar A/B on Linux x86_64
+          cat <<'EOF' > /tmp/x64tests/sse2_bench.wg
+          fn main() -> i64 {
+              var n: i64 = 50000000
+              if args_count() > 1 { n = str_to_i64(arg(1)) }
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc ^ (i + (i / 8)); i = i + 1 }
+              print_num(acc)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/sse2_bench.wg --target=linux-x86_64 -o /tmp/x64tests/sb_on >/dev/null
+          /tmp/wang_ir /tmp/x64tests/sse2_bench.wg --target=linux-x86_64 --no-neon -o /tmp/x64tests/sb_off >/dev/null
+          chmod +x /tmp/x64tests/sb_on /tmp/x64tests/sb_off
+          test "$(/tmp/x64tests/sb_on 50000000)" = "98368"
+          test "$(/tmp/x64tests/sb_off 50000000)" = "98368"
+          python3 -c 'import subprocess,time; b=lambda p: min((t0:=time.perf_counter(),subprocess.check_call([p,"50000000"],stdout=-3),(time.perf_counter()-t0)*1000)[2] for _ in range(3)); on,off=b("/tmp/x64tests/sb_on"),b("/tmp/x64tests/sb_off"); print(f"linux-x86_64 50M XOR: SSE2 {on:.2f} ms vs scalar {off:.2f} ms ({off/on:.2f}x)")'
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -814,7 +863,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 39/39 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 40/40 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -876,6 +925,7 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/proc_cat_win.wg --target=windows-x86_64 -o /tmp/pe_out/proc_cat_win.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/sse2_sr.wg --target=windows-x86_64 -o /tmp/pe_out/sse2_sr.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1128,6 +1178,14 @@ jobs:
             throw "proc_cat_win.exe failed: rc=$pcRc out='$pcOut'"
           }
           $pass++
+          $srRaw = & ".\pe_out\sse2_sr.exe"
+          $srRc = $LASTEXITCODE
+          $srOut = (($srRaw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Write-Host "sse2_sr.exe -> rc=$srRc out='$srOut'"
+          if ($srRc -ne 0 -or $srOut -ne "1234567,1234560,1234567,-1234570,1233031,500,505068") {
+            throw "sse2_sr.exe failed: rc=$srRc out='$srOut'"
+          }
+          $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
 
   windows-arm64:
@@ -1267,6 +1325,59 @@ jobs:
           test "$F_OUT" = "102334155" || { echo "fib mismatch: $F_OUT"; exit 1; }
           R_OUT=$(KW_LA64="mantap" /tmp/la64_out/rt cli_arg1 | tr '\n' ',')
           test "$R_OUT" = "1,17,3,0,1,env=mantap,Karawang_LA64,0,42,0,str=OK|hi|4,2,arg1=cli_arg1," || { echo "rt mismatch: $R_OUT"; exit 1; }
+          # NEON 4x2d + USRA.2D parity & 50M timing on real linux-arm64
+          cat << 'EOF' > /tmp/la64_neon.wg
+          fn xor_add(n: i64, start: i64) -> i64 {
+              var acc: i64 = 1234567
+              var i: i64 = start
+              while i < n { acc = acc ^ (i + (i / 8)); i = i + 1 }
+              return acc
+          }
+          fn xor_sub(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc ^ (i - (i / 2)); i = i + 1 }
+              return acc
+          }
+          fn add_xor(n: i64) -> i64 {
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc + (i ^ (i / 4)); i = i + 1 }
+              return acc
+          }
+          fn main() -> i64 {
+              print_num(xor_add(0, 0))
+              print_num(xor_add(7, 0))
+              print_num(xor_add(8, 0))
+              print_num(xor_add(17, -5))
+              print_num(xor_add(1000, 0))
+              print_num(xor_sub(1000))
+              print_num(add_xor(1000))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/la64_neon.wg --target=linux-arm64 -o /tmp/la64_out/neon_on
+          /tmp/wang_ir /tmp/la64_neon.wg --target=linux-arm64 --no-neon -o /tmp/la64_out/neon_off
+          chmod +x /tmp/la64_out/neon_on /tmp/la64_out/neon_off
+          test "$(/tmp/la64_out/neon_on | tr '\n' ',')" = "1234567,1234560,1234567,-1234570,1233031,500,505068,"
+          test "$(/tmp/la64_out/neon_off | tr '\n' ',')" = "1234567,1234560,1234567,-1234570,1233031,500,505068,"
+          cat << 'EOF' > /tmp/la64_bench.wg
+          fn main() -> i64 {
+              var n: i64 = 50000000
+              if args_count() > 1 { n = str_to_i64(arg(1)) }
+              var acc: i64 = 0
+              var i: i64 = 0
+              while i < n { acc = acc ^ (i + (i / 8)); i = i + 1 }
+              print_num(acc)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/la64_bench.wg --target=linux-arm64 -o /tmp/la64_out/lb_on
+          /tmp/wang_ir /tmp/la64_bench.wg --target=linux-arm64 --no-neon -o /tmp/la64_out/lb_off
+          chmod +x /tmp/la64_out/lb_on /tmp/la64_out/lb_off
+          test "$(/tmp/la64_out/lb_on 50000000)" = "98368"
+          test "$(/tmp/la64_out/lb_off 50000000)" = "98368"
+          python3 -c 'import subprocess,time; b=lambda p: min((t0:=time.perf_counter(),subprocess.check_call([p,"50000000"],stdout=-3),(time.perf_counter()-t0)*1000)[2] for _ in range(3)); on,off=b("/tmp/la64_out/lb_on"),b("/tmp/la64_out/lb_off"); print(f"linux-arm64 50M XOR: NEON+USRA {on:.2f} ms vs scalar {off:.2f} ms ({off/on:.2f}x)")'
           # Compile check all 35 runnable examples on linux-arm64
           pass=0
           for f in examples/*.wg; do
@@ -1275,4 +1386,4 @@ jobs:
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
-          echo "linux-arm64 ELF64 CI: 3/3 runtime PASS + $pass/35 compile PASS"
+          echo "linux-arm64 ELF64 CI: 5/5 runtime PASS + $pass/35 compile PASS"

@@ -17534,6 +17534,154 @@ fn x64_store_rax_vreg(buf: [i64], v: i64) -> [i64] {
     return x64_u32_le(out, disp)
 }
 
+fn x64_sse2_op(buf: [i64], opcode: i64, dst: i64, src: i64) -> [i64] {
+    var out = buf
+    push(out, 102); push(out, 15); push(out, opcode); push(out, 192 + dst * 8 + src)
+    return out
+}
+
+fn x64_sse2_comb(buf: [i64], comb_op: str, dst: i64, src: i64) -> [i64] {
+    if comb_op == "ADD" { return x64_sse2_op(buf, 212, dst, src) }   // paddq
+    if comb_op == "SUB" { return x64_sse2_op(buf, 251, dst, src) }   // psubq
+    if comb_op == "BXOR" { return x64_sse2_op(buf, 239, dst, src) }  // pxor
+    if comb_op == "BOR" { return x64_sse2_op(buf, 235, dst, src) }   // por
+    return x64_sse2_op(buf, 219, dst, src)                           // pand
+}
+
+fn x64_sse2_acc(buf: [i64], acc_op: str, dst: i64, src: i64) -> [i64] {
+    if acc_op == "BXOR" { return x64_sse2_op(buf, 239, dst, src) }   // pxor
+    return x64_sse2_op(buf, 212, dst, src)                           // paddq
+}
+
+// 128-bit SSE2 (2x i64) pre-loop for canonical shift-combine reduction loops on SysV & MS x86_64.
+// Uses ONLY volatile rax, rcx, rdx, r8 and xmm0-xmm5 (100% ABI-safe on both Linux & Windows x86_64).
+fn x64_try_sse2_shift_reduce(code_in: [i64], ir: i64, f: i64, xra: i64, lbl_refs: i64, k: i64, d: i64) -> [i64] {
+    if map_get_or(ir, "skip_neon", 0) != 0 { return code_in }
+    if map_get_or(lbl_refs, i64_to_str(d), 0) != 1 { return code_in }
+    let icnt = map_get_i64(f, "icnt")
+    if k + 8 >= icnt { return code_in }
+    if f_op(f, k + 1) != "CMP_LT" || f_op(f, k + 2) != "JMP_Z" { return code_in }
+    let iv_n = f_a(f, k + 1)
+    let lim_n = f_b(f, k + 1)
+    let l_exit_n = f_b(f, k + 2)
+    if f_a(f, k + 2) != f_d(f, k + 1) { return code_in }
+    let op0 = f_op(f, k + 3)
+    if op0 != "DIV" && op0 != "SHR" { return code_in }
+    if f_a(f, k + 3) != iv_n { return code_in }
+    let sb = f_b(f, k + 3)
+    if ra_has_c(xra, sb) != 1 { return code_in }
+    var sh_k: i64 = -1
+    if op0 == "DIV" { sh_k = pow2_exp(ra_cval(xra, sb)) }
+    else { sh_k = ra_cval(xra, sb) }
+    if sh_k < 1 || sh_k > 62 { return code_in }
+    let comb_op = f_op(f, k + 4)
+    if comb_op != "ADD" && comb_op != "SUB" && comb_op != "BXOR" && comb_op != "BOR" && comb_op != "BAND" { return code_in }
+    let acc_op = f_op(f, k + 5)
+    if acc_op != "BXOR" && acc_op != "ADD" { return code_in }
+    let acc_n = f_d(f, k + 5)
+    if acc_n == iv_n || acc_n == lim_n { return code_in }
+    var cur = neon_match_sr_iter(f, xra, k + 3, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
+    if cur < 0 { return code_in }
+    var niters: i64 = 1
+    while niters < 4 && cur + 2 < icnt && f_op(f, cur) != "JMP" {
+        let nxt = neon_match_sr_iter(f, xra, cur, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
+        if nxt < 0 { return code_in }
+        cur = nxt
+        niters = niters + 1
+    }
+    if niters != 1 && niters != 4 { return code_in }
+    if cur + 1 >= icnt { return code_in }
+    if f_op(f, cur) != "JMP" || f_d(f, cur) != d { return code_in }
+    if f_op(f, cur + 1) != "LABEL" || f_d(f, cur + 1) != l_exit_n { return code_in }
+    var is_sub: i64 = 0
+    if comb_op == "SUB" { is_sub = 1 }
+    var step: i64 = 4
+    if is_sub == 1 { step = 2 }
+    var k_sub: i64 = step - 1
+    if niters == 4 { k_sub = step - 4 }
+    if k_sub < 0 { k_sub = 0 }
+    var out = code_in
+    // Load lim -> rcx, iv -> rax
+    if ra_has_c(xra, lim_n) == 1 {
+        push(out, 72); push(out, 185); out = x64_i64_le(out, ra_cval(xra, lim_n))
+    } else {
+        out = x64_ra_load_rax(out, xra, lim_n)
+        push(out, 72); push(out, 137); push(out, 193) // mov rcx, rax
+    }
+    out = x64_ra_load_rax(out, xra, iv_n)
+    // Guard 1: test rax, rax; js skip (signed div != unsigned shift for iv < 0)
+    push(out, 72); push(out, 133); push(out, 192)
+    push(out, 15); push(out, 136); let j_neg = len(out); out = x64_u32_le(out, 0)
+    // Guard 2: cmp rcx, k_sub; jle skip (prevent underflow on lim - k_sub)
+    var j_lim: i64 = -1
+    if k_sub > 0 {
+        push(out, 72); push(out, 131); push(out, 249); push(out, k_sub)
+        push(out, 15); push(out, 142); j_lim = len(out); out = x64_u32_le(out, 0)
+        push(out, 72); push(out, 131); push(out, 233); push(out, k_sub) // sub rcx, k_sub
+    }
+    // Guard 3: cmp rax, rcx; jge skip
+    push(out, 72); push(out, 57); push(out, 200)
+    push(out, 15); push(out, 141); let j_skip = len(out); out = x64_u32_le(out, 0)
+    // Init xmm0=[iv, iv+1], xmm1=[2, 2], xmm2=0, xmm3=0
+    push(out, 72); push(out, 141); push(out, 80); push(out, 1) // lea rdx, [rax+1]
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 192) // movq xmm0, rax
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 202) // movq xmm1, rdx
+    push(out, 102); push(out, 15); push(out, 108); push(out, 193) // punpcklqdq xmm0, xmm1
+    push(out, 65); push(out, 184); out = x64_u32_le(out, 2) // mov r8d, 2
+    push(out, 102); push(out, 73); push(out, 15); push(out, 110); push(out, 200) // movq xmm1, r8
+    push(out, 102); push(out, 15); push(out, 108); push(out, 201) // punpcklqdq xmm1, xmm1
+    out = x64_sse2_op(out, 239, 2, 2) // pxor xmm2, xmm2
+    out = x64_sse2_op(out, 239, 3, 3) // pxor xmm3, xmm3
+    let loop_off = len(out)
+    if is_sub == 1 {
+        // 1x 2d (2 i64/iter): xmm4=xmm0, xmm5=xmm0>>sh_k, psubq xmm4, xmm5, acc xmm2, xmm4
+        out = x64_sse2_op(out, 111, 4, 0) // movdqa xmm4, xmm0
+        out = x64_sse2_op(out, 111, 5, 0) // movdqa xmm5, xmm0
+        push(out, 102); push(out, 15); push(out, 115); push(out, 213); push(out, sh_k) // psrlq xmm5, sh_k
+        out = x64_sse2_op(out, 251, 4, 5) // psubq xmm4, xmm5
+        out = x64_sse2_acc(out, acc_op, 2, 4)
+        out = x64_sse2_op(out, 212, 0, 1) // paddq xmm0, xmm1
+        push(out, 72); push(out, 131); push(out, 192); push(out, 2) // add rax, 2
+    } else {
+        // 2x 2d (4 i64/iter): independent accumulators xmm2 & xmm3
+        out = x64_sse2_op(out, 111, 4, 0) // movdqa xmm4, xmm0
+        push(out, 102); push(out, 15); push(out, 115); push(out, 212); push(out, sh_k) // psrlq xmm4, sh_k
+        out = x64_sse2_comb(out, comb_op, 4, 0)
+        out = x64_sse2_acc(out, acc_op, 2, 4)
+        out = x64_sse2_op(out, 212, 0, 1) // paddq xmm0, xmm1
+        out = x64_sse2_op(out, 111, 5, 0) // movdqa xmm5, xmm0
+        push(out, 102); push(out, 15); push(out, 115); push(out, 213); push(out, sh_k) // psrlq xmm5, sh_k
+        out = x64_sse2_comb(out, comb_op, 5, 0)
+        out = x64_sse2_acc(out, acc_op, 3, 5)
+        out = x64_sse2_op(out, 212, 0, 1) // paddq xmm0, xmm1
+        push(out, 72); push(out, 131); push(out, 192); push(out, 4) // add rax, 4
+    }
+    // cmp rax, rcx; jl loop_off
+    push(out, 72); push(out, 57); push(out, 200)
+    push(out, 15); push(out, 140); let j_back = len(out); out = x64_u32_le(out, 0)
+    out = x64_patch_rel32(out, j_back, loop_off)
+    // Reduce xmm2 & xmm3 -> rdx, r8; update acc & iv
+    if is_sub == 0 { out = x64_sse2_acc(out, acc_op, 2, 3) }
+    push(out, 102); push(out, 72); push(out, 15); push(out, 126); push(out, 210) // movq rdx, xmm2
+    push(out, 102); push(out, 15); push(out, 115); push(out, 218); push(out, 8) // psrldq xmm2, 8
+    push(out, 102); push(out, 73); push(out, 15); push(out, 126); push(out, 208) // movq r8, xmm2
+    out = x64_ra_store_rax(out, xra, iv_n)
+    out = x64_ra_load_rax(out, xra, acc_n)
+    if acc_op == "BXOR" {
+        push(out, 72); push(out, 49); push(out, 208) // xor rax, rdx
+        push(out, 76); push(out, 49); push(out, 192) // xor rax, r8
+    } else {
+        push(out, 72); push(out, 1); push(out, 208)  // add rax, rdx
+        push(out, 76); push(out, 1); push(out, 192)  // add rax, r8
+    }
+    out = x64_ra_store_rax(out, xra, acc_n)
+    let skip_off = len(out)
+    out = x64_patch_rel32(out, j_neg, skip_off)
+    if j_lim >= 0 { out = x64_patch_rel32(out, j_lim, skip_off) }
+    out = x64_patch_rel32(out, j_skip, skip_off)
+    return out
+}
+
 // x86_64 Linear-Scan Register Allocator over 5 callee-saved regs:
 //   0=r12, 1=r13, 2=r14, 3=r15, 4=rbx (preserved across SysV & MS x64 calls + syscalls + idiv)
 fn x64_regalloc(f: i64) -> i64 {
@@ -19141,6 +19289,19 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
         var lfl: [i64] = lf_lbl
 
         let icnt = map_get_i64(f, "icnt")
+        let xlbl_refs = map_new()
+        var xlr: i64 = 0
+        while xlr < icnt {
+            let xop = f_op(f, xlr)
+            if xop == "JMP" {
+                let xdk = i64_to_str(f_d(f, xlr))
+                map_set_i64(xlbl_refs, xdk, map_get_or(xlbl_refs, xdk, 0) + 1)
+            } else if xop == "JMP_Z" {
+                let xbk = i64_to_str(f_b(f, xlr))
+                map_set_i64(xlbl_refs, xbk, map_get_or(xlbl_refs, xbk, 0) + 1)
+            }
+            xlr = xlr + 1
+        }
         var k: i64 = 0
         while k < icnt {
             let op = f_op(f, k)
@@ -19148,6 +19309,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             let a = f_a(f, k)
             let b = f_b(f, k)
             if op == "LABEL" {
+                code = x64_try_sse2_shift_reduce(code, ir, f, xra, xlbl_refs, k, d)
                 map_set_i64(loff, i64_to_str(d), len(code))
             } else if op == "CONST_I64" {
                 push(code, 72)
@@ -20915,6 +21077,19 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         var lfp: [i64] = []
         var lfl: [i64] = []
         let icnt = map_get_i64(f, "icnt")
+        let xlbl_refs = map_new()
+        var xlr: i64 = 0
+        while xlr < icnt {
+            let xop = f_op(f, xlr)
+            if xop == "JMP" {
+                let xdk = i64_to_str(f_d(f, xlr))
+                map_set_i64(xlbl_refs, xdk, map_get_or(xlbl_refs, xdk, 0) + 1)
+            } else if xop == "JMP_Z" {
+                let xbk = i64_to_str(f_b(f, xlr))
+                map_set_i64(xlbl_refs, xbk, map_get_or(xlbl_refs, xbk, 0) + 1)
+            }
+            xlr = xlr + 1
+        }
         var k: i64 = 0
         while k < icnt {
             let op = f_op(f, k)
@@ -20922,6 +21097,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             let a = f_a(f, k)
             let b = f_b(f, k)
             if op == "LABEL" {
+                code = x64_try_sse2_shift_reduce(code, ir, f, xra, xlbl_refs, k, d)
                 map_set_i64(loff, i64_to_str(d), len(code))
             } else if op == "CONST_I64" {
                 push(code, 72); push(code, 184); code = x64_i64_le(code, a)

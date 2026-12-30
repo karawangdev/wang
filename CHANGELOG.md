@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71 → v0.1.72`).
+
+## [0.1.72] - 2026-12-30
+- **Wave 10 cross-arch SIMD (`x86_64` SSE2 `2× i64` + `linux-arm64` NEON+`USRA.2D` CI proof):**
+  - Added `x64_try_sse2_shift_reduce` (2× `2d` = `4 i64/iter` using volatile `rax/rcx/rdx/r8` and `xmm0-xmm5`, ABI-safe on both SysV Linux x86_64 and MS Windows x86_64; guards `iv >= 0` and `lim > k_sub`; handles `ADD`, `SUB`, `BXOR`, `BOR`, `BAND` with `ADD`/`BXOR` acc).
+  - Added real-hardware SIMD parity & 50M A/B timing checks to `.github/workflows/verify-x86_64.yml` on `ubuntu-latest` (SSE2), `windows-latest` (SSE2), and `ubuntu-24.04-arm` (NEON+`USRA.2D`).
+  - Documented honest non-memo `fib_nm(38)` finding: Wang `v0.1.71` shrink-wrap (`132.49 ms`) vs `clang -O2` (`121.29 ms`, `1.09×`); reverted a multi-arg TRCE experiment after interleaved A/B measured slower (`138.54 ms` / `154.90 ms`).
 
 ## [0.1.71] - 2026-12-30
 - **Fix real `linux-arm64` ELF64 bugs caught by `ubuntu-24.04-arm` CI:**
