@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38`).
+
+## [0.1.38] - 2026-12-30
+- **Raw Linux x86_64 filesystem syscalls (`__rt_fs_exists`, `__rt_fs_write`, `__rt_fs_remove`, `__rt_fs_count_lines`) (`34/34` Linux CI):**
+  - Hand-assembled Linux x86_64 syscalls (`access` `21`, `openat` `257`, `read` `0`, `write` `1`, `close` `3`, `unlink` `87` + `rmdir` `84` fallback), using callee-saved `r12`–`r15` across `syscall` (since `syscall` clobbers `rcx`/`r11`).
+  - Streaming 64KB `__rt_fs_count_lines` handles missing `-1`, empty `0`, and non-empty files without trailing `\n` — unlocking **`examples/wcount.wg` natively on zero-`cc` Linux x86_64**.
+  - Added `repo_wcount` and `fs_ops_lin` to `.github/workflows/verify-x86_64.yml` (**34/34 Linux ELF64 + 32/32 Windows PE32+**).
 
 ## [0.1.37] - 2026-12-30
 - **100% C99 (`--target=c` + `cc -O2`) `examples/*.wg` compile+link parity (`17/35 → 35/35`):**

@@ -16631,6 +16631,124 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 191); code = x64_u32_le(code, 1)                          // mov edi, 1
     push(code, 233); let larg_al = len(code); code = x64_u32_le(code, 0) // jmp __x64_alloc (zeroed "")
     code = x64_patch_rel32(code, larg_al, map_get_i64(fn_off, "__x64_alloc"))
+
+    // __rt_fs_exists(rdi = path) -> rax (SYS_access = 21, F_OK = 0)
+    map_set_i64(fn_off, "__rt_fs_exists", len(code))
+    push(code, 49); push(code, 246)                                      // xor esi, esi
+    push(code, 184); code = x64_u32_le(code, 21)                         // mov eax, SYS_access
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 15); push(code, 148); push(code, 192)                     // sete al
+    push(code, 72); push(code, 15); push(code, 182); push(code, 192)     // movzbq al, rax
+    push(code, 195)
+
+    // __rt_fs_remove(rdi = path) -> rax (SYS_unlink = 87, fallback SYS_rmdir = 84)
+    map_set_i64(fn_off, "__rt_fs_remove", len(code))
+    push(code, 83)                                                       // push rbx
+    push(code, 72); push(code, 137); push(code, 251)                     // mov rbx, rdi
+    push(code, 184); code = x64_u32_le(code, 87)                         // mov eax, SYS_unlink
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 121); let lfr_ok1 = len(code); push(code, 0)              // jns ok
+    push(code, 72); push(code, 137); push(code, 223)                     // mov rdi, rbx
+    push(code, 184); code = x64_u32_le(code, 84)                         // mov eax, SYS_rmdir
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 121); let lfr_ok2 = len(code); push(code, 0)              // jns ok
+    push(code, 49); push(code, 192); push(code, 91); push(code, 195)     // xor eax, eax; pop rbx; ret
+    let lfr_ok_at = len(code)
+    code[lfr_ok1] = lfr_ok_at - (lfr_ok1 + 1)
+    code[lfr_ok2] = lfr_ok_at - (lfr_ok2 + 1)
+    push(code, 184); code = x64_u32_le(code, 1); push(code, 91); push(code, 195)
+
+    // __rt_fs_write(rdi = path, rsi = content) -> rax (openat 257 O_WRONLY|O_CREAT|O_TRUNC 0644)
+    map_set_i64(fn_off, "__rt_fs_write", len(code))
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push r12, r13, r14
+    push(code, 73); push(code, 137); push(code, 244)                     // mov r12, rsi
+    push(code, 72); push(code, 137); push(code, 254)                     // mov rsi, rdi
+    push(code, 191); code = x64_u32_le(code, 4294967196)                 // mov edi, AT_FDCWD (-100)
+    push(code, 186); code = x64_u32_le(code, 577)                        // mov edx, 0x241
+    push(code, 65); push(code, 186); code = x64_u32_le(code, 420)        // mov r10d, 0644
+    push(code, 184); code = x64_u32_le(code, 257)                        // mov eax, SYS_openat
+    push(code, 15); push(code, 5)                                        // syscall
+    push(code, 72); push(code, 133); push(code, 192)
+    push(code, 121); let lfw_ok = len(code); push(code, 0)
+    push(code, 49); push(code, 192)
+    push(code, 235); let lfw_ret = len(code); push(code, 0)
+    code[lfw_ok] = len(code) - (lfw_ok + 1)
+    push(code, 73); push(code, 137); push(code, 197)                     // mov r13, rax (fd)
+    push(code, 76); push(code, 137); push(code, 231)                     // mov rdi, r12
+    push(code, 232); let lfw_sl = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lfw_sl, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 73); push(code, 137); push(code, 198)                     // mov r14, rax (len)
+    push(code, 77); push(code, 133); push(code, 246)                     // test r14, r14
+    push(code, 116); let lfw_cl = len(code); push(code, 0)
+    push(code, 76); push(code, 137); push(code, 239)                     // mov rdi, r13
+    push(code, 76); push(code, 137); push(code, 230)                     // mov rsi, r12
+    push(code, 76); push(code, 137); push(code, 242)                     // mov rdx, r14
+    push(code, 184); code = x64_u32_le(code, 1)                          // mov eax, SYS_write
+    push(code, 15); push(code, 5)
+    code[lfw_cl] = len(code) - (lfw_cl + 1)
+    push(code, 76); push(code, 137); push(code, 239)                     // mov rdi, r13
+    push(code, 184); code = x64_u32_le(code, 3)                          // mov eax, SYS_close
+    push(code, 15); push(code, 5)
+    push(code, 184); code = x64_u32_le(code, 1)
+    code[lfw_ret] = len(code) - (lfw_ret + 1)
+    push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+    // __rt_fs_count_lines(rdi = path) -> rax (64KB streaming, r12=fd, r13=lines, r14=tot, r15=last — syscall-safe!)
+    map_set_i64(fn_off, "__rt_fs_count_lines", len(code))
+    push(code, 85); push(code, 72); push(code, 137); push(code, 229)     // push rbp; mov rbp, rsp
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86); push(code, 65); push(code, 87) // push r12..r15
+    push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, 65536) // sub rsp, 65536
+    push(code, 72); push(code, 137); push(code, 254)                     // mov rsi, rdi
+    push(code, 191); code = x64_u32_le(code, 4294967196)                 // mov edi, AT_FDCWD (-100)
+    push(code, 49); push(code, 210)                                      // xor edx, edx (O_RDONLY)
+    push(code, 69); push(code, 49); push(code, 210)                      // xor r10d, r10d
+    push(code, 184); code = x64_u32_le(code, 257)                        // mov eax, SYS_openat
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)
+    push(code, 121); let lfc_op = len(code); push(code, 0)
+    push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, 4294967295) // mov rax, -1
+    push(code, 235); let lfc_ret = len(code); push(code, 0)
+    code[lfc_op] = len(code) - (lfc_op + 1)
+    push(code, 73); push(code, 137); push(code, 196)                     // mov r12, rax (fd)
+    push(code, 69); push(code, 49); push(code, 237)                      // xor r13d, r13d (lines)
+    push(code, 69); push(code, 49); push(code, 246)                      // xor r14d, r14d (tot)
+    push(code, 69); push(code, 49); push(code, 255)                      // xor r15d, r15d (last)
+    let lfc_rd = len(code)
+    push(code, 76); push(code, 137); push(code, 231)                     // mov rdi, r12 (fd)
+    push(code, 72); push(code, 137); push(code, 230)                     // mov rsi, rsp
+    push(code, 186); code = x64_u32_le(code, 65536)                      // mov edx, 65536
+    push(code, 49); push(code, 192)                                      // xor eax, eax (SYS_read)
+    push(code, 15); push(code, 5)
+    push(code, 72); push(code, 133); push(code, 192)                     // test rax, rax
+    push(code, 126); let lfc_eof = len(code); push(code, 0)
+    push(code, 73); push(code, 1); push(code, 198)                       // add r14, rax (tot += r)
+    push(code, 68); push(code, 15); push(code, 182); push(code, 124); push(code, 4); push(code, 255) // movzbl -1(%rsp,%rax), %r15d
+    push(code, 49); push(code, 201)                                      // xor ecx, ecx
+    let lfc_lp = len(code)
+    push(code, 128); push(code, 60); push(code, 12); push(code, 10)      // cmp byte [rsp+rcx], '\n'
+    push(code, 117); push(code, 3)
+    push(code, 73); push(code, 255); push(code, 197)                     // inc r13
+    push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+    push(code, 72); push(code, 57); push(code, 193)                      // cmp rcx, rax
+    push(code, 124); push(code, 256 - ((len(code) + 1) - lfc_lp))
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lfc_rd))
+    code[lfc_eof] = len(code) - (lfc_eof + 1)
+    push(code, 76); push(code, 137); push(code, 231)                     // mov rdi, r12
+    push(code, 184); code = x64_u32_le(code, 3)                          // mov eax, SYS_close
+    push(code, 15); push(code, 5)
+    push(code, 77); push(code, 133); push(code, 246)                     // test r14, r14
+    push(code, 116); push(code, 9)
+    push(code, 65); push(code, 131); push(code, 255); push(code, 10)     // cmp r15d, 10
+    push(code, 116); push(code, 3)
+    push(code, 73); push(code, 255); push(code, 197)                     // inc r13
+    push(code, 76); push(code, 137); push(code, 232)                     // mov rax, r13
+    code[lfc_ret] = len(code) - (lfc_ret + 1)
+    push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 65536)
+    push(code, 65); push(code, 95); push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92)
+    push(code, 93); push(code, 195)
     return code
 }
 
@@ -16646,7 +16764,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }

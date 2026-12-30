@@ -677,6 +677,30 @@ jobs:
           GOT_ARGS="$("/tmp/x64tests/cli_args_rt_elf" alpha "beta gamma" | tr '\n' ',')"
           test "$GOT_ARGS" = "3,alpha,beta gamma,0," || { echo "FAIL linux-x86_64 cli_args_rt: got=[$GOT_ARGS]" >&2; exit 1; }
           echo "PASS linux-x86_64 cli_args_rt"
+          # Real examples/wcount.wg on zero-cc Linux x86_64 ELF64!
+          /tmp/wang_ir examples/wcount.wg --target=linux-x86_64 -o /tmp/x64tests/wcount_elf >/dev/null
+          chmod +x /tmp/x64tests/wcount_elf
+          printf "one\ntwo\nthree\n" > /tmp/x64tests/wc_nl.txt
+          printf "a\nb\nc" > /tmp/x64tests/wc_nonl.txt
+          : > /tmp/x64tests/wc_empty.txt
+          test "$("/tmp/x64tests/wcount_elf" /tmp/x64tests/wc_nl.txt)" = "3 /tmp/x64tests/wc_nl.txt" || { echo "FAIL wcount nl" >&2; exit 1; }
+          test "$("/tmp/x64tests/wcount_elf" /tmp/x64tests/wc_nonl.txt)" = "3 /tmp/x64tests/wc_nonl.txt" || { echo "FAIL wcount nonl" >&2; exit 1; }
+          test "$("/tmp/x64tests/wcount_elf" /tmp/x64tests/wc_empty.txt)" = "0 /tmp/x64tests/wc_empty.txt" || { echo "FAIL wcount empty" >&2; exit 1; }
+          echo "PASS linux-x86_64 repo_wcount"
+          # fs_exists / fs_write / fs_remove roundtrip
+          cat <<'EOF' > /tmp/x64tests/fs_ops_lin.wg
+          fn main() -> i64 {
+              let p = "/tmp/wg_lin_fs_test.txt"
+              print_num(fs_exists(p))
+              print_num(fs_write(p, "alpha\nbeta\n"))
+              print_num(fs_exists(p))
+              print_num(fs_count_lines(p))
+              print_num(fs_remove(p))
+              print_num(fs_exists(p))
+              return 0
+          }
+          EOF
+          check_elf fs_ops_lin /tmp/x64tests/fs_ops_lin.wg "0,1,1,2,1,0,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -686,7 +710,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 32/32 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 34/34 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
