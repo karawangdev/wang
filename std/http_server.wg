@@ -241,3 +241,31 @@ fn http_resp_cors_send(client_fd: i64, status: i64, content_type: str, origin: s
 fn http_log_json(method: str, path: str, status: i64, elapsed_ms: i64) -> str {
     return "{\"method\":\"" + method + "\",\"path\":\"" + path + "\",\"status\":" + i64_to_str(status) + ",\"ms\":" + i64_to_str(elapsed_ms) + "}"
 }
+
+// Keep-alive helpers (HTTP/1.1 defaults to persistent connections unless Connection: close)
+fn http_req_wants_close(raw: str) -> bool {
+    let conn = str_lower(http_req_header(raw, "connection"))
+    if str_contains(conn, "close") { return true }
+    if str_contains(conn, "keep-alive") { return false }
+    let line = _hs_req_line(raw)
+    if str_ends_with(line, "HTTP/1.0") { return true }
+    return false
+}
+
+fn http_resp_keepalive_raw(status: i64, content_type: str, body: str, keep_alive: bool) -> str {
+    var ct = content_type
+    if str_len(ct) == 0 { ct = "text/plain; charset=utf-8" }
+    let reason = http_reason(status)
+    var conn = "close"
+    if keep_alive { conn = "keep-alive" }
+    var r = "HTTP/1.1 " + i64_to_str(status) + " " + reason + "\r\n"
+    r = r + "Content-Type: " + ct + "\r\n"
+    r = r + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    r = r + "Connection: " + conn + "\r\n"
+    r = r + "\r\n" + body
+    return r
+}
+
+fn http_resp_keepalive_send(client_fd: i64, status: i64, content_type: str, body: str, keep_alive: bool) -> i64 {
+    return net_tcp_send(client_fd, http_resp_keepalive_raw(status, content_type, body, keep_alive))
+}

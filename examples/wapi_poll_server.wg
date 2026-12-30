@@ -1,0 +1,81 @@
+// wapi_poll_server.wg — Concurrent pure-Wang HTTP/1.1 keep-alive server via net_poll_fd.
+// Usage: wapi_poll_server [port]   (default: 8080)
+import "../std/http_server.wg"
+
+fn _ps_handle(cfd: i64) -> bool {
+    let req = http_read_request(cfd)
+    if str_len(req) == 0 { return false }
+    let method = http_req_method(req)
+    let path = http_req_path(req)
+    let body = http_req_body(req)
+    let keep = !http_req_wants_close(req)
+    var sent: i64 = -1
+    if method == "GET" && path == "/health" {
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"ok\":true,\"server\":\"wang\"}", keep)
+    } else if method == "GET" && http_route_match("/users/:id", path) {
+        let uid = http_route_param("/users/:id", path, "id")
+        sent = http_resp_keepalive_send(cfd, 200, "application/json", "{\"id\":\"" + uid + "\"}", keep)
+    } else if method == "POST" && path == "/echo" {
+        sent = http_resp_keepalive_send(cfd, 201, "application/json", body, keep)
+    } else {
+        sent = http_resp_keepalive_send(cfd, 404, "application/json", "{\"error\":\"not found\"}", keep)
+    }
+    return keep && sent >= 0
+}
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    if args_count() >= 2 { port = str_to_i64(arg(1)) }
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        print("error: failed to bind 127.0.0.1:" + i64_to_str(port))
+        return 1
+    }
+    let fds = buf_new()
+    var nclients: i64 = 0
+    var did_work: bool = false
+    while true {
+        // Only block in listener poll when idle; spin immediately when traffic is flowing
+        var wait_ms: i64 = 0
+        if nclients == 0 { wait_ms = 50 }
+        else if !did_work { wait_ms = 1 }
+        did_work = false
+        var ar = net_poll_fd(sfd, wait_ms)
+        while ar == 1 {
+            let cfd = net_tcp_accept(sfd)
+            if cfd < 0 { break }
+            let _to = net_tcp_set_timeout(cfd, 5000)
+            if nclients < buf_len(fds) {
+                buf_set(fds, nclients, cfd)
+            } else {
+                buf_push(fds, cfd)
+            }
+            nclients = nclients + 1
+            did_work = true
+            ar = net_poll_fd(sfd, 0)
+        }
+        // Poll every active keep-alive client
+        var i: i64 = 0
+        while i < nclients {
+            let cfd = buf_get(fds, i)
+            let cr = net_poll_fd(cfd, 0)
+            if cr == 1 {
+                did_work = true
+                if !_ps_handle(cfd) {
+                    let _cl = net_tcp_close(cfd)
+                    nclients = nclients - 1
+                    buf_set(fds, i, buf_get(fds, nclients))
+                    continue
+                }
+            } else if cr < 0 {
+                let _cl = net_tcp_close(cfd)
+                nclients = nclients - 1
+                buf_set(fds, i, buf_get(fds, nclients))
+                continue
+            }
+            i = i + 1
+        }
+    }
+    let _sc = net_tcp_close(sfd)
+    return 0
+}

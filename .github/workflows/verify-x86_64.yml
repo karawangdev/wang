@@ -1692,7 +1692,7 @@ jobs:
               if proc.poll() is None: proc.kill()
           PYEOF
           echo "PASS linux-arm64 http_server"
-          # Compile check all 38 runnable examples on linux-arm64
+          # Compile check all 39 runnable examples on linux-arm64
           pass=0
           for f in examples/*.wg; do
               b=$(basename "$f")
@@ -1700,4 +1700,4 @@ jobs:
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
-          echo "linux-arm64 ELF64 CI: 10/10 runtime PASS + $pass/38 compile PASS"
+          echo "linux-arm64 ELF64 CI: 10/10 runtime PASS + $pass/39 compile PASS"
