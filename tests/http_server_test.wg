@@ -1,0 +1,72 @@
+import "../std/http_server.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+
+    // Pure-Wang HTTP request parser & router unit checks
+    let sample = "POST /users/42?role=admin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"
+    f = f + chk("req method", http_req_method(sample) == "POST")
+    f = f + chk("req path", http_req_path(sample) == "/users/42")
+    f = f + chk("req query", http_req_query(sample) == "role=admin")
+    f = f + chk("req header", http_req_header(sample, "content-type") == "application/json")
+    f = f + chk("req body", http_req_body(sample) == "{\"ok\":true}")
+    f = f + chk("route match exact", http_route_match("/health", "/health"))
+    f = f + chk("route miss exact", !http_route_match("/health", "/ping"))
+    f = f + chk("route match param", http_route_match("/users/:id", "/users/42"))
+    f = f + chk("route param val", http_route_param("/users/:id", "/users/42", "id") == "42")
+    f = f + chk("route param empty seg", !http_route_match("/users/:id", "/users/"))
+    f = f + chk("resp raw status", str_starts_with(http_resp_raw(201, "application/json", "{}"), "HTTP/1.1 201 Created\r\n"))
+
+    // Optional live server mode: http_server_test <port> <max_reqs>
+    if args_count() >= 3 {
+        let port = str_to_i64(arg(1))
+        let max_reqs = str_to_i64(arg(2))
+        let sfd = net_tcp_listen("127.0.0.1", port)
+        if sfd < 0 {
+            print("FAIL: listen")
+            return 2
+        }
+        let _to = net_tcp_set_timeout(sfd, 5000)
+        print("READY")
+        var served: i64 = 0
+        while served < max_reqs {
+            let cfd = net_tcp_accept(sfd)
+            if cfd < 0 {
+                break
+            }
+            let _cto = net_tcp_set_timeout(cfd, 3000)
+            let req = http_read_request(cfd)
+            let method = http_req_method(req)
+            let path = http_req_path(req)
+            let body = http_req_body(req)
+            if method == "GET" && path == "/health" {
+                let _s = http_resp_json(cfd, 200, "{\"ok\":true,\"lang\":\"wang\"}")
+            } else if method == "GET" && http_route_match("/users/:id", path) {
+                let uid = http_route_param("/users/:id", path, "id")
+                let _s = http_resp_json(cfd, 200, "{\"id\":\"" + uid + "\"}")
+            } else if method == "POST" && path == "/echo" {
+                let _s = http_resp_text(cfd, 201, "ECHO:" + body)
+            } else {
+                let _s = http_resp_error(cfd, 404, "not found")
+            }
+            let _cc = net_tcp_close(cfd)
+            served = served + 1
+        }
+        let _sc = net_tcp_close(sfd)
+        if served != max_reqs {
+            print("FAIL: served mismatch")
+            f = f + 1
+        }
+    }
+
+    if f == 0 {
+        print("HTTP_SERVER_TEST_ALL_PASS")
+    }
+    return f
+}

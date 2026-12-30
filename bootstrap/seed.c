@@ -235,6 +235,7 @@ WG_INLINE bool wgs_fs_remove(WgStr p) { return wg_fs_remove(wg_cstr(p)); }
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 static int wg_last_rc = 0;
 static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : ""); return ""; }
@@ -311,10 +312,14 @@ WG_INLINE WgStr wgs_http_post(WgStr u, WgStr b, WgStr t) { return wg_from_cstr(w
 WG_INLINE WgStr wgs_http_post_spin(WgStr u, WgStr b, WgStr t, WgStr l) { return wg_from_cstr(wg_http_post_spin(wg_cstr(u), wg_cstr(b), wg_cstr(t), wg_cstr(l))); }
 WG_INLINE bool wgs_http_download(WgStr u, WgStr d) { return wg_http_download(wg_cstr(u), wg_cstr(d)); }
 static long long wg_net_tcp_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; char pbuf[16]; snprintf(pbuf, sizeof(pbuf), "%lld", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) return -1; int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol); if (fd < 0 || connect(fd, res->ai_addr, res->ai_addrlen) != 0) { if (fd >= 0) close(fd); freeaddrinfo(res); return -1; } freeaddrinfo(res); return (long long)fd; }
+static long long wg_net_tcp_listen(const char *host, long long port) { if (port <= 0 || port > 65535) return -1; int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return -1; int opt = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port); if (!host || !*host || strcmp(host, "0.0.0.0") == 0) { addr.sin_addr.s_addr = htonl(INADDR_ANY); } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { char pbuf[16]; snprintf(pbuf, sizeof(pbuf), "%lld", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) { close(fd); return -1; } memcpy(&addr, res->ai_addr, sizeof(addr)); freeaddrinfo(res); } if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) { close(fd); return -1; } return (long long)fd; }
+static long long wg_net_tcp_accept(long long sfd) { if (sfd < 0) return -1; int cfd = accept((int)sfd, NULL, NULL); return cfd < 0 ? -1LL : (long long)cfd; }
+static long long wg_net_tcp_set_timeout(long long fd, long long ms) { if (fd < 0 || ms < 0) return -1; struct timeval tv; tv.tv_sec = (long)(ms / 1000); tv.tv_usec = (int)((ms % 1000) * 1000); if (setsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return -1; if (setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) return -1; return 0LL; }
 static long long wg_net_tcp_send(long long fd, const char *data) { if (fd < 0 || !data) return -1; size_t len = strlen(data), off = 0; while (off < len) { ssize_t w = write((int)fd, data + off, len - off); if (w <= 0) return -1; off += (size_t)w; } return (long long)off; }
 static const char *wg_net_tcp_recv(long long fd, long long maxb) { if (fd < 0) return ""; if (maxb <= 0) maxb = 4096; if (maxb > 65536) maxb = 65536; char *b = (char *)wg_alloc((size_t)maxb + 1); ssize_t r = read((int)fd, b, (size_t)maxb); if (r <= 0) { b[0] = '\0'; return b; } b[r] = '\0'; return b; }
 static long long wg_net_tcp_close(long long fd) { if (fd < 0) return -1; return close((int)fd) == 0 ? 0LL : -1LL; }
 WG_INLINE long long wgs_net_tcp_connect(WgStr h, long long p) { return wg_net_tcp_connect(wg_cstr(h), p); }
+WG_INLINE long long wgs_net_tcp_listen(WgStr h, long long p) { return wg_net_tcp_listen(wg_cstr(h), p); }
 WG_INLINE long long wgs_net_tcp_send(long long fd, WgStr d) { return wg_net_tcp_send(fd, wg_cstr(d)); }
 WG_INLINE WgStr wgs_net_tcp_recv(long long fd, long long m) { return wg_from_cstr(wg_net_tcp_recv(fd, m)); }
 static const char *wg_stdin_read_line(void) { char buf[4096]; if (!fgets(buf, sizeof(buf), stdin)) return ""; size_t n = strlen(buf); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }
@@ -737,6 +742,12 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("http_post_spin"))) {return WG_S("wgs_http_post_spin");
     }
         if (wg_str_eq(wg_v_name, WG_S("net_tcp_connect"))) {return WG_S("wgs_net_tcp_connect");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_tcp_listen"))) {return WG_S("wgs_net_tcp_listen");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_tcp_accept"))) {return WG_S("wg_net_tcp_accept");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("net_tcp_set_timeout"))) {return WG_S("wg_net_tcp_set_timeout");
     }
         if (wg_str_eq(wg_v_name, WG_S("net_tcp_send"))) {return WG_S("wgs_net_tcp_send");
     }
@@ -4229,7 +4240,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("args_count"))||wg_str_eq(wg_v_ct, WG_S("arg"))||wg_str_eq(wg_v_ct, WG_S("arg_has"))||wg_str_eq(wg_v_ct, WG_S("arg_val"))||wg_str_eq(wg_v_ct, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                             }
-                                if (wg_str_eq(wg_v_ct, WG_S("proc_run"))||wg_str_eq(wg_v_ct, WG_S("proc_capture"))||wg_str_eq(wg_v_ct, WG_S("proc_system"))||wg_str_eq(wg_v_ct, WG_S("shell_quote"))||wg_str_eq(wg_v_ct, WG_S("http_get"))||wg_str_eq(wg_v_ct, WG_S("http_post"))||wg_str_eq(wg_v_ct, WG_S("http_post_spin"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_send"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_close"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_line"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_n"))||wg_str_eq(wg_v_ct, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_ct, WG_S("sleep_ms"))||wg_str_eq(wg_v_ct, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_ct, WG_S("http_download"))||wg_str_eq(wg_v_ct, WG_S("proc_last_code"))) {wg_v_u_proc=true;
+                                if (wg_str_eq(wg_v_ct, WG_S("proc_run"))||wg_str_eq(wg_v_ct, WG_S("proc_capture"))||wg_str_eq(wg_v_ct, WG_S("proc_system"))||wg_str_eq(wg_v_ct, WG_S("shell_quote"))||wg_str_eq(wg_v_ct, WG_S("http_get"))||wg_str_eq(wg_v_ct, WG_S("http_post"))||wg_str_eq(wg_v_ct, WG_S("http_post_spin"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_listen"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_accept"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_set_timeout"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_send"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_ct, WG_S("net_tcp_close"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_line"))||wg_str_eq(wg_v_ct, WG_S("stdin_read_n"))||wg_str_eq(wg_v_ct, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_ct, WG_S("sleep_ms"))||wg_str_eq(wg_v_ct, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_ct, WG_S("http_download"))||wg_str_eq(wg_v_ct, WG_S("proc_last_code"))) {wg_v_u_proc=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("arena_mark"))||wg_str_eq(wg_v_ct, WG_S("arena_reset"))||wg_str_eq(wg_v_ct, WG_S("arena_used"))) {wg_v_u_arena_mark=true;
                             }
@@ -4472,7 +4483,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("args_count"))||wg_str_eq(wg_v_tt, WG_S("arg"))||wg_str_eq(wg_v_tt, WG_S("arg_has"))||wg_str_eq(wg_v_tt, WG_S("arg_val"))||wg_str_eq(wg_v_tt, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                 }
-                    if (wg_str_eq(wg_v_tt, WG_S("proc_run"))||wg_str_eq(wg_v_tt, WG_S("proc_capture"))||wg_str_eq(wg_v_tt, WG_S("proc_system"))||wg_str_eq(wg_v_tt, WG_S("shell_quote"))||wg_str_eq(wg_v_tt, WG_S("http_get"))||wg_str_eq(wg_v_tt, WG_S("http_post"))||wg_str_eq(wg_v_tt, WG_S("http_post_spin"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_send"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_close"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_line"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_n"))||wg_str_eq(wg_v_tt, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_tt, WG_S("sleep_ms"))||wg_str_eq(wg_v_tt, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_tt, WG_S("http_download"))||wg_str_eq(wg_v_tt, WG_S("proc_last_code"))) {wg_v_u_proc=true;
+                    if (wg_str_eq(wg_v_tt, WG_S("proc_run"))||wg_str_eq(wg_v_tt, WG_S("proc_capture"))||wg_str_eq(wg_v_tt, WG_S("proc_system"))||wg_str_eq(wg_v_tt, WG_S("shell_quote"))||wg_str_eq(wg_v_tt, WG_S("http_get"))||wg_str_eq(wg_v_tt, WG_S("http_post"))||wg_str_eq(wg_v_tt, WG_S("http_post_spin"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_connect"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_listen"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_accept"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_set_timeout"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_send"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_tt, WG_S("net_tcp_close"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_line"))||wg_str_eq(wg_v_tt, WG_S("stdin_read_n"))||wg_str_eq(wg_v_tt, WG_S("stdout_write_raw"))||wg_str_eq(wg_v_tt, WG_S("sleep_ms"))||wg_str_eq(wg_v_tt, WG_S("poll_ctrl_c"))||wg_str_eq(wg_v_tt, WG_S("http_download"))||wg_str_eq(wg_v_tt, WG_S("proc_last_code"))) {wg_v_u_proc=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("arena_mark"))||wg_str_eq(wg_v_tt, WG_S("arena_reset"))||wg_str_eq(wg_v_tt, WG_S("arena_used"))) {wg_v_u_arena_mark=true;
                 }
@@ -5151,6 +5162,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("#include <netdb.h>"));
         wg_vec_str_push(&wg_v_out,WG_S("#include <sys/socket.h>"));
         wg_vec_str_push(&wg_v_out,WG_S("#include <sys/stat.h>"));
+        wg_vec_str_push(&wg_v_out,WG_S("#include <sys/time.h>"));
         wg_vec_str_push(&wg_v_out,WG_S("#include <unistd.h>"));
         wg_vec_str_push(&wg_v_out,WG_S("static int wg_last_rc = 0;"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : \"\"); return \"\"; }"));
@@ -5227,10 +5239,14 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wgs_http_post_spin(WgStr u, WgStr b, WgStr t, WgStr l) { return wg_from_cstr(wg_http_post_spin(wg_cstr(u), wg_cstr(b), wg_cstr(t), wg_cstr(l))); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_http_download(WgStr u, WgStr d) { return wg_http_download(wg_cstr(u), wg_cstr(d)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) return -1; int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol); if (fd < 0 || connect(fd, res->ai_addr, res->ai_addrlen) != 0) { if (fd >= 0) close(fd); freeaddrinfo(res); return -1; } freeaddrinfo(res); return (long long)fd; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_listen(const char *host, long long port) { if (port <= 0 || port > 65535) return -1; int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return -1; int opt = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port); if (!host || !*host || strcmp(host, \"0.0.0.0\") == 0) { addr.sin_addr.s_addr = htonl(INADDR_ANY); } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", port); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) { close(fd); return -1; } memcpy(&addr, res->ai_addr, sizeof(addr)); freeaddrinfo(res); } if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) { close(fd); return -1; } return (long long)fd; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_accept(long long sfd) { if (sfd < 0) return -1; int cfd = accept((int)sfd, NULL, NULL); return cfd < 0 ? -1LL : (long long)cfd; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_set_timeout(long long fd, long long ms) { if (fd < 0 || ms < 0) return -1; struct timeval tv; tv.tv_sec = (long)(ms / 1000); tv.tv_usec = (int)((ms % 1000) * 1000); if (setsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return -1; if (setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) return -1; return 0LL; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_send(long long fd, const char *data) { if (fd < 0 || !data) return -1; size_t len = strlen(data), off = 0; while (off < len) { ssize_t w = write((int)fd, data + off, len - off); if (w <= 0) return -1; off += (size_t)w; } return (long long)off; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_net_tcp_recv(long long fd, long long maxb) { if (fd < 0) return \"\"; if (maxb <= 0) maxb = 4096; if (maxb > 65536) maxb = 65536; char *b = (char *)wg_alloc((size_t)maxb + 1); ssize_t r = read((int)fd, b, (size_t)maxb); if (r <= 0) { b[0] = '\\0'; return b; } b[r] = '\\0'; return b; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_net_tcp_close(long long fd) { if (fd < 0) return -1; return close((int)fd) == 0 ? 0LL : -1LL; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wgs_net_tcp_connect(WgStr h, long long p) { return wg_net_tcp_connect(wg_cstr(h), p); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wgs_net_tcp_listen(WgStr h, long long p) { return wg_net_tcp_listen(wg_cstr(h), p); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wgs_net_tcp_send(long long fd, WgStr d) { return wg_net_tcp_send(fd, wg_cstr(d)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wgs_net_tcp_recv(long long fd, long long m) { return wg_from_cstr(wg_net_tcp_recv(fd, m)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_stdin_read_line(void) { char buf[4096]; if (!fgets(buf, sizeof(buf), stdin)) return \"\"; size_t n = strlen(buf); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }"));
@@ -5793,7 +5809,7 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.88 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.89 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

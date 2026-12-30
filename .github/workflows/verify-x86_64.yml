@@ -909,7 +909,40 @@ jobs:
           chmod +x /tmp/x64tests/atest_elf
           /tmp/x64tests/atest_elf | grep -q "^ARENA_SCOPE_100K_FLAT_PASS" || { echo "FAIL linux-x86_64 arena_scope" >&2; exit 1; }
           echo "PASS linux-x86_64 arena_scope"
-          echo "linux-x86_64 ELF64 parity suite: 44/44 PASS"
+          /tmp/wang_ir tests/http_server_test.wg --target=linux-x86_64 -o /tmp/x64tests/hsrv_elf >/dev/null
+          chmod +x /tmp/x64tests/hsrv_elf
+          python3 - /tmp/x64tests/hsrv_elf <<'PYEOF'
+          import socket, subprocess, sys, time, urllib.request, urllib.error
+          exe = sys.argv[1]
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+          proc = subprocess.Popen([exe, str(port), "4"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          try:
+              base = f"http://127.0.0.1:{port}"
+              deadline = time.time() + 4.0
+              r1 = None
+              while time.time() < deadline:
+                  try:
+                      r1 = urllib.request.urlopen(f"{base}/health", timeout=2); break
+                  except Exception:
+                      time.sleep(0.05)
+              assert r1 is not None and r1.status == 200 and r1.read().decode() == '{"ok":true,"lang":"wang"}'
+              r2 = urllib.request.urlopen(f"{base}/users/42", timeout=3)
+              assert r2.status == 200 and r2.read().decode() == '{"id":"42"}'
+              req = urllib.request.Request(f"{base}/echo", data=b'{"hi":1}', method="POST", headers={"Content-Type": "application/json"})
+              r3 = urllib.request.urlopen(req, timeout=3)
+              assert r3.status == 201 and r3.read().decode() == 'ECHO:{"hi":1}'
+              try:
+                  urllib.request.urlopen(f"{base}/missing", timeout=3); raise AssertionError("expected 404")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 404
+              out, err = proc.communicate(timeout=5)
+              assert proc.returncode == 0 and "HTTP_SERVER_TEST_ALL_PASS" in out, (proc.returncode, out, err)
+          finally:
+              if proc.poll() is None: proc.kill()
+          PYEOF
+          echo "PASS linux-x86_64 http_server"
+          echo "linux-x86_64 ELF64 parity suite: 45/45 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -1558,7 +1591,40 @@ jobs:
           chmod +x /tmp/la64_out/atest_elf
           /tmp/la64_out/atest_elf | grep -q "^ARENA_SCOPE_100K_FLAT_PASS"
           echo "PASS linux-arm64 arena_scope"
-          # Compile check all 37 runnable examples on linux-arm64
+          /tmp/wang_ir tests/http_server_test.wg --target=linux-arm64 -o /tmp/la64_out/hsrv_elf >/dev/null
+          chmod +x /tmp/la64_out/hsrv_elf
+          python3 - /tmp/la64_out/hsrv_elf <<'PYEOF'
+          import socket, subprocess, sys, time, urllib.request, urllib.error
+          exe = sys.argv[1]
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+          proc = subprocess.Popen([exe, str(port), "4"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          try:
+              base = f"http://127.0.0.1:{port}"
+              deadline = time.time() + 4.0
+              r1 = None
+              while time.time() < deadline:
+                  try:
+                      r1 = urllib.request.urlopen(f"{base}/health", timeout=2); break
+                  except Exception:
+                      time.sleep(0.05)
+              assert r1 is not None and r1.status == 200 and r1.read().decode() == '{"ok":true,"lang":"wang"}'
+              r2 = urllib.request.urlopen(f"{base}/users/42", timeout=3)
+              assert r2.status == 200 and r2.read().decode() == '{"id":"42"}'
+              req = urllib.request.Request(f"{base}/echo", data=b'{"hi":1}', method="POST", headers={"Content-Type": "application/json"})
+              r3 = urllib.request.urlopen(req, timeout=3)
+              assert r3.status == 201 and r3.read().decode() == 'ECHO:{"hi":1}'
+              try:
+                  urllib.request.urlopen(f"{base}/missing", timeout=3); raise AssertionError("expected 404")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 404
+              out, err = proc.communicate(timeout=5)
+              assert proc.returncode == 0 and "HTTP_SERVER_TEST_ALL_PASS" in out, (proc.returncode, out, err)
+          finally:
+              if proc.poll() is None: proc.kill()
+          PYEOF
+          echo "PASS linux-arm64 http_server"
+          # Compile check all 38 runnable examples on linux-arm64
           pass=0
           for f in examples/*.wg; do
               b=$(basename "$f")
@@ -1566,4 +1632,4 @@ jobs:
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
-          echo "linux-arm64 ELF64 CI: 9/9 runtime PASS + $pass/37 compile PASS"
+          echo "linux-arm64 ELF64 CI: 10/10 runtime PASS + $pass/38 compile PASS"

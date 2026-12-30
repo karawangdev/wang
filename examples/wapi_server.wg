@@ -1,0 +1,38 @@
+// wapi_server.wg — Pure-Wang JSON REST API server example (zero external deps).
+// Usage: wapi_server [port]   (default: 8080; terminates cleanly on SIGINT/Ctrl+C)
+import "../std/http_server.wg"
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    if args_count() >= 2 {
+        port = str_to_i64(arg(1))
+    }
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        print("error: failed to bind 127.0.0.1:" + i64_to_str(port))
+        return 1
+    }
+    print("wapi_server listening on http://127.0.0.1:" + i64_to_str(port))
+    while true {
+        let cfd = net_tcp_accept(sfd)
+        if cfd < 0 { continue }
+        let _to = net_tcp_set_timeout(cfd, 5000)
+        let req = http_read_request(cfd)
+        let method = http_req_method(req)
+        let path = http_req_path(req)
+        let body = http_req_body(req)
+        if method == "GET" && path == "/health" {
+            let _s = http_resp_json(cfd, 200, "{\"ok\":true,\"server\":\"wang\"}")
+        } else if method == "GET" && http_route_match("/users/:id", path) {
+            let uid = http_route_param("/users/:id", path, "id")
+            let _s = http_resp_json(cfd, 200, "{\"id\":\"" + uid + "\"}")
+        } else if method == "POST" && path == "/echo" {
+            let _s = http_resp_send(cfd, 201, "application/json", body)
+        } else {
+            let _s = http_resp_error(cfd, 404, "not found")
+        }
+        let _cc = net_tcp_close(cfd)
+    }
+    let _sc = net_tcp_close(sfd)
+    return 0
+}
