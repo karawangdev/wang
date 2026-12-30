@@ -18400,7 +18400,15 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_fs_count_lines(long long p) { if (!p) return -1LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return -1LL; unsigned char buf[65536]; long long lines = 0, tot = 0; unsigned char last = 0; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { tot += r; last = buf[r - 1]; for (ssize_t i = 0; i < r; i++) lines += (buf[i] == '\\n'); } close(fd); if (tot > 0 && last != '\\n') lines++; return lines; }\n"
         out = out + "static long long wg_fn___rt_fs_cat(long long p) { if (!p) return 0LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return 0LL; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t w = write(1, buf, (size_t)r); (void)w; } close(fd); return 1LL; }\n"
         out = out + "static long long wg_fn___rt_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }\n"
-        out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n\n"
+        out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n"
+        out = out + "static long long wg_last_rc = 0;\n"
+        out = out + "static long long wg_fn___rt_proc_run(long long c) { if (!c) return (long long)\"\"; FILE *fp = popen((const char *)c, \"r\"); if (!fp) { wg_last_rc = -1; return (long long)\"\"; } size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), fp)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; wg_last_rc = (long long)pclose(fp); while (len > 0 && (b[len - 1] == '\\n' || b[len - 1] == '\\r')) b[--len] = '\\0'; return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_proc_last_code(void) { return wg_last_rc; }\n"
+        out = out + "static int wg_cmp_str_q(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : \"\", sb ? sb : \"\"); }\n"
+        out = out + "static int wg_cmp_i64_q(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }\n"
+        out = out + "static long long wg_fn___rt_sort_str(long long p) { WgCVec *v = (WgCVec *)p; if (v && v->len > 1) qsort(v->data, (size_t)v->len, sizeof(long long), wg_cmp_str_q); return p; }\n"
+        out = out + "static long long wg_fn___rt_sort_i64(long long p) { WgCVec *v = (WgCVec *)p; if (v && v->len > 1) qsort(v->data, (size_t)v->len, sizeof(long long), wg_cmp_i64_q); return p; }\n"
+        out = out + "static long long wg_fn___rt_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), stdin)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; return (long long)b; }\n\n"
     }
     let sc = map_get_i64(ir, "str_cnt")
     if sc > 0 {

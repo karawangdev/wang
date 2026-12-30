@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37`).
+
+## [0.1.37] - 2026-12-30
+- **100% C99 (`--target=c` + `cc -O2`) `examples/*.wg` compile+link parity (`17/35 → 35/35`):**
+  - Added final 5 C99 helpers in `emit_c99`: `__rt_proc_run`, `__rt_proc_last_code`, `__rt_sort_str`, `__rt_sort_i64`, and `__rt_read_all_stdin`.
+  - Verified **all 35/35 runnable `examples/*.wg`** compile via `--target=c` and link cleanly with `cc -O2` (up from `5/35` in `v0.1.32`!), and verified C99 `wcount` runs (`14 examples/wcount.wg`).
 
 ## [0.1.36] - 2026-12-30
 - **Expanded C99 (`--target=c`) runtime (`5/35 → 17/35` runnable `examples/*.wg` link with `cc -O2`):**
