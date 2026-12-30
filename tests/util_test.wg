@@ -1,0 +1,36 @@
+import "../std/datetime.wg"
+import "../std/path.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    // Datetime
+    f = f + chk("epoch iso", dt_unix_to_iso(0) == "1970-01-01T00:00:00Z")
+    f = f + chk("leap 2024", dt_is_leap(2024))
+    f = f + chk("non-leap 1900", !dt_is_leap(1900))
+    f = f + chk("leap 2000", dt_is_leap(2000))
+    let ts_leap = dt_to_unix(2024, 2, 29, 12, 30, 45)
+    f = f + chk("leap roundtrip", dt_unix_to_iso(ts_leap) == "2024-02-29T12:30:45Z")
+    f = f + chk("http date epoch", dt_http_date(0) == "Thu, 01 Jan 1970 00:00:00 GMT")
+    let ts_2026 = dt_to_unix(2026, 12, 31, 5, 0, 0)
+    f = f + chk("2026 roundtrip", dt_unix_to_iso(ts_2026) == "2026-12-31T05:00:00Z")
+
+    // Path
+    f = f + chk("path clean", path_clean("/a/b/../c/./d/") == "/a/c/d")
+    f = f + chk("path rel", path_clean("a/b/../../c") == "c")
+    f = f + chk("path join", path_join2("/usr/local", "bin/wangc") == "/usr/local/bin/wangc")
+    f = f + chk("path dir", path_dirname("/a/b/c.wg") == "/a/b")
+    f = f + chk("path base", path_basename("/a/b/c.wg") == "c.wg")
+    f = f + chk("path ext", path_extname("/a/b/c.wg") == ".wg")
+    f = f + chk("path dotfile", path_extname("/a/.env") == "")
+
+    if f == 0 {
+        print("UTIL_TEST_ALL_PASS")
+    }
+    return f
+}

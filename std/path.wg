@@ -1,0 +1,87 @@
+// std/path.wg — Pure-Wang cross-platform POSIX path manipulation.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn path_clean(p: str) -> str {
+    let n = str_len(p)
+    if n == 0 { return "." }
+    let is_abs = str_starts_with(p, "/")
+    let raw = str_split(p, "/")
+    var segs: [str] = []
+    var i: i64 = 0
+    while i < len(raw) {
+        let s = raw[i]
+        if str_len(s) == 0 || s == "." {
+            i = i + 1
+            continue
+        }
+        if s == ".." {
+            if len(segs) > 0 && segs[len(segs) - 1] != ".." {
+                var trimmed: [str] = []
+                var j: i64 = 0
+                while j < len(segs) - 1 {
+                    push(trimmed, segs[j])
+                    j = j + 1
+                }
+                segs = trimmed
+            } else if !is_abs {
+                push(segs, "..")
+            }
+        } else {
+            push(segs, s)
+        }
+        i = i + 1
+    }
+    let joined = str_join(segs, "/")
+    if is_abs {
+        if str_len(joined) == 0 { return "/" }
+        return "/" + joined
+    }
+    if str_len(joined) == 0 { return "." }
+    return joined
+}
+
+fn path_join2(a: str, b: str) -> str {
+    if str_len(a) == 0 { return path_clean(b) }
+    if str_len(b) == 0 { return path_clean(a) }
+    if str_starts_with(b, "/") { return path_clean(b) }
+    return path_clean(a + "/" + b)
+}
+
+fn path_dirname(p: str) -> str {
+    let c = path_clean(p)
+    if c == "/" { return "/" }
+    let parts = str_split(c, "/")
+    let m = len(parts)
+    if m <= 1 { return "." }
+    if m == 2 && str_starts_with(c, "/") { return "/" }
+    var out: [str] = []
+    var i: i64 = 0
+    while i < m - 1 {
+        push(out, parts[i])
+        i = i + 1
+    }
+    let r = str_join(out, "/")
+    if str_len(r) == 0 && str_starts_with(c, "/") { return "/" }
+    if str_len(r) == 0 { return "." }
+    return r
+}
+
+fn path_basename(p: str) -> str {
+    let c = path_clean(p)
+    if c == "/" { return "/" }
+    let parts = str_split(c, "/")
+    return parts[len(parts) - 1]
+}
+
+fn path_extname(p: str) -> str {
+    let b = path_basename(p)
+    let n = str_len(b)
+    var i: i64 = n - 1
+    while i > 0 {
+        if str_byte(b, i) == 46 {
+            return str_sub(b, i, n)
+        }
+        i = i - 1
+    }
+    return ""
+}
