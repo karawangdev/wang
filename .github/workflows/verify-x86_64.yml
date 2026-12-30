@@ -1006,6 +1006,7 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/proc_cat_win.wg --target=windows-x86_64 -o /tmp/pe_out/proc_cat_win.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/sse2_sr.wg --target=windows-x86_64 -o /tmp/pe_out/sse2_sr.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_test.exe >/dev/null
+          /tmp/wang_ir tests/http_server_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_server_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-x86_64 -o /tmp/pe_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-x86_64 -o /tmp/pe_out/csv_test.exe >/dev/null
           /tmp/wang_ir tests/sha256_test.wg --target=windows-x86_64 -o /tmp/pe_out/sha256_test.exe >/dev/null
@@ -1148,6 +1149,7 @@ jobs:
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_proc.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_proc.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_test.exe >/dev/null
+          /tmp/wang_ir tests/http_server_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_server_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/csv_test.exe >/dev/null
           /tmp/wang_ir tests/sha256_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/sha256_test.exe >/dev/null
@@ -1313,6 +1315,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "win-x64 http_test.exe failed" }
           Write-Host "PASS windows-x86_64 ws2_32 net_tcp_http"
           $pass++
+          python - .\pe_out\http_server_test.exe @'
+          import socket, subprocess, sys, time, urllib.request, urllib.error
+          exe = sys.argv[1]
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+          proc = subprocess.Popen([exe, str(port), "4"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          try:
+              base = f"http://127.0.0.1:{port}"
+              deadline = time.time() + 4.0
+              r1 = None
+              while time.time() < deadline:
+                  try:
+                      r1 = urllib.request.urlopen(f"{base}/health", timeout=2); break
+                  except Exception:
+                      time.sleep(0.05)
+              assert r1 is not None and r1.status == 200 and r1.read().decode() == '{"ok":true,"lang":"wang"}'
+              r2 = urllib.request.urlopen(f"{base}/users/42", timeout=3)
+              assert r2.status == 200 and r2.read().decode() == '{"id":"42"}'
+              req = urllib.request.Request(f"{base}/echo", data=b'{"hi":1}', method="POST", headers={"Content-Type": "application/json"})
+              r3 = urllib.request.urlopen(req, timeout=3)
+              assert r3.status == 201 and r3.read().decode() == 'ECHO:{"hi":1}'
+              try:
+                  urllib.request.urlopen(f"{base}/missing", timeout=3); raise AssertionError("expected 404")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 404
+              out, err = proc.communicate(timeout=5)
+              assert proc.returncode == 0 and "HTTP_SERVER_TEST_ALL_PASS" in out, (proc.returncode, out, err)
+          finally:
+              if proc.poll() is None: proc.kill()
+          '@
+          if ($LASTEXITCODE -ne 0) { throw "win-x64 http_server_test.exe failed" }
+          Write-Host "PASS windows-x86_64 ws2_32 http_server"
+          $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
 
   windows-arm64:
@@ -1435,6 +1470,39 @@ jobs:
           '@
           if ($LASTEXITCODE -ne 0) { throw "win-arm64 http_test.exe failed" }
           Write-Host "PASS windows-arm64 ws2_32 net_tcp_http"
+          $pass++
+          python - .\pe_arm64_out\http_server_test.exe @'
+          import socket, subprocess, sys, time, urllib.request, urllib.error
+          exe = sys.argv[1]
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+          proc = subprocess.Popen([exe, str(port), "4"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          try:
+              base = f"http://127.0.0.1:{port}"
+              deadline = time.time() + 4.0
+              r1 = None
+              while time.time() < deadline:
+                  try:
+                      r1 = urllib.request.urlopen(f"{base}/health", timeout=2); break
+                  except Exception:
+                      time.sleep(0.05)
+              assert r1 is not None and r1.status == 200 and r1.read().decode() == '{"ok":true,"lang":"wang"}'
+              r2 = urllib.request.urlopen(f"{base}/users/42", timeout=3)
+              assert r2.status == 200 and r2.read().decode() == '{"id":"42"}'
+              req = urllib.request.Request(f"{base}/echo", data=b'{"hi":1}', method="POST", headers={"Content-Type": "application/json"})
+              r3 = urllib.request.urlopen(req, timeout=3)
+              assert r3.status == 201 and r3.read().decode() == 'ECHO:{"hi":1}'
+              try:
+                  urllib.request.urlopen(f"{base}/missing", timeout=3); raise AssertionError("expected 404")
+              except urllib.error.HTTPError as e:
+                  assert e.code == 404
+              out, err = proc.communicate(timeout=5)
+              assert proc.returncode == 0 and "HTTP_SERVER_TEST_ALL_PASS" in out, (proc.returncode, out, err)
+          finally:
+              if proc.poll() is None: proc.kill()
+          '@
+          if ($LASTEXITCODE -ne 0) { throw "win-arm64 http_server_test.exe failed" }
+          Write-Host "PASS windows-arm64 ws2_32 http_server"
           $pass++
           Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
 
