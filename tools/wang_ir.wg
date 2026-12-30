@@ -8946,9 +8946,14 @@ fn emit_open_call(st: i64) -> void {
 }
 
 fn emit_runtime_init_stub(st: i64) -> void {
-    // Save argc/argv from entry registers x0, x1
-    let _s0 = ac_emit(st, arm_mov_reg(19, 0))
-    let _s1 = ac_emit(st, arm_mov_reg(20, 1))
+    // Save argc/argv: Linux ELF64 _start passes argc at [sp] and argv at sp+8; Darwin/JIT pass x0/x1.
+    if map_get_i64(st, "is_linux") == 1 {
+        let _s0 = ac_emit(st, arm_ldr_slot(19, 31, 0))
+        let _s1 = ac_emit(st, arm_add_imm(20, 31, 8))
+    } else {
+        let _s0 = ac_emit(st, arm_mov_reg(19, 0))
+        let _s1 = ac_emit(st, arm_mov_reg(20, 1))
+    }
     // Allocate initial 16 MB arena via SYS_mmap
     ac_imm64(st, 1, 16777216)
     emit_mmap_x1(st)
@@ -9996,8 +10001,146 @@ fn emit_runtime_routines(st: i64) -> void {
         let _prx1 = ac_emit(st, arm_ldp_post_off(29, 30, 31, 32))
         let _prx2 = ac_emit(st, arm_ret())
     } else {
+        // Linux ARM64 __rt_proc_run(cmd: x0) -> str: x0 via pipe2/clone/dup3/execve/read/wait4
+        let _lp0 = ac_emit(st, arm_stp_pre_off(29, 30, 31, -64))
+        let _lp1 = ac_emit(st, arm_stp_pair_off(19, 20, 31, 16))
+        let _lp2 = ac_emit(st, arm_stp_pair_off(21, 22, 31, 32))
+        let _lp3 = ac_emit(st, arm_stp_pair_off(23, 24, 31, 48))
+        let _lp4 = ac_emit(st, arm_mov_reg(19, 0))           // cmd
+        let _lp5 = ac_emit(st, arm_sub_sp(64))
+        // pipe2(sp, 0) (SYS_pipe2 = 59)
+        let _lp6 = ac_emit(st, arm_add_imm(0, 31, 0))
+        let _lp7 = ac_emit(st, arm_movz(1, 0))
+        let _lp8 = ac_emit(st, arm_movz(8, 59))
+        let _lp9 = ac_emit(st, svc_insn)
+        let lpr_err1 = ac_emit(st, arm_tbnz_63(0, 0))
+        let _lpa = ac_emit(st, 3107980276)                   // ldr w20, [sp, #0] (rfd)
+        let _lpb = ac_emit(st, 3107981301)                   // ldr w21, [sp, #4] (wfd)
+        // clone(SIGCHLD=17, 0, 0, 0, 0) (SYS_clone = 220)
+        let _lpc = ac_emit(st, arm_movz(0, 17))
+        let _lpd = ac_emit(st, arm_movz(1, 0))
+        let _lpe = ac_emit(st, arm_movz(2, 0))
+        let _lpf = ac_emit(st, arm_movz(3, 0))
+        let _lpg = ac_emit(st, arm_movz(4, 0))
+        let _lph = ac_emit(st, arm_movz(8, 220))
+        let _lpi = ac_emit(st, svc_insn)
+        let lpr_err2 = ac_emit(st, arm_tbnz_63(0, 0))
+        let lpr_child = ac_emit(st, arm_cbz(0, 0))
+        // Parent: close wfd, read rfd -> 64KB arena buf, strip CR/LF, wait4
+        let _lpm = ac_emit(st, arm_mov_reg(22, 0))           // pid
+        let _lpn = ac_emit(st, arm_mov_reg(0, 21))
+        let _lpo = ac_emit(st, arm_movz(8, 57))              // SYS_close
+        let _lpp = ac_emit(st, svc_insn)
+        ac_imm64(st, 0, 65536)
+        let bl_lpra = ac_emit(st, arm_bl(0))
+        ac_bl_fixup(st, bl_lpra, "__rt_alloc", 0)
+        let _lpq = ac_emit(st, arm_mov_reg(23, 0))           // buf
+        let _lpr = ac_emit(st, arm_movz(24, 0))              // tot
+        let lpr_rd = ac_pc(st)
+        ac_imm64(st, 11, 65535)
+        let _lps = ac_emit(st, arm_sub_reg(2, 11, 24))
+        let _lpt = ac_emit(st, arm_cmp_imm(2, 0))
+        let lpr_rde1 = ac_emit(st, arm_b_cond(13, 0))        // b.le done_read
+        let _lpu = ac_emit(st, arm_mov_reg(0, 20))           // rfd
+        let _lpv = ac_emit(st, arm_add_reg(1, 23, 24))
+        let _lpw = ac_emit(st, arm_movz(8, 63))              // SYS_read
+        let _lpx = ac_emit(st, svc_insn)
+        let _lpy = ac_emit(st, arm_cmp_imm(0, 0))
+        let lpr_rde2 = ac_emit(st, arm_b_cond(13, 0))        // b.le done_read
+        let _lpz = ac_emit(st, arm_add_reg(24, 24, 0))
+        let _lp0b = ac_emit(st, arm_b(lpr_rd - ac_pc(st)))
+        let lpr_rde = ac_pc(st)
+        ac_patch(st, lpr_rde1, arm_b_cond(13, lpr_rde - lpr_rde1))
+        ac_patch(st, lpr_rde2, arm_b_cond(13, lpr_rde - lpr_rde2))
+        // close(rfd)
+        let _lc0 = ac_emit(st, arm_mov_reg(0, 20))
+        let _lc1 = ac_emit(st, arm_movz(8, 57))
+        let _lc2 = ac_emit(st, svc_insn)
+        // strip trailing \n (10) / \r (13)
+        let lpr_tr = ac_pc(st)
+        let lpr_tr0 = ac_emit(st, arm_cbz(24, 0))
+        let _lt0 = ac_emit(st, arm_sub_imm(9, 24, 1))
+        let _lt1 = ac_emit(st, arm_ldrb_idx(10, 23, 9))
+        let _lt2 = ac_emit(st, arm_cmp_imm(10, 10))
+        let lpr_tr_nl = ac_emit(st, arm_b_cond(0, 0))
+        let _lt3 = ac_emit(st, arm_cmp_imm(10, 13))
+        let lpr_tr_dn = ac_emit(st, arm_b_cond(1, 0))
+        ac_patch(st, lpr_tr_nl, arm_b_cond(0, ac_pc(st) - lpr_tr_nl))
+        let _lt4 = ac_emit(st, arm_mov_reg(24, 9))
+        let _lt5 = ac_emit(st, arm_b(lpr_tr - ac_pc(st)))
+        let lpr_tr_end = ac_pc(st)
+        ac_patch(st, lpr_tr0, arm_cbz(24, lpr_tr_end - lpr_tr0))
+        ac_patch(st, lpr_tr_dn, arm_b_cond(1, lpr_tr_end - lpr_tr_dn))
+        let _lnul = ac_emit(st, arm_strb_idx(31, 23, 24))
+        // wait4(pid, sp+8, 0, 0) (SYS_wait4 = 260)
+        let _lw0 = ac_emit(st, arm_str_slot(31, 31, 1))
+        let _lw1 = ac_emit(st, arm_mov_reg(0, 22))
+        let _lw2 = ac_emit(st, arm_add_imm(1, 31, 8))
+        let _lw3 = ac_emit(st, arm_movz(2, 0))
+        let _lw4 = ac_emit(st, arm_movz(3, 0))
+        let _lw5 = ac_emit(st, arm_movz(8, 260))
+        let _lw6 = ac_emit(st, svc_insn)
+        let _lw7 = ac_emit(st, arm_ldr_slot(9, 31, 1))
+        ac_imm64(st, 10, 65535)
+        let _lw8 = ac_emit(st, arm_and_reg(9, 9, 10))
+        let _lw9 = ac_emit(st, arm_movz(10, 256))
+        let _lwa = ac_emit(st, arm_udiv(9, 9, 10))
+        let _lwb = ac_emit(st, arm_str_slot(9, 28, 10))
+        let _lret = ac_emit(st, arm_mov_reg(0, 23))
+        let lpr_ok = ac_emit(st, arm_b(0))
+        // Child: close rfd, dup3(wfd, 1, 0), close wfd, execve("/bin/sh", ["/bin/sh","-c",cmd,NULL], envp)
+        ac_patch(st, lpr_child, arm_cbz(0, ac_pc(st) - lpr_child))
+        let _ch0 = ac_emit(st, arm_mov_reg(0, 20))
+        let _ch1 = ac_emit(st, arm_movz(8, 57))
+        let _ch2 = ac_emit(st, svc_insn)
+        let _ch3 = ac_emit(st, arm_mov_reg(0, 21))
+        let _ch4 = ac_emit(st, arm_movz(1, 1))
+        let _ch5 = ac_emit(st, arm_movz(2, 0))
+        let _ch6 = ac_emit(st, arm_movz(8, 24))               // SYS_dup3
+        let _ch7 = ac_emit(st, svc_insn)
+        let _ch8 = ac_emit(st, arm_mov_reg(0, 21))
+        let _ch9 = ac_emit(st, arm_movz(8, 57))
+        let _cha = ac_emit(st, svc_insn)
+        ac_imm64(st, 9, 29400045130965551)                   // "/bin/sh\0"
+        let _chb = ac_emit(st, arm_str_slot(9, 31, 4))       // [sp+32]
+        let _chc = ac_emit(st, arm_movz(10, 25389))          // "-c\0"
+        let _chd = ac_emit(st, arm_str_slot(10, 31, 5))      // [sp+40]
+        let _che = ac_emit(st, arm_add_imm(9, 31, 32))
+        let _chf = ac_emit(st, arm_add_imm(10, 31, 40))
+        let _chg = ac_emit(st, arm_str_slot(9, 31, 0))       // argv[0]
+        let _chh = ac_emit(st, arm_str_slot(10, 31, 1))      // argv[1]
+        let _chi = ac_emit(st, arm_str_slot(19, 31, 2))      // argv[2]
+        let _chj = ac_emit(st, arm_str_slot(31, 31, 3))      // argv[3] = NULL
+        let _chk = ac_emit(st, arm_mov_reg(0, 9))
+        let _chl = ac_emit(st, arm_add_imm(1, 31, 0))
+        // envp = argv + (argc + 1) * 8
+        let _che1 = ac_emit(st, arm_ldr_slot(11, 28, 2))
+        let _che2 = ac_emit(st, arm_ldr_slot(12, 28, 3))
+        let _che3 = ac_emit(st, arm_add_imm(11, 11, 1))
+        let _che4 = ac_emit(st, arm_lsl3(11, 11))
+        let _che5 = ac_emit(st, arm_add_reg(2, 12, 11))
+        let _chm = ac_emit(st, arm_movz(8, 221))             // SYS_execve
+        let _chn = ac_emit(st, svc_insn)
+        let _cho = ac_emit(st, arm_movz(0, 127))
+        let _chp = ac_emit(st, arm_movz(8, 94))              // SYS_exit_group
+        let _chq = ac_emit(st, svc_insn)
+        // Error path: close fds if open, return ""
+        ac_patch(st, lpr_err2, arm_tbnz_63(0, ac_pc(st) - lpr_err2))
+        let _le0 = ac_emit(st, arm_mov_reg(0, 20))
+        let _le1 = ac_emit(st, arm_movz(8, 57))
+        let _le2 = ac_emit(st, svc_insn)
+        let _le3 = ac_emit(st, arm_mov_reg(0, 21))
+        let _le4 = ac_emit(st, arm_movz(8, 57))
+        let _le5 = ac_emit(st, svc_insn)
+        ac_patch(st, lpr_err1, arm_tbnz_63(0, ac_pc(st) - lpr_err1))
         ac_emit_adr_empty(st, 0)
-        let _prl = ac_emit(st, arm_ret())
+        ac_patch(st, lpr_ok, arm_b(ac_pc(st) - lpr_ok))
+        let _lx0 = ac_emit(st, arm_add_sp(64))
+        let _lx1 = ac_emit(st, arm_ldp_pair_off(23, 24, 31, 48))
+        let _lx2 = ac_emit(st, arm_ldp_pair_off(21, 22, 31, 32))
+        let _lx3 = ac_emit(st, arm_ldp_pair_off(19, 20, 31, 16))
+        let _lx4 = ac_emit(st, arm_ldp_post_off(29, 30, 31, 64))
+        let _lx5 = ac_emit(st, arm_ret())
     }
 
     // __rt_proc_last_code() -> i64: x0 (last exit code saved by __rt_proc_run at [x28+80])
