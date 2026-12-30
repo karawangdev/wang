@@ -1,0 +1,38 @@
+import "../std/json.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    // 1-byte ASCII via chr
+    f = f + chk("chr A", chr(65) == "A")
+    f = f + chk("chr z", chr(122) == "z")
+
+    // 2-byte UTF-8: \u00e9 -> 0xC3 0xA9 (é)
+    let d1 = json_parse("{\"s\":\"caf\\u00e9\"}")
+    let s1 = json_as_str(d1, json_get_node(d1, json_root(d1), "s"))
+    f = f + chk("utf8 2b len", str_len(s1) == 5)
+    f = f + chk("utf8 2b b3", str_byte(s1, 3) == 195)
+    f = f + chk("utf8 2b b4", str_byte(s1, 4) == 169)
+
+    // 3-byte UTF-8: \u4e2d -> 0xE4 0xB8 0xAD (中)
+    let d2 = json_parse("{\"s\":\"\\u4e2d\"}")
+    let s2 = json_as_str(d2, json_get_node(d2, json_root(d2), "s"))
+    f = f + chk("utf8 3b len", str_len(s2) == 3)
+    f = f + chk("utf8 3b bytes", str_byte(s2, 0) == 228 && str_byte(s2, 1) == 184 && str_byte(s2, 2) == 173)
+
+    // 4-byte UTF-8 surrogate pair: \uD83D\uDE80 (U+1F680 🚀) -> 0xF0 0x9F 0x9A 0x80
+    let d3 = json_parse("{\"s\":\"\\uD83D\\uDE80\"}")
+    let s3 = json_as_str(d3, json_get_node(d3, json_root(d3), "s"))
+    f = f + chk("utf8 4b len", str_len(s3) == 4)
+    f = f + chk("utf8 4b bytes", str_byte(s3, 0) == 240 && str_byte(s3, 1) == 159 && str_byte(s3, 2) == 154 && str_byte(s3, 3) == 128)
+
+    if f == 0 {
+        print("JSON_UTF8_TEST_ALL_PASS")
+    }
+    return f
+}

@@ -1215,6 +1215,7 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_cat" { return "__rt_strcat" }
     if name == "str_slice" || name == "str_sub" { return "__rt_strslice" }
     if name == "str_byte" { return "__rt_strbyte" }
+    if name == "chr" { return "__rt_chr" }
     if name == "str_contains" { return "__rt_str_contains" }
     if name == "str_join" {
         let _t_sj = ir_arg_val("--target", "macos-arm64")
@@ -1328,7 +1329,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "net_tcp_recv" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "f64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
+    if name == "arg" || name == "env_get" || name == "net_tcp_recv" || name == "chr" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "f64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
         return 1
     }
     return 0
@@ -9492,6 +9493,23 @@ fn emit_runtime_routines(st: i64) -> void {
     let _sbx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _sbx2 = ac_emit(st, arm_ret())
 
+    // __rt_chr(byte: x0) -> str: x0 (1-byte NUL-terminated string)
+    ac_reg_fn(st, "__rt_chr")
+    let _chr0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _chr1 = ac_emit(st, arm_sub_sp(16))
+    let _chr2 = ac_emit(st, arm_str_slot(0, 31, 0))
+    let _chr3 = ac_emit(st, arm_movz(0, 2))
+    let bl_chra = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_chra, "__rt_alloc", 0)
+    let _chr4 = ac_emit(st, arm_ldr_slot(9, 31, 0))
+    let _chr5 = ac_emit(st, arm_movz(10, 0))
+    let _chr6 = ac_emit(st, arm_strb_idx(9, 0, 10))
+    let _chr7 = ac_emit(st, arm_movz(10, 1))
+    let _chr8 = ac_emit(st, arm_strb_idx(31, 0, 10))
+    let _chr9 = ac_emit(st, arm_add_sp(16))
+    let _chra = ac_emit(st, arm_ldp_fp_lr_post())
+    let _chrb = ac_emit(st, arm_ret())
+
     // __rt_str_contains(hay: x0, ndl: x1) -> bool: x0 (8-byte SWAR aligned scan!)
     ac_reg_fn(st, "__rt_str_contains")
     let _cn0 = ac_emit(st, arm_mov_reg(9, 0))      // p = hay
@@ -14611,6 +14629,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
                 else if callee == "__rt_str_ends" { cidx = 41 + imp_shift }
                 else if callee == "__rt_vec_pop" { cidx = 42 + imp_shift }
                 else if callee == "__rt_map_del" { cidx = 43 + imp_shift }
+                else if callee == "__rt_chr" { cidx = 44 + imp_shift }
             }
         }
         if cidx < 0 {
@@ -14780,7 +14799,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_fs_count_lines" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_chr" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_fs_count_lines" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -15336,6 +15355,23 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         code[wsb_z1] = arm_b_cond(11, wsb_zero - wsb_z1)
         code[wsb_z2] = arm_cbz(10, wsb_zero - wsb_z2)
         code[wsb_ht] = arm_b_cond(0, wsb_hit - wsb_ht)
+
+        // __rt_chr(x0 = byte) -> x0 (1-byte NUL-terminated string)
+        map_set_i64(fn_pc, "__rt_chr", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_movz(0, 2))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, arm_movz(10, 0))
+        push(code, arm_strb_idx(9, 0, 10))
+        push(code, arm_movz(10, 1))
+        push(code, arm_strb_idx(31, 0, 10))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
 
         // __win_a64_parse_args() -> x0 (vec of NUL-terminated args from GetCommandLineA)
         map_set_i64(fn_pc, "__win_a64_parse_args", len(code))
@@ -17894,6 +17930,10 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     push(b43, 55); push(b43, 3); push(b43, 16); push(b43, 66); push(b43, 1)
     push(b43, 11)
     cs = wasm_push_body(cs, b43)
+
+    // 44: __w_chr(b: i64) -> i64 (1-byte NUL-terminated string)
+    var b44: [i64] = [1, 1, 127, 66, 2, 16, 3 + imp_shift, 167, 34, 1, 32, 0, 167, 58, 0, 0, 32, 1, 65, 0, 58, 0, 1, 32, 1, 173, 11]
+    cs = wasm_push_body(cs, b44)
     return cs
 }
 
@@ -17978,7 +18018,7 @@ fn emit_wasm_mode(ir: i64, out_path: str, is_wasi: i64) -> void {
                     if is_wasi == 0 && imp_shift < 3 { imp_shift = 3 }
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
-                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_del" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
+                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_del" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_chr" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
                         fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                     }
                 }
@@ -17989,7 +18029,7 @@ fn emit_wasm_mode(ir: i64, out_path: str, is_wasi: i64) -> void {
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 44 + imp_shift }
+    if use_rt == 1 { fn_base = 45 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64) for k=0..16
     // (When is_wasi==1, append types 19..28 for wasi_snapshot_preview1 + _start)
@@ -18075,7 +18115,7 @@ fn emit_wasm_mode(ir: i64, out_path: str, is_wasi: i64) -> void {
     let has_wasi_start = is_wasi == 1 && map_has(ir, "fidx_main")
     var fn_sec: [i64] = []
     var total_fns = fc
-    if use_rt == 1 { total_fns = fc + 41 }
+    if use_rt == 1 { total_fns = fc + 42 }
     if is_wasi == 1 { total_fns = total_fns + 13 }
     if has_wasi_start { total_fns = total_fns + 1 }
     fn_sec = emit_uleb(fn_sec, total_fns)
@@ -18136,6 +18176,7 @@ fn emit_wasm_mode(ir: i64, out_path: str, is_wasi: i64) -> void {
         fn_sec = emit_uleb(fn_sec, 4) // 41: __w_str_ends (i64,i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 42: __w_vec_pop (i64)->i64
         fn_sec = emit_uleb(fn_sec, 4) // 43: __w_map_del (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 44: __w_chr (i64)->i64
     }
     var fi: i64 = 0
     while fi < fc {
@@ -19321,6 +19362,17 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     code[lsb_z2] = lsb_z_at - (lsb_z2 + 1)
     push(code, 49); push(code, 192); push(code, 195)                     // xor eax, eax; ret
 
+    // __rt_chr(rdi = byte) -> rax (1-byte NUL-terminated string)
+    map_set_i64(fn_off, "__rt_chr", len(code))
+    push(code, 83)
+    push(code, 72); push(code, 137); push(code, 251)
+    push(code, 72); push(code, 199); push(code, 199); code = x64_u32_le(code, 2)
+    push(code, 232); let lchr_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lchr_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 136); push(code, 24)
+    push(code, 198); push(code, 64); push(code, 1); push(code, 0)
+    push(code, 91); push(code, 195)
+
     // __rt_i64_to_str(rdi = val) -> rax (NUL-terminated, INT64_MIN-safe via unsigned div)
     map_set_i64(fn_off, "__rt_i64_to_str", len(code))
     push(code, 83)                                                       // push rbx
@@ -20483,7 +20535,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_chr" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -21065,7 +21117,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_chr" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -21366,6 +21418,19 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         code[wsb_z1] = wsb_z_at - (wsb_z1 + 1)
         code[wsb_z2] = wsb_z_at - (wsb_z2 + 1)
         push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_chr(rcx = byte) -> rax (1-byte NUL-terminated string)
+        map_set_i64(fn_off, "__rt_chr", len(code))
+        push(code, 83)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 32)
+        push(code, 72); push(code, 137); push(code, 203)
+        push(code, 72); push(code, 199); push(code, 193); code = x64_u32_le(code, 2)
+        push(code, 232); let wchr_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wchr_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 136); push(code, 24)
+        push(code, 198); push(code, 64); push(code, 1); push(code, 0)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 32)
+        push(code, 91); push(code, 195)
 
         // __rt_i64_to_str(rcx = val) -> rax (MS x64 ABI, INT64_MIN-safe via unsigned div)
         map_set_i64(fn_off, "__rt_i64_to_str", len(code))
@@ -23302,6 +23367,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_str_contains(long long a, long long b) { if (!a || !b) return 0LL; return strstr((const char *)a, (const char *)b) != NULL ? 1LL : 0LL; }\n"
         out = out + "static long long wg_fn___rt_str_index_of(long long a, long long b) { if (!a || !b) return -1LL; const char *sa = (const char *)a, *sb = (const char *)b; if (!*sb) return 0LL; const char *p = strstr(sa, sb); return p ? (long long)(p - sa) : -1LL; }\n"
         out = out + "static long long wg_fn___rt_strbyte(long long s, long long i) { if (!s || i < 0) return 0LL; const char *p = (const char *)s; if ((size_t)i >= strlen(p)) return 0LL; return (long long)(unsigned char)p[i]; }\n"
+        out = out + "static long long wg_fn___rt_chr(long long b) { char *s = (char *)malloc(2); s[0] = (char)(b & 0xFF); s[1] = '\\0'; return (long long)s; }\n"
         out = out + "static long long wg_fn___rt_i64_to_str(long long v) { char *b = (char *)malloc(32); snprintf(b, 32, \"%lld\", v); return (long long)b; }\n"
         out = out + "static long long wg_fn___rt_str_slice_len(long long s, long long lo, long long hi) { long long n = (long long)strlen((const char *)s); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; return hi > lo ? hi - lo : 0; }\n"
         out = out + "static long long wg_fn___rt_str_trim_len(long long s) { const char *p = (const char *)s; if (!p) return 0; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"

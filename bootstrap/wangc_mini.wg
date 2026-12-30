@@ -173,7 +173,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
+    return name == "chr" || name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -196,6 +196,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "os_exit" { return "wg_exit" }
     if name == "str_len" { return "wg_str_len" }
     if name == "str_byte" { return "wg_str_byte" }
+    if name == "chr" { return "wgs_chr" }
     if name == "str_eq" { return "wg_str_eq" }
     if name == "str_sub" { return "wg_str_sub" }
     if name == "str_join" { return "wg_str_join" }
@@ -658,7 +659,7 @@ fn c_fn_name(name: str) -> str {
 }
 
 fn is_safe_loop_builtin(nm: str) -> bool {
-    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
+    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "chr" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
 }
 
 fn is_alloc_str_builtin(nm: str) -> bool {
@@ -4022,6 +4023,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     push(out, "WG_INLINE const char *wg_cstr(WgStr s) { if (WG_UNLIKELY(!s.ptr)) return \"\"; if (WG_LIKELY(s.ptr[s.len] == '\\0')) return s.ptr; char *o = (char *)wg_alloc((size_t)s.len + 1); memcpy(o, s.ptr, (size_t)s.len); o[s.len] = '\\0'; return o; }")
     push(out, "WG_INLINE long long wg_str_len(WgStr s) { return s.len; }")
     push(out, "WG_INLINE long long wg_str_byte(WgStr s, long long i) { return (WG_LIKELY(s.ptr != NULL) && i >= 0 && i < s.len) ? (long long)(unsigned char)s.ptr[i] : -1; }")
+    push(out, "static WgStr wgs_chr(long long b) { char *s = (char *)wg_alloc(2); s[0] = (char)(b & 0xFF); s[1] = '\\0'; return (WgStr){ s, 1 }; }")
     push(out, "WG_INLINE bool wg_str_eq(WgStr a, WgStr b) { if (a.len != b.len) return false; if (a.ptr == b.ptr || a.len == 0) return true; return memcmp(a.ptr, b.ptr, (size_t)a.len) == 0; }")
     push(out, "WG_INLINE WgStr wg_str_cat(WgStr a, WgStr b) { if (WG_UNLIKELY(a.len == 0)) return b.ptr ? b : WG_EMPTY; if (WG_UNLIKELY(b.len == 0)) return a.ptr ? a : WG_EMPTY; size_t la = (size_t)a.len, lb = (size_t)b.len, tot = la + lb; char *o = (char *)wg_alloc(tot + 1); memcpy(o, a.ptr, la); memcpy(o + la, b.ptr, lb); o[tot] = '\\0'; return (WgStr){ o, (long long)tot }; }")
     push(out, "static void wg_eprint(WgStr s) { if (s.ptr && s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stderr); fputc('\\n', stderr); }")
@@ -4983,7 +4985,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.94 (pure-Wang self-hosted)")
+        print("wangc 0.1.95 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

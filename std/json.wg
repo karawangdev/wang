@@ -31,18 +31,22 @@ fn _j_hex_ch(n: i64) -> str {
     return str_sub(t, v, v + 1)
 }
 
-fn _j_ascii_char(cp: i64) -> str {
-    if cp == 8 { return "\x08" }
-    if cp == 9 { return "\t" }
-    if cp == 10 { return "\n" }
-    if cp == 12 { return "\x0c" }
-    if cp == 13 { return "\r" }
-    if cp >= 32 && cp <= 126 {
-        let tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
-        let idx = cp - 32
-        return str_sub(tbl, idx, idx + 1)
+fn _j_utf8_encode(cp: i64) -> str {
+    if cp < 128 { return chr(cp) }
+    if cp < 2048 {
+        return chr(192 | (cp >> 6)) + chr(128 | (cp & 63))
+    }
+    if cp < 65536 {
+        return chr(224 | (cp >> 12)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
+    }
+    if cp <= 1114111 {
+        return chr(240 | (cp >> 18)) + chr(128 | ((cp >> 12) & 63)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
     }
     return ""
+}
+
+fn _j_ascii_char(cp: i64) -> str {
+    return _j_utf8_encode(cp)
 }
 
 fn _j_skip_ws(src: str, pos: i64, n: i64) -> i64 {
@@ -209,14 +213,13 @@ fn _j_parse_str_raw(doc: i64, src: str, n: i64) -> str {
                         return ""
                     }
                     i = i + 6
-                    out = out + "?"
+                    let full_cp = 65536 + ((cp - 55296) * 1024) + (lo - 56320)
+                    out = out + _j_utf8_encode(full_cp)
                 } else if cp >= 56320 && cp <= 57343 {
                     _j_fail(doc, "unexpected low surrogate at " + i64_to_str(i))
                     return ""
                 } else {
-                    let ac = _j_ascii_char(cp)
-                    if str_len(ac) > 0 { out = out + ac }
-                    else { out = out + "\\u" + str_sub(src, i - 4, i) }
+                    out = out + _j_utf8_encode(cp)
                 }
             } else {
                 _j_fail(doc, "invalid escape sequence at " + i64_to_str(i))
