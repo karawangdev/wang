@@ -1226,6 +1226,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_exists" { return "__rt_fs_exists" }
     if name == "fs_size" { return "__rt_fs_size" }
     if name == "fs_read" { return "__rt_fs_read" }
+    if name == "fs_count_lines" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_fs_count_lines"
+    }
     if name == "fs_write" { return "__rt_fs_write" }
     if name == "fs_write_bytes" { return "__rt_fs_write_bytes" }
     if name == "fs_remove" { return "__rt_fs_remove" }
@@ -2965,7 +2969,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
         }
-        if str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
             extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
         }
         if str_contains(cur, "fs_mkdir(") && !str_contains(cur, "fn fs_mkdir(") {
@@ -9954,6 +9958,107 @@ fn emit_runtime_routines(st: i64) -> void {
     let _fcx0 = ac_emit(st, arm_add_sp(16))
     let _fcx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _fcx2 = ac_emit(st, arm_ret())
+
+    // __rt_fs_count_lines(path: x0) -> i64: x0 (64KB streaming read + 8-byte SWAR newline skip, zero heap growth!)
+    ac_reg_fn(st, "__rt_fs_count_lines")
+    let _fcl0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _fcl1 = ac_emit(st, arm_sub_sp(48))
+    let _fcl2 = ac_emit(st, arm_movz(1, 0))
+    let _fcl3 = ac_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _fcl4 = ac_emit(st, arm_cmp_reg(0, 31))
+    let fcl_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _fcl5 = ac_emit(st, arm_str_slot(0, 31, 0))   // fd
+    let _fcl6 = ac_emit(st, arm_str_slot(31, 31, 2))  // lines = 0
+    let _fcl7 = ac_emit(st, arm_str_slot(31, 31, 3))  // tot = 0
+    let _fcl8 = ac_emit(st, arm_str_slot(31, 31, 4))  // last = 0
+    ac_imm64(st, 0, 65536)
+    let bl_fcla = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_fcla, "__rt_alloc", 0)
+    let _fcl9 = ac_emit(st, arm_str_slot(0, 31, 1))   // buf
+    let fcl_rd_loop = ac_pc(st)
+    let _fcla = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fclb = ac_emit(st, arm_ldr_slot(1, 31, 1))
+    ac_imm64(st, 2, 65536)
+    let _fclc = ac_emit(st, arm_movz(sys_reg, sys_read))
+    let _fcld = ac_emit(st, svc_insn)
+    let _fcle = ac_emit(st, arm_cmp_reg(0, 31))
+    let fcl_eof = ac_emit(st, arm_b_cond(13, 0))      // b.le eof
+    let _fclf = ac_emit(st, arm_ldr_slot(9, 31, 1))   // buf
+    let _fclg = ac_emit(st, arm_ldr_slot(10, 31, 2))  // lines
+    let _fclh = ac_emit(st, arm_ldr_slot(11, 31, 3))  // tot
+    let _fcli = ac_emit(st, arm_add_reg(11, 11, 0))
+    let _fclj = ac_emit(st, arm_str_slot(11, 31, 3))
+    // Save last byte of chunk: buf[r - 1]
+    let _fclk = ac_emit(st, arm_sub_imm(12, 0, 1))
+    let _fcll = ac_emit(st, arm_ldrb_idx(12, 9, 12))
+    let _fclm = ac_emit(st, arm_str_slot(12, 31, 4))
+    // SWAR constants: x14 = 0x0a0a0a0a0a0a0a0a, x15 = 0x0101010101010101, x16 = 0x8080808080808080
+    ac_imm64(st, 14, 723401728380766730)
+    ac_imm64(st, 15, 72340172838076673)
+    ac_imm64(st, 16, -9187201950435737472)
+    let _fcln = ac_emit(st, arm_movz(12, 0))          // i = 0
+    let fcl_w_loop = ac_pc(st)
+    let _fclw0 = ac_emit(st, arm_add_imm(13, 12, 8))
+    let _fclw1 = ac_emit(st, arm_cmp_reg(13, 0))
+    let fcl_tail = ac_emit(st, arm_b_cond(12, 0))     // b.gt tail
+    let _fclw2 = ac_emit(st, arm_ldr_idx1(13, 9, 12)) // 8 bytes at buf+i
+    let _fclw3 = ac_emit(st, arm_eor_reg(13, 13, 14)) // w ^ 0x0a..0a
+    let _fclw4 = ac_emit(st, arm_sub_reg(17, 13, 15)) // t - 0x01..01
+    let _fclw5 = ac_emit(st, arm_mvn_reg(13, 13))     // ~t
+    let _fclw6 = ac_emit(st, arm_and_reg(17, 17, 13))
+    let _fclw7 = ac_emit(st, arm_and_reg(17, 17, 16))
+    let fcl_w_skip = ac_emit(st, arm_cbz(17, 0))      // zero newlines in these 8 bytes!
+    // Slow count 8 bytes in this word
+    let _fclw8 = ac_emit(st, arm_movz(17, 0))
+    let fcl_b8 = ac_pc(st)
+    let _fclb0 = ac_emit(st, arm_add_reg(13, 12, 17))
+    let _fclb1 = ac_emit(st, arm_ldrb_idx(13, 9, 13))
+    let _fclb2 = ac_emit(st, arm_cmp_imm(13, 10))
+    let _fclb3 = ac_emit(st, arm_cset(13, 0))
+    let _fclb4 = ac_emit(st, arm_add_reg(10, 10, 13))
+    let _fclb5 = ac_emit(st, arm_add_imm(17, 17, 1))
+    let _fclb6 = ac_emit(st, arm_cmp_imm(17, 8))
+    let _fclb7 = ac_emit(st, arm_b_cond(1, fcl_b8 - ac_pc(st)))
+    ac_patch(st, fcl_w_skip, arm_cbz(17, ac_pc(st) - fcl_w_skip))
+    let _fclw9 = ac_emit(st, arm_add_imm(12, 12, 8))
+    let _fclwa = ac_emit(st, arm_b(fcl_w_loop - ac_pc(st)))
+    // Tail bytes (0..7)
+    ac_patch(st, fcl_tail, arm_b_cond(12, ac_pc(st) - fcl_tail))
+    let fcl_t_loop = ac_pc(st)
+    let _fclt0 = ac_emit(st, arm_cmp_reg(12, 0))
+    let fcl_t_done = ac_emit(st, arm_b_cond(10, 0))
+    let _fclt1 = ac_emit(st, arm_ldrb_idx(13, 9, 12))
+    let _fclt2 = ac_emit(st, arm_cmp_imm(13, 10))
+    let _fclt3 = ac_emit(st, arm_cset(13, 0))
+    let _fclt4 = ac_emit(st, arm_add_reg(10, 10, 13))
+    let _fclt5 = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _fclt6 = ac_emit(st, arm_b(fcl_t_loop - ac_pc(st)))
+    ac_patch(st, fcl_t_done, arm_b_cond(10, ac_pc(st) - fcl_t_done))
+    let _fcls = ac_emit(st, arm_str_slot(10, 31, 2))
+    let _fcln_b = ac_emit(st, arm_b(fcl_rd_loop - ac_pc(st)))
+    // EOF
+    ac_patch(st, fcl_eof, arm_b_cond(13, ac_pc(st) - fcl_eof))
+    let _fclo0 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _fclo1 = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _fclo2 = ac_emit(st, svc_insn)
+    let _fclo3 = ac_emit(st, arm_ldr_slot(0, 31, 2))  // lines
+    let _fclo4 = ac_emit(st, arm_ldr_slot(11, 31, 3)) // tot
+    let fcl_no_last = ac_emit(st, arm_cbz(11, 0))
+    let _fclo5 = ac_emit(st, arm_ldr_slot(12, 31, 4)) // last
+    let _fclo6 = ac_emit(st, arm_cmp_imm(12, 10))
+    let fcl_has_nl = ac_emit(st, arm_b_cond(0, 0))
+    let _fclo7 = ac_emit(st, arm_add_imm(0, 0, 1))
+    let fcl_ok_pc = ac_pc(st)
+    ac_patch(st, fcl_no_last, arm_cbz(11, fcl_ok_pc - fcl_no_last))
+    ac_patch(st, fcl_has_nl, arm_b_cond(0, fcl_ok_pc - fcl_has_nl))
+    let fcl_done = ac_emit(st, arm_b(0))
+    ac_patch(st, fcl_bad, arm_b_cond(11, ac_pc(st) - fcl_bad))
+    ac_imm64(st, 0, -1)
+    ac_patch(st, fcl_done, arm_b(ac_pc(st) - fcl_done))
+    let _fclx0 = ac_emit(st, arm_add_sp(48))
+    let _fclx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _fclx2 = ac_emit(st, arm_ret())
 
     // ── Dynamic arrays ([i64] / [str]) backed by mmap bump arena x28 ─────────
     // Header (24B): [hdr+0]=data_ptr, [hdr+8]=len, [hdr+16]=cap

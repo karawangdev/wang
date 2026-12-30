@@ -2,7 +2,15 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24`).
+
+## [0.1.24] - 2026-12-30
+- **Streaming 64KB zero-alloc `fs_count_lines` + SWAR ARM64 runtime + `WgVecI64` typedef fix:**
+  - Added streaming 64KB `wg_fs_count_lines` (`open`/`read`/`close`, handles missing `-1`, empty `0`, and non-empty without trailing `\n`) in `bootstrap/wangc_mini.wg` and fixed missing `u_vec_i64 = true` alongside `u_fs_lines = true` (resolving `unknown type name 'WgVecI64'` for `fs_read_lines`/`fs_count_lines` programs).
+  - Added hand-assembled ARM64 zero-`cc` `__rt_fs_count_lines` in `tools/wang_ir.wg` (64KB streaming `read()` + 8-byte SWAR newline skip `0x0a0a0a0a0a0a0a0a`, WASM-guarded to retain the pure-Wang shim).
+  - Updated `examples/wcount.wg` to use `fs_count_lines(path)` directly with `< 0` error handling.
+  - **1M lines / 51.0 MB benchmark (Apple Silicon, 1 warmup + 7 runs):** `wc -l` `88.15 ms` (min `79.91`), `wangc` **`22.27 ms`** (min `22.01`, `50,352 B`), **`wang_ir` zero-`cc` `22.26 ms`** (min **`21.87`**, **`16,688 B`**) — **3.96× faster than `wc -l`** on both backends!
+  - Verified `21/21` ARM64, `67/67` IR parity, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`589,824 B / 0 diffs`).
 
 ## [0.1.23] - 2026-12-30
 - **Fast-path `opt_fn` reachability skip & lazy unary arrays (`tools/wang_ir.wg`):**

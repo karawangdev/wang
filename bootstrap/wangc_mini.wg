@@ -258,6 +258,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "str_is_i64" { return "wgs_str_is_i64" }
     if name == "fs_append" { return "wgs_fs_append" }
     if name == "fs_read_lines" { return "wg_fs_read_lines" }
+    if name == "fs_count_lines" { return "wg_fs_count_lines" }
     if name == "fs_write_lines" { return "wg_fs_write_lines" }
     if name == "map_new" { return "wg_map_new" }
     if name == "map_set_i64" { return "wg_map_set_i64" }
@@ -3205,7 +3206,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             continue
                         }
                         if tx_ == "str_split" { u_str_extra = true; u_vec_str = true }
-                        if tx_ == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                        if tx_ == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
                         if tx_ == "fs_find_files" || tx_ == "sort_str" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                         if tx_ == "map_keys" { u_map = true; u_vec_str = true }
                         if tx_ == "args_pos" { u_args = true; u_vec_str = true }
@@ -3368,7 +3369,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true }
-                            if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                            if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" || ct == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
@@ -3576,7 +3577,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
                 if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true }
-                if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true }
+                if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" || tt == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
@@ -4317,6 +4318,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if u_fs_lines {
         push(out, "static bool wgs_fs_append(WgStr p, WgStr s) { FILE *f = fopen(wg_cstr(p), \"ab\"); if (!f) return false; bool ok = !s.ptr || s.len == 0 || fwrite(s.ptr, 1, (size_t)s.len, f) == (size_t)s.len; fclose(f); return ok; }")
         push(out, "static WgVecStr wg_fs_read_lines(WgStr p) { WgVecStr v = {0}; const char *s = wg_fs_read(wg_cstr(p)); const char *q = s; while (*q) { const char *nl = strchr(q, '\\n'); size_t n = nl ? (size_t)(nl - q) : strlen(q); size_t l = (n > 0 && q[n - 1] == '\\r') ? n - 1 : n; wg_vec_str_push(&v, (WgStr){ q, (long long)l }); if (!nl) break; q = nl + 1; } return v; }")
+        push(out, "static long long wg_fs_count_lines(WgStr p) { int fd = open(wg_cstr(p), O_RDONLY); if (fd < 0) return -1; unsigned char buf[65536]; long long lines = 0, tot = 0; unsigned char last = 0; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { tot += r; last = buf[r - 1]; long long c = 0; for (ssize_t i = 0; i < r; i++) c += (buf[i] == '\\n'); lines += c; } close(fd); if (tot > 0 && last != '\\n') lines++; return lines; }")
         push(out, "static bool wg_fs_write_lines(WgStr p, WgVecStr v) { FILE *f = fopen(wg_cstr(p), \"wb\"); if (!f) return false; for (long long i = 0; i < v.len; i++) { WgStr s = v.data[i]; if (s.ptr && s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, f); fputc('\\n', f); } fclose(f); return true; }")
     }
     if u_map {
@@ -4848,7 +4850,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.23 (pure-Wang self-hosted)")
+        print("wangc 0.1.24 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
