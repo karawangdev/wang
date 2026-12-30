@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64`).
+
+## [0.1.64] - 2026-12-30
+- **ARM64 NEON 4x `2d` (`8 i64/iter`) SIMD + `USRA.2D` fusion for shift-combine reduction loops (ties `clang -O2`!):**
+  - Added `neon_eor_16b`, `neon_sub_2d`, `neon_orr_16b`, `neon_ushr_2d`, `neon_usra_2d`, `neon_umov_d1`, `arm_tbnz_63`, and `neon_try_shift_reduce` in `tools/wang_ir.wg` (AAPCS64 caller-saved vectors `v0-v7`, `v16-v23` only; guards `iv >= 0` and `lim > k_sub`).
+  - Matches both 1x and 4x unrolled `while iv < lim { acc <^|+>= iv <+|-|^|&||> (iv / 2^k | iv >> k); iv += 1 }`, fusing `(v + (v >> k))` into `USRA.2D`.
+  - Interleaved A/B benchmark (`acc ^= i + (i / 8)`, exact output `98368`): 50M **`21.74 ms`** vs scalar `82.11 ms` (**`3.78x` faster**) vs `clang -O2` `21.33 ms`; 200M **`70.64 ms`** vs scalar `304.19 ms` (**`4.31x` faster**) vs `clang -O2` **`70.86 ms`**.
 
 ## [0.1.63] - 2026-12-30
 - **Wave 7 full audit, support matrix & `README.md` refresh (`5/5` native/C backends at `35/35`!):**
