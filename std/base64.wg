@@ -1,0 +1,109 @@
+// std/base64.wg — Pure-Wang RFC 4648 Base64 encoder/decoder (standard + URL-safe).
+// Zero OS syscalls: works on all 8 targets including wasm & wasi.
+
+fn _b64_alpha(urlsafe: bool) -> str {
+    if urlsafe { return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" }
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+}
+
+fn _b64_val(c: i64, urlsafe: bool) -> i64 {
+    if c >= 65 && c <= 90 { return c - 65 }
+    if c >= 97 && c <= 122 { return c - 71 }
+    if c >= 48 && c <= 57 { return c + 4 }
+    if urlsafe {
+        if c == 45 { return 62 }
+        if c == 95 { return 63 }
+    } else {
+        if c == 43 { return 62 }
+        if c == 47 { return 63 }
+    }
+    return -1
+}
+
+fn _b64_byte_str(b: i64) -> str {
+    if b == 9 { return "\t" }
+    if b == 10 { return "\n" }
+    if b == 13 { return "\r" }
+    if b >= 32 && b <= 126 {
+        let tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+        let idx = b - 32
+        return str_sub(tbl, idx, idx + 1)
+    }
+    return ""
+}
+
+fn _b64_encode_impl(src: str, urlsafe: bool, pad: bool) -> str {
+    let alpha = _b64_alpha(urlsafe)
+    let n = str_len(src)
+    var parts: [str] = []
+    var i: i64 = 0
+    while i < n {
+        let b0 = str_byte(src, i)
+        var b1: i64 = 0
+        var b2: i64 = 0
+        let rem = n - i
+        if rem > 1 { b1 = str_byte(src, i + 1) }
+        if rem > 2 { b2 = str_byte(src, i + 2) }
+        let triple = b0 * 65536 + b1 * 256 + b2
+        let c0 = (triple / 262144) % 64
+        let c1 = (triple / 4096) % 64
+        let c2 = (triple / 64) % 64
+        let c3 = triple % 64
+        push(parts, str_sub(alpha, c0, c0 + 1))
+        push(parts, str_sub(alpha, c1, c1 + 1))
+        if rem > 1 {
+            push(parts, str_sub(alpha, c2, c2 + 1))
+        } else if pad {
+            push(parts, "=")
+        }
+        if rem > 2 {
+            push(parts, str_sub(alpha, c3, c3 + 1))
+        } else if pad {
+            push(parts, "=")
+        }
+        i = i + 3
+    }
+    return str_join(parts, "")
+}
+
+fn base64_encode(src: str) -> str { return _b64_encode_impl(src, false, true) }
+fn base64_url_encode(src: str) -> str { return _b64_encode_impl(src, true, false) }
+
+fn _b64_decode_impl(src: str, urlsafe: bool) -> str {
+    let n = str_len(src)
+    var parts: [str] = []
+    var vals: [i64] = []
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(src, i)
+        if c == 61 || c == 32 || c == 9 || c == 10 || c == 13 {
+            i = i + 1
+            continue
+        }
+        let v = _b64_val(c, urlsafe)
+        if v < 0 { return "" }
+        push(vals, v)
+        i = i + 1
+    }
+    let vn = len(vals)
+    var j: i64 = 0
+    while j + 1 < vn {
+        let v0 = vals[j]
+        let v1 = vals[j + 1]
+        var v2: i64 = 0
+        var v3: i64 = 0
+        let has2 = j + 2 < vn
+        let has3 = j + 3 < vn
+        if has2 { v2 = vals[j + 2] }
+        if has3 { v3 = vals[j + 3] }
+        let triple = v0 * 262144 + v1 * 4096 + v2 * 64 + v3
+        push(parts, _b64_byte_str((triple / 65536) % 256))
+        if has2 { push(parts, _b64_byte_str((triple / 256) % 256)) }
+        if has3 { push(parts, _b64_byte_str(triple % 256)) }
+        j = j + 4
+    }
+    return str_join(parts, "")
+}
+
+fn base64_decode(src: str) -> str { return _b64_decode_impl(src, false) }
+fn base64_url_decode(src: str) -> str { return _b64_decode_impl(src, true) }

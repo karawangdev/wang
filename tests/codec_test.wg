@@ -1,0 +1,33 @@
+import "../std/base64.wg"
+import "../std/url.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+
+    // RFC 4648 Section 10 test vectors
+    f = f + chk("b64 empty", base64_encode("") == "" && base64_decode("") == "")
+    f = f + chk("b64 f", base64_encode("f") == "Zg==" && base64_decode("Zg==") == "f")
+    f = f + chk("b64 fo", base64_encode("fo") == "Zm8=" && base64_decode("Zm8=") == "fo")
+    f = f + chk("b64 foo", base64_encode("foo") == "Zm9v" && base64_decode("Zm9v") == "foo")
+    f = f + chk("b64 foobar", base64_encode("foobar") == "Zm9vYmFy" && base64_decode("Zm9vYmFy") == "foobar")
+    f = f + chk("b64 ws", base64_decode("Zm9v\nYmFy") == "foobar")
+    f = f + chk("b64 bad", base64_decode("!!!invalid!!!") == "")
+    f = f + chk("b64 url", base64_url_encode("subjects?_d=1") == "c3ViamVjdHM_X2Q9MQ" && base64_url_decode("c3ViamVjdHM_X2Q9MQ") == "subjects?_d=1")
+
+    // URL percent-encode/decode + query parsing
+    f = f + chk("url enc", url_encode("hello world/a=b&c~1") == "hello%20world%2Fa%3Db%26c~1")
+    f = f + chk("url dec", url_decode("hello+world%2Fa%3Db%26c%21") == "hello world/a=b&c!")
+    let q = url_query_parse("https://wang.karawangdev.com/search?q=wang+lang&tag=v0.1.83&flag#top")
+    f = f + chk("url q", map_get_str(q, "q") == "wang lang" && map_get_str(q, "tag") == "v0.1.83" && map_has(q, "flag"))
+
+    if f == 0 {
+        print("CODEC_TEST_ALL_PASS")
+    }
+    return f
+}
