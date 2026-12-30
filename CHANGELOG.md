@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42`).
+
+## [0.1.42] - 2026-12-30
+- **Wave 3 documentation, `README.md`, & verified multi-backend coverage matrix (`v0.1.33 → v0.1.42`):**
+  - Re-measured compile/link coverage across all 35 runnable `examples/*.wg` (`math_mod.wg` is a library module): `macos-arm64` **`35/35`**, `c` (`cc -O2` link) **`35/35`** (up from `5/35`), `wasm` **`9/35`**, `linux-x86_64` **`6/35`** (up from `3/35`, includes native `wcount`), `windows-x86_64` **`5/35`** (up from `3/35`), `windows-arm64` **`3/35`** (real `windows-11-arm` `14/14` CI).
+  - Updated `README.md`, `llms.txt`, `SKILL.md`, and `CHANGELOG.md` with verified Wave 3 numbers (`74/74` IR parity, `34/34` Linux ELF64, `32/32` Windows x86_64, `14/14` Windows 11 ARM64, `v0.1.41` interleaved A/B self-compile speedup).
 
 ## [0.1.41] - 2026-12-30
 - **Self-compile speed optimization (`arm64_regalloc` `O(V log C)`, `opt_ctfe_program`, `opt_dead_write_fn`, preprocessing):**

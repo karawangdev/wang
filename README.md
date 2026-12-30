@@ -122,18 +122,18 @@ playground/
 └── index.html      # Single-file in-browser Wang Linear IR -> WebAssembly playground
 ```
 
-### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `72/72` IR parity)
+### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `74/74` IR parity)
 
-| Target | Format | Status & Verified Capabilities |
-| :--- | :--- | :--- |
-| `macos-arm64` | Mach-O (zero-`cc`) | Full stdlib shims, SWAR 64KB `fs_count_lines`, `f64` scalar FP, `match` guards, `impl` dot-methods, `CBZ`/`CBNZ` fusion, `vec_pop`, tombstone `map_del`, `rmdir`, `35/35` runnable `examples/` |
-| `linux-arm64` | ELF64 (zero-`cc`) | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
-| `wasm` | Raw `.wasm` | Full `i64`/`f64` (`reinterpret`), `match` guards, `impl` dot-methods, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
-| `linux-x86_64` | ELF64 (zero-`cc`) | `i64`, SSE2 IEEE-754 `f64` (NaN-correct `ucomisd`), `FN_ADDR`/`CALL_IND`, string RT + `__rt_i64_to_str` (`INT64_MIN`-safe) — **29/29 CI** |
-| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | `i64`, SSE2 IEEE-754 `f64` (NaN-correct `ucomisd`), `FN_ADDR`/`CALL_IND`, `HeapAlloc` + string RT + `__rt_i64_to_str` (`INT64_MIN`-safe) — **29/29 CI** |
-| `windows-arm64` | PE32+ (zero-`cc`) | Multi-page emitter (`i64`, bitwise, control flow, `FN_ADDR`/`CALL_IND`, 5-import `.idata` with `GetProcessHeap`/`HeapAlloc`, `__rt_strlen/streq/strcat/str_contains`, `x18` preserved; structurally verified) |
-| `--jit` | `MAP_JIT` | In-memory ARM64 execution (macOS Apple Silicon) |
-| `c` | ISO C99 | Strict-aliasing-safe `memcpy` `f64`, full `vec`/`map`/string/`i64_to_str` runtime (`cc -O2` verified) |
+| Target | Format | `examples/` | Status & Verified Capabilities |
+| :--- | :--- | :---: | :--- |
+| `macos-arm64` | Mach-O (zero-`cc`) | **`35/35`** | Full stdlib shims, SWAR 64KB `fs_count_lines`, `f64` scalar FP, `match` guards, generic `impl` dot-methods (`Box[T]`, `Pair[A, B]`), `CBZ`/`CBNZ` fusion, `vec_pop`, tombstone `map_del`, `rmdir` |
+| `c` | ISO C99 (`cc -O2`) | **`35/35`** | Full POSIX/C99 runtime (`args`, `str_*`, `fs_*`, `time_ms`, `env_get`, `proc_run`, `sort_*`, `read_all_stdin`, `vec`/`map`, strict-aliasing-safe `memcpy` `f64`) — up from `5/35` in `v0.1.32` |
+| `wasm` | Raw `.wasm` | **`9/35`** | Full `i64`/`f64` (`reinterpret`), `vec_pop`, `match` guards, generic `impl` dot-methods, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
+| `linux-x86_64` | ELF64 (zero-`cc`) | **`6/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, CLI `args`, raw `fs_*` syscalls + streaming 64KB `fs_count_lines` (`wcount` native!), `FN_ADDR`/`CALL_IND` — **`34/34` CI** |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`5/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, `GetCommandLineA` quote-aware CLI `args`, 6-import `.idata`, `HeapAlloc` + string RT, `FN_ADDR`/`CALL_IND` — **`32/32` CI** |
+| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`3/35`** | `DYNAMIC_BASE` (`0x8140`), `.reloc`, OS/Subsys `6.2`, 5-import `.idata` (`GetProcessHeap`/`HeapAlloc`), string RT, `FN_ADDR`/`CALL_IND`, `x18` preserved — **`14/14` real `windows-11-arm` (`10.0.26200.0`) CI** |
+| `linux-arm64` | ELF64 (zero-`cc`) | — | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
+| `--jit` | `MAP_JIT` | — | In-memory ARM64 execution (macOS Apple Silicon) |
 
 ### `wang_ir.wg` Self-Compile Benchmarks (Apple Silicon)
 
@@ -143,6 +143,9 @@ playground/
 | `v0.1.13` (peak speed) | **`188.0 ms`** (min `185.2 ms`) | **`125.1 ms`** | **`505.6 ms`** (min `501.0 ms`) | **`265.7 ms`** |
 | `v0.1.21` (`f64`/reachability/`match` guards) | `211.8 ms` | `133.0 ms` | `611.0 ms` | `286.1 ms` |
 | `v0.1.31` (Wave 2, ~18.2k lines, `CBZ`/`CBNZ`, `impl`, SWAR `fs_count_lines`) | `209.64 ms` | `136.28 ms` | `624.98 ms` | `293.34 ms` |
+| `v0.1.41` (Wave 3, ~18.9k lines, interleaved A/B vs `v0.1.40`) | `267.38 ms` (`-9.7%`) | `178.97 ms` (`-12.8%`) | `877.09 ms` (`-6.9%`) | `278.44 ms` (`-42.8%`) |
+
+> Note: `v0.1.41` A/B deltas were measured interleaved against `v0.1.40` under the same host load (`regalloc` `O(V log C)` binary search + `opt_ctfe_program`/`opt_dead_write_fn` buffer hoists). Absolute times vary with host CPU/thermal state.
 
 ## Diagnostics
 
