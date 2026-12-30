@@ -663,6 +663,20 @@ jobs:
           }
           EOF
           check_elf strslice_rt /tmp/x64tests/strslice_rt.wg "kara,wang,dev,kara,kara,dev,0,"
+          cat <<'EOF' > /tmp/x64tests/cli_args_rt.wg
+          fn main() -> i64 {
+              print_num(args_count())
+              print(arg(1))
+              print(arg(2))
+              print_num(str_len(arg(9)))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/cli_args_rt.wg --target=linux-x86_64 -o /tmp/x64tests/cli_args_rt_elf >/dev/null
+          chmod +x /tmp/x64tests/cli_args_rt_elf
+          GOT_ARGS="$("/tmp/x64tests/cli_args_rt_elf" alpha "beta gamma" | tr '\n' ',')"
+          test "$GOT_ARGS" = "3,alpha,beta gamma,0," || { echo "FAIL linux-x86_64 cli_args_rt: got=[$GOT_ARGS]" >&2; exit 1; }
+          echo "PASS linux-x86_64 cli_args_rt"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -672,12 +686,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 31/31 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 32/32 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2 i64_str_rt vec_struct_enum strslice_rt; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2 i64_str_rt vec_struct_enum strslice_rt cli_args_rt; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -749,4 +763,12 @@ jobs:
             }
             $pass++
           }
+          $cliRaw = & ".\pe_out\cli_args_rt.exe" alpha "beta gamma"
+          $cliRc = $LASTEXITCODE
+          $cliOut = (($cliRaw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Write-Host "cli_args_rt.exe -> rc=$cliRc out='$cliOut'"
+          if ($cliRc -ne 0 -or $cliOut -ne "3,alpha,beta gamma,0") {
+            throw "cli_args_rt.exe failed: rc=$cliRc out='$cliOut'"
+          }
+          $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"

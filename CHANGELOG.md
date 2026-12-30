@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35`).
+
+## [0.1.35] - 2026-12-30
+- **CLI arguments runtime (`__rt_args_count`, `__rt_arg`) on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`32/32` CI):**
+  - Linux ELF64 `_start` saves `argc`/`argv` into the RW BSS page (`0x420010`/`0x420018`); `__rt_arg` bounds-checks and returns `""` on OOB.
+  - Windows PE32+ extended `.idata` from 5 to 6 `kernel32.dll` imports (`GetCommandLineA`) with a quote-aware command-line tokenizer (`__win_parse_args`) returning NUL-terminated args.
+  - Added `cli_args_rt` passing real quoted & unquoted arguments (`alpha "beta gamma"`) on Linux & Windows CI (**32/32 Linux ELF64 + 32/32 Windows PE32+**).
 
 ## [0.1.34] - 2026-12-30
 - **Hand-assembled `__rt_strslice` on x86_64 (`31/31` CI) & `__rt_vec_pop` on WASM (`73/73` IR parity):**
