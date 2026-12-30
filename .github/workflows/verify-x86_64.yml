@@ -840,6 +840,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          Write-Host "HOST ARCH=$env:PROCESSOR_ARCHITECTURE OS=$([System.Environment]::OSVersion.VersionString)"
           $cases = @(
             @("repo_hello.exe", "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.", 0),
             @("repo_fib.exe", "102334155", 0),
