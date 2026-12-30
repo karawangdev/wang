@@ -1,0 +1,160 @@
+// std/kv.wg — Pure-Wang append-only persistent KV store (WAL + compaction).
+// Format: one record per line using tab-delimited escaped entries:
+//   S\t<escaped_key>\t<escaped_val>\n   (set)
+//   D\t<escaped_key>\n                  (delete tombstone)
+// Zero C library dependencies: uses only fs_exists/fs_read/fs_write/fs_append.
+// Suitable for small/medium backend services, config caches, and CLI state.
+
+fn _kv_escape(s: str) -> str {
+    var out = str_replace(s, "\\", "\\\\")
+    out = str_replace(out, "\t", "\\t")
+    out = str_replace(out, "\n", "\\n")
+    out = str_replace(out, "\r", "\\r")
+    return out
+}
+
+fn _kv_unescape(s: str) -> str {
+    let n = str_len(s)
+    var parts: [str] = []
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 92 && i + 1 < n {
+            let nxt = str_byte(s, i + 1)
+            if nxt == 92 { push(parts, "\\") }
+            else if nxt == 116 { push(parts, "\t") }
+            else if nxt == 110 { push(parts, "\n") }
+            else if nxt == 114 { push(parts, "\r") }
+            else { push(parts, str_sub(s, i + 1, i + 2)) }
+            i = i + 2
+        } else {
+            push(parts, str_sub(s, i, i + 1))
+            i = i + 1
+        }
+    }
+    return str_join(parts, "")
+}
+
+fn kv_open(path: str) -> i64 {
+    let db = map_new()
+    map_set_str(db, "__path__", path)
+    let data = map_new()
+    let live = map_new()
+    let order = map_new()
+    map_set_i64(db, "__data__", data)
+    map_set_i64(db, "__live__", live)
+    map_set_i64(db, "__order__", order)
+    map_set_i64(db, "__nkeys__", 0)
+    map_set_i64(db, "__count__", 0)
+    map_set_i64(db, "__ops__", 0)
+    if fs_exists(path) {
+        let raw = fs_read(path)
+        let lines = str_split(raw, "\n")
+        var i: i64 = 0
+        while i < len(lines) {
+            let ln = lines[i]
+            if str_len(ln) >= 2 {
+                let op = str_sub(ln, 0, 2)
+                if op == "S\t" {
+                    let rest = str_sub(ln, 2, str_len(ln))
+                    let tab = str_index_of(rest, "\t")
+                    if tab >= 0 {
+                        let k = _kv_unescape(str_sub(rest, 0, tab))
+                        let v = _kv_unescape(str_sub(rest, tab + 1, str_len(rest)))
+                        _kv_mem_set(db, k, v)
+                    }
+                } else if op == "D\t" {
+                    let k = _kv_unescape(str_sub(ln, 2, str_len(ln)))
+                    _kv_mem_del(db, k)
+                }
+            }
+            i = i + 1
+        }
+    }
+    return db
+}
+
+fn _kv_mem_set(db: i64, key: str, val: str) -> i64 {
+    let data = map_get_i64(db, "__data__")
+    let live = map_get_i64(db, "__live__")
+    let order = map_get_i64(db, "__order__")
+    let was_known = map_has(live, key)
+    let was_live = was_known && map_get_i64(live, key) == 1
+    if !was_known {
+        let idx = map_get_i64(db, "__nkeys__")
+        map_set_str(order, i64_to_str(idx), key)
+        map_set_i64(db, "__nkeys__", idx + 1)
+    }
+    if !was_live {
+        map_set_i64(db, "__count__", map_get_i64(db, "__count__") + 1)
+    }
+    map_set_str(data, key, val)
+    map_set_i64(live, key, 1)
+    return 0
+}
+
+fn _kv_mem_del(db: i64, key: str) -> i64 {
+    let live = map_get_i64(db, "__live__")
+    if map_has(live, key) && map_get_i64(live, key) == 1 {
+        map_set_i64(live, key, 0)
+        map_set_i64(db, "__count__", map_get_i64(db, "__count__") - 1)
+    }
+    return 0
+}
+
+fn kv_get(db: i64, key: str) -> str {
+    let live = map_get_i64(db, "__live__")
+    if !map_has(live, key) || map_get_i64(live, key) != 1 { return "" }
+    let data = map_get_i64(db, "__data__")
+    return map_get_str(data, key)
+}
+
+fn kv_has(db: i64, key: str) -> bool {
+    let live = map_get_i64(db, "__live__")
+    return map_has(live, key) && map_get_i64(live, key) == 1
+}
+
+fn kv_len(db: i64) -> i64 {
+    return map_get_i64(db, "__count__")
+}
+
+fn kv_set(db: i64, key: str, val: str) -> bool {
+    let path = map_get_str(db, "__path__")
+    let rec = "S\t" + _kv_escape(key) + "\t" + _kv_escape(val) + "\n"
+    if !fs_append(path, rec) { return false }
+    let _m = _kv_mem_set(db, key, val)
+    map_set_i64(db, "__ops__", map_get_i64(db, "__ops__") + 1)
+    return true
+}
+
+fn kv_del(db: i64, key: str) -> bool {
+    if !kv_has(db, key) { return true }
+    let path = map_get_str(db, "__path__")
+    let rec = "D\t" + _kv_escape(key) + "\n"
+    if !fs_append(path, rec) { return false }
+    let _m = _kv_mem_del(db, key)
+    map_set_i64(db, "__ops__", map_get_i64(db, "__ops__") + 1)
+    return true
+}
+
+// Rewrites WAL compactly (zero deleted tombstones or overwritten values).
+fn kv_compact(db: i64) -> bool {
+    let path = map_get_str(db, "__path__")
+    let data = map_get_i64(db, "__data__")
+    let live = map_get_i64(db, "__live__")
+    let order = map_get_i64(db, "__order__")
+    let nk = map_get_i64(db, "__nkeys__")
+    var parts: [str] = []
+    var i: i64 = 0
+    while i < nk {
+        let k = map_get_str(order, i64_to_str(i))
+        if map_has(live, k) && map_get_i64(live, k) == 1 {
+            let v = map_get_str(data, k)
+            push(parts, "S\t" + _kv_escape(k) + "\t" + _kv_escape(v) + "\n")
+        }
+        i = i + 1
+    }
+    let ok = fs_write(path, str_join(parts, ""))
+    if ok { map_set_i64(db, "__ops__", 0) }
+    return ok
+}

@@ -22,6 +22,10 @@ fn main() -> i64 {
     f = f + chk("route param val", http_route_param("/users/:id", "/users/42", "id") == "42")
     f = f + chk("route param empty seg", !http_route_match("/users/:id", "/users/"))
     f = f + chk("resp raw status", str_starts_with(http_resp_raw(201, "application/json", "{}"), "HTTP/1.1 201 Created\r\n"))
+    let auth_req = "GET /me HTTP/1.1\r\nAuthorization: Bearer tok.abc.xyz\r\n\r\n"
+    f = f + chk("bearer token", http_bearer_token(auth_req) == "tok.abc.xyz")
+    f = f + chk("cors header", str_contains(http_resp_cors_raw(200, "application/json", "https://wang.karawangdev.com", "{}"), "Access-Control-Allow-Origin: https://wang.karawangdev.com"))
+    f = f + chk("log json", http_log_json("GET", "/health", 200, 3) == "{\"method\":\"GET\",\"path\":\"/health\",\"status\":200,\"ms\":3}")
 
     // Optional live server mode: http_server_test <port> <max_reqs>
     if args_count() >= 3 {

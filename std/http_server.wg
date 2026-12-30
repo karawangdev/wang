@@ -203,3 +203,41 @@ fn http_resp_error(client_fd: i64, status: i64, msg: str) -> i64 {
     let body = "{\"error\":\"" + msg + "\"}"
     return http_resp_json(client_fd, status, body)
 }
+
+// Middleware helpers (CORS, Bearer token extraction, structured JSON access log)
+fn http_bearer_token(raw: str) -> str {
+    let auth = http_req_header(raw, "authorization")
+    if str_starts_with(auth, "Bearer ") {
+        return str_trim(str_sub(auth, 7, str_len(auth)))
+    }
+    if str_starts_with(auth, "bearer ") {
+        return str_trim(str_sub(auth, 7, str_len(auth)))
+    }
+    return ""
+}
+
+fn http_resp_cors_raw(status: i64, content_type: str, origin: str, body: str) -> str {
+    var ct = content_type
+    if str_len(ct) == 0 { ct = "text/plain; charset=utf-8" }
+    var ao = origin
+    if str_len(ao) == 0 { ao = "*" }
+    let reason = http_reason(status)
+    var r = "HTTP/1.1 " + i64_to_str(status) + " " + reason + "\r\n"
+    r = r + "Content-Type: " + ct + "\r\n"
+    r = r + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    r = r + "Access-Control-Allow-Origin: " + ao + "\r\n"
+    r = r + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+    r = r + "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
+    r = r + "Connection: close\r\n"
+    r = r + "\r\n" + body
+    return r
+}
+
+fn http_resp_cors_send(client_fd: i64, status: i64, content_type: str, origin: str, body: str) -> i64 {
+    let payload = http_resp_cors_raw(status, content_type, origin, body)
+    return net_tcp_send(client_fd, payload)
+}
+
+fn http_log_json(method: str, path: str, status: i64, elapsed_ms: i64) -> str {
+    return "{\"method\":\"" + method + "\",\"path\":\"" + path + "\",\"status\":" + i64_to_str(status) + ",\"ms\":" + i64_to_str(elapsed_ms) + "}"
+}
