@@ -1217,7 +1217,8 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_byte" { return "__rt_strbyte" }
     if name == "str_contains" { return "__rt_str_contains" }
     if name == "str_join" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_sj = ir_arg_val("--target", "macos-arm64")
+        if _t_sj == "wasm" || _t_sj == "linux-x86_64" || _t_sj == "windows-x86_64" { return "" }
         return "__rt_str_join"
     }
     if name == "str_starts_with" { return "__rt_str_starts" }
@@ -1260,18 +1261,29 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
     if name == "buf_set" || name == "sbuf_set" { return "__rt_vec_set" }
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
-    if name == "str_split" { return "__rt_str_split" }
-    if name == "str_trim" { return "__rt_str_trim" }
+    if name == "str_split" {
+        let _t_sp = ir_arg_val("--target", "macos-arm64")
+        if _t_sp == "linux-x86_64" || _t_sp == "windows-x86_64" { return "" }
+        return "__rt_str_split"
+    }
+    if name == "str_trim" {
+        let _t_st = ir_arg_val("--target", "macos-arm64")
+        if _t_st == "linux-x86_64" || _t_st == "windows-x86_64" { return "" }
+        return "__rt_str_trim"
+    }
     if name == "str_upper" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_su = ir_arg_val("--target", "macos-arm64")
+        if _t_su == "wasm" || _t_su == "linux-x86_64" || _t_su == "windows-x86_64" { return "" }
         return "__rt_str_upper"
     }
     if name == "str_lower" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_sl = ir_arg_val("--target", "macos-arm64")
+        if _t_sl == "wasm" || _t_sl == "linux-x86_64" || _t_sl == "windows-x86_64" { return "" }
         return "__rt_str_lower"
     }
     if name == "str_index_of" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_si = ir_arg_val("--target", "macos-arm64")
+        if _t_si == "wasm" || _t_si == "linux-x86_64" || _t_si == "windows-x86_64" { return "" }
         return "__rt_str_index_of"
     }
     if name == "read_all_stdin" { return "__rt_read_all_stdin" }
@@ -2889,6 +2901,8 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
     let is_wasm_t: bool = tgt_arg == "wasm"
+    let is_x64_t: bool = tgt_arg == "linux-x86_64" || tgt_arg == "windows-x86_64"
+    let use_str_shims: bool = is_wasm_t || is_x64_t
     var cur = src
     var round: i64 = 0
     while round < 3 {
@@ -3022,7 +3036,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
             extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
-        if is_wasm_t {
+        if use_str_shims {
             if str_contains(cur, "str_join(") && !str_contains(cur, "fn str_join(") {
                 extra = extra + "\nfn str_join(parts: [str], sep: str) -> str {\n    let n = len(parts)\n    var out = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { out = out + sep }\n        out = out + parts[i]\n        i = i + 1\n    }\n    return out\n}\n"
             }
@@ -3034,6 +3048,14 @@ fn ir_append_needed_shims(src: str) -> str {
             }
             if str_contains(cur, "str_lower(") && !str_contains(cur, "fn str_lower(") {
                 extra = extra + "\nfn str_lower(s: str) -> str {\n    let lo = \"abcdefghijklmnopqrstuvwxyz\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 65 && c <= 90 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(lo, c - 65, c - 64)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
+            }
+        }
+        if is_x64_t {
+            if str_contains(cur, "str_trim(") && !str_contains(cur, "fn str_trim(") {
+                extra = extra + "\nfn str_trim(s: str) -> str {\n    let n = str_len(s)\n    var lo: i64 = 0\n    while lo < n && (str_byte(s, lo) == 32 || str_byte(s, lo) == 9 || str_byte(s, lo) == 10 || str_byte(s, lo) == 13) { lo = lo + 1 }\n    var hi = n\n    while hi > lo && (str_byte(s, hi - 1) == 32 || str_byte(s, hi - 1) == 9 || str_byte(s, hi - 1) == 10 || str_byte(s, hi - 1) == 13) { hi = hi - 1 }\n    return str_sub(s, lo, hi)\n}\n"
+            }
+            if str_contains(cur, "str_split(") && !str_contains(cur, "fn str_split(") {
+                extra = extra + "\nfn str_split(s: str, sep: str) -> [str] {\n    var out: [str] = []\n    let sn = str_len(s)\n    let dn = str_len(sep)\n    if dn == 0 {\n        var i: i64 = 0\n        while i < sn { push(out, str_sub(s, i, i + 1)); i = i + 1 }\n        return out\n    }\n    var st: i64 = 0\n    var i: i64 = 0\n    while i <= sn - dn {\n        if str_sub(s, i, i + dn) == sep {\n            push(out, str_sub(s, st, i))\n            i = i + dn\n            st = i\n        } else {\n            i = i + 1\n        }\n    }\n    push(out, str_sub(s, st, sn))\n    return out\n}\n"
             }
         }
         if extra == "" { break }

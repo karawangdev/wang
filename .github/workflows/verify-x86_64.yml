@@ -717,6 +717,20 @@ jobs:
           }
           EOF
           check_elf fs_read_time_lin /tmp/x64tests/fs_read_time_lin.wg "-1,1,1,10,hello wang,1,1,"
+          # pure-Wang string shims (str_trim, str_upper, str_lower, str_split, str_join)
+          cat <<'EOF' > /tmp/x64tests/str_shims_x64.wg
+          fn main() -> i64 {
+              let t = str_trim("  Karawang Dev \t\n")
+              print(t)
+              print(str_upper(t))
+              print(str_lower(t))
+              let parts = str_split("a,b,c", ",")
+              print_num(len(parts))
+              print(str_join(parts, "|"))
+              return 0
+          }
+          EOF
+          check_elf str_shims_x64 /tmp/x64tests/str_shims_x64.wg "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -726,7 +740,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 35/35 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 36/36 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -750,6 +764,7 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/fs_ops_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_ops_win.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/str_shims_x64.wg --target=windows-x86_64 -o /tmp/pe_out/str_shims_x64.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -871,7 +886,8 @@ jobs:
             @("f64_sse2.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0),
             @("i64_str_rt.exe", "0,42,-12345,9223372036854775807,-9223372036854775808,n=42,ok=true,sum=-15", 0),
             @("vec_struct_enum.exe", "12,0,110,999,110,11,42,77,boom", 0),
-            @("strslice_rt.exe", "kara,wang,dev,kara,kara,dev,0", 0)
+            @("strslice_rt.exe", "kara,wang,dev,kara,kara,dev,0", 0),
+            @("str_shims_x64.exe", "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
