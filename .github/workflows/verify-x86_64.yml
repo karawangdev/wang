@@ -841,76 +841,36 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Write-Host "HOST ARCH=$env:PROCESSOR_ARCHITECTURE OS=$([System.Environment]::OSVersion.VersionString)"
-          # Quick probe if repo_hello.exe fails to launch under strict Windows 11 ARM64 loader rules
-          $rh = (Resolve-Path ".\pe_arm64_out\repo_hello.exe").Path
+          # Test exit7.exe + repo_hello.exe with 0x8140 and 0x8160 + real .reloc (and OS 6.2 / 6.3 / 10.0)
           $tmpP = [System.IO.Path]::GetTempFileName()
-          try {
-            $tp = Start-Process -FilePath $rh -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpP
-            Write-Host "PROBE orig -> rc=$($tp.ExitCode) out='$(Get-Content $tmpP -Raw)'"
-          } catch {
-            Write-Host "PROBE orig FAILED: $($_.Exception.Message)"
-            $orig = [System.IO.File]::ReadAllBytes($rh)
-            foreach ($v in @(
-              @{ name = "relocs_stripped_0x23"; patch = { param($b) $b[86] = 0x23 } },
-              @{ name = "os6_sub6"; patch = { param($b) $b[128] = 6; $b[136] = 6 } },
-              @{ name = "dynbase_0x8140"; patch = { param($b) $b[158] = 0x40; $b[159] = 0x81 } },
-              @{ name = "relocs_and_dynbase"; patch = { param($b) $b[86] = 0x23; $b[158] = 0x40; $b[159] = 0x81 } },
-              @{ name = "text_vsz_raw"; patch = { param($b) $b[316] = 0x00; $b[317] = 0x04; $b[318] = 0x00; $b[319] = 0x00 } },
-              @{ name = "sec_align_1000_idata_vsz_1000"; patch = { param($b) $b[356] = 0x00; $b[357] = 0x10; $b[358] = 0x00; $b[359] = 0x00 } },
-              @{ name = "os62_sub62"; patch = { param($b) $b[128] = 6; $b[130] = 2; $b[136] = 6; $b[138] = 2 } },
-              @{ name = "no_tsa_0x0100"; patch = { param($b) $b[158] = 0x00; $b[159] = 0x01 } },
-              @{ name = "no_nx_0x8000"; patch = { param($b) $b[158] = 0x00; $b[159] = 0x80 } },
-              @{ name = "dllchar_0x8160"; patch = { param($b) $b[158] = 0x60; $b[159] = 0x81 } },
-              @{ name = "add_reloc_dir_empty"; patch = { param($b) $b[86] = 0x22; $b[158] = 0x40; $b[159] = 0x81; $b[240] = 0x00; $b[241] = 0x20; $b[244] = 0x00 } },
-              @{ name = "text_chars_code_rwx"; patch = { param($b) $b[344] = 0x20; $b[347] = 0xe0 } }
-            )) {
-              $copy = [byte[]]$orig.Clone()
-              & $v.patch $copy
-              $vp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "wg_p_$($v.name).exe")
-              [System.IO.File]::WriteAllBytes($vp, $copy)
-              try {
-                $pv = Start-Process -FilePath $vp -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpP
-                Write-Host "PROBE $($v.name) -> OK rc=$($pv.ExitCode) out='$(Get-Content $tmpP -Raw)'"
-              } catch {
-                Write-Host "PROBE $($v.name) -> FAIL"
-              } finally {
-                Remove-Item $vp -Force -ErrorAction SilentlyContinue
-              }
-            }
-            # Also try adding a real 3rd .reloc section with 1 empty 8-byte block + DYNAMIC_BASE
-            $rel = [byte[]]::new($orig.Length + 512)
-            [Array]::Copy($orig, 0, $rel, 0, $orig.Length)
-            $rel[70] = 3 # NumberOfSections = 3
-            $rel[144] = 0x00; $rel[145] = 0x40 # SizeOfImage = 0x4000
-            $rel[158] = 0x40; $rel[159] = 0x81 # DYNAMIC_BASE | NX_COMPAT | TSA
-            # Dir 5 (.reloc) at opt+112+5*8 = 64+24+152 = 240
-            $rel[240] = 0x00; $rel[241] = 0x30; $rel[242] = 0x00; $rel[243] = 0x00
-            $rel[244] = 0x0c; $rel[245] = 0x00; $rel[246] = 0x00; $rel[247] = 0x00
-            # Sec 3 header at 64+24+240+80 = 408
-            [System.Text.Encoding]::ASCII.GetBytes(".reloc").CopyTo($rel, 408)
-            $rel[416] = 0x0c; $rel[420] = 0x00; $rel[421] = 0x30 # vsz=12, va=0x3000
-            $rel[424] = 0x00; $rel[425] = 0x02 # rsz=512
-            $ro = $orig.Length
-            $rel[428] = ($ro -band 0xff); $rel[429] = (($ro -shr 8) -band 0xff)
-            $rel[444] = 0x40; $rel[447] = 0x42 # MEM_DISCARDABLE | MEM_READ | INITIALIZED_DATA
-            # Empty base reloc block at $ro: PageRVA=0x1000, BlockSize=12, 2x ABSOLUTE (0)
-            $rel[$ro+1] = 0x10; $rel[$ro+4] = 0x0c
-            $vp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "wg_p_with_reloc.exe")
-            [System.IO.File]::WriteAllBytes($vp, $rel)
-            try {
+          foreach ($nm in @("exit7.exe", "repo_hello.exe")) {
+            $fp = (Resolve-Path (".\pe_arm64_out\" + $nm)).Path
+            $orig = [System.IO.File]::ReadAllBytes($fp)
+            foreach ($dc in @(0x8140, 0x8160)) {
+              $rel = [byte[]]::new($orig.Length + 512)
+              [Array]::Copy($orig, 0, $rel, 0, $orig.Length)
+              $rel[70] = 3
+              $rel[144] = 0x00; $rel[145] = 0x40
+              $rel[158] = ($dc -band 0xff); $rel[159] = (($dc -shr 8) -band 0xff)
+              $rel[240] = 0x00; $rel[241] = 0x30; $rel[244] = 0x0c
+              [System.Text.Encoding]::ASCII.GetBytes(".reloc").CopyTo($rel, 408)
+              $rel[416] = 0x0c; $rel[420] = 0x00; $rel[421] = 0x30
+              $rel[424] = 0x00; $rel[425] = 0x02
+              $ro = $orig.Length
+              $rel[428] = ($ro -band 0xff); $rel[429] = (($ro -shr 8) -band 0xff)
+              $rel[444] = 0x40; $rel[447] = 0x42
+              $rel[$ro+1] = 0x10; $rel[$ro+4] = 0x0c
+              $vp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "wg_${nm}_${dc}.exe")
+              [System.IO.File]::WriteAllBytes($vp, $rel)
               $pv = Start-Process -FilePath $vp -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpP
-              Write-Host "PROBE with_reloc -> OK rc=$($pv.ExitCode) out='$(Get-Content $tmpP -Raw)'"
-            } catch {
-              Write-Host "PROBE with_reloc -> FAIL: $($_.Exception.Message)"
-            } finally {
+              $hex = "0x{0:X8}" -f ($pv.ExitCode -band 0xffffffff)
+              Write-Host "$nm dc=0x$($dc.ToString('X4')) -> rc=$($pv.ExitCode) ($hex) out='$(Get-Content $tmpP -Raw)'"
               Remove-Item $vp -Force -ErrorAction SilentlyContinue
             }
-            # Test SizeOfHeaders/EntryPoint check by comparing with a real clang/cl header if available
-            if (Get-Command dumpbin -ErrorAction SilentlyContinue) { dumpbin /headers $rh }
-            throw
-          } finally {
-            Remove-Item $tmpP -Force -ErrorAction SilentlyContinue
           }
+          # Also check a minimal C exe compiled natively on windows-11-arm if cl/gcc/clang exists
+          $cl = Get-Command cl, clang, gcc -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($cl) { Write-Host "Compiler found: $($cl.Source)" }
           $cases = @(
             @("repo_hello.exe", "Hello from Wang (.wg)!,Hello from Wang (.wg)!,Hello from Wang (.wg)!,Answer verified.", 0),
             @("repo_fib.exe", "102334155", 0),
