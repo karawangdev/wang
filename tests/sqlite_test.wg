@@ -1,0 +1,23 @@
+// tests/sqlite_test.wg — Opt-in selective SQLite3 binding test (wangc only).
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let db = sqlite_open(":memory:")
+    f = f + chk("open ok", db != 0)
+    f = f + chk("create ok", sqlite_exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, score INT);") == 0)
+    f = f + chk("insert 1", sqlite_exec(db, "INSERT INTO users (name, score) VALUES ('alice', 95);") == 0)
+    f = f + chk("insert 2", sqlite_exec(db, "INSERT INTO users (name, score) VALUES ('bob', 80);") == 0)
+    let j = sqlite_query_json(db, "SELECT id, name, score FROM users ORDER BY id;")
+    f = f + chk("query json", j == "[{\"id\":1,\"name\":\"alice\",\"score\":95},{\"id\":2,\"name\":\"bob\",\"score\":80}]")
+    f = f + chk("bad sql fails", sqlite_exec(db, "SELECT * FROM nope;") < 0)
+    f = f + chk("close ok", sqlite_close(db) == 0)
+    if f == 0 {
+        print("SQLITE_TEST_ALL_PASS")
+    }
+    return f
+}

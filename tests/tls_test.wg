@@ -1,0 +1,29 @@
+// tests/tls_test.wg — Opt-in verified OpenSSL TLS 1.2/1.3 test (wangc only).
+// Pass optional hostname as arg(1) for live HTTPS check, e.g. example.com
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    // Refused/invalid port must fail closed cleanly
+    f = f + chk("refused tls < 0", net_tls_connect("127.0.0.1", 1) < 0)
+    if args_count() >= 2 {
+        let host = arg(1)
+        let conn = net_tls_connect(host, 443)
+        f = f + chk("live tls connect", conn > 0)
+        if conn > 0 {
+            let req = "GET / HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
+            f = f + chk("live tls send", net_tls_send(conn, req) > 0)
+            let resp = net_tls_recv(conn, 4096)
+            f = f + chk("live tls http", str_starts_with(resp, "HTTP/1."))
+            let _c = net_tls_close(conn)
+        }
+    }
+    if f == 0 {
+        print("TLS_TEST_ALL_PASS")
+    }
+    return f
+}

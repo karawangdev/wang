@@ -173,7 +173,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
+    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -246,6 +246,14 @@ fn c_builtin_name(name: str) -> str {
     if name == "net_tcp_send" { return "wgs_net_tcp_send" }
     if name == "net_tcp_recv" { return "wgs_net_tcp_recv" }
     if name == "net_tcp_close" { return "wg_net_tcp_close" }
+    if name == "net_tls_connect" { return "wgs_net_tls_connect" }
+    if name == "net_tls_send" { return "wgs_net_tls_send" }
+    if name == "net_tls_recv" { return "wgs_net_tls_recv" }
+    if name == "net_tls_close" { return "wg_net_tls_close" }
+    if name == "sqlite_open" { return "wgs_sqlite_open" }
+    if name == "sqlite_exec" { return "wgs_sqlite_exec" }
+    if name == "sqlite_query_json" { return "wgs_sqlite_query_json" }
+    if name == "sqlite_close" { return "wg_sqlite_close" }
     if name == "stdin_read_line" { return "wgs_stdin_read_line" }
     if name == "stdin_read_n" { return "wgs_stdin_read_n" }
     if name == "stdout_write_raw" { return "wgs_stdout_write_raw" }
@@ -2031,6 +2039,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var u_proc = false
     var u_pty = false
     var u_jit = false
+    var u_sqlite = false
+    var u_tls = false
     var u_arena_mark = false
     var u_str_extra = false
     var u_map = false
@@ -3387,6 +3397,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
+                            if ct == "sqlite_open" || ct == "sqlite_exec" || ct == "sqlite_query_json" || ct == "sqlite_close" { u_sqlite = true }
+                            if ct == "net_tls_connect" || ct == "net_tls_send" || ct == "net_tls_recv" || ct == "net_tls_close" { u_tls = true; u_proc = true }
                             if is_str_builtin(ct) { ctag = "s" }
                             push(buf, cb)
                         } else if ct == "len" && p + 3 < nt {
@@ -3596,6 +3608,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
+                if tt == "sqlite_open" || tt == "sqlite_exec" || tt == "sqlite_query_json" || tt == "sqlite_close" { u_sqlite = true }
+                if tt == "net_tls_connect" || tt == "net_tls_send" || tt == "net_tls_recv" || tt == "net_tls_close" { u_tls = true; u_proc = true }
                 if tt == "push" {
                     // Emit push(arr, val) using element type of arr
                     p = p + 2
@@ -4429,6 +4443,31 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE WgStr wgs_time_yesterday(void) { return wg_from_cstr(wg_time_yesterday()); }")
         push(out, "static WgVecI64 wg_sort_i64(WgVecI64 v) { long long n = v.len; if (n <= 1) return v; long long *a = v.data; if (n <= 32) { for (long long i = 1; i < n; i++) { long long k = a[i], j = i - 1; while (j >= 0 && a[j] > k) { a[j + 1] = a[j]; j--; } a[j + 1] = k; } return v; } unsigned long long *src = (unsigned long long *)a; unsigned long long *tmp = (unsigned long long *)malloc((size_t)n * sizeof(unsigned long long)); if (!tmp) { qsort(a, (size_t)n, sizeof(long long), wg_cmp_i64); return v; } size_t cnt[8][256] = {{0}}; int has_neg = 0; for (long long i = 0; i < n; i++) { if (a[i] < 0) has_neg = 1; unsigned long long u = src[i]; cnt[0][u & 255]++; cnt[1][(u >> 8) & 255]++; cnt[2][(u >> 16) & 255]++; cnt[3][(u >> 24) & 255]++; cnt[4][(u >> 32) & 255]++; cnt[5][(u >> 40) & 255]++; cnt[6][(u >> 48) & 255]++; cnt[7][(u >> 56) & 255]++; } const unsigned long long sgn = 1ULL << 63; if (has_neg) { memset(cnt[7], 0, sizeof(cnt[7])); for (long long i = 0; i < n; i++) { src[i] ^= sgn; cnt[7][(src[i] >> 56) & 255]++; } } int swapped = 0; for (int p = 0; p < 8; p++) { size_t *c = cnt[p]; int skip = 0; for (int b = 0; b < 256; b++) if (c[b] == (size_t)n) { skip = 1; break; } if (skip) continue; size_t pos[256], acc = 0; for (int b = 0; b < 256; b++) { pos[b] = acc; acc += c[b]; } int sh = p * 8; for (long long i = 0; i < n; i++) { unsigned long long u = src[i]; tmp[pos[(u >> sh) & 255]++] = u; } unsigned long long *sw = src; src = tmp; tmp = sw; swapped ^= 1; } if (swapped) { if (has_neg) { for (long long i = 0; i < n; i++) tmp[i] = src[i] ^ sgn; } else { memcpy(tmp, src, (size_t)n * sizeof(unsigned long long)); } free(src); } else { if (has_neg) { for (long long i = 0; i < n; i++) src[i] ^= sgn; } free(tmp); } return v; }")
     }
+    if u_sqlite {
+        push(out, "#include <sqlite3.h>")
+        push(out, "static long long wg_sqlite_open(const char *p) { if (!p || !*p) return 0; sqlite3 *db = NULL; if (sqlite3_open(p, &db) != SQLITE_OK) { if (db) sqlite3_close(db); return 0; } return (long long)(uintptr_t)db; }")
+        push(out, "static long long wg_sqlite_exec(long long h, const char *sql) { if (!h || !sql) return -1; return sqlite3_exec((sqlite3 *)(uintptr_t)h, sql, NULL, NULL, NULL) == SQLITE_OK ? 0LL : -1LL; }")
+        push(out, "static void wg_sq_app(char **buf, size_t *len, size_t *cap, const char *s, size_t sl) { if (*len + sl + 1 > *cap) { while (*len + sl + 1 > *cap) *cap *= 2; *buf = (char *)realloc(*buf, *cap); } memcpy(*buf + *len, s, sl); *len += sl; (*buf)[*len] = '\\0'; }")
+        push(out, "static void wg_sq_esc(char **buf, size_t *len, size_t *cap, const char *s) { wg_sq_app(buf, len, cap, \"\\\"\", 1); for (const unsigned char *p = (const unsigned char *)(s ? s : \"\"); *p; p++) { if (*p == '\"') wg_sq_app(buf, len, cap, \"\\\\\\\"\", 2); else if (*p == '\\\\') wg_sq_app(buf, len, cap, \"\\\\\\\\\", 2); else if (*p == '\\n') wg_sq_app(buf, len, cap, \"\\\\n\", 2); else if (*p == '\\r') wg_sq_app(buf, len, cap, \"\\\\r\", 2); else if (*p == '\\t') wg_sq_app(buf, len, cap, \"\\\\t\", 2); else { char c = (char)*p; wg_sq_app(buf, len, cap, &c, 1); } } wg_sq_app(buf, len, cap, \"\\\"\", 1); }")
+        push(out, "static const char *wg_sqlite_query_json(long long h, const char *sql) { if (!h || !sql) return \"\"; sqlite3_stmt *st = NULL; if (sqlite3_prepare_v2((sqlite3 *)(uintptr_t)h, sql, -1, &st, NULL) != SQLITE_OK) return \"\"; size_t cap = 256, len = 0; char *buf = (char *)malloc(cap); buf[0] = '\\0'; wg_sq_app(&buf, &len, &cap, \"[\", 1); int row = 0, ncols = sqlite3_column_count(st); while (sqlite3_step(st) == SQLITE_ROW) { if (row++) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_app(&buf, &len, &cap, \"{\", 1); for (int i = 0; i < ncols; i++) { if (i) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_esc(&buf, &len, &cap, sqlite3_column_name(st, i)); wg_sq_app(&buf, &len, &cap, \":\", 1); int t = sqlite3_column_type(st, i); if (t == SQLITE_NULL) wg_sq_app(&buf, &len, &cap, \"null\", 4); else if (t == SQLITE_INTEGER || t == SQLITE_FLOAT) { const char *nv = (const char *)sqlite3_column_text(st, i); wg_sq_app(&buf, &len, &cap, nv ? nv : \"0\", nv ? strlen(nv) : 1); } else wg_sq_esc(&buf, &len, &cap, (const char *)sqlite3_column_text(st, i)); } wg_sq_app(&buf, &len, &cap, \"}\", 1); } sqlite3_finalize(st); wg_sq_app(&buf, &len, &cap, \"]\", 1); return buf; }")
+        push(out, "static long long wg_sqlite_close(long long h) { if (!h) return -1; return sqlite3_close((sqlite3 *)(uintptr_t)h) == SQLITE_OK ? 0LL : -1LL; }")
+        push(out, "WG_INLINE long long wgs_sqlite_open(WgStr p) { return wg_sqlite_open(wg_cstr(p)); }")
+        push(out, "WG_INLINE long long wgs_sqlite_exec(long long h, WgStr s) { return wg_sqlite_exec(h, wg_cstr(s)); }")
+        push(out, "WG_INLINE WgStr wgs_sqlite_query_json(long long h, WgStr s) { return wg_from_cstr(wg_sqlite_query_json(h, wg_cstr(s))); }")
+    }
+    if u_tls {
+        push(out, "#include <openssl/ssl.h>")
+        push(out, "#include <openssl/err.h>")
+        push(out, "#include <openssl/x509v3.h>")
+        push(out, "typedef struct { int fd; SSL_CTX *ctx; SSL *ssl; } WgTlsConn;")
+        push(out, "static long long wg_net_tls_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; long long fd = wg_net_tcp_connect(host, port); if (fd < 0) return -1; SSL_CTX *ctx = SSL_CTX_new(TLS_client_method()); if (!ctx) { close((int)fd); return -1; } if (SSL_CTX_set_default_verify_paths(ctx) != 1) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL); SSL *ssl = SSL_new(ctx); if (!ssl) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_set_tlsext_host_name(ssl, host); X509_VERIFY_PARAM *vp = SSL_get0_param(ssl); X509_VERIFY_PARAM_set1_host(vp, host, 0); SSL_set_fd(ssl, (int)fd); if (SSL_connect(ssl) != 1 || SSL_get_verify_result(ssl) != X509_V_OK) { SSL_free(ssl); SSL_CTX_free(ctx); close((int)fd); return -1; } WgTlsConn *c = (WgTlsConn *)malloc(sizeof(WgTlsConn)); c->fd = (int)fd; c->ctx = ctx; c->ssl = ssl; return (long long)(uintptr_t)c; }")
+        push(out, "static long long wg_net_tls_send(long long h, const char *data) { if (h <= 0 || !data) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; int len = (int)strlen(data), off = 0; while (off < len) { int w = SSL_write(c->ssl, data + off, len - off); if (w <= 0) return -1; off += w; } return (long long)off; }")
+        push(out, "static const char *wg_net_tls_recv(long long h, long long maxb) { if (h <= 0) return \"\"; if (maxb <= 0) maxb = 4096; if (maxb > 65536) maxb = 65536; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; char *b = (char *)wg_alloc((size_t)maxb + 1); int r = SSL_read(c->ssl, b, (int)maxb); if (r <= 0) { b[0] = '\\0'; return b; } b[r] = '\\0'; return b; }")
+        push(out, "static long long wg_net_tls_close(long long h) { if (h <= 0) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; SSL_shutdown(c->ssl); SSL_free(c->ssl); SSL_CTX_free(c->ctx); close(c->fd); free(c); return 0LL; }")
+        push(out, "WG_INLINE long long wgs_net_tls_connect(WgStr h, long long p) { return wg_net_tls_connect(wg_cstr(h), p); }")
+        push(out, "WG_INLINE long long wgs_net_tls_send(long long h, WgStr d) { return wg_net_tls_send(h, wg_cstr(d)); }")
+        push(out, "WG_INLINE WgStr wgs_net_tls_recv(long long h, long long m) { return wg_from_cstr(wg_net_tls_recv(h, m)); }")
+    }
     if u_jit {
         push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
         push(out, "#include <sys/mman.h>")
@@ -4678,6 +4717,31 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         }
         let err_log = "/tmp/wang_cc_err.log"
         var cc_cmd = "cc " + cc_flags + " " + tmp_c + " -o " + bin + " 2>" + err_log
+        if u_sqlite {
+            push(out, "#include <sqlite3.h>")
+            push(out, "static long long wg_sqlite_open(const char *p) { if (!p || !*p) return 0; sqlite3 *db = NULL; if (sqlite3_open(p, &db) != SQLITE_OK) { if (db) sqlite3_close(db); return 0; } return (long long)(uintptr_t)db; }")
+            push(out, "static long long wg_sqlite_exec(long long h, const char *sql) { if (!h || !sql) return -1; return sqlite3_exec((sqlite3 *)(uintptr_t)h, sql, NULL, NULL, NULL) == SQLITE_OK ? 0LL : -1LL; }")
+            push(out, "static void wg_sq_app(char **buf, size_t *len, size_t *cap, const char *s, size_t sl) { if (*len + sl + 1 > *cap) { while (*len + sl + 1 > *cap) *cap *= 2; *buf = (char *)realloc(*buf, *cap); } memcpy(*buf + *len, s, sl); *len += sl; (*buf)[*len] = '\\0'; }")
+            push(out, "static void wg_sq_esc(char **buf, size_t *len, size_t *cap, const char *s) { wg_sq_app(buf, len, cap, \"\\\"\", 1); for (const unsigned char *p = (const unsigned char *)(s ? s : \"\"); *p; p++) { if (*p == '\"') wg_sq_app(buf, len, cap, \"\\\\\\\"\", 2); else if (*p == '\\\\') wg_sq_app(buf, len, cap, \"\\\\\\\\\", 2); else if (*p == '\\n') wg_sq_app(buf, len, cap, \"\\\\n\", 2); else if (*p == '\\r') wg_sq_app(buf, len, cap, \"\\\\r\", 2); else if (*p == '\\t') wg_sq_app(buf, len, cap, \"\\\\t\", 2); else { char c = (char)*p; wg_sq_app(buf, len, cap, &c, 1); } } wg_sq_app(buf, len, cap, \"\\\"\", 1); }")
+            push(out, "static const char *wg_sqlite_query_json(long long h, const char *sql) { if (!h || !sql) return \"\"; sqlite3_stmt *st = NULL; if (sqlite3_prepare_v2((sqlite3 *)(uintptr_t)h, sql, -1, &st, NULL) != SQLITE_OK) return \"\"; size_t cap = 256, len = 0; char *buf = (char *)malloc(cap); buf[0] = '\\0'; wg_sq_app(&buf, &len, &cap, \"[\", 1); int row = 0, ncols = sqlite3_column_count(st); while (sqlite3_step(st) == SQLITE_ROW) { if (row++) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_app(&buf, &len, &cap, \"{\", 1); for (int i = 0; i < ncols; i++) { if (i) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_esc(&buf, &len, &cap, sqlite3_column_name(st, i)); wg_sq_app(&buf, &len, &cap, \":\", 1); int t = sqlite3_column_type(st, i); if (t == SQLITE_NULL) wg_sq_app(&buf, &len, &cap, \"null\", 4); else if (t == SQLITE_INTEGER || t == SQLITE_FLOAT) { const char *nv = (const char *)sqlite3_column_text(st, i); wg_sq_app(&buf, &len, &cap, nv ? nv : \"0\", nv ? strlen(nv) : 1); } else wg_sq_esc(&buf, &len, &cap, (const char *)sqlite3_column_text(st, i)); } wg_sq_app(&buf, &len, &cap, \"}\", 1); } sqlite3_finalize(st); wg_sq_app(&buf, &len, &cap, \"]\", 1); return buf; }")
+            push(out, "static long long wg_sqlite_close(long long h) { if (!h) return -1; return sqlite3_close((sqlite3 *)(uintptr_t)h) == SQLITE_OK ? 0LL : -1LL; }")
+            push(out, "WG_INLINE long long wgs_sqlite_open(WgStr p) { return wg_sqlite_open(wg_cstr(p)); }")
+            push(out, "WG_INLINE long long wgs_sqlite_exec(long long h, WgStr s) { return wg_sqlite_exec(h, wg_cstr(s)); }")
+            push(out, "WG_INLINE WgStr wgs_sqlite_query_json(long long h, WgStr s) { return wg_from_cstr(wg_sqlite_query_json(h, wg_cstr(s))); }")
+        }
+        if u_tls {
+            push(out, "#include <openssl/ssl.h>")
+            push(out, "#include <openssl/err.h>")
+            push(out, "#include <openssl/x509v3.h>")
+            push(out, "typedef struct { int fd; SSL_CTX *ctx; SSL *ssl; } WgTlsConn;")
+            push(out, "static long long wg_net_tls_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; long long fd = wg_net_tcp_connect(host, port); if (fd < 0) return -1; SSL_CTX *ctx = SSL_CTX_new(TLS_client_method()); if (!ctx) { close((int)fd); return -1; } if (SSL_CTX_set_default_verify_paths(ctx) != 1) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL); SSL *ssl = SSL_new(ctx); if (!ssl) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_set_tlsext_host_name(ssl, host); X509_VERIFY_PARAM *vp = SSL_get0_param(ssl); X509_VERIFY_PARAM_set1_host(vp, host, 0); SSL_set_fd(ssl, (int)fd); if (SSL_connect(ssl) != 1 || SSL_get_verify_result(ssl) != X509_V_OK) { SSL_free(ssl); SSL_CTX_free(ctx); close((int)fd); return -1; } WgTlsConn *c = (WgTlsConn *)malloc(sizeof(WgTlsConn)); c->fd = (int)fd; c->ctx = ctx; c->ssl = ssl; return (long long)(uintptr_t)c; }")
+            push(out, "static long long wg_net_tls_send(long long h, const char *data) { if (h <= 0 || !data) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; int len = (int)strlen(data), off = 0; while (off < len) { int w = SSL_write(c->ssl, data + off, len - off); if (w <= 0) return -1; off += w; } return (long long)off; }")
+            push(out, "static const char *wg_net_tls_recv(long long h, long long maxb) { if (h <= 0) return \"\"; if (maxb <= 0) maxb = 4096; if (maxb > 65536) maxb = 65536; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; char *b = (char *)wg_alloc((size_t)maxb + 1); int r = SSL_read(c->ssl, b, (int)maxb); if (r <= 0) { b[0] = '\\0'; return b; } b[r] = '\\0'; return b; }")
+            push(out, "static long long wg_net_tls_close(long long h) { if (h <= 0) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; SSL_shutdown(c->ssl); SSL_free(c->ssl); SSL_CTX_free(c->ctx); close(c->fd); free(c); return 0LL; }")
+            push(out, "WG_INLINE long long wgs_net_tls_connect(WgStr h, long long p) { return wg_net_tls_connect(wg_cstr(h), p); }")
+            push(out, "WG_INLINE long long wgs_net_tls_send(long long h, WgStr d) { return wg_net_tls_send(h, wg_cstr(d)); }")
+            push(out, "WG_INLINE WgStr wgs_net_tls_recv(long long h, long long m) { return wg_from_cstr(wg_net_tls_recv(h, m)); }")
+        }
         if u_jit {
             push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
             push(out, "#include <sys/mman.h>")
@@ -4718,6 +4782,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         if u_grep {
             cc_cmd = cc_cmd + " -lpthread"
         }
+        if u_sqlite {
+            cc_cmd = cc_cmd + " -lsqlite3"
+        }
+        if u_tls {
+            cc_cmd = cc_cmd + " $(pkg-config --cflags --libs openssl 2>/dev/null || ([ -d /opt/homebrew/opt/openssl@3 ] && echo '-I/opt/homebrew/opt/openssl@3/include -L/opt/homebrew/opt/openssl@3/lib -lssl -lcrypto' || echo '-lssl -lcrypto'))"
+        }
         if arg_has("--strip") {
             cc_cmd = cc_cmd + " && strip " + bin
         }
@@ -4750,6 +4820,31 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let _ok = fs_write(tmp_c, c_code)
             let err_log = "/tmp/wang_cc_err.log"
             var rcc = "cc -O3 " + tmp_c + " -o " + cache_bin + " 2>" + err_log
+            if u_sqlite {
+                push(out, "#include <sqlite3.h>")
+                push(out, "static long long wg_sqlite_open(const char *p) { if (!p || !*p) return 0; sqlite3 *db = NULL; if (sqlite3_open(p, &db) != SQLITE_OK) { if (db) sqlite3_close(db); return 0; } return (long long)(uintptr_t)db; }")
+                push(out, "static long long wg_sqlite_exec(long long h, const char *sql) { if (!h || !sql) return -1; return sqlite3_exec((sqlite3 *)(uintptr_t)h, sql, NULL, NULL, NULL) == SQLITE_OK ? 0LL : -1LL; }")
+                push(out, "static void wg_sq_app(char **buf, size_t *len, size_t *cap, const char *s, size_t sl) { if (*len + sl + 1 > *cap) { while (*len + sl + 1 > *cap) *cap *= 2; *buf = (char *)realloc(*buf, *cap); } memcpy(*buf + *len, s, sl); *len += sl; (*buf)[*len] = '\\0'; }")
+                push(out, "static void wg_sq_esc(char **buf, size_t *len, size_t *cap, const char *s) { wg_sq_app(buf, len, cap, \"\\\"\", 1); for (const unsigned char *p = (const unsigned char *)(s ? s : \"\"); *p; p++) { if (*p == '\"') wg_sq_app(buf, len, cap, \"\\\\\\\"\", 2); else if (*p == '\\\\') wg_sq_app(buf, len, cap, \"\\\\\\\\\", 2); else if (*p == '\\n') wg_sq_app(buf, len, cap, \"\\\\n\", 2); else if (*p == '\\r') wg_sq_app(buf, len, cap, \"\\\\r\", 2); else if (*p == '\\t') wg_sq_app(buf, len, cap, \"\\\\t\", 2); else { char c = (char)*p; wg_sq_app(buf, len, cap, &c, 1); } } wg_sq_app(buf, len, cap, \"\\\"\", 1); }")
+                push(out, "static const char *wg_sqlite_query_json(long long h, const char *sql) { if (!h || !sql) return \"\"; sqlite3_stmt *st = NULL; if (sqlite3_prepare_v2((sqlite3 *)(uintptr_t)h, sql, -1, &st, NULL) != SQLITE_OK) return \"\"; size_t cap = 256, len = 0; char *buf = (char *)malloc(cap); buf[0] = '\\0'; wg_sq_app(&buf, &len, &cap, \"[\", 1); int row = 0, ncols = sqlite3_column_count(st); while (sqlite3_step(st) == SQLITE_ROW) { if (row++) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_app(&buf, &len, &cap, \"{\", 1); for (int i = 0; i < ncols; i++) { if (i) wg_sq_app(&buf, &len, &cap, \",\", 1); wg_sq_esc(&buf, &len, &cap, sqlite3_column_name(st, i)); wg_sq_app(&buf, &len, &cap, \":\", 1); int t = sqlite3_column_type(st, i); if (t == SQLITE_NULL) wg_sq_app(&buf, &len, &cap, \"null\", 4); else if (t == SQLITE_INTEGER || t == SQLITE_FLOAT) { const char *nv = (const char *)sqlite3_column_text(st, i); wg_sq_app(&buf, &len, &cap, nv ? nv : \"0\", nv ? strlen(nv) : 1); } else wg_sq_esc(&buf, &len, &cap, (const char *)sqlite3_column_text(st, i)); } wg_sq_app(&buf, &len, &cap, \"}\", 1); } sqlite3_finalize(st); wg_sq_app(&buf, &len, &cap, \"]\", 1); return buf; }")
+                push(out, "static long long wg_sqlite_close(long long h) { if (!h) return -1; return sqlite3_close((sqlite3 *)(uintptr_t)h) == SQLITE_OK ? 0LL : -1LL; }")
+                push(out, "WG_INLINE long long wgs_sqlite_open(WgStr p) { return wg_sqlite_open(wg_cstr(p)); }")
+                push(out, "WG_INLINE long long wgs_sqlite_exec(long long h, WgStr s) { return wg_sqlite_exec(h, wg_cstr(s)); }")
+                push(out, "WG_INLINE WgStr wgs_sqlite_query_json(long long h, WgStr s) { return wg_from_cstr(wg_sqlite_query_json(h, wg_cstr(s))); }")
+            }
+            if u_tls {
+                push(out, "#include <openssl/ssl.h>")
+                push(out, "#include <openssl/err.h>")
+                push(out, "#include <openssl/x509v3.h>")
+                push(out, "typedef struct { int fd; SSL_CTX *ctx; SSL *ssl; } WgTlsConn;")
+                push(out, "static long long wg_net_tls_connect(const char *host, long long port) { if (!host || !*host || port <= 0 || port > 65535) return -1; long long fd = wg_net_tcp_connect(host, port); if (fd < 0) return -1; SSL_CTX *ctx = SSL_CTX_new(TLS_client_method()); if (!ctx) { close((int)fd); return -1; } if (SSL_CTX_set_default_verify_paths(ctx) != 1) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL); SSL *ssl = SSL_new(ctx); if (!ssl) { SSL_CTX_free(ctx); close((int)fd); return -1; } SSL_set_tlsext_host_name(ssl, host); X509_VERIFY_PARAM *vp = SSL_get0_param(ssl); X509_VERIFY_PARAM_set1_host(vp, host, 0); SSL_set_fd(ssl, (int)fd); if (SSL_connect(ssl) != 1 || SSL_get_verify_result(ssl) != X509_V_OK) { SSL_free(ssl); SSL_CTX_free(ctx); close((int)fd); return -1; } WgTlsConn *c = (WgTlsConn *)malloc(sizeof(WgTlsConn)); c->fd = (int)fd; c->ctx = ctx; c->ssl = ssl; return (long long)(uintptr_t)c; }")
+                push(out, "static long long wg_net_tls_send(long long h, const char *data) { if (h <= 0 || !data) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; int len = (int)strlen(data), off = 0; while (off < len) { int w = SSL_write(c->ssl, data + off, len - off); if (w <= 0) return -1; off += w; } return (long long)off; }")
+                push(out, "static const char *wg_net_tls_recv(long long h, long long maxb) { if (h <= 0) return \"\"; if (maxb <= 0) maxb = 4096; if (maxb > 65536) maxb = 65536; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; char *b = (char *)wg_alloc((size_t)maxb + 1); int r = SSL_read(c->ssl, b, (int)maxb); if (r <= 0) { b[0] = '\\0'; return b; } b[r] = '\\0'; return b; }")
+                push(out, "static long long wg_net_tls_close(long long h) { if (h <= 0) return -1; WgTlsConn *c = (WgTlsConn *)(uintptr_t)h; SSL_shutdown(c->ssl); SSL_free(c->ssl); SSL_CTX_free(c->ctx); close(c->fd); free(c); return 0LL; }")
+                push(out, "WG_INLINE long long wgs_net_tls_connect(WgStr h, long long p) { return wg_net_tls_connect(wg_cstr(h), p); }")
+                push(out, "WG_INLINE long long wgs_net_tls_send(long long h, WgStr d) { return wg_net_tls_send(h, wg_cstr(d)); }")
+                push(out, "WG_INLINE WgStr wgs_net_tls_recv(long long h, long long m) { return wg_from_cstr(wg_net_tls_recv(h, m)); }")
+            }
             if u_jit {
                 push(out, "#if defined(__APPLE__) && defined(__aarch64__)")
                 push(out, "#include <sys/mman.h>")
@@ -4788,6 +4883,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 push(out, "static const char *wg_strip_ansi(const char *s) { if (!s) return \"\"; size_t n = strlen(s); char *o = (char *)wg_alloc(n + 1); size_t i = 0, j = 0; while (i < n) { unsigned char b = (unsigned char)s[i]; if (b == 27 && i + 1 < n && s[i + 1] == '[') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) break; } } else if (b == 27 && i + 1 < n && s[i + 1] == ']') { i += 2; while (i < n) { unsigned char c = (unsigned char)s[i++]; if (c == 7) break; if (c == 27 && i < n && s[i] == '\\\\') { i++; break; } } } else { o[j++] = s[i++]; } } o[j] = '\\0'; return o; }")
             }
             if u_grep { rcc = rcc + " -lpthread" }
+            if u_sqlite { rcc = rcc + " -lsqlite3" }
+            if u_tls { rcc = rcc + " $(pkg-config --cflags --libs openssl 2>/dev/null || ([ -d /opt/homebrew/opt/openssl@3 ] && echo '-I/opt/homebrew/opt/openssl@3/include -L/opt/homebrew/opt/openssl@3/lib -lssl -lcrypto' || echo '-lssl -lcrypto'))" }
             let _o1 = proc_run(rcc)
             let _rm1 = fs_remove(tmp_c)
             if proc_last_code() != 0 {
@@ -4886,7 +4983,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.92 (pure-Wang self-hosted)")
+        print("wangc 0.1.93 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
