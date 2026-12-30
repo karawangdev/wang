@@ -66,10 +66,10 @@ fn main() {
 
 ## CLI Examples (`examples/`)
 
-22 ready-to-build `w*` CLI utilities (plus 15 demos/tests and 1 library module — **37/37 runnable examples** compile natively on **all 6 native/C targets**: `macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`, and `windows-arm64`; `22/37` on `wasm`/`wasi`):
-`wapi_client`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
+23 ready-to-build `w*` CLI/server utilities (plus 15 demos/tests and 1 library module — **38/38 runnable examples** compile natively on **all 6 native/C targets**: `macos-arm64`, `c`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`, and `windows-arm64`; `22/38` on `wasm`/`wasi`):
+`wapi_client`, `wapi_server`, `wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wjson_lint`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
 
-Pure-Wang zero-syscall stdlib modules live in `std/`: `json.wg` (RFC 8259), `regex.wg` (Thompson NFA, ReDoS-immune), `http.wg` (HTTP/1.1 + chunked), `base64.wg` (RFC 4648), `url.wg`, `csv.wg` (RFC 4180), and `sha256.wg` (FIPS 180-4). Tooling includes `wangc pkg` (`tools/wang_pkg.wg`, pure-Wang SHA-256 `wang.lock`) and `wangc lsp` (`tools/wang_lsp.wg`, stdio JSON-RPC 2.0). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix (CI run [`52826556071`](https://github.com/karawangdev/wang/actions/runs/52826556071)).
+Pure-Wang stdlib modules live in `std/` (**11 modules**): `json.wg` (RFC 8259), `regex.wg` (Thompson NFA, ReDoS-immune), `http.wg` (HTTP/1.1 + chunked), `http_server.wg` (HTTP/1.1 server, `:param` router, CORS/Bearer/log middleware), `base64.wg` (RFC 4648), `url.wg`, `csv.wg` (RFC 4180), `sha256.wg` (FIPS 180-4), `hmac.wg` (RFC 2104), `jwt.wg` (HS256), and `kv.wg` (append-only WAL KV store). `wangc` also provides **selective opt-in** SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, strict `SSL_VERIFY_PEER` + SNI + hostname check). See [`docs/support-matrix.md`](docs/support-matrix.md) for the verified 8-target matrix (CI run [`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)).
 
 ## Install
 
@@ -124,21 +124,20 @@ playground/
 └── index.html      # Single-file in-browser Wang Linear IR -> WebAssembly playground
 ```
 
-### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `74/74` IR parity)
+### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `82/82` IR parity)
 
 See [`docs/support-matrix.md`](docs/support-matrix.md) for the full evidence-backed capability matrix and [`docs/stability.md`](docs/stability.md) for the versioning & stability policy.
 
 | Target | Format | `examples/` | Status & Verified Capabilities |
 | :--- | :--- | :---: | :--- |
-| `macos-arm64` | Mach-O (zero-`cc`) | **`35/35`** | Full stdlib shims, SWAR 64KB `fs_count_lines`, `f64` scalar FP, `match` guards, generic `impl` dot-methods (`Box[T]`, `Pair[A, B]`), `CBZ`/`CBNZ` fusion, `vec_pop`, tombstone `map_del`, `rmdir` |
-| `c` | ISO C99 (`cc -O2`) | **`35/35`** | Full POSIX/C99 runtime (`args`, `str_*`, `fs_*`, `time_ms`, `env_get`, `proc_run`, `sort_*`, `read_all_stdin`, `vec`/`map`, strict-aliasing-safe `memcpy` `f64`) — up from `5/35` in `v0.1.32` |
-| `linux-x86_64` | ELF64 (zero-`cc`) | **`35/35`** | Full parity! `i64`, SSE2 `f64`, `vec_*`, `strslice`, CLI `args`, raw `fs_*`/`fs_cat`/`time_ms`/`read_all_stdin`/`env_get`/`proc_run`/`proc_last_code` syscalls, pure-Wang `str_*`/`map_*`/`sort_*` shims — **`39/39` CI** |
-| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`35/35`** | Full parity! `i64`, SSE2 `f64`, `vec_*`, `strslice`, `GetCommandLineA` CLI `args`, 21-import Win32 `fs_*`/`fs_cat`/`time_ms`/`read_all_stdin`/`env_get`/`proc_run`/`proc_last_code`, pure-Wang `str_*`/`map_*`/`sort_*` shims — **`40/40` CI** |
-| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`35/35`** | Full parity! `DYNAMIC_BASE` (`0x8140`), `.reloc`, OS/Subsys `6.2`, 21-import `.idata`, scalar `f64`, `vec_*`, `INT64_MIN`-safe `i64_to_str`, `strslice`, `__rt_strbyte`, CLI `args`, Win32 `fs_*`/`fs_cat`/`time_ms`/`read_all_stdin`/`env_get`/`proc_run`/`proc_last_code`, pure-Wang `str_*`/`map_*`/`sort_*` shims, `x18` preserved — **`21/21` real `windows-11-arm` (`10.0.26200.0`) CI** |
-| `wasm` | Raw `.wasm` | **`21/35`** | 100% of non-`proc_run` examples! 3/6/12-import modes (`env.fs_*` + `env.read_all_stdin` + `fs_cat`/`fs_count_lines` shims), `i64`/`f64`, `vec_pop`, `match` guards, generic `impl` dot-methods (Node-verified) |
-| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`21/35`** | 100% of non-`proc_run` examples! Standard 15-import WASI Preview 1 (`args`, `fs_*`, `env`, `time_ms`, `stdin`) + `_start` + preopen prefix stripping, tombstone `map_del`, zero custom JS host shims (`wcount.wasm` `6.4 KB`, live `node:wasi` verified) |
-| `linux-arm64` | ELF64 (zero-`cc`) | **`35/35`** | Full raw ARM64 Linux syscalls; real `ubuntu-24.04-arm` CI runtime job added in `v0.1.69` |
-| `linux-arm64` | ELF64 (zero-`cc`) | — | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
+| `macos-arm64` | Mach-O (zero-`cc`) | **`38/38`** | Full stdlib shims, SWAR 64KB `fs_count_lines`, NEON+`USRA.2D`, `arena_*`, TCP client & server (`wapi_server` `32 KB`), `868,352 B / 0 diffs` self-host |
+| `c` | ISO C99 (`cc -O2`) | **`38/38`** | Full POSIX/C99 runtime incl. `fs_append`, `getaddrinfo` DNS, TCP client & server |
+| `linux-x86_64` | ELF64 (zero-`cc`) | **`38/38`** | SSE2 `f64` (`7.60×`), `arena_*`, TCP client & server (`wapi_server` `20 KB`), live `http_server` CI (`45/45` PASS, [`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)) |
+| `linux-arm64` | ELF64 (zero-`cc`) | **`38/38`** | NEON+`USRA.2D` (`5.15×`), `arena_*`, TCP client & server (`wapi_server` `16 KB`), live `http_server` CI (`10/10 + 38/38` PASS, [`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)) |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`38/38`** | 10-import `ws2_32.dll` TCP client & server (`wapi_server.exe` `24 KB`), live `http_server` CI ([`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)) |
+| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`38/38`** | `DYNAMIC_BASE`, `.reloc`, 10-import `ws2_32.dll` TCP client & server (`wapi_server.exe` `21 KB`), live `http_server` CI ([`52846160275`](https://github.com/karawangdev/wang/actions/runs/52846160275)) |
+| `wasm` | Raw `.wasm` | **`22/38`** | 100% of non-`proc_run`/non-TCP examples incl. `json`, `regex`, `base64`, `url`, `csv`, `sha256`, `hmac`, `jwt` |
+| `wasi` | Raw `.wasm` (`wasi_snapshot_preview1`) | **`22/38`** | 15 WASI imports incl. CLI args; live `node:wasi` (`wjson_lint` `33 KB`, `auth_test` `17.5 KB`) |
 | `--jit` | `MAP_JIT` | — | In-memory ARM64 execution (macOS Apple Silicon) |
 
 ### `wang_ir.wg` Self-Compile Benchmarks (Apple Silicon)
