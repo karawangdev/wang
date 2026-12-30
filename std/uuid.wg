@@ -1,0 +1,64 @@
+// std/uuid.wg — Pure-Wang RFC 4122 UUID v4 formatter, validator & seedable generator.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+fn _uu_hex(n: i64) -> str {
+    let t = "0123456789abcdef"
+    let v = n & 15
+    return str_sub(t, v, v + 1)
+}
+
+fn _uu_byte_hex(b: i64) -> str {
+    return _uu_hex((b >> 4) & 15) + _uu_hex(b & 15)
+}
+
+fn _uu_is_hex(c: i64) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+// Formats 16 raw bytes (buf_new handle) into canonical UUID v4 string (sets version=4, variant=RFC4122).
+fn uuid_v4_from_bytes(b: i64) -> str {
+    var out = ""
+    var i: i64 = 0
+    while i < 16 {
+        var v = buf_get(b, i) & 255
+        if i == 6 { v = (v & 15) | 64 }
+        if i == 8 { v = (v & 63) | 128 }
+        out = out + _uu_byte_hex(v)
+        if i == 3 || i == 5 || i == 7 || i == 9 {
+            out = out + "-"
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Deterministic xorshift64* UUID v4 generator from seed (useful for IDs/tests without OS CSPRNG).
+fn uuid_v4_seeded(seed: i64) -> str {
+    var s = seed
+    if s == 0 { s = 987654321012345 }
+    let b = buf_new()
+    var i: i64 = 0
+    while i < 16 {
+        s = s ^ (s >> 12)
+        s = s ^ (s << 25)
+        s = s ^ (s >> 27)
+        buf_push(b, ((s * 2685821657736338717) >> 32) & 255)
+        i = i + 1
+    }
+    return uuid_v4_from_bytes(b)
+}
+
+fn uuid_is_valid(u: str) -> bool {
+    if str_len(u) != 36 { return false }
+    var i: i64 = 0
+    while i < 36 {
+        let c = str_byte(u, i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false }
+        } else {
+            if !_uu_is_hex(c) { return false }
+        }
+        i = i + 1
+    }
+    return true
+}

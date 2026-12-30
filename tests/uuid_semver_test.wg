@@ -1,0 +1,32 @@
+import "../std/uuid.wg"
+import "../std/semver.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let u = uuid_v4_seeded(42)
+    f = f + chk("uuid valid", uuid_is_valid(u))
+    f = f + chk("uuid v4 nibble", str_sub(u, 14, 15) == "4")
+    f = f + chk("uuid deterministic", uuid_v4_seeded(42) == u)
+    f = f + chk("uuid different seed", uuid_v4_seeded(99) != u)
+    f = f + chk("uuid bad rejected", !uuid_is_valid("not-a-uuid"))
+
+    f = f + chk("semver parse", semver_major("v1.2.3") == 1 && semver_minor("v1.2.3") == 2 && semver_patch("v1.2.3") == 3)
+    f = f + chk("semver cmp lt", semver_cmp("0.1.99", "0.1.100") < 0)
+    f = f + chk("semver cmp eq", semver_cmp("v1.2.0", "1.2.0") == 0)
+    f = f + chk("semver caret ok", semver_satisfies("1.5.0", "^1.2.3"))
+    f = f + chk("semver caret fail", !semver_satisfies("2.0.0", "^1.2.3"))
+    f = f + chk("semver tilde ok", semver_satisfies("1.2.9", "~1.2.3"))
+    f = f + chk("semver tilde fail", !semver_satisfies("1.3.0", "~1.2.3"))
+    f = f + chk("semver gte", semver_satisfies("0.1.102", ">=0.1.100"))
+
+    if f == 0 {
+        print("UUID_SEMVER_TEST_ALL_PASS")
+    }
+    return f
+}
