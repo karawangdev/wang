@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26`).
+
+## [0.1.26] - 2026-12-30
+- **Hand-assembled `__rt_i64_to_str` on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`29/29` CI):**
+  - Added `__rt_i64_to_str` to both `x64_emit_rt_helpers` (Linux System V ABI via `__x64_alloc`) and `emit_windows_x86_64_pe` (MS x64 ABI via `__win_alloc`), using unsigned `div r10` so `0`, negatives, `INT64_MAX`, and `INT64_MIN` (`-9223372036854775808`) format accurately with zero libc dependency.
+  - Enabled `__rt_i64_to_str` in both x86_64 backend whitelist checks, unlocking `i64_to_str` and interpolated f-strings (`f"n={n}"`, `f"ok={b}"`).
+  - Added `i64_str_rt` parity binary to `.github/workflows/verify-x86_64.yml` (**29/29 Linux ELF64 + 29/29 Windows PE32+**).
 
 ## [0.1.25] - 2026-12-30
 - **SSE2 scalar IEEE-754 `f64` on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`28/28` CI):**

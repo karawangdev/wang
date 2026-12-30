@@ -597,6 +597,22 @@ jobs:
           check_elf fns_str /tmp/x64tests/fns_str.wg "branch-yes,branch-no,"
           check_elf fn_ptr /tmp/x64tests/fn_ptr.wg "10,42,12,37,42,"
           check_elf f64_sse2 /tmp/x64tests/f64_sse2.wg "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1,"
+          cat <<'EOF' > /tmp/x64tests/i64_str_rt.wg
+          fn main() -> i64 {
+              print(i64_to_str(0))
+              print(i64_to_str(42))
+              print(i64_to_str(-12345))
+              print(i64_to_str(9223372036854775807))
+              print(i64_to_str(-9223372036854775807 - 1))
+              let n = 7 * 6
+              let b = (1 == 1)
+              print(f"n={n}")
+              print(f"ok={b}")
+              print(f"sum={10 + (-25)}")
+              return 0
+          }
+          EOF
+          check_elf i64_str_rt /tmp/x64tests/i64_str_rt.wg "0,42,-12345,9223372036854775807,-9223372036854775808,n=42,ok=true,sum=-15,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -606,12 +622,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 28/28 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 29/29 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2 i64_str_rt; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -666,7 +682,8 @@ jobs:
             @("str_ops2.exe", "1,0,1,0,0,8,-1,0,107,103,0,0", 0),
             @("fns_str.exe", "branch-yes,branch-no", 0),
             @("fn_ptr.exe", "10,42,12,37,42", 0),
-            @("f64_sse2.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0)
+            @("f64_sse2.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0),
+            @("i64_str_rt.exe", "0,42,-12345,9223372036854775807,-9223372036854775808,n=42,ok=true,sum=-15", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
