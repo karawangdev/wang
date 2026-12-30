@@ -2,7 +2,14 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30`).
+
+## [0.1.30] - 2026-12-30
+- **ARM64 `CMP_EQ/NE x, 0; JMP_Z` → `CBZ`/`CBNZ` branch fusion (`71/71` IR parity):**
+  - Added pre-compare `CBZ`/`CBNZ` lowering in `emit_arm64_code` (handles both `x == 0`/`x != 0` and `0 == x`/`0 != x`, flips `JMP`/`LABEL` loop tails, skips diamond `CSEL` patterns) plus `lf_kd >= 2000` `arm_cbnz` patching.
+  - Verified via `objdump -d` on Apple Silicon: `cmp x12, #0; b.eq` → `cbz x12` and `cmp x14, #0; b.ne` → `cbnz x14`.
+  - Measured on identical source (`tools/wang_ir.wg`): **`553,216 B → 552,352 B` (-864 B / 216 eliminated `cmp #0` instructions)**; `cbz_meas`: `212 B → 204 B`.
+  - Added test #71 (`cbz_fuse`) in `tests/ir_test.sh` (`71/71`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `606,208 B / 0 diffs`).
 
 ## [0.1.29] - 2026-12-30
 - **`windows-arm64` PE32+ dynamic heap & string runtime (`70/70` IR parity):**

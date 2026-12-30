@@ -12619,6 +12619,57 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 let _fcs = ac_emit(st, arm_cset(dr, fc_cond))
                 ra_store_if_spill(st, ra, d, dr)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
+                // Fuse CMP_EQ/NE x, 0; JMP_Z L directly into single CBZ/CBNZ (skipping diamond CSEL patterns)
+                var cbz_done: i64 = 0
+                if (op == "CMP_EQ" || op == "CMP_NE") && k + 1 < icnt {
+                    if sbuf_get(_fop, k + 1) == "JMP_Z" && buf_get(_fa, k + 1) == d && ra_end(ra, d) == k + 1 {
+                        let jz_lbl_c = buf_get(_fb, k + 1)
+                        var is_diam_c: i64 = 0
+                        if k + 6 < icnt && map_get_or(lbl_refs, i64_to_str(jz_lbl_c), 0) == 1 {
+                            let op2 = sbuf_get(_fop, k + 2)
+                            if (op2 == "CONST_I64" || op2 == "COPY") && (sbuf_get(_fop, k + 3) == "JMP" || sbuf_get(_fop, k + 4) == "JMP") {
+                                is_diam_c = 1
+                            }
+                        }
+                        if is_diam_c == 0 {
+                            var cbz_r: i64 = -1
+                            if ra_has_c(ra, b) == 1 && ra_cval(ra, b) == 0 && ra_has_c(ra, a) == 0 {
+                                cbz_r = ra_load(st, ra, a, 9)
+                            } else if ra_has_c(ra, a) == 1 && ra_cval(ra, a) == 0 && ra_has_c(ra, b) == 0 {
+                                cbz_r = ra_load(st, ra, b, 9)
+                            }
+                            if cbz_r >= 0 {
+                                var cbz_nz: i64 = 0
+                                if op == "CMP_EQ" { cbz_nz = 1 }
+                                if k + 3 < icnt && sbuf_get(_fop, k + 2) == "JMP" && sbuf_get(_fop, k + 3) == "LABEL" && buf_get(_fd, k + 3) == jz_lbl_c {
+                                    let lp_lbl_c = buf_get(_fd, k + 2)
+                                    if cbz_nz == 1 {
+                                        let pc = ac_emit(st, arm_cbz(cbz_r, 0))
+                                        push(lf_pc, pc); push(lf_lb, lp_lbl_c); push(lf_kd, 1000 + cbz_r)
+                                    } else {
+                                        let pc = ac_emit(st, arm_cbnz(cbz_r, 0))
+                                        push(lf_pc, pc); push(lf_lb, lp_lbl_c); push(lf_kd, 2000 + cbz_r)
+                                    }
+                                    k = k + 2
+                                } else {
+                                    if cbz_nz == 1 {
+                                        let pc = ac_emit(st, arm_cbnz(cbz_r, 0))
+                                        push(lf_pc, pc); push(lf_lb, jz_lbl_c); push(lf_kd, 2000 + cbz_r)
+                                    } else {
+                                        let pc = ac_emit(st, arm_cbz(cbz_r, 0))
+                                        push(lf_pc, pc); push(lf_lb, jz_lbl_c); push(lf_kd, 1000 + cbz_r)
+                                    }
+                                    k = k + 1
+                                }
+                                cbz_done = 1
+                            }
+                        }
+                    }
+                }
+                if cbz_done == 1 {
+                    k = k + 1
+                    continue
+                }
                 var ar = 9
                 if ra_has_c(ra, a) == 1 {
                     ac_imm64(st, 9, ra_cval(ra, a))
@@ -12959,6 +13010,8 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
             let tpc = map_get_i64(lpc, i64_to_str(lbl))
             if kd == 0 {
                 ac_patch(st, fpc, arm_b(tpc - fpc))
+            } else if kd >= 2000 {
+                ac_patch(st, fpc, arm_cbnz(kd - 2000, tpc - fpc))
             } else if kd >= 1000 {
                 ac_patch(st, fpc, arm_cbz(kd - 1000, tpc - fpc))
             } else {

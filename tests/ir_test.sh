@@ -2061,4 +2061,38 @@ print("wa64_str_rt PE32+ structural check PASS:", len(b), "bytes")
 PY
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 71) ARM64 CMP_EQ/NE x, 0; JMP_Z -> CBZ/CBNZ fusion parity
+cat <<'EOF' > "$TMPD/cbz_fuse.wg"
+fn classify_zero(x: i64) -> i64 {
+    if x == 0 { return 100 }
+    if x != 0 {
+        if 0 == x { return -999 }
+        return x + 1
+    }
+    return -1
+}
+fn sum_until_zero(n: i64) -> i64 {
+    var s: i64 = 0
+    var i: i64 = n
+    while i != 0 {
+        s = s + i
+        i = i - 1
+    }
+    return s
+}
+fn main() -> i64 {
+    print_num(classify_zero(0))
+    print_num(classify_zero(7))
+    print_num(classify_zero(-4))
+    print_num(sum_until_zero(10))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/cbz_fuse.wg" --target=macos-arm64 -o "$TMPD/cbz_fuse.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/cbz_fuse.arm64" >/dev/null 2>&1 || true
+GOT_CBZ=$("$TMPD/cbz_fuse.arm64" | tr '\n' ',')
+WANT_CBZ="100,8,-3,55,"
+test "$GOT_CBZ" = "$WANT_CBZ" || fail "cbz_fuse got [$GOT_CBZ] want [$WANT_CBZ]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
