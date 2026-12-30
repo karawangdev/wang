@@ -748,6 +748,36 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_str_rt.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_str_rt.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/wa64_vec_i64_slice.wg
+          struct Pt { x: i64, y: i64 }
+          enum Box { Num(i64), Empty }
+          fn main() -> i64 {
+              var xs: [i64] = []
+              var i: i64 = 0
+              while i < 12 { push(xs, i * 3); i = i + 1 }
+              xs[0] = 99
+              let last = pop(xs)
+              print_num(len(xs))
+              print_num(xs[0] + xs[10] + last)
+              let p = Pt { x: 10, y: 32 }
+              let b = Box::Num(p.x + p.y)
+              var bv: i64 = 0
+              match b {
+                  Box::Num(v) => { bv = v }
+                  Box::Empty => { bv = -1 }
+              }
+              print_num(bv)
+              print(i64_to_str(0))
+              print(i64_to_str(-9223372036854775807 - 1))
+              print(i64_to_str(9223372036854775807))
+              let s = "KarawangDev"
+              print(s[..8])
+              print(s[8..])
+              print_num(str_len(s[5..3]))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/wa64_vec_i64_slice.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_vec_i64_slice.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -855,7 +885,8 @@ jobs:
             @("bitwise.exe", "1,375,374,-292,9312,-4,96,878082066,7,1,291,291,0,291,291", 0),
             @("args12.exe", "217,1", 0),
             @("fn_ptr.exe", "10,42,12,37,42", 0),
-            @("wa64_str_rt.exe", "Hello, Karawang!,16,1,1,0", 0)
+            @("wa64_str_rt.exe", "Hello, Karawang!,16,1,1,0", 0),
+            @("wa64_vec_i64_slice.exe", "11,162,42,0,-9223372036854775808,9223372036854775807,Karawang,Dev,0", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
