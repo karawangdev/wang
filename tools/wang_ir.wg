@@ -17268,7 +17268,7 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 121); let lfrd_ok = len(code); push(code, 0)
     push(code, 191); code = x64_u32_le(code, 1)
     push(code, 232); let lfrd_ea = len(code); code = x64_u32_le(code, 0)
-    code = x64_patch_rel32(code, lfrd_ea, map_get_i64(fn_off, "__lin_alloc"))
+    code = x64_patch_rel32(code, lfrd_ea, map_get_i64(fn_off, "__x64_alloc"))
     push(code, 233); let lfrd_ret = len(code); code = x64_u32_le(code, 0)
     code[lfrd_ok] = len(code) - (lfrd_ok + 1)
     push(code, 73); push(code, 137); push(code, 196)                 // r12 = fd
@@ -17288,7 +17288,7 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 15); push(code, 5)
     push(code, 73); push(code, 141); push(code, 125); push(code, 1)  // lea rdi, [r13+1]
     push(code, 232); let lfrd_al = len(code); code = x64_u32_le(code, 0)
-    code = x64_patch_rel32(code, lfrd_al, map_get_i64(fn_off, "__lin_alloc"))
+    code = x64_patch_rel32(code, lfrd_al, map_get_i64(fn_off, "__x64_alloc"))
     push(code, 73); push(code, 137); push(code, 198)                 // r14 = buf
     push(code, 69); push(code, 49); push(code, 255)                  // r15 = got (0)
     let lfrd_lp = len(code)
