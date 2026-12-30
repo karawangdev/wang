@@ -858,6 +858,24 @@ jobs:
           EOF
           /tmp/wang_ir /tmp/x64tests/fs_read_time_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_read_time_win.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/stdin_env_lin.wg --target=windows-x86_64 -o /tmp/pe_out/stdin_env_win.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/proc_cat_win.wg
+          fn main() -> i64 {
+              let o1 = proc_run("echo Karawang_OK")
+              let c1 = proc_last_code()
+              let _o2 = proc_run("exit /b 5")
+              let c2 = proc_last_code()
+              let p = "wg_win_cat_test.txt"
+              let _w = fs_write(p, "CAT_OK")
+              let ok_c = fs_cat(p)
+              let _rm = fs_remove(p)
+              print(o1)
+              print_num(c1)
+              print_num(c2)
+              print_num(ok_c)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/proc_cat_win.wg --target=windows-x86_64 -o /tmp/pe_out/proc_cat_win.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1052,6 +1070,14 @@ jobs:
           Write-Host "stdin_env_win.exe -> rc=$seRc out='$seOut'"
           if ($seRc -ne 0 -or $seOut -ne "Karawang,,hello stdin") {
             throw "stdin_env_win.exe failed: rc=$seRc out='$seOut'"
+          }
+          $pass++
+          $pcRaw = & ".\pe_out\proc_cat_win.exe"
+          $pcRc = $LASTEXITCODE
+          $pcOut = (($pcRaw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Write-Host "proc_cat_win.exe -> rc=$pcRc out='$pcOut'"
+          if ($pcRc -ne 0 -or $pcOut -ne "CAT_OKKarawang_OK,0,5,1") {
+            throw "proc_cat_win.exe failed: rc=$pcRc out='$pcOut'"
           }
           $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
