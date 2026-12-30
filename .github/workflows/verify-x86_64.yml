@@ -769,6 +769,23 @@ jobs:
           }
           EOF
           check_elf map_sort_x64 /tmp/x64tests/map_sort_x64.wg "23,24,1,51,v20,77,1,0,-10,42,alpha,beta,mid,zeta,"
+          # stdin + env_get raw Linux syscalls
+          cat <<'EOF' > /tmp/x64tests/stdin_env_lin.wg
+          fn main() -> i64 {
+              let v = env_get("WG_TEST_KEY")
+              let m = env_get("WG_NO_SUCH_KEY")
+              let s = str_trim(read_all_stdin())
+              print(v)
+              print(m)
+              print(s)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/stdin_env_lin.wg --target=linux-x86_64 -o /tmp/x64tests/stdin_env_lin_elf >/dev/null
+          chmod +x /tmp/x64tests/stdin_env_lin_elf
+          SE_OUT="$(printf '  hello stdin\n' | WG_TEST_KEY=Karawang /tmp/x64tests/stdin_env_lin_elf | tr '\n' ',')"
+          test "$SE_OUT" = "Karawang,,hello stdin," || { echo "FAIL linux-x86_64 stdin_env_lin: got '$SE_OUT'" >&2; exit 1; }
+          echo "PASS linux-x86_64 stdin_env_lin"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -778,7 +795,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 37/37 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 38/38 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |

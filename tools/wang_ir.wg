@@ -17469,6 +17469,71 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 72); push(code, 1); push(code, 248)                   // add rax, rdi
     push(code, 72); push(code, 131); push(code, 196); push(code, 16) // add rsp, 16
     push(code, 195)
+
+    // __rt_read_all_stdin() -> rax (reads fd 0 up to 1MB-1 into NUL-terminated heap buf)
+    map_set_i64(fn_off, "__rt_read_all_stdin", len(code))
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85)   // push r12; push r13
+    push(code, 191); code = x64_u32_le(code, 1048576)                // mov edi, 1048576
+    push(code, 232); let lrs_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lrs_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 73); push(code, 137); push(code, 196)                 // mov r12, rax
+    push(code, 69); push(code, 49); push(code, 237)                  // xor r13d, r13d
+    let lrs_lp = len(code)
+    push(code, 186); code = x64_u32_le(code, 1048575)                // mov edx, 1048575
+    push(code, 76); push(code, 41); push(code, 234)                  // sub rdx, r13
+    let lrs_d1 = len(code); push(code, 126); push(code, 0)           // jle done
+    push(code, 49); push(code, 255)                                  // xor edi, edi (stdin=0)
+    push(code, 75); push(code, 141); push(code, 52); push(code, 44)  // lea rsi, [r12+r13]
+    push(code, 49); push(code, 192)                                  // xor eax, eax (SYS_read=0)
+    push(code, 15); push(code, 5)                                    // syscall
+    push(code, 72); push(code, 133); push(code, 192)                 // test rax, rax
+    let lrs_d2 = len(code); push(code, 126); push(code, 0)           // jle done
+    push(code, 73); push(code, 1); push(code, 197)                   // add r13, rax
+    push(code, 235); push(code, 256 - ((len(code) + 1) - lrs_lp))    // jmp loop
+    let lrs_dn = len(code)
+    code[lrs_d1 + 1] = lrs_dn - (lrs_d1 + 2)
+    code[lrs_d2 + 1] = lrs_dn - (lrs_d2 + 2)
+    push(code, 67); push(code, 198); push(code, 4); push(code, 44); push(code, 0) // mov byte [r12+r13], 0
+    push(code, 76); push(code, 137); push(code, 224)                 // mov rax, r12
+    push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+    // __rt_env_get(rdi = key) -> rax (scans envp @ 0x420020; "" if missing)
+    map_set_i64(fn_off, "__rt_env_get", len(code))
+    push(code, 72); push(code, 133); push(code, 255)                 // test rdi, rdi
+    let leg_m1 = len(code); push(code, 116); push(code, 0)           // je miss
+    push(code, 72); push(code, 139); push(code, 52); push(code, 37); code = x64_u32_le(code, 4325408) // mov rsi, [0x420020]
+    push(code, 72); push(code, 133); push(code, 246)                 // test rsi, rsi
+    let leg_m2 = len(code); push(code, 116); push(code, 0)           // je miss
+    let leg_out = len(code)
+    push(code, 72); push(code, 139); push(code, 22)                  // mov rdx, [rsi]
+    push(code, 72); push(code, 133); push(code, 210)                 // test rdx, rdx
+    let leg_m3 = len(code); push(code, 116); push(code, 0)           // je miss
+    push(code, 49); push(code, 201)                                  // xor ecx, ecx
+    let leg_cmp = len(code)
+    push(code, 15); push(code, 182); push(code, 4); push(code, 15)   // movzx eax, byte [rdi+rcx]
+    push(code, 132); push(code, 192)                                 // test al, al
+    let leg_ek = len(code); push(code, 116); push(code, 0)           // je endkey
+    push(code, 58); push(code, 4); push(code, 10)                    // cmp al, byte [rdx+rcx]
+    let leg_n1 = len(code); push(code, 117); push(code, 0)           // jne next
+    push(code, 72); push(code, 255); push(code, 193)                 // inc rcx
+    push(code, 235); push(code, 256 - ((len(code) + 1) - leg_cmp))
+    code[leg_ek + 1] = len(code) - (leg_ek + 2)
+    push(code, 128); push(code, 60); push(code, 10); push(code, 61)  // cmp byte [rdx+rcx], '='
+    let leg_n2 = len(code); push(code, 117); push(code, 0)           // jne next
+    push(code, 72); push(code, 141); push(code, 68); push(code, 10); push(code, 1) // lea rax, [rdx+rcx+1]
+    push(code, 195)
+    let leg_nx = len(code)
+    code[leg_n1 + 1] = leg_nx - (leg_n1 + 2)
+    code[leg_n2 + 1] = leg_nx - (leg_n2 + 2)
+    push(code, 72); push(code, 131); push(code, 198); push(code, 8)  // add rsi, 8
+    push(code, 235); push(code, 256 - ((len(code) + 1) - leg_out))
+    let leg_ms = len(code)
+    code[leg_m1 + 1] = leg_ms - (leg_m1 + 2)
+    code[leg_m2 + 1] = leg_ms - (leg_m2 + 2)
+    code[leg_m3 + 1] = leg_ms - (leg_m3 + 2)
+    push(code, 191); code = x64_u32_le(code, 1)                      // mov edi, 1
+    push(code, 233); let leg_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, leg_al, map_get_i64(fn_off, "__x64_alloc"))
     return code
 }
 
@@ -17484,8 +17549,8 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" {
-                        fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec ops supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" {
+                        fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/fs/time/stdin/env ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -17502,12 +17567,15 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
     var fxt: [str] = fx_tgt
     let fn_off = map_new()
 
-    // _start: (if use_rt, save argc/argv @ 0x420010/0x420018); call main; mov rdi, rax; mov eax, 60; syscall
+    // _start: (if use_rt, save argc/argv/envp @ 0x420010/0x420018/0x420020); call main; mov rdi, rax; mov eax, 60; syscall
     if use_rt == 1 {
         push(code, 72); push(code, 139); push(code, 4); push(code, 36)
         push(code, 72); push(code, 137); push(code, 4); push(code, 37); code = x64_u32_le(code, 4325392)
         push(code, 72); push(code, 141); push(code, 68); push(code, 36); push(code, 8)
         push(code, 72); push(code, 137); push(code, 4); push(code, 37); code = x64_u32_le(code, 4325400)
+        push(code, 72); push(code, 139); push(code, 4); push(code, 36)
+        push(code, 72); push(code, 141); push(code, 68); push(code, 196); push(code, 16)
+        push(code, 72); push(code, 137); push(code, 4); push(code, 37); code = x64_u32_le(code, 4325408)
     }
     push(code, 232)
     push(fxp, len(code))
