@@ -972,6 +972,10 @@ jobs:
           EOF
           /tmp/wang_ir /tmp/x64tests/proc_cat_win.wg --target=windows-x86_64 -o /tmp/pe_out/proc_cat_win.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/sse2_sr.wg --target=windows-x86_64 -o /tmp/pe_out/sse2_sr.exe >/dev/null
+          /tmp/wang_ir tests/http_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_test.exe >/dev/null
+          /tmp/wang_ir tests/codec_test.wg --target=windows-x86_64 -o /tmp/pe_out/codec_test.exe >/dev/null
+          /tmp/wang_ir tests/csv_test.wg --target=windows-x86_64 -o /tmp/pe_out/csv_test.exe >/dev/null
+          /tmp/wang_ir tests/sha256_test.wg --target=windows-x86_64 -o /tmp/pe_out/sha256_test.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1231,6 +1235,46 @@ jobs:
           if ($srRc -ne 0 -or $srOut -ne "1234567,1234560,1234567,-1234570,1233031,500,505068") {
             throw "sse2_sr.exe failed: rc=$srRc out='$srOut'"
           }
+          $pass++
+          foreach ($pair in @(@("codec_test.exe","CODEC_TEST_ALL_PASS"),@("csv_test.exe","CSV_TEST_ALL_PASS"),@("sha256_test.exe","SHA256_TEST_ALL_PASS"))) {
+            $exe = ".\pe_out\$($pair[0])"
+            $out = ((& $exe | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+            Write-Host "$($pair[0]) -> rc=$LASTEXITCODE out='$out'"
+            if ($LASTEXITCODE -ne 0 -or $out -ne $pair[1]) { throw "$($pair[0]) failed: $out" }
+            $pass++
+          }
+          python - .\pe_out\http_test.exe @'
+          import http.server, subprocess, sys, threading
+          class H(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_GET(self):
+                  if self.path == "/ping":
+                      b = b"pong-wang"
+                      self.send_response(200); self.send_header("X-Wang", "wave11")
+                      self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+                  elif self.path == "/chunked":
+                      self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+                      for ch in (b"hello-", b"chunked-", b"world"):
+                          self.wfile.write(f"{len(ch):x}\r\n".encode() + ch + b"\r\n")
+                      self.wfile.write(b"0\r\n\r\n")
+                  else:
+                      b = b"nope"
+                      self.send_response(404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length", "0"))
+                  body = b"ECHO:" + self.rfile.read(n)
+                  self.send_response(201); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+          srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+          port = str(srv.server_address[1])
+          t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+          try:
+              out = subprocess.check_output([sys.argv[1], port], text=True).strip()
+              assert out == "HTTP_TEST_ALL_PASS", f"win-x64 http got {out!r}"
+          finally:
+              srv.shutdown()
+          '@
+          if ($LASTEXITCODE -ne 0) { throw "win-x64 http_test.exe failed" }
+          Write-Host "PASS windows-x86_64 ws2_32 net_tcp_http"
           $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
 

@@ -14565,7 +14565,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_fs_count_lines" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_fs_count_lines" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -15918,9 +15918,227 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         push(code, arm_add_sp(16))
         push(code, arm_ldp_fp_lr_post())
         push(code, arm_ret())
-    }
 
-    // __win_a64_get_str(x0 = str_id) -> x0 OR __win_a64_print_str(x0 = str_id)
+        // Win32 ARM64 HeapAlloc arena stubs (returns 0 safely)
+        map_set_i64(fn_pc, "__rt_arena_mark", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+        map_set_i64(fn_pc, "__rt_arena_reset", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+        map_set_i64(fn_pc, "__rt_arena_used", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+
+        // __rt_net_tcp_connect(x0 = host_ipv4, x1 = port) -> x0 (SOCKET or -1) via ws2_32.dll
+        // IAT slots: 1144=WSAStartup, 1152=socket, 1160=connect, 1168=send, 1176=recv, 1184=closesocket, 1280=wg_wsa_inited
+        map_set_i64(fn_pc, "__rt_net_tcp_connect", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(464)) // [sp+0..15]=sockaddr_in, [sp+16]=host, [sp+24]=port/fd, [sp+32..447]=WSADATA
+        push(code, arm_str_slot(31, 31, 0))
+        push(code, arm_str_slot(31, 31, 1))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_str_slot(1, 31, 3))
+        let wnc_h0 = len(code); push(code, arm_cbz(0, 0))
+        push(code, arm_cmp_imm(1, 1))
+        let wnc_p1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(9, 65535))
+        push(code, arm_cmp_reg(1, 9))
+        let wnc_p2 = len(code); push(code, arm_b_cond(12, 0))
+        // Lazy WSAStartup(0x0202, sp+32) if [wg_wsa_inited] == 0
+        push(iat_pc, len(code)); push(iat_off, 1280); push(code, 2415919120); push(code, 4181721104)
+        let wnc_wi = len(code); push(code, arm_cbnz(16, 0))
+        push(code, arm_movz(0, 514))          // MAKEWORD(2,2) = 0x0202
+        push(code, arm_add_imm(1, 31, 32))    // &wsaData
+        push(iat_pc, len(code)); push(iat_off, 1144); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)                // blr x16 (WSAStartup)
+        let wnc_wf = len(code); push(code, arm_cbnz(0, 0))
+        // Set wg_wsa_inited (@ +1280) = 1
+        push(code, arm_movz(9, 1))
+        push(rc_pc, len(code)); push(code, 2415919120); push(code, arm_str_slot(9, 16, 160))
+        let wnc_ws_done = len(code)
+        code[wnc_wi] = arm_cbnz(16, wnc_ws_done - wnc_wi)
+        // Reload x0=host, x1=port
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, arm_ldr_slot(1, 31, 3))
+        // sockaddr_in: family=2 LE at [sp+0], port BE at [sp+2..3]
+        push(code, arm_movz(9, 2)); push(code, arm_movz(10, 0)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(15, 8)); push(code, arm_lsrv(9, 1, 15))
+        push(code, arm_movz(10, 2)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(10, 3)); push(code, arm_strb_idx(1, 31, 10))
+        // Parse IPv4 dotted-quad into [sp+4..7]
+        push(code, arm_movz(11, 0)); push(code, arm_movz(12, 0)); push(code, arm_movz(15, 10))
+        let wnc_olp = len(code)
+        push(code, arm_movz(13, 0)); push(code, arm_movz(14, 0))
+        let wnc_dlp = len(code)
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(9, 48))
+        let wnc_d1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 57))
+        let wnc_d2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_sub_imm(9, 9, 48))
+        push(code, arm_mul_reg(13, 13, 15))
+        push(code, arm_add_reg(13, 13, 9))
+        push(code, arm_cmp_imm(13, 255))
+        let wnc_ov = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_add_imm(14, 14, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_b(wnc_dlp - len(code)))
+        let wnc_de = len(code)
+        code[wnc_d1] = arm_b_cond(11, wnc_de - wnc_d1)
+        code[wnc_d2] = arm_b_cond(12, wnc_de - wnc_d2)
+        let wnc_nd = len(code); push(code, arm_cbz(14, 0))
+        push(code, arm_add_imm(10, 12, 4)); push(code, arm_strb_idx(13, 31, 10))
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(12, 3))
+        let wnc_lst = len(code); push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(9, 46))
+        let wnc_dot = len(code); push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(11, 11, 1)); push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wnc_olp - len(code)))
+        let wnc_nul_pc = len(code)
+        code[wnc_lst] = arm_b_cond(0, wnc_nul_pc - wnc_lst)
+        push(code, arm_cmp_imm(9, 0))
+        let wnc_nn = len(code); push(code, arm_b_cond(1, 0))
+        // socket(AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6)
+        push(code, arm_movz(0, 2)); push(code, arm_movz(1, 1)); push(code, arm_movz(2, 6))
+        push(iat_pc, len(code)); push(iat_off, 1152); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_cmp_imm(0, 0))
+        let wnc_sf = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 3))    // save fd
+        push(code, arm_add_imm(1, 31, 0))     // &sockaddr_in
+        push(code, arm_movz(2, 16))
+        push(iat_pc, len(code)); push(iat_off, 1160); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnc_cf = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_ldr_slot(0, 31, 3))
+        let wnc_ok = len(code); push(code, arm_b(0))
+        let wnc_cf_pc = len(code)
+        code[wnc_cf] = arm_cbnz(0, wnc_cf_pc - wnc_cf)
+        push(code, arm_ldr_slot(0, 31, 3))
+        push(iat_pc, len(code)); push(iat_off, 1184); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnc_fail = len(code)
+        code[wnc_h0] = arm_cbz(0, wnc_fail - wnc_h0)
+        code[wnc_p1] = arm_b_cond(11, wnc_fail - wnc_p1)
+        code[wnc_p2] = arm_b_cond(12, wnc_fail - wnc_p2)
+        code[wnc_wf] = arm_cbnz(0, wnc_fail - wnc_wf)
+        code[wnc_ov] = arm_b_cond(12, wnc_fail - wnc_ov)
+        code[wnc_nd] = arm_cbz(14, wnc_fail - wnc_nd)
+        code[wnc_dot] = arm_b_cond(1, wnc_fail - wnc_dot)
+        code[wnc_nn] = arm_b_cond(1, wnc_fail - wnc_nn)
+        code[wnc_sf] = arm_b_cond(11, wnc_fail - wnc_sf)
+        push(code, arm_movn_hw(0, 0, 0)) // -1
+        code[wnc_ok] = arm_b(len(code) - wnc_ok)
+        push(code, arm_add_sp(464))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_send(x0 = fd, x1 = data) -> x0 (bytes or -1)
+        map_set_i64(fn_pc, "__rt_net_tcp_send", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_cmp_reg(0, 31))
+        let wns_f1 = len(code); push(code, arm_b_cond(11, 0))
+        let wns_f2 = len(code); push(code, arm_cbz(1, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(1, 31, 1))
+        push(code, arm_mov_reg(0, 1))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2)) // rem
+        push(code, arm_str_slot(31, 31, 3)) // total
+        let wns_lp = len(code)
+        push(code, arm_ldr_slot(2, 31, 2))
+        let wns_ok = len(code); push(code, arm_cbz(2, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(1, 31, 1))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1168); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        // sign-extend 32-bit int return (w0 -> x0)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_cmp_imm(0, 0))
+        let wns_f3 = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_ldr_slot(9, 31, 1)); push(code, arm_add_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 1))
+        push(code, arm_ldr_slot(9, 31, 2)); push(code, arm_sub_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 2))
+        push(code, arm_ldr_slot(9, 31, 3)); push(code, arm_add_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 3))
+        push(code, arm_b(wns_lp - len(code)))
+        code[wns_ok] = arm_cbz(2, len(code) - wns_ok)
+        push(code, arm_ldr_slot(0, 31, 3))
+        let wns_dn = len(code); push(code, arm_b(0))
+        let wns_fail = len(code)
+        code[wns_f1] = arm_b_cond(11, wns_fail - wns_f1)
+        code[wns_f2] = arm_cbz(1, wns_fail - wns_f2)
+        code[wns_f3] = arm_b_cond(13, wns_fail - wns_f3)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wns_dn] = arm_b(len(code) - wns_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_recv(x0 = fd, x1 = max_bytes) -> x0 (buf or "")
+        map_set_i64(fn_pc, "__rt_net_tcp_recv", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_cmp_reg(0, 31))
+        let wnr_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_cmp_imm(1, 1))
+        let wnr_lo = len(code); push(code, arm_b_cond(10, 0))
+        push(code, arm_movz(1, 4096))
+        code[wnr_lo] = arm_b_cond(10, len(code) - wnr_lo)
+        push(code, arm_movz(9, 1)); push(code, arm_lsl_imm(9, 9, 16))
+        push(code, arm_cmp_reg(1, 9))
+        let wnr_hi = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_mov_reg(1, 9))
+        code[wnr_hi] = arm_b_cond(13, len(code) - wnr_hi)
+        push(code, arm_str_slot(1, 31, 1))
+        push(code, arm_add_imm(0, 1, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_mov_reg(1, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(2, 31, 1))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1176); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_cmp_imm(0, 0))
+        let wnr_e2 = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_ldr_slot(9, 31, 2))
+        push(code, arm_strb_idx(31, 9, 0))
+        push(code, arm_mov_reg(0, 9))
+        let wnr_dn = len(code); push(code, arm_b(0))
+        let wnr_emp = len(code)
+        code[wnr_e1] = arm_b_cond(11, wnr_emp - wnr_e1)
+        code[wnr_e2] = arm_b_cond(13, wnr_emp - wnr_e2)
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wnr_dn] = arm_b(len(code) - wnr_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_close(x0 = fd) -> x0 (0 ok, -1 err)
+        map_set_i64(fn_pc, "__rt_net_tcp_close", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_cmp_reg(0, 31))
+        let wsc_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(iat_pc, len(code)); push(iat_off, 1184); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wsc_e2 = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(0, 0))
+        let wsc_dn = len(code); push(code, arm_b(0))
+        let wsc_fail = len(code)
+        code[wsc_e1] = arm_b_cond(11, wsc_fail - wsc_e1)
+        code[wsc_e2] = arm_cbnz(0, wsc_fail - wsc_e2)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wsc_dn] = arm_b(len(code) - wsc_dn)
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+    }
     let sc = map_get_i64(ir, "str_cnt")
     if use_rt == 1 && sc > 0 {
         map_set_i64(fn_pc, "__win_a64_get_str", len(code))
@@ -16225,7 +16443,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     let idata_rva = 4096 + text_vsz
     let idata_raw_off = 512 + text_raw_sz
     let reloc_rva = idata_rva + 4096
-    let reloc_raw_off = idata_raw_off + 1024
+    let reloc_raw_off = idata_raw_off + 2048
     let size_of_image = reloc_rva + 4096
 
     // Patch string table ADRP + ADD
@@ -16274,7 +16492,7 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 523)
     push(wb, 14); push(wb, 0)
     wb = emit_u32_le(wb, text_raw_sz)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
     wb = emit_u32_le(wb, 4096)          // BaseOfCode
@@ -16294,8 +16512,8 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
     wb = emit_zeros(wb, 8)              // Dir 0: Export
-    wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
-    wb = emit_u32_le(wb, 40)
+    wb = emit_u32_le(wb, idata_rva + 1024) // Dir 1: Import (kernel32.dll + ws2_32.dll + null = 60B)
+    wb = emit_u32_le(wb, 60)
     wb = emit_zeros(wb, 8 * 3)          // Dir 2..4
     wb = emit_u32_le(wb, reloc_rva)     // Dir 5: Base Relocation Table
     wb = emit_u32_le(wb, 12)
@@ -16313,9 +16531,9 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, 1610612768)
     // Section 2: .idata
     wb = emit_ascii_pad(wb, ".idata", 8)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, idata_rva)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, idata_raw_off)
     wb = emit_zeros(wb, 12)
     wb = emit_u32_le(wb, 3221225536)
@@ -16407,6 +16625,40 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WaitForSingleObject", 20) // +738
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetExitCodeProcess", 20) // +760
     wb = emit_zeros(wb, 1024 - (len(wb) - idata_raw_off))
+    // +1024: IMAGE_IMPORT_DESCRIPTOR array (kernel32.dll, ws2_32.dll, NULL = 60B)
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 392)
+    wb = emit_u32_le(wb, idata_rva + 216)
+    wb = emit_u32_le(wb, idata_rva + 1088)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 1200)
+    wb = emit_u32_le(wb, idata_rva + 1144)
+    wb = emit_zeros(wb, 24)
+    // +1088: ws2_32.dll ILT (56B)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    // +1144: ws2_32.dll IAT (56B)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_ascii_pad(wb, "ws2_32.dll", 16) // +1200..+1215
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WSAStartup", 12) // +1216
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "socket", 8) // +1230
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "connect", 8) // +1240
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "send", 6) // +1250
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "recv", 6) // +1258
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "closesocket", 12) // +1266
+    wb = emit_zeros(wb, 2048 - (len(wb) - idata_raw_off))
     // .reloc payload (empty 12B block: PageRVA=0x1000, BlockSize=12, 2x IMAGE_REL_BASED_ABSOLUTE)
     wb = emit_u32_le(wb, 4096)
     wb = emit_u32_le(wb, 12)
@@ -20243,7 +20495,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -21517,6 +21769,218 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         code = x64_patch_rel32(code, wpr_ex, len(code))
         push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 128)
         push(code, 65); push(code, 95); push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // Win32 x86_64 HeapAlloc arena stubs (returns 0 safely)
+        map_set_i64(fn_off, "__rt_arena_mark", len(code))
+        push(code, 49); push(code, 192); push(code, 195)
+        map_set_i64(fn_off, "__rt_arena_reset", len(code))
+        push(code, 49); push(code, 192); push(code, 195)
+        map_set_i64(fn_off, "__rt_arena_used", len(code))
+        push(code, 49); push(code, 192); push(code, 195)
+
+        // __rt_net_tcp_connect(rcx = host_ipv4, rdx = port) -> rax (SOCKET or -1) via ws2_32.dll
+        // IAT slots: 1144=WSAStartup, 1152=socket, 1160=connect, 1168=send, 1176=recv, 1184=closesocket, 1280=wg_wsa_inited
+        map_set_i64(fn_off, "__rt_net_tcp_connect", len(code))
+        push(code, 65); push(code, 84) // push r12 (rsp%16==0)
+        push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, 480) // sub rsp, 480 ([rsp+0..31]=shadow, [rsp+32..47]=sockaddr_in, [rsp+48]=host, [rsp+56]=port/fd, [rsp+64..471]=WSADATA)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 137); push(code, 76); push(code, 36); push(code, 48) // save host
+        push(code, 72); push(code, 137); push(code, 84); push(code, 36); push(code, 56) // save port
+        push(code, 72); push(code, 133); push(code, 201) // test rcx, rcx
+        push(code, 15); push(code, 132); let wxnc_f1 = len(code); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 131); push(code, 250); push(code, 1) // cmp rdx, 1
+        push(code, 15); push(code, 140); let wxnc_f2 = len(code); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 129); push(code, 250); code = x64_u32_le(code, 65535)
+        push(code, 15); push(code, 143); let wxnc_f3 = len(code); code = x64_u32_le(code, 0)
+        // Lazy WSAStartup(0x0202, rsp+64)
+        push(code, 72); push(code, 139); push(code, 5); push(iat_pos, len(code)); push(iat_off, 1280); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 133); push(code, 192)
+        let wxnc_wi = len(code); push(code, 117); push(code, 0) // jnz wsa_ok
+        push(code, 185); code = x64_u32_le(code, 514) // mov ecx, 0x0202
+        push(code, 72); push(code, 141); push(code, 84); push(code, 36); push(code, 64) // lea rdx, [rsp+64]
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1144); code = x64_u32_le(code, 0) // WSAStartup
+        push(code, 133); push(code, 192) // test eax, eax
+        push(code, 15); push(code, 133); let wxnc_wf = len(code); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, 1)
+        push(code, 72); push(code, 137); push(code, 5); push(iat_pos, len(code)); push(iat_off, 1280); code = x64_u32_le(code, 0)
+        code[wxnc_wi + 1] = len(code) - (wxnc_wi + 2)
+        // Reload host/port
+        push(code, 72); push(code, 139); push(code, 76); push(code, 36); push(code, 48)
+        push(code, 72); push(code, 139); push(code, 84); push(code, 36); push(code, 56)
+        // sockaddr_in @ [rsp+32]
+        push(code, 198); push(code, 68); push(code, 36); push(code, 32); push(code, 2) // family = AF_INET(2)
+        push(code, 137); push(code, 208) // mov eax, edx
+        push(code, 193); push(code, 232); push(code, 8) // shr eax, 8
+        push(code, 136); push(code, 68); push(code, 36); push(code, 34) // [rsp+34] = hi
+        push(code, 136); push(code, 84); push(code, 36); push(code, 35) // [rsp+35] = lo
+        // Parse IPv4 dotted-quad into [rsp+36..39]
+        push(code, 73); push(code, 137); push(code, 204) // mov r12, rcx
+        push(code, 49); push(code, 201) // xor ecx, ecx (oct=0)
+        let wxnc_oct = len(code)
+        push(code, 49); push(code, 192) // val=0
+        push(code, 49); push(code, 210) // ndig=0
+        let wxnc_dig = len(code)
+        push(code, 65); push(code, 15); push(code, 182); push(code, 52); push(code, 36) // movzx esi, byte [r12]
+        push(code, 131); push(code, 238); push(code, 48)
+        push(code, 131); push(code, 254); push(code, 9)
+        let wxnc_de = len(code); push(code, 119); push(code, 0)
+        push(code, 107); push(code, 192); push(code, 10)
+        push(code, 1); push(code, 240)
+        push(code, 61); code = x64_u32_le(code, 255)
+        push(code, 15); push(code, 135); let wxnc_f4 = len(code); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 194)
+        push(code, 73); push(code, 255); push(code, 196)
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wxnc_dig))
+        code[wxnc_de + 1] = len(code) - (wxnc_de + 2)
+        push(code, 133); push(code, 210)
+        push(code, 15); push(code, 132); let wxnc_f5 = len(code); code = x64_u32_le(code, 0)
+        push(code, 136); push(code, 68); push(code, 12); push(code, 36) // mov [rsp+rcx+36], al
+        push(code, 65); push(code, 15); push(code, 182); push(code, 52); push(code, 36)
+        push(code, 131); push(code, 249); push(code, 3)
+        let wxnc_lst = len(code); push(code, 116); push(code, 0)
+        push(code, 131); push(code, 254); push(code, 46)
+        push(code, 15); push(code, 133); let wxnc_f6 = len(code); code = x64_u32_le(code, 0)
+        push(code, 73); push(code, 255); push(code, 196)
+        push(code, 255); push(code, 193)
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wxnc_oct))
+        code[wxnc_lst + 1] = len(code) - (wxnc_lst + 2)
+        push(code, 133); push(code, 246)
+        push(code, 15); push(code, 133); let wxnc_f7 = len(code); code = x64_u32_le(code, 0)
+        // socket(2, 1, 6)
+        push(code, 185); code = x64_u32_le(code, 2)
+        push(code, 186); code = x64_u32_le(code, 1)
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 6)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1152); code = x64_u32_le(code, 0) // socket
+        push(code, 72); push(code, 133); push(code, 192)
+        push(code, 15); push(code, 136); let wxnc_f8 = len(code); code = x64_u32_le(code, 0)
+        push(code, 73); push(code, 137); push(code, 196) // r12 = fd
+        // connect(fd, rsp+32, 16)
+        push(code, 76); push(code, 137); push(code, 225) // rcx = r12
+        push(code, 72); push(code, 141); push(code, 84); push(code, 36); push(code, 32) // rdx = rsp+32
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 16)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1160); code = x64_u32_le(code, 0) // connect
+        push(code, 133); push(code, 192)
+        let wxnc_cf = len(code); push(code, 117); push(code, 0)
+        push(code, 76); push(code, 137); push(code, 224)
+        let wxnc_ok = len(code); push(code, 235); push(code, 0)
+        code[wxnc_cf + 1] = len(code) - (wxnc_cf + 2)
+        push(code, 76); push(code, 137); push(code, 225)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1184); code = x64_u32_le(code, 0) // closesocket
+        let wxnc_fail = len(code)
+        code = x64_patch_rel32(code, wxnc_f1, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f2, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f3, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_wf, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f4, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f5, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f6, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f7, wxnc_fail)
+        code = x64_patch_rel32(code, wxnc_f8, wxnc_fail)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+        code[wxnc_ok + 1] = len(code) - (wxnc_ok + 2)
+        push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 480)
+        push(code, 65); push(code, 92); push(code, 195)
+
+        // __rt_net_tcp_send(rcx = fd, rdx = data) -> rax (bytes or -1)
+        map_set_i64(fn_off, "__rt_net_tcp_send", len(code))
+        push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86); push(code, 65); push(code, 87)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40) // shadow + align
+        push(code, 72); push(code, 133); push(code, 201)
+        let wxns_f1 = len(code); push(code, 120); push(code, 0)
+        push(code, 72); push(code, 133); push(code, 210)
+        let wxns_f2 = len(code); push(code, 116); push(code, 0)
+        push(code, 73); push(code, 137); push(code, 204) // r12 = fd
+        push(code, 73); push(code, 137); push(code, 213) // r13 = data
+        push(code, 72); push(code, 137); push(code, 209) // rcx = data
+        push(code, 232); let wxns_sl = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wxns_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 73); push(code, 137); push(code, 198) // r14 = rem
+        push(code, 69); push(code, 49); push(code, 255)  // r15 = total
+        let wxns_lp = len(code)
+        push(code, 77); push(code, 133); push(code, 246)
+        let wxns_ok = len(code); push(code, 126); push(code, 0)
+        push(code, 76); push(code, 137); push(code, 225) // rcx = r12
+        push(code, 76); push(code, 137); push(code, 234) // rdx = r13
+        push(code, 77); push(code, 137); push(code, 240) // r8  = r14
+        push(code, 69); push(code, 49); push(code, 201)  // r9d = 0
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1168); code = x64_u32_le(code, 0) // send
+        push(code, 72); push(code, 99); push(code, 192)  // movsxd rax, eax
+        push(code, 72); push(code, 133); push(code, 192)
+        let wxns_f3 = len(code); push(code, 126); push(code, 0)
+        push(code, 73); push(code, 1); push(code, 197)
+        push(code, 73); push(code, 41); push(code, 198)
+        push(code, 73); push(code, 1); push(code, 199)
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wxns_lp))
+        code[wxns_ok + 1] = len(code) - (wxns_ok + 2)
+        push(code, 76); push(code, 137); push(code, 248)
+        let wxns_dn = len(code); push(code, 235); push(code, 0)
+        let wxns_fl = len(code)
+        code[wxns_f1 + 1] = wxns_fl - (wxns_f1 + 2)
+        code[wxns_f2 + 1] = wxns_fl - (wxns_f2 + 2)
+        code[wxns_f3 + 1] = wxns_fl - (wxns_f3 + 2)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+        code[wxns_dn + 1] = len(code) - (wxns_dn + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 95); push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+        // __rt_net_tcp_recv(rcx = fd, rdx = max_bytes) -> rax (buf or "")
+        map_set_i64(fn_off, "__rt_net_tcp_recv", len(code))
+        push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 32)
+        push(code, 72); push(code, 133); push(code, 201)
+        let wxnr_e1 = len(code); push(code, 120); push(code, 0)
+        push(code, 73); push(code, 137); push(code, 204) // r12 = fd
+        push(code, 72); push(code, 131); push(code, 250); push(code, 1)
+        let wxnr_lo = len(code); push(code, 125); push(code, 0)
+        push(code, 186); code = x64_u32_le(code, 4096)
+        code[wxnr_lo + 1] = len(code) - (wxnr_lo + 2)
+        push(code, 72); push(code, 129); push(code, 250); code = x64_u32_le(code, 65536)
+        let wxnr_hi = len(code); push(code, 126); push(code, 0)
+        push(code, 186); code = x64_u32_le(code, 65536)
+        code[wxnr_hi + 1] = len(code) - (wxnr_hi + 2)
+        push(code, 73); push(code, 137); push(code, 213) // r13 = max_bytes
+        push(code, 72); push(code, 141); push(code, 74); push(code, 1) // lea rcx, [rdx+1]
+        push(code, 232); let wxnr_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wxnr_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 198) // r14 = buf
+        push(code, 76); push(code, 137); push(code, 225) // rcx = r12
+        push(code, 76); push(code, 137); push(code, 242) // rdx = r14
+        push(code, 77); push(code, 137); push(code, 232) // r8  = r13
+        push(code, 69); push(code, 49); push(code, 201)  // r9d = 0
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1176); code = x64_u32_le(code, 0) // recv
+        push(code, 72); push(code, 99); push(code, 192)  // movsxd rax, eax
+        push(code, 72); push(code, 133); push(code, 192)
+        let wxnr_e2 = len(code); push(code, 126); push(code, 0)
+        push(code, 65); push(code, 198); push(code, 4); push(code, 6); push(code, 0) // mov byte [r14+rax], 0 (REX.B=0x41!)
+        push(code, 76); push(code, 137); push(code, 240)
+        let wxnr_dn = len(code); push(code, 235); push(code, 0)
+        let wxnr_emp = len(code)
+        code[wxnr_e1 + 1] = wxnr_emp - (wxnr_e1 + 2)
+        code[wxnr_e2 + 1] = wxnr_emp - (wxnr_e2 + 2)
+        push(code, 185); code = x64_u32_le(code, 1)
+        push(code, 232); let wxnr_a2 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wxnr_a2, map_get_i64(fn_off, "__win_alloc"))
+        code[wxnr_dn + 1] = len(code) - (wxnr_dn + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 32)
+        push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
+
+        // __rt_net_tcp_close(rcx = fd) -> rax (0 ok, -1 err)
+        map_set_i64(fn_off, "__rt_net_tcp_close", len(code))
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40)
+        push(code, 72); push(code, 133); push(code, 201)
+        let wxcl_f1 = len(code); push(code, 120); push(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1184); code = x64_u32_le(code, 0) // closesocket
+        push(code, 133); push(code, 192)
+        let wxcl_f2 = len(code); push(code, 117); push(code, 0)
+        push(code, 49); push(code, 192)
+        let wxcl_ok = len(code); push(code, 235); push(code, 0)
+        let wxcl_fl = len(code)
+        code[wxcl_f1 + 1] = wxcl_fl - (wxcl_f1 + 2)
+        code[wxcl_f2 + 1] = wxcl_fl - (wxcl_f2 + 2)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+        code[wxcl_ok + 1] = len(code) - (wxcl_ok + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)
@@ -21873,7 +22337,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 523)
     push(wb, 14); push(wb, 0)
     wb = emit_u32_le(wb, text_raw_sz)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
     wb = emit_u32_le(wb, 4096)          // BaseOfCode
@@ -21893,8 +22357,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
     wb = emit_zeros(wb, 8)              // Dir 0: Export
-    wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
-    wb = emit_u32_le(wb, 40)
+    wb = emit_u32_le(wb, idata_rva + 1024) // Dir 1: Import (kernel32.dll + ws2_32.dll + null = 60B)
+    wb = emit_u32_le(wb, 60)
     wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
     wb = emit_u32_le(wb, idata_rva + 216) // Dir 12: IAT (21 entries + null = 176B)
     wb = emit_u32_le(wb, 176)
@@ -21909,9 +22373,9 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, 1610612768)
     // Section 2: .idata
     wb = emit_ascii_pad(wb, ".idata", 8)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, idata_rva)
-    wb = emit_u32_le(wb, 1024)
+    wb = emit_u32_le(wb, 2048)
     wb = emit_u32_le(wb, idata_raw_off)
     wb = emit_zeros(wb, 12)
     wb = emit_u32_le(wb, 3221225536)
@@ -21994,6 +22458,40 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WaitForSingleObject", 20) // +738..+759
     wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetExitCodeProcess", 20) // +760..+781
     wb = emit_zeros(wb, 1024 - (len(wb) - idata_raw_off))
+    // +1024: IMAGE_IMPORT_DESCRIPTOR array (kernel32.dll, ws2_32.dll, NULL = 60B)
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 392)
+    wb = emit_u32_le(wb, idata_rva + 216)
+    wb = emit_u32_le(wb, idata_rva + 1088)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 1200)
+    wb = emit_u32_le(wb, idata_rva + 1144)
+    wb = emit_zeros(wb, 24)
+    // +1088: ws2_32.dll ILT (56B)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    // +1144: ws2_32.dll IAT (56B)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_ascii_pad(wb, "ws2_32.dll", 16) // +1200..+1215
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WSAStartup", 12) // +1216
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "socket", 8) // +1230
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "connect", 8) // +1240
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "send", 6) // +1250
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "recv", 6) // +1258
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "closesocket", 12) // +1266
+    wb = emit_zeros(wb, 2048 - (len(wb) - idata_raw_off))
     if !fs_write_bytes(out_path, wb) {
         fail_msg("failed to write " + out_path)
     }

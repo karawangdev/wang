@@ -1478,8 +1478,9 @@ def chk_pe(path, machine, req):
     size_img = struct.unpack_from("<I", b, opt+56)[0]
     idata_rva = struct.unpack_from("<I", b, opt+112+8)[0]
     iat_rva = struct.unpack_from("<I", b, opt+112+12*8)[0]
-    want_img = idata_rva + (8192 if machine == 0xAA64 else 4096)
-    assert idata_rva >= 0x2000 and iat_rva > idata_rva and size_img == want_img, (path, hex(idata_rva), hex(iat_rva), hex(size_img))
+    idata_sec_rva = idata_rva & ~0xFFF
+    want_img = idata_sec_rva + (8192 if machine == 0xAA64 else 4096)
+    assert idata_rva >= 0x2000 and iat_rva >= idata_sec_rva and size_img == want_img, (path, hex(idata_rva), hex(iat_rva), hex(size_img))
     for s in req:
         assert s in b, (path, s)
 chk_pe(sys.argv[2], 0x8664, [b"kernel32.dll", b"ExitProcess", b"GetProcessHeap", b"HeapAlloc"])
