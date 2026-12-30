@@ -1,0 +1,361 @@
+// tools/wang_lsp.wg — Pure-Wang stdio JSON-RPC 2.0 Language Server Protocol (LSP) server.
+// Reuses std/json.wg (RFC 8259 parser/builder) for protocol messages.
+// Supports: initialize, didOpen, didChange, didSave (publishDiagnostics via wangc check --json),
+//           hover, definition (cross-import), completion (builtins + local symbols),
+//           documentSymbol, shutdown, exit.
+
+import "../std/json.wg"
+
+fn _lsp_send(payload: str) -> void {
+    // LSP requires exact Content-Length byte framing with CRLF separator.
+    let frame = "Content-Length: " + i64_to_str(str_len(payload)) + "\r\n\r\n" + payload
+    let _w = stdout_write_raw(frame)
+}
+
+fn _lsp_read_msg() -> str {
+    var content_len: i64 = -1
+    var got_any = false
+    while true {
+        let ln = stdin_read_line()
+        if str_len(ln) == 0 {
+            if !got_any { return "" }
+            break
+        }
+        got_any = true
+        let tr = str_trim(ln)
+        if str_len(tr) == 0 { break }
+        if str_starts_with(str_lower(tr), "content-length:") {
+            content_len = str_to_i64(str_trim(str_sub(tr, 15, str_len(tr))))
+        }
+    }
+    if content_len <= 0 { return "" }
+    return stdin_read_n(content_len)
+}
+
+fn _lsp_uri_to_path(uri: str) -> str {
+    if str_starts_with(uri, "file://") {
+        return str_sub(uri, 7, str_len(uri))
+    }
+    return uri
+}
+
+fn _lsp_path_to_uri(p: str) -> str {
+    if str_starts_with(p, "file://") { return p }
+    return "file://" + p
+}
+
+fn _lsp_is_ident(c: i64) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn _lsp_word_at(text: str, target_line: i64, target_col: i64) -> str {
+    let lines = str_split(text, "\n")
+    if target_line < 0 || target_line >= len(lines) { return "" }
+    let ln = lines[target_line]
+    let n = str_len(ln)
+    if n == 0 { return "" }
+    var col = target_col
+    if col >= n { col = n - 1 }
+    if col < 0 { col = 0 }
+    if !_lsp_is_ident(str_byte(ln, col)) && col > 0 && _lsp_is_ident(str_byte(ln, col - 1)) {
+        col = col - 1
+    }
+    if !_lsp_is_ident(str_byte(ln, col)) { return "" }
+    var s = col
+    while s > 0 && _lsp_is_ident(str_byte(ln, s - 1)) { s = s - 1 }
+    var e = col
+    while e < n && _lsp_is_ident(str_byte(ln, e)) { e = e + 1 }
+    return str_sub(ln, s, e)
+}
+
+fn _lsp_builtin_sig(name: str) -> str {
+    if name == "print" { return "fn print(val: i64|f64|bool|str) -> void" }
+    if name == "eprint" { return "fn eprint(val: i64|f64|bool|str) -> void" }
+    if name == "print_num" { return "fn print_num(n: i64) -> void" }
+    if name == "len" { return "fn len(xs: str|[T]) -> i64" }
+    if name == "str_len" { return "fn str_len(s: str) -> i64" }
+    if name == "str_sub" { return "fn str_sub(s: str, lo: i64, hi: i64) -> str" }
+    if name == "str_byte" { return "fn str_byte(s: str, i: i64) -> i64" }
+    if name == "str_split" { return "fn str_split(s: str, sep: str) -> [str]" }
+    if name == "str_join" { return "fn str_join(xs: [str], sep: str) -> str" }
+    if name == "str_trim" { return "fn str_trim(s: str) -> str" }
+    if name == "str_contains" { return "fn str_contains(s: str, sub: str) -> bool" }
+    if name == "str_starts_with" { return "fn str_starts_with(s: str, pfx: str) -> bool" }
+    if name == "str_ends_with" { return "fn str_ends_with(s: str, sfx: str) -> bool" }
+    if name == "map_new" { return "fn map_new() -> i64" }
+    if name == "map_del" { return "fn map_del(id: i64, key: str) -> bool" }
+    if name == "fs_read" { return "fn fs_read(path: str) -> str" }
+    if name == "fs_write" { return "fn fs_write(path: str, data: str) -> bool" }
+    if name == "fs_exists" { return "fn fs_exists(path: str) -> bool" }
+    if name == "json_parse" { return "fn json_parse(src: str) -> i64  // std/json.wg (RFC 8259)" }
+    if name == "json_stringify" { return "fn json_stringify(doc: i64, id: i64) -> str  // std/json.wg" }
+    if name == "json_path" { return "fn json_path(doc: i64, path: str) -> i64  // std/json.wg" }
+    if name == "regex_match" { return "fn regex_match(pat: str, text: str) -> bool  // std/regex.wg (Thompson NFA)" }
+    if name == "regex_find" { return "fn regex_find(pat: str, text: str) -> str  // std/regex.wg" }
+    if name == "regex_replace" { return "fn regex_replace(pat: str, text: str, repl: str) -> str  // std/regex.wg" }
+    if name == "net_tcp_connect" { return "fn net_tcp_connect(host: str, port: i64) -> i64" }
+    if name == "net_tcp_send" { return "fn net_tcp_send(fd: i64, data: str) -> i64" }
+    if name == "net_tcp_recv" { return "fn net_tcp_recv(fd: i64, max_bytes: i64) -> str" }
+    if name == "net_tcp_close" { return "fn net_tcp_close(fd: i64) -> i64" }
+    if name == "http_client_get" { return "fn http_client_get(url: str) -> str  // std/http.wg" }
+    if name == "http_client_post" { return "fn http_client_post(url: str, body: str, ctype: str) -> str  // std/http.wg" }
+    return ""
+}
+
+fn _lsp_collect_imports(path: str, text: str) -> [str] {
+    var out: [str] = []
+    let dir = path_dir(path)
+    let lines = str_split(text, "\n")
+    var i: i64 = 0
+    while i < len(lines) {
+        let ln = str_trim(lines[i])
+        if str_starts_with(ln, "import ") {
+            let q1 = str_index_of(ln, "\"")
+            if q1 >= 0 {
+                let rest = str_sub(ln, q1 + 1, str_len(ln))
+                let q2 = str_index_of(rest, "\"")
+                if q2 >= 0 {
+                    let rel = str_sub(rest, 0, q2)
+                    var full = rel
+                    if str_starts_with(rel, "./") {
+                        full = path_join(dir, str_sub(rel, 2, str_len(rel)))
+                    } else if !str_starts_with(rel, "/") {
+                        full = path_join(dir, rel)
+                    }
+                    push(out, full)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Searches `text` for fn/struct/enum declaration of `sym`. Returns line (0-based) or -1.
+fn _lsp_find_decl_line(text: str, sym: str) -> i64 {
+    let lines = str_split(text, "\n")
+    var i: i64 = 0
+    while i < len(lines) {
+        let tr = str_trim(lines[i])
+        if str_starts_with(tr, "fn " + sym + "(") || str_starts_with(tr, "fn " + sym + " ") || str_starts_with(tr, "struct " + sym + " ") || str_starts_with(tr, "struct " + sym + "{") || str_starts_with(tr, "enum " + sym + " ") || str_starts_with(tr, "enum " + sym + "{") {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn _lsp_decl_sig_in_text(text: str, sym: str) -> str {
+    let lno = _lsp_find_decl_line(text, sym)
+    if lno < 0 { return "" }
+    let lines = str_split(text, "\n")
+    return str_trim(lines[lno])
+}
+
+fn _lsp_symbols_json(text: str) -> str {
+    let lines = str_split(text, "\n")
+    var items: [str] = []
+    var i: i64 = 0
+    while i < len(lines) {
+        let tr = str_trim(lines[i])
+        var kind: i64 = 0
+        var name = ""
+        if str_starts_with(tr, "fn ") {
+            kind = 12
+            let rest = str_sub(tr, 3, str_len(tr))
+            let p = str_index_of(rest, "(")
+            if p > 0 { name = str_trim(str_sub(rest, 0, p)) }
+        } else if str_starts_with(tr, "struct ") {
+            kind = 23
+            let rest = str_sub(tr, 7, str_len(tr))
+            var p = str_index_of(rest, "{")
+            let sp = str_index_of(rest, " ")
+            if sp > 0 && (p < 0 || sp < p) { p = sp }
+            if p > 0 { name = str_trim(str_sub(rest, 0, p)) }
+        } else if str_starts_with(tr, "enum ") {
+            kind = 10
+            let rest = str_sub(tr, 5, str_len(tr))
+            var p = str_index_of(rest, "{")
+            let sp = str_index_of(rest, " ")
+            if sp > 0 && (p < 0 || sp < p) { p = sp }
+            if p > 0 { name = str_trim(str_sub(rest, 0, p)) }
+        }
+        if str_len(name) > 0 {
+            let ls = i64_to_str(i)
+            push(items, "{\"name\":" + json_quote(name) + ",\"kind\":" + i64_to_str(kind) + ",\"range\":{\"start\":{\"line\":" + ls + ",\"character\":0},\"end\":{\"line\":" + ls + ",\"character\":" + i64_to_str(str_len(tr)) + "}},\"selectionRange\":{\"start\":{\"line\":" + ls + ",\"character\":0},\"end\":{\"line\":" + ls + ",\"character\":" + i64_to_str(str_len(name)) + "}}}")
+        }
+        i = i + 1
+    }
+    return "[" + str_join(items, ",") + "]"
+}
+
+fn _lsp_completions_json(text: str) -> str {
+    let builtins = ["fn", "let", "var", "if", "else", "while", "for", "return", "struct", "enum", "impl", "match", "defer", "import", "print", "eprint", "print_num", "assert", "len", "push", "str_len", "str_sub", "str_byte", "str_split", "str_join", "str_trim", "str_contains", "str_starts_with", "str_ends_with", "str_replace", "i64_to_str", "str_to_i64", "map_new", "map_get_str", "map_set_str", "map_get_i64", "map_set_i64", "map_has", "map_del", "fs_read", "fs_write", "fs_exists", "json_parse", "json_stringify", "json_path", "regex_match", "regex_find", "regex_replace", "net_tcp_connect", "net_tcp_send", "net_tcp_recv", "net_tcp_close", "http_client_get", "http_client_post"]
+    var items: [str] = []
+    var i: i64 = 0
+    while i < len(builtins) {
+        push(items, "{\"label\":" + json_quote(builtins[i]) + ",\"kind\":3}")
+        i = i + 1
+    }
+    let lines = str_split(text, "\n")
+    var li: i64 = 0
+    while li < len(lines) {
+        let tr = str_trim(lines[li])
+        if str_starts_with(tr, "fn ") {
+            let rest = str_sub(tr, 3, str_len(tr))
+            let p = str_index_of(rest, "(")
+            if p > 0 {
+                let nm = str_trim(str_sub(rest, 0, p))
+                push(items, "{\"label\":" + json_quote(nm) + ",\"kind\":3}")
+            }
+        }
+        li = li + 1
+    }
+    return "[" + str_join(items, ",") + "]"
+}
+
+fn _lsp_publish_diag(uri: str) -> void {
+    let path = _lsp_uri_to_path(uri)
+    if !fs_exists(path) { return }
+    let home = env_get("HOME")
+    var wc = "wangc"
+    if fs_exists("./wangc") { wc = "./wangc" }
+    else if str_len(home) > 0 && fs_exists(home + "/.local/bin/wangc") { wc = home + "/.local/bin/wangc" }
+    let out = proc_capture(shell_quote(wc) + " check --json " + shell_quote(path) + " 2>/dev/null")
+    let doc = json_parse(out)
+    var diags: [str] = []
+    if json_ok(doc) {
+        let errs = json_path(doc, "errors")
+        if errs >= 0 {
+            let cnt = json_len(doc, errs)
+            var i: i64 = 0
+            while i < cnt {
+                let e = json_at(doc, errs, i)
+                var line = json_as_i64(doc, json_get_node(doc, e, "line")) - 1
+                var col = json_as_i64(doc, json_get_node(doc, e, "col")) - 1
+                if line < 0 { line = 0 }
+                if col < 0 { col = 0 }
+                let code = json_as_str(doc, json_get_node(doc, e, "code"))
+                let msg = json_as_str(doc, json_get_node(doc, e, "msg"))
+                push(diags, "{\"range\":{\"start\":{\"line\":" + i64_to_str(line) + ",\"character\":" + i64_to_str(col) + "},\"end\":{\"line\":" + i64_to_str(line) + ",\"character\":" + i64_to_str(col + 1) + "}},\"severity\":1,\"code\":" + json_quote(code) + ",\"source\":\"wangc\",\"message\":" + json_quote(msg) + "}")
+                i = i + 1
+            }
+        }
+    }
+    _lsp_send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + json_quote(uri) + ",\"diagnostics\":[" + str_join(diags, ",") + "]}}")
+}
+
+fn main() -> i64 {
+    let docs = map_new()
+    var running = true
+    var shutting_down = false
+    while running {
+        let body = _lsp_read_msg()
+        if str_len(body) == 0 { break }
+        let msg = json_parse(body)
+        if !json_ok(msg) { continue }
+        let method = json_as_str(msg, json_path(msg, "method"))
+        let id_node = json_path(msg, "id")
+        var id_json = "null"
+        if id_node >= 0 { id_json = json_stringify(msg, id_node) }
+
+        if method == "initialize" {
+            let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.80\"}}}")
+        } else if method == "shutdown" {
+            shutting_down = true
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
+        } else if method == "exit" {
+            running = false
+        } else if method == "textDocument/didOpen" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let text = json_as_str(msg, json_path(msg, "params.textDocument.text"))
+            map_set_str(docs, uri, text)
+            _lsp_publish_diag(uri)
+        } else if method == "textDocument/didChange" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let ch = json_path(msg, "params.contentChanges.0.text")
+            if ch >= 0 { map_set_str(docs, uri, json_as_str(msg, ch)) }
+        } else if method == "textDocument/didSave" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let path = _lsp_uri_to_path(uri)
+            if fs_exists(path) { map_set_str(docs, uri, fs_read(path)) }
+            _lsp_publish_diag(uri)
+        } else if method == "textDocument/documentSymbol" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            var text = map_get_str(docs, uri)
+            if str_len(text) == 0 && fs_exists(_lsp_uri_to_path(uri)) {
+                text = fs_read(_lsp_uri_to_path(uri))
+            }
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":" + _lsp_symbols_json(text) + "}")
+        } else if method == "textDocument/completion" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let text = map_get_str(docs, uri)
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":" + _lsp_completions_json(text) + "}")
+        } else if method == "textDocument/hover" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let line = json_as_i64(msg, json_path(msg, "params.position.line"))
+            let col = json_as_i64(msg, json_path(msg, "params.position.character"))
+            let text = map_get_str(docs, uri)
+            let word = _lsp_word_at(text, line, col)
+            var sig = _lsp_builtin_sig(word)
+            if str_len(sig) == 0 && str_len(word) > 0 {
+                sig = _lsp_decl_sig_in_text(text, word)
+            }
+            if str_len(sig) == 0 && str_len(word) > 0 {
+                let imps = _lsp_collect_imports(_lsp_uri_to_path(uri), text)
+                var ii: i64 = 0
+                while ii < len(imps) && str_len(sig) == 0 {
+                    if fs_exists(imps[ii]) {
+                        sig = _lsp_decl_sig_in_text(fs_read(imps[ii]), word)
+                    }
+                    ii = ii + 1
+                }
+            }
+            if str_len(sig) > 0 {
+                let md = "```wang\n" + sig + "\n```"
+                _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":" + json_quote(md) + "}}}")
+            } else {
+                _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
+            }
+        } else if method == "textDocument/definition" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let line = json_as_i64(msg, json_path(msg, "params.position.line"))
+            let col = json_as_i64(msg, json_path(msg, "params.position.character"))
+            let text = map_get_str(docs, uri)
+            let word = _lsp_word_at(text, line, col)
+            var found_uri = ""
+            var found_line: i64 = -1
+            if str_len(word) > 0 {
+                let lno = _lsp_find_decl_line(text, word)
+                if lno >= 0 {
+                    found_uri = uri
+                    found_line = lno
+                } else {
+                    let imps = _lsp_collect_imports(_lsp_uri_to_path(uri), text)
+                    var ii: i64 = 0
+                    while ii < len(imps) && found_line < 0 {
+                        if fs_exists(imps[ii]) {
+                            let imp_l = _lsp_find_decl_line(fs_read(imps[ii]), word)
+                            if imp_l >= 0 {
+                                found_uri = _lsp_path_to_uri(imps[ii])
+                                found_line = imp_l
+                            }
+                        }
+                        ii = ii + 1
+                    }
+                }
+            }
+            if found_line >= 0 {
+                let ls = i64_to_str(found_line)
+                _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"uri\":" + json_quote(found_uri) + ",\"range\":{\"start\":{\"line\":" + ls + ",\"character\":0},\"end\":{\"line\":" + ls + ",\"character\":1}}}}")
+            } else {
+                _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
+            }
+        } else if id_node >= 0 {
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
+        }
+    }
+    if shutting_down { return 0 }
+    return 0
+}

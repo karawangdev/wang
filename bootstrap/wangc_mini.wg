@@ -173,7 +173,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
+    return name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -243,6 +243,9 @@ fn c_builtin_name(name: str) -> str {
     if name == "net_tcp_send" { return "wgs_net_tcp_send" }
     if name == "net_tcp_recv" { return "wgs_net_tcp_recv" }
     if name == "net_tcp_close" { return "wg_net_tcp_close" }
+    if name == "stdin_read_line" { return "wgs_stdin_read_line" }
+    if name == "stdin_read_n" { return "wgs_stdin_read_n" }
+    if name == "stdout_write_raw" { return "wgs_stdout_write_raw" }
     if name == "sleep_ms" { return "wg_sleep_ms" }
     if name == "poll_ctrl_c" { return "wg_poll_ctrl_c" }
     if name == "pty_open" { return "wgs_pty_open" }
@@ -3368,7 +3371,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" || ct == "json_get_path" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
-                            if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
@@ -3576,7 +3579,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" || tt == "json_get_path" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
-                if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
+                if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
@@ -4312,6 +4315,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE long long wgs_net_tcp_connect(WgStr h, long long p) { return wg_net_tcp_connect(wg_cstr(h), p); }")
         push(out, "WG_INLINE long long wgs_net_tcp_send(long long fd, WgStr d) { return wg_net_tcp_send(fd, wg_cstr(d)); }")
         push(out, "WG_INLINE WgStr wgs_net_tcp_recv(long long fd, long long m) { return wg_from_cstr(wg_net_tcp_recv(fd, m)); }")
+        push(out, "static const char *wg_stdin_read_line(void) { char buf[4096]; if (!fgets(buf, sizeof(buf), stdin)) return \"\"; size_t n = strlen(buf); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }")
+        push(out, "static const char *wg_stdin_read_n(long long n) { if (n <= 0) return \"\"; if (n > 16777216) n = 16777216; char *o = (char *)wg_alloc((size_t)n + 1); size_t got = 0; while (got < (size_t)n) { size_t r = fread(o + got, 1, (size_t)n - got, stdin); if (r == 0) break; got += r; } o[got] = '\\0'; return o; }")
+        push(out, "static long long wg_stdout_write_raw(const char *s) { if (!s) return 0; size_t l = strlen(s); size_t w = fwrite(s, 1, l, stdout); fflush(stdout); return (long long)w; }")
+        push(out, "WG_INLINE WgStr wgs_stdin_read_line(void) { return wg_from_cstr(wg_stdin_read_line()); }")
+        push(out, "WG_INLINE WgStr wgs_stdin_read_n(long long n) { return wg_from_cstr(wg_stdin_read_n(n)); }")
+        push(out, "WG_INLINE long long wgs_stdout_write_raw(WgStr s) { return wg_stdout_write_raw(wg_cstr(s)); }")
     }
     if u_str_extra {
         push(out, "static WgVecStr wg_str_split(WgStr s, WgStr sep) { WgVecStr v = {0}; if (WG_UNLIKELY(!s.ptr)) return v; if (WG_UNLIKELY(!sep.ptr || sep.len == 0)) { wg_vec_str_push(&v, s); return v; } size_t sl = (size_t)sep.len; const char *p = s.ptr, *end = s.ptr + s.len; unsigned char f = (unsigned char)sep.ptr[0]; if (WG_LIKELY(sl == 1)) { while (1) { const char *m = (const char *)memchr(p, f, (size_t)(end - p)); if (!m) { wg_vec_str_push(&v, (WgStr){ p, (long long)(end - p) }); break; } wg_vec_str_push(&v, (WgStr){ p, (long long)(m - p) }); p = m + 1; } return v; } while (1) { const char *q = p, *lim = end - sl + 1; const char *h = NULL; while (q < lim) { const char *m = (const char *)memchr(q, f, (size_t)(lim - q)); if (!m) break; if (memcmp(m + 1, sep.ptr + 1, sl - 1) == 0) { h = m; break; } q = m + 1; } if (!h) { wg_vec_str_push(&v, (WgStr){ p, (long long)(end - p) }); break; } wg_vec_str_push(&v, (WgStr){ p, (long long)(h - p) }); p = h + sl; } return v; }")
@@ -4861,7 +4870,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.79 (pure-Wang self-hosted)")
+        print("wangc 0.1.80 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
@@ -4945,7 +4954,18 @@ fn main() {
         return
     }
     if src_p == "lsp" {
-        print("Content-Length: 108\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentSymbolProvider\":true}}}")
+        var tool = ""
+        let home = env_get("HOME")
+        if fs_exists("./tools/wang_lsp") {
+            tool = "./tools/wang_lsp"
+        } else if home != "" && fs_exists(home + "/.local/bin/wang_lsp") {
+            tool = home + "/.local/bin/wang_lsp"
+        } else {
+            print("Content-Length: 108\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentSymbolProvider\":true}}}")
+            return
+        }
+        let _lo = proc_system(shell_quote(tool))
+        if proc_last_code() != 0 { os_exit(1) }
         return
     }
     if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "fuzz" || src_p == "emit-c" || src_p == "build" || src_p == "run" {

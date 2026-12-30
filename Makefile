@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 install-pkg clean
+.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 install-pkg install-lsp clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -73,6 +73,12 @@ install-pkg: wangc
 	./wangc build --strip tools/wang_pkg.wg -o $(PREFIX)/wang_pkg
 	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_pkg >/dev/null 2>&1 || true
 	@echo "Installed Wang package manager to $(PREFIX)/wang_pkg"
+
+install-lsp: wangc
+	mkdir -p $(PREFIX)
+	./wangc build --strip tools/wang_lsp.wg -o $(PREFIX)/wang_lsp
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_lsp >/dev/null 2>&1 || true
+	@echo "Installed Wang LSP server to $(PREFIX)/wang_lsp"
 
 clean:
 	rm -f wangc wangc.new bootstrap/seed_new.c bootstrap/seed_check.c a.out
