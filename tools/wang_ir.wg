@@ -17555,17 +17555,18 @@ fn x64_sse2_acc(buf: [i64], acc_op: str, dst: i64, src: i64) -> [i64] {
 
 // 128-bit SSE2 (2x i64) pre-loop for canonical shift-combine reduction loops on SysV & MS x86_64.
 // Uses ONLY volatile rax, rcx, rdx, r8 and xmm0-xmm5 (100% ABI-safe on both Linux & Windows x86_64).
-fn x64_sse2_match_iter(f: i64, cmap: i64, pos: i64, icnt: i64, iv_n: i64, acc_n: i64, sh_k: i64, comb_op: str, acc_op: str) -> i64 {
+fn x64_sse2_match_iter(f: i64, defs: i64, cmap: i64, pos: i64, icnt: i64, iv_n: i64, acc_n: i64, sh_k: i64, comb_op: str, acc_op: str) -> i64 {
     if pos + 4 > icnt { return -1 }
     let op0 = f_op(f, pos)
     if op0 != "DIV" && op0 != "SHR" { return -1 }
     let t1 = f_d(f, pos)
     if f_a(f, pos) != iv_n { return -1 }
     let sb = f_b(f, pos)
-    if !map_has(cmap, i64_to_str(sb)) { return -1 }
+    let sbk = i64_to_str(sb)
+    if !map_has(cmap, sbk) || map_get_or(defs, sbk, 0) != 1 { return -1 }
     var k0: i64 = -1
-    if op0 == "DIV" { k0 = pow2_exp(map_get_i64(cmap, i64_to_str(sb))) }
-    else { k0 = map_get_i64(cmap, i64_to_str(sb)) }
+    if op0 == "DIV" { k0 = pow2_exp(map_get_i64(cmap, sbk)) }
+    else { k0 = map_get_i64(cmap, sbk) }
     if k0 < 1 || k0 > 62 || k0 != sh_k { return -1 }
     if f_op(f, pos + 1) != comb_op { return -1 }
     let t2 = f_d(f, pos + 1)
@@ -17580,11 +17581,11 @@ fn x64_sse2_match_iter(f: i64, cmap: i64, pos: i64, icnt: i64, iv_n: i64, acc_n:
     let ab = f_b(f, pos + 2)
     if !((aa == acc_n && ab == t2) || (ab == acc_n && aa == t2)) { return -1 }
     var ip = pos + 3
-    if ip < icnt && f_op(f, ip) == "CONST_I64" && map_has(cmap, i64_to_str(f_d(f, ip))) { ip = ip + 1 }
+    if ip < icnt && f_op(f, ip) == "CONST_I64" && map_has(cmap, i64_to_str(f_d(f, ip))) && map_get_or(defs, i64_to_str(f_d(f, ip)), 0) == 1 { ip = ip + 1 }
     if ip >= icnt || f_op(f, ip) != "ADD" { return -1 }
     if f_d(f, ip) != iv_n || f_a(f, ip) != iv_n { return -1 }
-    let ib = f_b(f, ip)
-    if !map_has(cmap, i64_to_str(ib)) || map_get_i64(cmap, i64_to_str(ib)) != 1 { return -1 }
+    let ibk = i64_to_str(f_b(f, ip))
+    if !map_has(cmap, ibk) || map_get_or(defs, ibk, 0) != 1 || map_get_i64(cmap, ibk) != 1 { return -1 }
     return ip + 1
 }
 
@@ -17612,17 +17613,16 @@ fn x64_try_sse2_shift_reduce(code_in: [i64], ir: i64, f: i64, xra: i64, lbl_refs
             map_set_i64(defs, dk, map_get_or(defs, dk, 0) + 1)
             if cop == "CONST_I64" && map_get_i64(defs, dk) == 1 {
                 map_set_i64(cmap, dk, f_a(f, ci))
-            } else {
-                let _dm = map_del(cmap, dk)
             }
         }
         ci = ci + 1
     }
     let sb = f_b(f, k + 3)
-    if !map_has(cmap, i64_to_str(sb)) { return code_in }
+    let sbk = i64_to_str(sb)
+    if !map_has(cmap, sbk) || map_get_or(defs, sbk, 0) != 1 { return code_in }
     var sh_k: i64 = -1
-    if op0 == "DIV" { sh_k = pow2_exp(map_get_i64(cmap, i64_to_str(sb))) }
-    else { sh_k = map_get_i64(cmap, i64_to_str(sb)) }
+    if op0 == "DIV" { sh_k = pow2_exp(map_get_i64(cmap, sbk)) }
+    else { sh_k = map_get_i64(cmap, sbk) }
     if sh_k < 1 || sh_k > 62 { return code_in }
     let comb_op = f_op(f, k + 4)
     if comb_op != "ADD" && comb_op != "SUB" && comb_op != "BXOR" && comb_op != "BOR" && comb_op != "BAND" { return code_in }
@@ -17630,11 +17630,11 @@ fn x64_try_sse2_shift_reduce(code_in: [i64], ir: i64, f: i64, xra: i64, lbl_refs
     if acc_op != "BXOR" && acc_op != "ADD" { return code_in }
     let acc_n = f_d(f, k + 5)
     if acc_n == iv_n || acc_n == lim_n { return code_in }
-    var cur = x64_sse2_match_iter(f, cmap, k + 3, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
+    var cur = x64_sse2_match_iter(f, defs, cmap, k + 3, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
     if cur < 0 { return code_in }
     var niters: i64 = 1
     while niters < 4 && cur + 2 < icnt && f_op(f, cur) != "JMP" {
-        let nxt = x64_sse2_match_iter(f, cmap, cur, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
+        let nxt = x64_sse2_match_iter(f, defs, cmap, cur, icnt, iv_n, acc_n, sh_k, comb_op, acc_op)
         if nxt < 0 { return code_in }
         cur = nxt
         niters = niters + 1
@@ -17652,7 +17652,7 @@ fn x64_try_sse2_shift_reduce(code_in: [i64], ir: i64, f: i64, xra: i64, lbl_refs
     if k_sub < 0 { k_sub = 0 }
     var out = code_in
     // Load lim -> rcx, iv -> rax
-    if map_has(cmap, i64_to_str(lim_n)) {
+    if map_has(cmap, i64_to_str(lim_n)) && map_get_or(defs, i64_to_str(lim_n), 0) == 1 {
         push(out, 72); push(out, 185); out = x64_i64_le(out, map_get_i64(cmap, i64_to_str(lim_n)))
     } else {
         out = x64_ra_load_rax(out, xra, lim_n)
