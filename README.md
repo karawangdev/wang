@@ -124,14 +124,16 @@ playground/
 
 ### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `74/74` IR parity)
 
+See [`docs/support-matrix.md`](docs/support-matrix.md) for the full evidence-backed capability matrix and [`docs/stability.md`](docs/stability.md) for the versioning & stability policy.
+
 | Target | Format | `examples/` | Status & Verified Capabilities |
 | :--- | :--- | :---: | :--- |
 | `macos-arm64` | Mach-O (zero-`cc`) | **`35/35`** | Full stdlib shims, SWAR 64KB `fs_count_lines`, `f64` scalar FP, `match` guards, generic `impl` dot-methods (`Box[T]`, `Pair[A, B]`), `CBZ`/`CBNZ` fusion, `vec_pop`, tombstone `map_del`, `rmdir` |
 | `c` | ISO C99 (`cc -O2`) | **`35/35`** | Full POSIX/C99 runtime (`args`, `str_*`, `fs_*`, `time_ms`, `env_get`, `proc_run`, `sort_*`, `read_all_stdin`, `vec`/`map`, strict-aliasing-safe `memcpy` `f64`) — up from `5/35` in `v0.1.32` |
+| `linux-x86_64` | ELF64 (zero-`cc`) | **`13/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, CLI `args`, raw `fs_*` syscalls (`read`/`write`/`size`/`append`/`remove`/`count_lines`) + `time_ms` + pure-Wang `str_*` shims (`wcount`, `wcp`, `wtail` native!) — **`36/36` CI** |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`9/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, `GetCommandLineA` CLI `args`, 12-import Win32 `fs_*` + `wcount.exe` native + pure-Wang `str_*` shims — **`35/35` CI** |
 | `wasm` | Raw `.wasm` | **`9/35`** | Full `i64`/`f64` (`reinterpret`), `vec_pop`, `match` guards, generic `impl` dot-methods, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
-| `linux-x86_64` | ELF64 (zero-`cc`) | **`6/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, CLI `args`, raw `fs_*` syscalls + streaming 64KB `fs_count_lines` (`wcount` native!), `FN_ADDR`/`CALL_IND` — **`34/34` CI** |
-| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | **`5/35`** | `i64`, SSE2 `f64`, `vec_*`, `strslice`, `GetCommandLineA` quote-aware CLI `args`, 6-import `.idata`, `HeapAlloc` + string RT, `FN_ADDR`/`CALL_IND` — **`32/32` CI** |
-| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`3/35`** | `DYNAMIC_BASE` (`0x8140`), `.reloc`, OS/Subsys `6.2`, 5-import `.idata` (`GetProcessHeap`/`HeapAlloc`), string RT, `FN_ADDR`/`CALL_IND`, `x18` preserved — **`14/14` real `windows-11-arm` (`10.0.26200.0`) CI** |
+| `windows-arm64` | PE32+ `0xAA64` (zero-`cc`) | **`3/35`** | `DYNAMIC_BASE` (`0x8140`), `.reloc`, OS/Subsys `6.2`, 6-import `.idata` (`GetProcessHeap`/`HeapAlloc`/`GetCommandLineA`), `vec_*`, `INT64_MIN`-safe `i64_to_str`, `strslice`, CLI `args`, `x18` preserved — **`16/16` real `windows-11-arm` (`10.0.26200.0`) CI** |
 | `linux-arm64` | ELF64 (zero-`cc`) | — | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
 | `--jit` | `MAP_JIT` | — | In-memory ARM64 execution (macOS Apple Silicon) |
 
