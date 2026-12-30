@@ -1,0 +1,26 @@
+// tests/http_tls_test.wg — Tests std/http_tls.wg URL parser & live verified HTTPS GET (wangc only).
+import "../std/http_tls.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("https host", https_url_host("https://example.com/a/b") == "example.com")
+    f = f + chk("https port def", https_url_port("https://example.com/a") == 443)
+    f = f + chk("https port custom", https_url_port("https://example.com:8443/x") == 8443)
+    f = f + chk("https path", https_url_path("https://example.com/a?x=1") == "/a?x=1")
+    f = f + chk("refused empty", https_get_raw("https://127.0.0.1:1/") == "")
+    if args_count() >= 2 {
+        let raw = https_get_raw(arg(1))
+        f = f + chk("live status 200", http_status(raw) == 200)
+        f = f + chk("live body non-empty", str_len(http_body(raw)) > 0)
+    }
+    if f == 0 {
+        print("HTTP_TLS_TEST_ALL_PASS")
+    }
+    return f
+}

@@ -1,0 +1,81 @@
+// std/http_tls.wg — Verified HTTPS/1.1 client helper (wangc only).
+// Uses wangc's selective opt-in OpenSSL TLS 1.2/1.3 (SSL_VERIFY_PEER + SNI + hostname check)
+// combined with std/http.wg's pure-Wang URL parser, header lookup & chunked decoder.
+import "./http.wg"
+
+fn _ht_strip_https(url: str) -> str {
+    if str_starts_with(url, "https://") {
+        return str_sub(url, 8, str_len(url))
+    }
+    return _hp_strip_scheme(url)
+}
+
+fn https_url_host(url: str) -> str {
+    let rest = _ht_strip_https(url)
+    let sl = str_index_of(rest, "/")
+    var auth = rest
+    if sl >= 0 { auth = str_sub(rest, 0, sl) }
+    let col = str_index_of(auth, ":")
+    if col >= 0 { return str_sub(auth, 0, col) }
+    return auth
+}
+
+fn https_url_port(url: str) -> i64 {
+    let rest = _ht_strip_https(url)
+    let sl = str_index_of(rest, "/")
+    var auth = rest
+    if sl >= 0 { auth = str_sub(rest, 0, sl) }
+    let col = str_index_of(auth, ":")
+    if col >= 0 {
+        let p = str_sub(auth, col + 1, str_len(auth))
+        if str_len(p) > 0 { return str_to_i64(p) }
+    }
+    return 443
+}
+
+fn https_url_path(url: str) -> str {
+    let rest = _ht_strip_https(url)
+    let sl = str_index_of(rest, "/")
+    if sl >= 0 { return str_sub(rest, sl, str_len(rest)) }
+    return "/"
+}
+
+fn https_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+    let host = https_url_host(url)
+    let port = https_url_port(url)
+    let path = https_url_path(url)
+    let conn = net_tls_connect(host, port)
+    if conn <= 0 { return "" }
+    var req = method + " " + path + " HTTP/1.1\r\n"
+    req = req + "Host: " + host + "\r\n"
+    req = req + "Connection: close\r\n"
+    if str_len(body) > 0 || method == "POST" || method == "PUT" {
+        var ct = content_type
+        if str_len(ct) == 0 { ct = "text/plain" }
+        req = req + "Content-Type: " + ct + "\r\n"
+        req = req + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    }
+    req = req + "\r\n" + body
+    if net_tls_send(conn, req) < 0 {
+        let _c = net_tls_close(conn)
+        return ""
+    }
+    var out = ""
+    var iters: i64 = 0
+    while iters < 256 {
+        let chunk = net_tls_recv(conn, 8192)
+        if str_len(chunk) == 0 { break }
+        out = out + chunk
+        iters = iters + 1
+    }
+    let _cc = net_tls_close(conn)
+    return out
+}
+
+fn https_get_raw(url: str) -> str {
+    return https_request_raw("GET", url, "", "")
+}
+
+fn https_post_raw(url: str, body: str, content_type: str) -> str {
+    return https_request_raw("POST", url, body, content_type)
+}
