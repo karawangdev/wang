@@ -15607,6 +15607,51 @@ fn x64_ra_store_rax(buf: [i64], ra: i64, v: i64) -> [i64] {
     return x64_store_rax_vreg(out, slot)
 }
 
+// SSE2 scalar IEEE-754 double ops (bits in rax/rcx -> result in rax)
+fn x64_emit_fbinop(buf: [i64], op: str) -> [i64] {
+    var out = buf
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 192) // movq xmm0, rax
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 201) // movq xmm1, rcx
+    push(out, 242); push(out, 15)
+    if op == "FADD" { push(out, 88) }       // addsd xmm0, xmm1
+    else if op == "FSUB" { push(out, 92) }  // subsd xmm0, xmm1
+    else if op == "FMUL" { push(out, 89) }  // mulsd xmm0, xmm1
+    else { push(out, 94) }                  // divsd xmm0, xmm1
+    push(out, 193)
+    push(out, 102); push(out, 72); push(out, 15); push(out, 126); push(out, 192) // movq rax, xmm0
+    return out
+}
+
+// NaN-correct SSE2 scalar double comparison (bits in rax/rcx -> 0/1 in rax)
+fn x64_emit_fcmp(buf: [i64], op: str) -> [i64] {
+    var out = buf
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 192) // movq xmm0, rax
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 201) // movq xmm1, rcx
+    if op == "FCMP_LT" || op == "FCMP_LE" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 200) // ucomisd xmm0, xmm1 (swap)
+        push(out, 15)
+        if op == "FCMP_LT" { push(out, 151) } else { push(out, 147) } // seta / setae al
+        push(out, 192)
+    } else if op == "FCMP_GT" || op == "FCMP_GE" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15)
+        if op == "FCMP_GT" { push(out, 151) } else { push(out, 147) } // seta / setae al
+        push(out, 192)
+    } else if op == "FCMP_EQ" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15); push(out, 148); push(out, 192)                 // sete al
+        push(out, 15); push(out, 155); push(out, 193)                 // setnp cl
+        push(out, 32); push(out, 200)                                 // andb cl, al
+    } else {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15); push(out, 149); push(out, 192)                 // setne al
+        push(out, 15); push(out, 154); push(out, 193)                 // setp cl
+        push(out, 8); push(out, 200)                                  // orb cl, al
+    }
+    push(out, 72); push(out, 15); push(out, 182); push(out, 192)      // movzbq al, rax
+    return out
+}
+
 fn x64_emit_push_callee(buf: [i64], nc: i64) -> [i64] {
     var out = buf
     if nc > 0 { push(out, 65); push(out, 84) }
@@ -16292,6 +16337,16 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
                 push(code, 15)
                 push(code, 182)
                 push(code, 192)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                code = x64_emit_fbinop(code, op)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+                code = x64_ra_load_rax(code, xra, a)
+                code = x64_ra_load_rcx(code, xra, b)
+                code = x64_emit_fcmp(code, op)
                 code = x64_ra_store_rax(code, xra, d)
             } else if op == "JMP" {
                 push(code, 233)
@@ -17035,6 +17090,14 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
                 else if op == "CMP_GT" { cc = 159 }
                 push(code, 15); push(code, cc); push(code, 192)
                 push(code, 72); push(code, 15); push(code, 182); push(code, 192)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                code = x64_emit_fbinop(code, op)
+                code = x64_ra_store_rax(code, xra, d)
+            } else if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+                code = x64_ra_load_rax(code, xra, a); code = x64_ra_load_rcx(code, xra, b)
+                code = x64_emit_fcmp(code, op)
                 code = x64_ra_store_rax(code, xra, d)
             } else if op == "JMP" {
                 push(code, 233); push(lfp, len(code)); push(lfl, d); code = x64_u32_le(code, 0)

@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25`).
+
+## [0.1.25] - 2026-12-30
+- **SSE2 scalar IEEE-754 `f64` on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`28/28` CI):**
+  - Added shared `x64_emit_fbinop` (`movq xmm0/xmm1`, `addsd/subsd/mulsd/divsd`, `movq rax, xmm0`) and NaN-correct `x64_emit_fcmp` (`ucomisd` + `sete/setnp/andb`, `setne/setp/orb`, `seta/setae` with operand swap for `<`/`<=`) in `tools/wang_ir.wg`.
+  - Wired `FADD`/`FSUB`/`FMUL`/`FDIV`/`FCMP_EQ/NE/LT/LE/GT/GE` into both `emit_linux_x86_64_elf` and `emit_windows_x86_64_pe`.
+  - Added `f64_sse2` parity binary (arithmetic, comparisons, NaN semantics, loop accumulation, cross-function `f64` returns) to `.github/workflows/verify-x86_64.yml` (**28/28 Linux ELF64 + 28/28 Windows PE32+**).
 
 ## [0.1.24] - 2026-12-30
 - **Streaming 64KB zero-alloc `fs_count_lines` + SWAR ARM64 runtime + `WgVecI64` typedef fix:**
