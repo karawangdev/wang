@@ -1,0 +1,35 @@
+import "../std/cookie.wg"
+import "../std/rate_limit.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let ch = "sid=abc123; theme=dark; empty="
+    f = f + chk("cookie sid", cookie_get(ch, "sid") == "abc123")
+    f = f + chk("cookie theme", cookie_get(ch, "theme") == "dark")
+    f = f + chk("cookie missing", cookie_get(ch, "foo") == "")
+    let sc = cookie_session_header("sid", "tok\r\n;bad", 3600)
+    f = f + chk("cookie sanitize", sc == "sid=tokbad; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax")
+    let cl = cookie_clear_header("sid", "/app")
+    f = f + chk("cookie clear", cl == "sid=; Path=/app; Max-Age=0; HttpOnly; SameSite=Lax")
+
+    let rl = rl_new(2, 1000)
+    f = f + chk("rl 1", rl_allow(rl, "ip1", 100))
+    f = f + chk("rl rem 1", rl_remaining(rl, "ip1", 150) == 1)
+    f = f + chk("rl 2", rl_allow(rl, "ip1", 200))
+    f = f + chk("rl block 3", !rl_allow(rl, "ip1", 300))
+    f = f + chk("rl rem 0", rl_remaining(rl, "ip1", 300) == 0)
+    f = f + chk("rl other key", rl_allow(rl, "ip2", 300))
+    f = f + chk("rl reset after window", rl_allow(rl, "ip1", 1200))
+    f = f + chk("rl rem after reset", rl_remaining(rl, "ip1", 1200) == 1)
+
+    if f == 0 {
+        print("WEB_SEC_TEST_ALL_PASS")
+    }
+    return f
+}

@@ -1,0 +1,55 @@
+// std/rate_limit.wg — Pure-Wang fixed-window per-key rate limiter.
+// Zero OS syscalls (caller passes now_ms from time_ms() or deterministic clock for tests).
+// Works on ALL 8 targets including Windows & WASI.
+
+fn rl_new(max_req: i64, window_ms: i64) -> i64 {
+    let st = map_new()
+    let counts = map_new()
+    let starts = map_new()
+    var mr = max_req
+    if mr < 1 { mr = 1 }
+    var wm = window_ms
+    if wm < 1 { wm = 1000 }
+    map_set_i64(st, "__max__", mr)
+    map_set_i64(st, "__win__", wm)
+    map_set_i64(st, "__counts__", counts)
+    map_set_i64(st, "__starts__", starts)
+    return st
+}
+
+// Check & consume 1 token for `key` at timestamp `now_ms`. Returns true if allowed.
+fn rl_allow(st: i64, key: str, now_ms: i64) -> bool {
+    let mr = map_get_i64(st, "__max__")
+    let wm = map_get_i64(st, "__win__")
+    let counts = map_get_i64(st, "__counts__")
+    let starts = map_get_i64(st, "__starts__")
+    if !map_has(starts, key) {
+        map_set_i64(starts, key, now_ms)
+        map_set_i64(counts, key, 1)
+        return true
+    }
+    let start = map_get_i64(starts, key)
+    if now_ms - start >= wm {
+        map_set_i64(starts, key, now_ms)
+        map_set_i64(counts, key, 1)
+        return true
+    }
+    let c = map_get_i64(counts, key)
+    if c < mr {
+        map_set_i64(counts, key, c + 1)
+        return true
+    }
+    return false
+}
+
+fn rl_remaining(st: i64, key: str, now_ms: i64) -> i64 {
+    let mr = map_get_i64(st, "__max__")
+    let wm = map_get_i64(st, "__win__")
+    let counts = map_get_i64(st, "__counts__")
+    let starts = map_get_i64(st, "__starts__")
+    if !map_has(starts, key) { return mr }
+    if now_ms - map_get_i64(starts, key) >= wm { return mr }
+    let rem = mr - map_get_i64(counts, key)
+    if rem < 0 { return 0 }
+    return rem
+}

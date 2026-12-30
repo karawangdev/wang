@@ -1,0 +1,67 @@
+// std/cookie.wg — Pure-Wang RFC 6265 Cookie header parser & Set-Cookie builder.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+
+// Parse a specific cookie value from a "Cookie: a=1; b=2" header value string.
+fn cookie_get(cookie_header: str, name: str) -> str {
+    if str_len(cookie_header) == 0 || str_len(name) == 0 { return "" }
+    let parts = str_split(cookie_header, ";")
+    var i: i64 = 0
+    while i < len(parts) {
+        let p = str_trim(parts[i])
+        let eq = str_index_of(p, "=")
+        if eq > 0 {
+            let k = str_trim(str_sub(p, 0, eq))
+            if k == name {
+                return str_trim(str_sub(p, eq + 1, str_len(p)))
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn _ck_sanitize(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        // Strip CR, LF, ';' to prevent header/attribute injection.
+        if c != 13 && c != 10 && c != 59 {
+            out = out + str_sub(s, i, i + 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Build a safe Set-Cookie header value with optional Max-Age, Path, HttpOnly, Secure, SameSite.
+fn cookie_set_header(name: str, value: str, path: str, max_age: i64, http_only: bool, secure: bool, same_site: str) -> str {
+    var p = _ck_sanitize(path)
+    if str_len(p) == 0 { p = "/" }
+    var h = _ck_sanitize(name) + "=" + _ck_sanitize(value) + "; Path=" + p
+    if max_age >= 0 {
+        h = h + "; Max-Age=" + i64_to_str(max_age)
+    }
+    if http_only {
+        h = h + "; HttpOnly"
+    }
+    if secure {
+        h = h + "; Secure"
+    }
+    let ss = _ck_sanitize(same_site)
+    if str_len(ss) > 0 {
+        h = h + "; SameSite=" + ss
+    }
+    return h
+}
+
+// Convenience builder for an HttpOnly + Secure + SameSite=Lax session cookie.
+fn cookie_session_header(name: str, token: str, max_age: i64) -> str {
+    return cookie_set_header(name, token, "/", max_age, true, true, "Lax")
+}
+
+// Convenience builder to expire/delete a cookie immediately.
+fn cookie_clear_header(name: str, path: str) -> str {
+    return cookie_set_header(name, "", path, 0, true, false, "Lax")
+}
