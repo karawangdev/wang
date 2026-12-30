@@ -65,8 +65,8 @@ fn main() {
 
 ## CLI Examples (`examples/`)
 
-16 ready-to-build CLI utilities included:
-`wgrep`, `wcount`, `wfind`, `wcsv`, `wtodo`, `wlog`, `wtree`, `wenv`, `wjq`, `wstat`, `wuniq`, `whex`, `wtask`, `wdu`, `wdiff`, and `wrepo`.
+20 ready-to-build `w*` CLI utilities (plus 15 demos/tests and 1 library module — **35/35 runnable examples** compile natively on `wang_ir`):
+`wcat`, `wcount`, `wcp`, `wcsv`, `wdiff`, `wdu`, `wenv`, `wfind`, `wgrep`, `whex`, `wjq`, `wlog`, `wrepo`, `wstat`, `wtail`, `wtask`, `wtodo`, `wtree`, `wuniq`, and `wwhich`.
 
 ## Install
 
@@ -116,10 +116,31 @@ bootstrap/
 ├── seed.c          # Reproducible C99 bootstrap artifact (bit-identical: seed.c == s2.c == s3.c)
 └── verify.sh       # End-to-end fixed-point, fuzz, wgrep, and ARM64 verification
 tools/
-└── wang_ir.wg      # Zero-cc Linear IR multi-target compiler (macos-arm64 Mach-O, linux-arm64 ELF64, MAP_JIT, wasm, linux-x86_64 ELF64, c)
+└── wang_ir.wg      # Zero-cc Linear IR compiler (macos-arm64 Mach-O, linux-arm64 ELF64, windows-arm64 PE32+, linux-x86_64 ELF64, windows-x86_64 PE32+, MAP_JIT, wasm, c)
 playground/
 └── index.html      # Single-file in-browser Wang Linear IR -> WebAssembly playground
 ```
+
+### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `67/67` IR parity)
+
+| Target | Format | Status & Verified Capabilities |
+| :--- | :--- | :--- |
+| `macos-arm64` | Mach-O (zero-`cc`) | Full stdlib shims, `f64` scalar FP, `match` guards, `bool` f-strings, `vec_pop`, tombstone `map_del`, `rmdir`, `35/35` runnable `examples/` |
+| `linux-arm64` | ELF64 (zero-`cc`) | Full IR parity, `unlinkat` `AT_REMOVEDIR` fallback, Linux syscalls |
+| `wasm` | Raw `.wasm` | Full `i64`/`f64` (`reinterpret`), `match` guards, `bool` f-strings, pure-Wang `str_join`/`str_index_of`/`str_upper`/`str_lower` (Node-verified) |
+| `linux-x86_64` | ELF64 (zero-`cc`) | `i64`, `FN_ADDR`/`CALL_IND`, string RT (`strlen`/`streq`/`strcat`/`str_contains`/`str_starts`/`str_ends`/`str_index_of`/`strbyte`) — **27/27 CI** |
+| `windows-x86_64` | PE32+ `.exe` (zero-`cc`) | `i64`, `FN_ADDR`/`CALL_IND`, `HeapAlloc` + string RT (`strlen`/`streq`/`strcat`/`str_contains`/`str_starts`/`str_ends`/`str_index_of`/`strbyte`) — **27/27 CI** |
+| `windows-arm64` | PE32+ (zero-`cc`) | Multi-page emitter (`i64`, bitwise, control flow, `FN_ADDR`/`CALL_IND`, `print`/`print_num`, `x18` preserved) |
+| `--jit` | `MAP_JIT` | In-memory ARM64 execution (macOS Apple Silicon) |
+| `c` | ISO C99 | Strict-aliasing-safe `memcpy` `f64`, full IR parity |
+
+### `wang_ir.wg` Self-Compile Benchmarks (17.5k lines, Apple Silicon, median of 3)
+
+| Release | `s0 --opt` | `s0 --no-opt` | `ns1 --opt` | `ns1 --no-opt` |
+| :--- | :---: | :---: | :---: | :---: |
+| `v0.1.8` baseline | `321.8 ms` | `256.7 ms` | `643.7 ms` | `407.1 ms` |
+| `v0.1.13` (peak speed) | **`188.0 ms`** (min `185.2 ms`) | **`125.1 ms`** | **`505.6 ms`** (min `501.0 ms`) | **`265.7 ms`** |
+| `v0.1.21` (with `f64`/reachability/`match` guards) | `211.8 ms` | `133.0 ms` | `611.0 ms` | `286.1 ms` |
 
 ## Diagnostics
 

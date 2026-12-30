@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22`).
+
+## [0.1.22] - 2026-12-30
+- **Documentation, 8-target backend matrix & verified benchmark refresh:**
+  - Updated `README.md` with the verified **20 `w*` CLI tools** (`35/35` runnable `examples/` native on `wang_ir`), the full **8-target backend matrix** (`macos-arm64`, `linux-arm64`, `windows-arm64`, `linux-x86_64`, `windows-x86_64`, `MAP_JIT`, `wasm`, `c` — `67/67` IR parity & `27/27` Linux/Windows x86_64 CI), and honest `wang_ir.wg` self-compile benchmarks (`v0.1.8` → `v0.1.13` peak `185.2 ms` → `v0.1.21` `211.8 ms`).
+  - Synced `wangc`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `llms.txt`, and `SKILL.md` to `0.1.22`.
 
 ## [0.1.21] - 2026-12-30
 - **Cross-backend IEEE-754 `f64` parity on WASM & C99 (`67/67` IR parity tests):**
