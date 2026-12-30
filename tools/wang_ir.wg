@@ -17278,7 +17278,7 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 184); code = x64_u32_le(code, 8)                      // SYS_lseek
     push(code, 15); push(code, 5)
     push(code, 72); push(code, 133); push(code, 192)
-    push(code, 121); push(code, 3)
+    push(code, 121); push(code, 2)
     push(code, 49); push(code, 192)
     push(code, 73); push(code, 137); push(code, 197)                 // r13 = size (>=0)
     push(code, 76); push(code, 137); push(code, 231)                 // rdi = fd
