@@ -18117,8 +18117,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" {
-                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap/args/fs/time ops supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" {
+                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap/args/fs/time/stdin/env ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -19099,6 +19099,70 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 72); push(code, 41); push(code, 200)                  // sub rax, rcx
         push(code, 72); push(code, 131); push(code, 196); push(code, 40)
         push(code, 195)
+
+        // __rt_read_all_stdin() -> rax (reads STD_INPUT_HANDLE up to 1MB-1 into NUL-terminated heap buf)
+        map_set_i64(fn_off, "__rt_read_all_stdin", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85) // rbx, r12, r13
+        push(code, 72); push(code, 131); push(code, 236); push(code, 64) // sub rsp, 64 (16B-aligned!)
+        push(code, 185); code = x64_u32_le(code, -10)                    // STD_INPUT_HANDLE (-10)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 184); code = x64_u32_le(code, 0) // GetStdHandle
+        push(code, 72); push(code, 137); push(code, 195)                 // mov rbx, rax
+        push(code, 185); code = x64_u32_le(code, 1048576)                // mov ecx, 1048576
+        push(code, 232); let wrs_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wrs_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 196)                 // mov r12, rax
+        push(code, 69); push(code, 49); push(code, 237)                  // xor r13d, r13d
+        push(code, 72); push(code, 133); push(code, 219)                 // test rbx, rbx
+        let wrs_b1 = len(code); push(code, 116); push(code, 0)
+        push(code, 72); push(code, 131); push(code, 251); push(code, 255)// cmp rbx, -1
+        let wrs_b2 = len(code); push(code, 116); push(code, 0)
+        let wrs_lp = len(code)
+        push(code, 73); push(code, 199); push(code, 192); code = x64_u32_le(code, 1048575) // mov r8, 1048575
+        push(code, 77); push(code, 41); push(code, 232)                  // sub r8, r13
+        let wrs_d1 = len(code); push(code, 126); push(code, 0)           // jle done
+        push(code, 199); push(code, 68); push(code, 36); push(code, 56); code = x64_u32_le(code, 0) // got = 0
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 75); push(code, 141); push(code, 20); push(code, 44)  // lea rdx, [r12+r13]
+        push(code, 76); push(code, 141); push(code, 76); push(code, 36); push(code, 56) // lea r9, [rsp+56]
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 240); code = x64_u32_le(code, 0) // ReadFile
+        push(code, 133); push(code, 192)                                 // test eax, eax
+        let wrs_d2 = len(code); push(code, 116); push(code, 0)
+        push(code, 139); push(code, 68); push(code, 36); push(code, 56)  // mov eax, [rsp+56]
+        push(code, 133); push(code, 192)                                 // test eax, eax
+        let wrs_d3 = len(code); push(code, 116); push(code, 0)
+        push(code, 73); push(code, 1); push(code, 197)                   // add r13, rax
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wrs_lp))
+        let wrs_dn = len(code)
+        code[wrs_b1 + 1] = wrs_dn - (wrs_b1 + 2)
+        code[wrs_b2 + 1] = wrs_dn - (wrs_b2 + 2)
+        code[wrs_d1 + 1] = wrs_dn - (wrs_d1 + 2)
+        code[wrs_d2 + 1] = wrs_dn - (wrs_d2 + 2)
+        code[wrs_d3 + 1] = wrs_dn - (wrs_d3 + 2)
+        push(code, 67); push(code, 198); push(code, 4); push(code, 44); push(code, 0) // mov byte [r12+r13], 0
+        push(code, 76); push(code, 137); push(code, 224)                 // mov rax, r12
+        push(code, 72); push(code, 131); push(code, 196); push(code, 64)
+        push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_env_get(rcx = key) -> rax (Win32 GetEnvironmentVariableA into 32KB heap buf; "" if missing)
+        map_set_i64(fn_off, "__rt_env_get", len(code))
+        push(code, 83); push(code, 65); push(code, 84)                   // push rbx; push r12
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40) // sub rsp, 40 (16B-aligned!)
+        push(code, 72); push(code, 137); push(code, 203)                 // mov rbx, rcx
+        push(code, 185); code = x64_u32_le(code, 32768)                  // mov ecx, 32768
+        push(code, 232); let weg_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, weg_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 196)                 // mov r12, rax
+        push(code, 72); push(code, 133); push(code, 219)                 // test rbx, rbx
+        let weg_dn = len(code); push(code, 116); push(code, 0)           // je done ("" zeroed)
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 76); push(code, 137); push(code, 226)                 // mov rdx, r12
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 32767)  // mov r8d, 32767
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 296); code = x64_u32_le(code, 0) // GetEnvironmentVariableA
+        code[weg_dn + 1] = len(code) - (weg_dn + 2)
+        push(code, 76); push(code, 137); push(code, 224)                 // mov rax, r12
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 92); push(code, 91); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)
