@@ -10816,9 +10816,9 @@ fn emit_runtime_routines(st: i64) -> void {
     else { let _nlbd3 = ac_emit(st, arm_movz(sys_reg, 104)) }
     let _nlbd4 = ac_emit(st, svc_insn)
     let nls_bd_e = emit_sys_err_branch(st)
-    // SYS_listen(sfd, 64)
+    // SYS_listen(sfd, 512)
     let _nlls0 = ac_emit(st, arm_ldr_slot(0, 31, 3))
-    let _nlls1 = ac_emit(st, arm_movz(1, 64))
+    let _nlls1 = ac_emit(st, arm_movz(1, 512))
     if is_linux == 1 { let _nlls2 = ac_emit(st, arm_movz(sys_reg, 201)) }
     else { let _nlls2 = ac_emit(st, arm_movz(sys_reg, 106)) }
     let _nlls3 = ac_emit(st, svc_insn)
@@ -10845,8 +10845,10 @@ fn emit_runtime_routines(st: i64) -> void {
     let _nlx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _nlx2 = ac_emit(st, arm_ret())
 
-    // __rt_net_tcp_accept(sfd: x0) -> cfd: x0 (-1 on err/timeout)
+    // __rt_net_tcp_accept(sfd: x0) -> cfd: x0 (-1 on err/timeout); sets TCP_NODELAY=1
     ac_reg_fn(st, "__rt_net_tcp_accept")
+    let _nacp0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _nacp1 = ac_emit(st, arm_sub_sp(16))
     let _nac0 = ac_emit(st, arm_cmp_reg(0, 31))
     let nac_bad = ac_emit(st, arm_b_cond(11, 0))
     let _nac1 = ac_emit(st, arm_movz(1, 0))
@@ -10855,11 +10857,25 @@ fn emit_runtime_routines(st: i64) -> void {
     else { let _nac3 = ac_emit(st, arm_movz(sys_reg, 30)) }
     let _nac4 = ac_emit(st, svc_insn)
     let nac_err = emit_sys_err_branch(st)
-    let _nac5 = ac_emit(st, arm_ret())
+    let _nacd0 = ac_emit(st, arm_str_slot(0, 31, 0))     // save cfd
+    let _nacd1 = ac_emit(st, arm_movz(9, 1))
+    let _nacd2 = ac_emit(st, arm_str_slot(9, 31, 1))     // int one = 1
+    let _nacd3 = ac_emit(st, arm_movz(1, 6))             // IPPROTO_TCP
+    let _nacd4 = ac_emit(st, arm_movz(2, 1))             // TCP_NODELAY
+    let _nacd5 = ac_emit(st, arm_add_imm(3, 31, 8))
+    let _nacd6 = ac_emit(st, arm_movz(4, 4))
+    if is_linux == 1 { let _nacd7 = ac_emit(st, arm_movz(sys_reg, 208)) }
+    else { let _nacd7 = ac_emit(st, arm_movz(sys_reg, 105)) }
+    let _nacd8 = ac_emit(st, svc_insn)
+    let _nacd9 = ac_emit(st, arm_ldr_slot(0, 31, 0))     // restore cfd (ignore setsockopt rc)
+    let nac_done = ac_emit(st, arm_b(0))
     let nac_fail = ac_pc(st)
     ac_patch(st, nac_bad, arm_b_cond(11, nac_fail - nac_bad))
     patch_sys_err_branch(st, nac_err, nac_fail)
     ac_imm64(st, 0, -1)
+    ac_patch(st, nac_done, arm_b(ac_pc(st) - nac_done))
+    let _nacx0 = ac_emit(st, arm_add_sp(16))
+    let _nacx1 = ac_emit(st, arm_ldp_fp_lr_post())
     let _nac6 = ac_emit(st, arm_ret())
 
     // __rt_net_tcp_set_timeout(fd: x0, timeout_ms: x1) -> 0 ok, -1 err
@@ -16831,9 +16847,9 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         push(iat_pc, len(code)); push(iat_off, 1448); push(code, 2415919120); push(code, 4181721104)
         push(code, 3594453504)
         let wnl_bf = len(code); push(code, arm_cbnz(0, 0))
-        // listen(sfd, 64)
+        // listen(sfd, 512)
         push(code, arm_ldr_slot(0, 31, 3))
-        push(code, arm_movz(1, 64))
+        push(code, arm_movz(1, 512))
         push(iat_pc, len(code)); push(iat_off, 1456); push(code, 2415919120); push(code, 4181721104)
         push(code, 3594453504)
         let wnl_lf = len(code); push(code, arm_cbnz(0, 0))
@@ -20549,9 +20565,9 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 15); push(code, 5)
     push(code, 72); push(code, 133); push(code, 192)
     let lnls_cf1 = len(code); push(code, 15); push(code, 136); code = x64_u32_le(code, 0)
-    // SYS_listen(sfd, 64)
+    // SYS_listen(sfd, 512)
     push(code, 76); push(code, 137); push(code, 231)
-    push(code, 190); code = x64_u32_le(code, 64)
+    push(code, 190); code = x64_u32_le(code, 512)
     push(code, 184); code = x64_u32_le(code, 50)
     push(code, 15); push(code, 5)
     push(code, 72); push(code, 133); push(code, 192)
@@ -20577,8 +20593,10 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 72); push(code, 131); push(code, 196); push(code, 32)
     push(code, 65); push(code, 92); push(code, 195)
 
-    // __rt_net_tcp_accept(rdi = sfd) -> rax (cfd or -1)
+    // __rt_net_tcp_accept(rdi = sfd) -> rax (cfd or -1); sets TCP_NODELAY=1
     map_set_i64(fn_off, "__rt_net_tcp_accept", len(code))
+    push(code, 65); push(code, 84)                                   // push r12
+    push(code, 72); push(code, 131); push(code, 236); push(code, 16) // sub rsp, 16
     push(code, 72); push(code, 133); push(code, 255)
     let lnac_f1 = len(code); push(code, 120); push(code, 0)
     push(code, 49); push(code, 246)                                  // xor esi, esi
@@ -20587,12 +20605,24 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 15); push(code, 5)
     push(code, 72); push(code, 133); push(code, 192)
     let lnac_f2 = len(code); push(code, 120); push(code, 0)
-    push(code, 195)
+    push(code, 73); push(code, 137); push(code, 196)                 // mov r12, rax (cfd)
+    push(code, 199); push(code, 4); push(code, 36); code = x64_u32_le(code, 1) // dword [rsp] = 1
+    push(code, 76); push(code, 137); push(code, 231)                 // rdi = cfd
+    push(code, 190); code = x64_u32_le(code, 6)                      // IPPROTO_TCP
+    push(code, 186); code = x64_u32_le(code, 1)                      // TCP_NODELAY
+    push(code, 73); push(code, 137); push(code, 226)                 // r10 = rsp
+    push(code, 65); push(code, 184); code = x64_u32_le(code, 4)      // r8d = 4
+    push(code, 184); code = x64_u32_le(code, 54)                     // SYS_setsockopt
+    push(code, 15); push(code, 5)
+    push(code, 76); push(code, 137); push(code, 224)                 // mov rax, r12
+    let lnac_ok = len(code); push(code, 235); push(code, 0)
     let lnac_fail = len(code)
     code[lnac_f1 + 1] = lnac_fail - (lnac_f1 + 2)
     code[lnac_f2 + 1] = lnac_fail - (lnac_f2 + 2)
     push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
-    push(code, 195)
+    code[lnac_ok + 1] = len(code) - (lnac_ok + 2)
+    push(code, 72); push(code, 131); push(code, 196); push(code, 16)
+    push(code, 65); push(code, 92); push(code, 195)
 
     // __rt_net_tcp_set_timeout(rdi = fd, rsi = ms) -> rax (0 ok, -1 err)
     map_set_i64(fn_off, "__rt_net_tcp_set_timeout", len(code))
@@ -23129,9 +23159,9 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1448); code = x64_u32_le(code, 0) // bind
         push(code, 133); push(code, 192)
         let wxnl_cf1 = len(code); push(code, 117); push(code, 0)
-        // listen(sfd, 64)
+        // listen(sfd, 512)
         push(code, 76); push(code, 137); push(code, 225)
-        push(code, 186); code = x64_u32_le(code, 64)
+        push(code, 186); code = x64_u32_le(code, 512)
         push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 1456); code = x64_u32_le(code, 0) // listen
         push(code, 133); push(code, 192)
         let wxnl_cf2 = len(code); push(code, 117); push(code, 0)
