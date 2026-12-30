@@ -19312,7 +19312,7 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 15); push(code, 5)
     push(code, 72); push(code, 133); push(code, 192)
     let lnr_e2 = len(code); push(code, 126); push(code, 0)           // jle empty
-    push(code, 67); push(code, 198); push(code, 4); push(code, 6); push(code, 0) // mov byte [r14+rax], 0
+    push(code, 65); push(code, 198); push(code, 4); push(code, 6); push(code, 0) // mov byte [r14+rax], 0
     push(code, 76); push(code, 137); push(code, 240)                 // mov rax, r14
     let lnr_dn = len(code); push(code, 235); push(code, 0)
     let lnr_emp = len(code)

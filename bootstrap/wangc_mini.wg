@@ -4861,7 +4861,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.77 (pure-Wang self-hosted)")
+        print("wangc 0.1.78 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
