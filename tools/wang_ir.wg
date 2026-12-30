@@ -18008,8 +18008,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" {
-                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap/args/fs ops supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_write" && cn != "__rt_fs_remove" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" {
+                        fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap/args/fs/time ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -18026,7 +18026,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     var fxp: [i64] = []
     var fxt: [str] = []
     var iat_pos: [i64] = []
-    var iat_off: [i64] = [] // offset inside .idata (144=ExitProcess, 152=GetStdHandle, 160=WriteFile, 168=GetProcessHeap, 176=HeapAlloc, 184=GetCommandLineA, 192=GetFileAttributesA, 200=CreateFileA, 208=ReadFile, 216=CloseHandle, 224=DeleteFileA, 232=RemoveDirectoryA)
+    var iat_off: [i64] = [] // offset inside .idata (176=ExitProcess, 184=GetStdHandle, 192=WriteFile, 200=GetProcessHeap, 208=HeapAlloc, 216=GetCommandLineA, 224=GetFileAttributesA, 232=CreateFileA, 240=ReadFile, 248=CloseHandle, 256=DeleteFileA, 264=RemoveDirectoryA, 272=GetFileSizeEx, 280=SetFilePointerEx, 288=GetSystemTimeAsFileTime, 296=GetEnvironmentVariableA)
     let fn_off = map_new()
 
     // _start: sub rsp, 40; call main; mov rcx, rax; call [ExitProcess]
@@ -18034,7 +18034,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     push(code, 232); push(fxp, len(code)); push(fxt, "main"); code = x64_u32_le(code, 0)
     push(code, 72); push(code, 137); push(code, 193) // mov rcx, rax
     push(code, 255); push(code, 21)                  // call qword [rip + disp32]
-    push(iat_pos, len(code)); push(iat_off, 144); code = x64_u32_le(code, 0)
+    push(iat_pos, len(code)); push(iat_off, 176); code = x64_u32_le(code, 0)
 
     // __win_write(rcx = ptr, rdx = len)
     map_set_i64(fn_off, "__win_write", len(code))
@@ -18044,13 +18044,13 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     push(code, 72); push(code, 137); push(code, 77); push(code, 248)     // mov [rbp-8], rcx
     push(code, 72); push(code, 137); push(code, 85); push(code, 240)     // mov [rbp-16], rdx
     push(code, 185); code = x64_u32_le(code, -11)                        // mov ecx, STD_OUTPUT_HANDLE (-11)
-    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 152); code = x64_u32_le(code, 0) // GetStdHandle
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 184); code = x64_u32_le(code, 0) // GetStdHandle
     push(code, 72); push(code, 137); push(code, 193)                     // mov rcx, rax
     push(code, 72); push(code, 139); push(code, 85); push(code, 248)     // mov rdx, [rbp-8]
     push(code, 76); push(code, 139); push(code, 69); push(code, 240)     // mov r8, [rbp-16]
     push(code, 76); push(code, 141); push(code, 77); push(code, 232)     // lea r9, [rbp-24]
     push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0) // mov qword [rsp+32], 0
-    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 160); code = x64_u32_le(code, 0) // WriteFile
+    push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 192); code = x64_u32_le(code, 0) // WriteFile
     push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195) // leave; ret
 
     // __win_print_i64(rcx = value)
@@ -18093,11 +18093,11 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 85); push(code, 72); push(code, 137); push(code, 229)
         push(code, 72); push(code, 131); push(code, 236); push(code, 48)
         push(code, 72); push(code, 137); push(code, 77); push(code, 248)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 168); code = x64_u32_le(code, 0) // GetProcessHeap
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 200); code = x64_u32_le(code, 0) // GetProcessHeap
         push(code, 72); push(code, 137); push(code, 193)
         push(code, 186); code = x64_u32_le(code, 8) // HEAP_ZERO_MEMORY
         push(code, 76); push(code, 139); push(code, 69); push(code, 248)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 176); code = x64_u32_le(code, 0) // HeapAlloc
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 208); code = x64_u32_le(code, 0) // HeapAlloc
         push(code, 72); push(code, 137); push(code, 236); push(code, 93); push(code, 195)
 
         // __rt_strlen(rcx = s) -> rax
@@ -18569,7 +18569,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         map_set_i64(fn_off, "__win_parse_args", len(code))
         push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86); push(code, 65); push(code, 87)
         push(code, 72); push(code, 131); push(code, 236); push(code, 32)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 184); code = x64_u32_le(code, 0) // GetCommandLineA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 216); code = x64_u32_le(code, 0) // GetCommandLineA
         push(code, 73); push(code, 137); push(code, 196)                     // mov r12, rax
         push(code, 232); let wpa_vn = len(code); code = x64_u32_le(code, 0)
         code = x64_patch_rel32(code, wpa_vn, map_get_i64(fn_off, "__rt_vec_new"))
@@ -18680,7 +18680,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         // __rt_fs_exists(rcx = path) -> rax (0/1 via GetFileAttributesA != -1)
         map_set_i64(fn_off, "__rt_fs_exists", len(code))
         push(code, 72); push(code, 131); push(code, 236); push(code, 40)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 192); code = x64_u32_le(code, 0) // GetFileAttributesA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 224); code = x64_u32_le(code, 0) // GetFileAttributesA
         push(code, 131); push(code, 248); push(code, 255) // cmp eax, -1
         push(code, 15); push(code, 149); push(code, 192)  // setne al
         push(code, 72); push(code, 15); push(code, 182); push(code, 192)
@@ -18692,12 +18692,12 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 83)
         push(code, 72); push(code, 131); push(code, 236); push(code, 32)
         push(code, 72); push(code, 137); push(code, 203) // mov rbx, rcx
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 224); code = x64_u32_le(code, 0) // DeleteFileA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 256); code = x64_u32_le(code, 0) // DeleteFileA
         push(code, 133); push(code, 192)                 // test eax, eax
         let wrm_ok = len(code)
         push(code, 117); push(code, 0)                   // jnz ok
         push(code, 72); push(code, 137); push(code, 217) // mov rcx, rbx
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0) // RemoveDirectoryA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 264); code = x64_u32_le(code, 0) // RemoveDirectoryA
         push(code, 133); push(code, 192)
         push(code, 15); push(code, 149); push(code, 192)
         push(code, 72); push(code, 15); push(code, 182); push(code, 192)
@@ -18720,7 +18720,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 2)   // CREATE_ALWAYS
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 128) // FILE_ATTRIBUTE_NORMAL
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 48); code = x64_u32_le(code, 0)   // hTemplate = 0
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 200); code = x64_u32_le(code, 0)     // CreateFileA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0)     // CreateFileA
         push(code, 72); push(code, 131); push(code, 248); push(code, 255)// cmp rax, -1
         let wfw_fl = len(code)
         push(code, 116); push(code, 0)                                   // je fail
@@ -18735,10 +18735,10 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 69); push(code, 137); push(code, 232)                 // mov r8d, r13d
         push(code, 76); push(code, 141); push(code, 76); push(code, 36); push(code, 56) // lea r9, [rsp+56]
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 160); code = x64_u32_le(code, 0)     // WriteFile
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 192); code = x64_u32_le(code, 0)     // WriteFile
         push(code, 65); push(code, 137); push(code, 196)                 // mov r12d, eax
         push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 216); code = x64_u32_le(code, 0)     // CloseHandle
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)     // CloseHandle
         push(code, 69); push(code, 133); push(code, 228)                 // test r12d, r12d
         push(code, 15); push(code, 149); push(code, 192)
         push(code, 72); push(code, 15); push(code, 182); push(code, 192)
@@ -18760,7 +18760,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 3)   // OPEN_EXISTING
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 128) // FILE_ATTRIBUTE_NORMAL
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 48); code = x64_u32_le(code, 0)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 200); code = x64_u32_le(code, 0)     // CreateFileA
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0)     // CreateFileA
         push(code, 72); push(code, 131); push(code, 248); push(code, 255)// cmp rax, -1
         push(code, 15); push(code, 132); let wcl_ms = len(code); code = x64_u32_le(code, 0)
         push(code, 72); push(code, 137); push(code, 195)                 // mov rbx, rax (hFile)
@@ -18778,7 +18778,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 65); push(code, 184); code = x64_u32_le(code, 65536)  // mov r8d, 65536
         push(code, 76); push(code, 141); push(code, 76); push(code, 36); push(code, 56) // lea r9, [rsp+56]
         push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 208); code = x64_u32_le(code, 0)     // ReadFile
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 240); code = x64_u32_le(code, 0)     // ReadFile
         push(code, 133); push(code, 192)                                 // test eax, eax
         let wcl_e1 = len(code)
         push(code, 116); push(code, 0)
@@ -18801,7 +18801,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         code[wcl_e1 + 1] = wcl_eof - (wcl_e1 + 2)
         code[wcl_e2 + 1] = wcl_eof - (wcl_e2 + 2)
         push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
-        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 216); code = x64_u32_le(code, 0)     // CloseHandle
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)     // CloseHandle
         push(code, 77); push(code, 133); push(code, 246)                 // test r14, r14
         push(code, 116); push(code, 7)                                   // jz +7
         push(code, 65); push(code, 131); push(code, 253); push(code, 10) // cmp r13d, 10
@@ -18815,6 +18815,181 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         code[wcl_dn + 1] = len(code) - (wcl_dn + 2)
         push(code, 72); push(code, 131); push(code, 196); push(code, 64)
         push(code, 65); push(code, 95); push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_fs_size(rcx = path) -> rax (-1 if missing)
+        map_set_i64(fn_off, "__rt_fs_size", len(code))
+        push(code, 83)                                                   // push rbx
+        push(code, 72); push(code, 131); push(code, 236); push(code, 64) // sub rsp, 64
+        push(code, 186); code = x64_u32_le(code, 2147483648)             // GENERIC_READ
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 3)      // FILE_SHARE_READ | FILE_SHARE_WRITE
+        push(code, 69); push(code, 49); push(code, 201)                  // xor r9d, r9d
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 3)   // OPEN_EXISTING
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 128) // FILE_ATTRIBUTE_NORMAL
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 48); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0)     // CreateFileA
+        push(code, 72); push(code, 131); push(code, 248); push(code, 255)// cmp rax, -1
+        let wfs_f1 = len(code)
+        push(code, 116); push(code, 0)
+        push(code, 72); push(code, 137); push(code, 195)                 // mov rbx, rax
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 56); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 72); push(code, 141); push(code, 84); push(code, 36); push(code, 56) // lea rdx, [rsp+56]
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 272); code = x64_u32_le(code, 0)     // GetFileSizeEx
+        push(code, 133); push(code, 192)                                 // test eax, eax
+        let wfs_ok = len(code)
+        push(code, 117); push(code, 0)
+        push(code, 72); push(code, 137); push(code, 217)                 // CloseHandle
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)
+        let wfs_f2 = len(code)
+        push(code, 235); push(code, 0)
+        code[wfs_ok + 1] = len(code) - (wfs_ok + 2)
+        push(code, 72); push(code, 137); push(code, 217)                 // CloseHandle
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 139); push(code, 68); push(code, 36); push(code, 56) // mov rax, [rsp+56]
+        let wfs_dn = len(code)
+        push(code, 235); push(code, 0)
+        let wfs_fail = len(code)
+        code[wfs_f1 + 1] = wfs_fail - (wfs_f1 + 2)
+        code[wfs_f2 + 1] = wfs_fail - (wfs_f2 + 2)
+        push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
+        code[wfs_dn + 1] = len(code) - (wfs_dn + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 64)
+        push(code, 91); push(code, 195)
+
+        // __rt_fs_read(rcx = path) -> rax (NUL-terminated string, "" if missing/empty)
+        map_set_i64(fn_off, "__rt_fs_read", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // rbx, r12, r13, r14
+        push(code, 72); push(code, 131); push(code, 236); push(code, 72) // sub rsp, 72 (RSP 16B-aligned!)
+        push(code, 186); code = x64_u32_le(code, 2147483648)             // GENERIC_READ
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 3)      // FILE_SHARE_READ | FILE_SHARE_WRITE
+        push(code, 69); push(code, 49); push(code, 201)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 3)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 128)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 48); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0)     // CreateFileA
+        push(code, 72); push(code, 131); push(code, 248); push(code, 255)
+        push(code, 15); push(code, 132); let wfr_e0 = len(code); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 137); push(code, 195)                 // mov rbx, rax (hFile)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 56); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 72); push(code, 141); push(code, 84); push(code, 36); push(code, 56) // lea rdx, [rsp+56]
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 272); code = x64_u32_le(code, 0)     // GetFileSizeEx
+        push(code, 133); push(code, 192)
+        push(code, 15); push(code, 132); let wfr_ec = len(code); code = x64_u32_le(code, 0)
+        push(code, 76); push(code, 139); push(code, 68); push(code, 36); push(code, 56) // mov r12, [rsp+56]
+        push(code, 77); push(code, 133); push(code, 228)                 // test r12, r12
+        push(code, 15); push(code, 142); let wfr_ez = len(code); code = x64_u32_le(code, 0)
+        push(code, 73); push(code, 141); push(code, 76); push(code, 36); push(code, 1)  // lea rcx, [r12+1]
+        push(code, 232); let wfr_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wfr_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 73); push(code, 137); push(code, 197)                 // mov r13, rax (buf)
+        push(code, 69); push(code, 49); push(code, 246)                  // xor r14d, r14d (off)
+        let wfr_lp = len(code)
+        push(code, 77); push(code, 57); push(code, 230)                  // cmp r14, r12
+        let wfr_d1 = len(code)
+        push(code, 125); push(code, 0)                                   // jge done_read
+        push(code, 199); push(code, 68); push(code, 36); push(code, 64); code = x64_u32_le(code, 0) // got = 0 at [rsp+64]
+        push(code, 77); push(code, 137); push(code, 224)                 // mov r8, r12
+        push(code, 77); push(code, 41); push(code, 240)                  // sub r8, r14
+        push(code, 73); push(code, 129); push(code, 248); code = x64_u32_le(code, 16777216) // cmp r8, 16MB
+        push(code, 126); push(code, 6)                                   // jle +6
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 16777216) // mov r8d, 16MB
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 75); push(code, 141); push(code, 84); push(code, 53); push(code, 0)  // lea rdx, [r13+r14]
+        push(code, 76); push(code, 141); push(code, 76); push(code, 36); push(code, 64) // lea r9, [rsp+64]
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 240); code = x64_u32_le(code, 0)     // ReadFile
+        push(code, 133); push(code, 192)                                 // test eax, eax
+        let wfr_d2 = len(code)
+        push(code, 116); push(code, 0)
+        push(code, 139); push(code, 68); push(code, 36); push(code, 64)  // mov eax, [rsp+64]
+        push(code, 133); push(code, 192)                                 // test eax, eax
+        let wfr_d3 = len(code)
+        push(code, 116); push(code, 0)
+        push(code, 73); push(code, 1); push(code, 198)                   // add r14, rax
+        push(code, 235); push(code, 256 - ((len(code) + 1) - wfr_lp))
+        let wfr_dr = len(code)
+        code[wfr_d1 + 1] = wfr_dr - (wfr_d1 + 2)
+        code[wfr_d2 + 1] = wfr_dr - (wfr_d2 + 2)
+        code[wfr_d3 + 1] = wfr_dr - (wfr_d3 + 2)
+        push(code, 67); push(code, 198); push(code, 68); push(code, 53); push(code, 0); push(code, 0) // mov byte [r13+r14], 0
+        push(code, 72); push(code, 137); push(code, 217)                 // mov rcx, rbx
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)     // CloseHandle
+        push(code, 76); push(code, 137); push(code, 232)                 // mov rax, r13
+        let wfr_dn = len(code)
+        push(code, 235); push(code, 0)
+        let wfr_cl = len(code)
+        code = x64_patch_rel32(code, wfr_ec, wfr_cl)
+        code = x64_patch_rel32(code, wfr_ez, wfr_cl)
+        push(code, 72); push(code, 137); push(code, 217)                 // CloseHandle
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wfr_e0, len(code))
+        push(code, 185); code = x64_u32_le(code, 1)                      // return allocated ""
+        push(code, 232); let wfr_a1 = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wfr_a1, map_get_i64(fn_off, "__win_alloc"))
+        code[wfr_dn + 1] = len(code) - (wfr_dn + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 72)
+        push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_fs_append(rcx = path, rdx = data) -> rax (0/1)
+        map_set_i64(fn_off, "__rt_fs_append", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 64)
+        push(code, 73); push(code, 137); push(code, 212)                 // mov r12, rdx (data)
+        push(code, 186); code = x64_u32_le(code, 1073741824)             // GENERIC_WRITE
+        push(code, 65); push(code, 184); code = x64_u32_le(code, 1)      // FILE_SHARE_READ
+        push(code, 69); push(code, 49); push(code, 201)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 4)   // OPEN_ALWAYS
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 40); code = x64_u32_le(code, 128) // FILE_ATTRIBUTE_NORMAL
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 48); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 232); code = x64_u32_le(code, 0)     // CreateFileA
+        push(code, 72); push(code, 131); push(code, 248); push(code, 255)
+        let wfa_fl = len(code)
+        push(code, 116); push(code, 0)
+        push(code, 72); push(code, 137); push(code, 195)                 // mov rbx, rax
+        push(code, 72); push(code, 137); push(code, 217)                 // rcx = hFile
+        push(code, 49); push(code, 210)                                  // rdx = 0
+        push(code, 69); push(code, 49); push(code, 192)                  // r8 = 0
+        push(code, 65); push(code, 185); code = x64_u32_le(code, 2)      // r9 = FILE_END (2)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 280); code = x64_u32_le(code, 0)     // SetFilePointerEx
+        push(code, 76); push(code, 137); push(code, 225)                 // rcx = data
+        push(code, 232); let wfa_sl = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wfa_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 73); push(code, 137); push(code, 197)                 // r13 = len
+        push(code, 199); push(code, 68); push(code, 36); push(code, 56); code = x64_u32_le(code, 0)
+        push(code, 72); push(code, 137); push(code, 217)
+        push(code, 76); push(code, 137); push(code, 226)
+        push(code, 69); push(code, 137); push(code, 232)
+        push(code, 76); push(code, 141); push(code, 76); push(code, 36); push(code, 56)
+        push(code, 72); push(code, 199); push(code, 68); push(code, 36); push(code, 32); code = x64_u32_le(code, 0)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 192); code = x64_u32_le(code, 0)     // WriteFile
+        push(code, 65); push(code, 137); push(code, 196)
+        push(code, 72); push(code, 137); push(code, 217)
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 248); code = x64_u32_le(code, 0)     // CloseHandle
+        push(code, 69); push(code, 133); push(code, 228)
+        push(code, 15); push(code, 149); push(code, 192)
+        push(code, 72); push(code, 15); push(code, 182); push(code, 192)
+        let wfa_dn = len(code)
+        push(code, 235); push(code, 0)
+        code[wfa_fl + 1] = len(code) - (wfa_fl + 2)
+        push(code, 49); push(code, 192)
+        code[wfa_dn + 1] = len(code) - (wfa_dn + 2)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 64)
+        push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_time_ms() -> rax (Unix epoch milliseconds via GetSystemTimeAsFileTime)
+        map_set_i64(fn_off, "__rt_time_ms", len(code))
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40) // sub rsp, 40
+        push(code, 72); push(code, 141); push(code, 76); push(code, 36); push(code, 32) // lea rcx, [rsp+32]
+        push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 288); code = x64_u32_le(code, 0)     // GetSystemTimeAsFileTime
+        push(code, 72); push(code, 139); push(code, 68); push(code, 36); push(code, 32) // mov rax, [rsp+32]
+        push(code, 49); push(code, 210)                                  // xor edx, edx
+        push(code, 185); code = x64_u32_le(code, 10000)                  // mov ecx, 10000
+        push(code, 72); push(code, 247); push(code, 241)                 // div rcx
+        push(code, 72); push(code, 185); code = emit_u64_le(code, 817260544, 2711) // mov rcx, 11644473600000
+        push(code, 72); push(code, 41); push(code, 200)                  // sub rax, rcx
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)
@@ -19071,7 +19246,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             } else if op == "EXIT" {
                 code = x64_ra_load_rax(code, xra, a)
                 push(code, 72); push(code, 137); push(code, 193)
-                push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 144); code = x64_u32_le(code, 0)
+                push(code, 255); push(code, 21); push(iat_pos, len(code)); push(iat_off, 176); code = x64_u32_le(code, 0)
             } else if op == "RET" {
                 code = x64_ra_load_rax(code, xra, d)
                 code = x64_emit_epilogue(code, x_nc)
@@ -19157,7 +19332,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u16_le(wb, 523)
     push(wb, 14); push(wb, 0)
     wb = emit_u32_le(wb, text_raw_sz)
-    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 1024)
     wb = emit_u32_le(wb, 0)
     wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
     wb = emit_u32_le(wb, 4096)          // BaseOfCode
@@ -19180,8 +19355,8 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, idata_rva)     // Dir 1: Import
     wb = emit_u32_le(wb, 40)
     wb = emit_zeros(wb, 8 * 10)         // Dir 2..11
-    wb = emit_u32_le(wb, idata_rva + 144) // Dir 12: IAT (12 entries + null = 104B)
-    wb = emit_u32_le(wb, 104)
+    wb = emit_u32_le(wb, idata_rva + 176) // Dir 12: IAT (16 entries + null = 136B)
+    wb = emit_u32_le(wb, 136)
     wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
     // Section 1: .text
     wb = emit_ascii_pad(wb, ".text", 8)
@@ -19193,9 +19368,9 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_u32_le(wb, 1610612768)
     // Section 2: .idata
     wb = emit_ascii_pad(wb, ".idata", 8)
-    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 1024)
     wb = emit_u32_le(wb, idata_rva)
-    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 1024)
     wb = emit_u32_le(wb, idata_raw_off)
     wb = emit_zeros(wb, 12)
     wb = emit_u32_le(wb, 3221225536)
@@ -19203,54 +19378,66 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
     wb = emit_bytes_append(wb, code)
     wb = emit_bytes_append(wb, data_buf)
     wb = emit_zeros(wb, text_raw_sz - text_used)
-    // .idata (12 imports: ExitProcess, GetStdHandle, WriteFile, GetProcessHeap, HeapAlloc, GetCommandLineA, GetFileAttributesA, CreateFileA, ReadFile, CloseHandle, DeleteFileA, RemoveDirectoryA)
+    // .idata (16 imports)
     wb = emit_u32_le(wb, idata_rva + 40)  // OriginalFirstThunk (ILT @ +40)
     wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
-    wb = emit_u32_le(wb, idata_rva + 248) // Name RVA ("kernel32.dll" @ +248)
-    wb = emit_u32_le(wb, idata_rva + 144) // FirstThunk (IAT @ +144)
+    wb = emit_u32_le(wb, idata_rva + 312) // Name RVA ("kernel32.dll" @ +312)
+    wb = emit_u32_le(wb, idata_rva + 176) // FirstThunk (IAT @ +176)
     wb = emit_zeros(wb, 20)
-    // ILT (13 x 8B = 104B @ +40..+143)
-    wb = emit_u64_le(wb, idata_rva + 264, 0)
-    wb = emit_u64_le(wb, idata_rva + 280, 0)
-    wb = emit_u64_le(wb, idata_rva + 296, 0)
-    wb = emit_u64_le(wb, idata_rva + 312, 0)
-    wb = emit_u64_le(wb, idata_rva + 332, 0)
-    wb = emit_u64_le(wb, idata_rva + 348, 0)
-    wb = emit_u64_le(wb, idata_rva + 368, 0)
-    wb = emit_u64_le(wb, idata_rva + 390, 0)
-    wb = emit_u64_le(wb, idata_rva + 406, 0)
-    wb = emit_u64_le(wb, idata_rva + 418, 0)
-    wb = emit_u64_le(wb, idata_rva + 434, 0)
-    wb = emit_u64_le(wb, idata_rva + 450, 0)
+    // ILT (17 x 8B = 136B @ +40..+175)
+    wb = emit_u64_le(wb, idata_rva + 328, 0)
+    wb = emit_u64_le(wb, idata_rva + 344, 0)
+    wb = emit_u64_le(wb, idata_rva + 360, 0)
+    wb = emit_u64_le(wb, idata_rva + 376, 0)
+    wb = emit_u64_le(wb, idata_rva + 396, 0)
+    wb = emit_u64_le(wb, idata_rva + 412, 0)
+    wb = emit_u64_le(wb, idata_rva + 432, 0)
+    wb = emit_u64_le(wb, idata_rva + 454, 0)
+    wb = emit_u64_le(wb, idata_rva + 470, 0)
+    wb = emit_u64_le(wb, idata_rva + 482, 0)
+    wb = emit_u64_le(wb, idata_rva + 498, 0)
+    wb = emit_u64_le(wb, idata_rva + 514, 0)
+    wb = emit_u64_le(wb, idata_rva + 534, 0)
+    wb = emit_u64_le(wb, idata_rva + 552, 0)
+    wb = emit_u64_le(wb, idata_rva + 572, 0)
+    wb = emit_u64_le(wb, idata_rva + 600, 0)
     wb = emit_u64_le(wb, 0, 0)
-    // IAT (13 x 8B = 104B @ +144..+247)
-    wb = emit_u64_le(wb, idata_rva + 264, 0)
-    wb = emit_u64_le(wb, idata_rva + 280, 0)
-    wb = emit_u64_le(wb, idata_rva + 296, 0)
-    wb = emit_u64_le(wb, idata_rva + 312, 0)
-    wb = emit_u64_le(wb, idata_rva + 332, 0)
-    wb = emit_u64_le(wb, idata_rva + 348, 0)
-    wb = emit_u64_le(wb, idata_rva + 368, 0)
-    wb = emit_u64_le(wb, idata_rva + 390, 0)
-    wb = emit_u64_le(wb, idata_rva + 406, 0)
-    wb = emit_u64_le(wb, idata_rva + 418, 0)
-    wb = emit_u64_le(wb, idata_rva + 434, 0)
-    wb = emit_u64_le(wb, idata_rva + 450, 0)
+    // IAT (17 x 8B = 136B @ +176..+311)
+    wb = emit_u64_le(wb, idata_rva + 328, 0)
+    wb = emit_u64_le(wb, idata_rva + 344, 0)
+    wb = emit_u64_le(wb, idata_rva + 360, 0)
+    wb = emit_u64_le(wb, idata_rva + 376, 0)
+    wb = emit_u64_le(wb, idata_rva + 396, 0)
+    wb = emit_u64_le(wb, idata_rva + 412, 0)
+    wb = emit_u64_le(wb, idata_rva + 432, 0)
+    wb = emit_u64_le(wb, idata_rva + 454, 0)
+    wb = emit_u64_le(wb, idata_rva + 470, 0)
+    wb = emit_u64_le(wb, idata_rva + 482, 0)
+    wb = emit_u64_le(wb, idata_rva + 498, 0)
+    wb = emit_u64_le(wb, idata_rva + 514, 0)
+    wb = emit_u64_le(wb, idata_rva + 534, 0)
+    wb = emit_u64_le(wb, idata_rva + 552, 0)
+    wb = emit_u64_le(wb, idata_rva + 572, 0)
+    wb = emit_u64_le(wb, idata_rva + 600, 0)
     wb = emit_u64_le(wb, 0, 0)
-    wb = emit_ascii_pad(wb, "kernel32.dll", 16)                                // +248..+263
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)        // +264..+279
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)       // +280..+295
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)          // +296..+311
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 18)     // +312..+331
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 14)          // +332..+347
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetCommandLineA", 18)    // +348..+367
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetFileAttributesA", 20) // +368..+389
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CreateFileA", 14)        // +390..+405
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ReadFile", 10)           // +406..+417
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CloseHandle", 14)        // +418..+433
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "DeleteFileA", 14)        // +434..+449
-    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "RemoveDirectoryA", 18)   // +450..+469
-    wb = emit_zeros(wb, 512 - (len(wb) - idata_raw_off))
+    wb = emit_ascii_pad(wb, "kernel32.dll", 16)                                    // +312..+327
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 14)            // +328..+343
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14)           // +344..+359
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 14)              // +360..+375
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 18)         // +376..+395
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 14)              // +396..+411
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetCommandLineA", 18)        // +412..+431
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetFileAttributesA", 20)     // +432..+453
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CreateFileA", 14)            // +454..+469
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ReadFile", 10)               // +470..+481
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CloseHandle", 14)            // +482..+497
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "DeleteFileA", 14)            // +498..+513
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "RemoveDirectoryA", 18)       // +514..+533
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetFileSizeEx", 16)          // +534..+551
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "SetFilePointerEx", 18)       // +552..+571
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetSystemTimeAsFileTime", 26)// +572..+599
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetEnvironmentVariableA", 26)// +600..+627
+    wb = emit_zeros(wb, 1024 - (len(wb) - idata_raw_off))
     if !fs_write_bytes(out_path, wb) {
         fail_msg("failed to write " + out_path)
     }

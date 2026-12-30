@@ -804,6 +804,23 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/fs_ops_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_ops_win.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/str_shims_x64.wg --target=windows-x86_64 -o /tmp/pe_out/str_shims_x64.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/map_sort_x64.wg --target=windows-x86_64 -o /tmp/pe_out/map_sort_x64.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/fs_read_time_win.wg
+          fn main() -> i64 {
+              let p = "wg_win_rt_test.txt"
+              let _w = fs_write(p, "Karawang")
+              let _a = fs_append(p, " Dev!")
+              print_num(fs_size(p))
+              print(fs_read(p))
+              let _rm = fs_remove(p)
+              print_num(fs_size(p))
+              print(fs_read(p))
+              var ok_t: i64 = 0
+              if time_ms() > 1700000000000 { ok_t = 1 }
+              print_num(ok_t)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/fs_read_time_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_read_time_win.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -927,7 +944,8 @@ jobs:
             @("vec_struct_enum.exe", "12,0,110,999,110,11,42,77,boom", 0),
             @("strslice_rt.exe", "kara,wang,dev,kara,kara,dev,0", 0),
             @("str_shims_x64.exe", "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c", 0),
-            @("map_sort_x64.exe", "23,24,1,51,v20,77,1,0,-10,42,alpha,beta,mid,zeta", 0)
+            @("map_sort_x64.exe", "23,24,1,51,v20,77,1,0,-10,42,alpha,beta,mid,zeta", 0),
+            @("fs_read_time_win.exe", "13,Karawang Dev!,-1,,1", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
