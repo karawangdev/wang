@@ -1,0 +1,43 @@
+// tests/poll_test.wg — Tests POSIX poll(2) net_poll_fd readiness & timeout behavior.
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("bad fd < 0", net_poll_fd(-1, 0) < 0)
+    let sfd = net_tcp_listen("127.0.0.1", 0)
+    // Port 0 fails validation (1..65535); pick arg or default test port 19797
+    var port: i64 = 19797
+    if args_count() >= 2 { port = str_to_i64(arg(1)) }
+    let lfd = net_tcp_listen("127.0.0.1", port)
+    f = f + chk("listen ok", lfd >= 0)
+    if lfd >= 0 {
+        // No client connected yet -> poll times out returning 0
+        f = f + chk("poll timeout 0", net_poll_fd(lfd, 25) == 0)
+        // Connect client to ourselves -> listener becomes readable (1)
+        let cfd = net_tcp_connect("127.0.0.1", port)
+        f = f + chk("self connect ok", cfd >= 0)
+        if cfd >= 0 {
+            f = f + chk("poll ready 1", net_poll_fd(lfd, 500) == 1)
+            let afd = net_tcp_accept(lfd)
+            f = f + chk("accept ok", afd >= 0)
+            if afd >= 0 {
+                let _s = net_tcp_send(cfd, "ping")
+                f = f + chk("client data ready", net_poll_fd(afd, 500) == 1)
+                let msg = net_tcp_recv(afd, 16)
+                f = f + chk("msg ping", msg == "ping")
+                let _ca = net_tcp_close(afd)
+            }
+            let _cc = net_tcp_close(cfd)
+        }
+        let _cl = net_tcp_close(lfd)
+    }
+    let _xs = sfd
+    if f == 0 {
+        print("POLL_TEST_ALL_PASS")
+    }
+    return f
+}
