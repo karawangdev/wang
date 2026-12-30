@@ -2,7 +2,12 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28`).
+
+## [0.1.28] - 2026-12-30
+- **Regression test coverage for `fs_count_lines` & `fs_read_lines` (`69/69` IR parity + `stdlib.wg`):**
+  - Added `fs_count_lines` (trailing `\n`, no trailing `\n`, empty file, missing `-1`) and `fs_read_lines` (CRLF stripping + `WgVecI64` typedef regression) tests to `tests/stdlib.wg`.
+  - Added test #69 (`fs_lines_rt`) to `tests/ir_test.sh` verifying ARM64 zero-cc SWAR `__rt_fs_count_lines` and `fs_read_lines` parity.
 
 ## [0.1.27] - 2026-12-30
 - **C99 backend (`--target=c`) vector, hash-map, and string runtime parity (`68/68` IR parity):**

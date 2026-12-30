@@ -2010,4 +2010,28 @@ for tag in arm64 cbin; do
 done
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 69) fs_count_lines & fs_read_lines edge-case parity (ARM64 SWAR + WgVecI64 regression)
+printf "alpha\nbeta\ngamma\n" > "$TMPD/fl_nl.txt"
+printf "one\r\ntwo\nthree" > "$TMPD/fl_nonl.txt"
+: > "$TMPD/fl_emp.txt"
+cat <<EOF > "$TMPD/fs_lines_rt.wg"
+fn main() -> i64 {
+    print_num(fs_count_lines("$TMPD/fl_nl.txt"))
+    print_num(fs_count_lines("$TMPD/fl_nonl.txt"))
+    print_num(fs_count_lines("$TMPD/fl_emp.txt"))
+    print_num(fs_count_lines("$TMPD/fl_missing_nope.txt"))
+    let ls = fs_read_lines("$TMPD/fl_nl.txt")
+    print_num(len(ls))
+    print(ls[0])
+    print(ls[2])
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/fs_lines_rt.wg" --target=macos-arm64 -o "$TMPD/fs_lines_rt.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/fs_lines_rt.arm64" >/dev/null 2>&1 || true
+GOT_FL=$("$TMPD/fs_lines_rt.arm64" | tr '\n' ',')
+WANT_FL="3,3,0,-1,3,alpha,gamma,"
+test "$GOT_FL" = "$WANT_FL" || fail "fs_lines_rt got [$GOT_FL] want [$WANT_FL]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

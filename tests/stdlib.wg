@@ -80,6 +80,23 @@ fn main() -> i64 {
     let nested_s: str = "out:" + echo_wrap(rx + "lop") + ":" + echo_wrap(rx + "op2")
     fails = fails + chk("nested str_cat in call args", nested_s == "out:[r:0:lop]:[r:0:op2]")
 
+    // fs_count_lines & fs_read_lines regression tests (WgVecI64 typedef + edge cases)
+    let p_nl: str = "/tmp/wg_stdlib_lines_nl.txt"
+    let p_nonl: str = "/tmp/wg_stdlib_lines_nonl.txt"
+    let p_emp: str = "/tmp/wg_stdlib_lines_empty.txt"
+    fs_write(p_nl, "alpha\nbeta\ngamma\n")
+    fs_write(p_nonl, "one\r\ntwo\nthree")
+    fs_write(p_emp, "")
+    fails = fails + chk("fs_count_lines trailing nl", fs_count_lines(p_nl) == 3)
+    fails = fails + chk("fs_count_lines no trailing nl", fs_count_lines(p_nonl) == 3)
+    fails = fails + chk("fs_count_lines empty", fs_count_lines(p_emp) == 0)
+    fails = fails + chk("fs_count_lines missing", fs_count_lines("/tmp/wg_no_such_file_999.txt") == -1)
+    let rlines: [str] = fs_read_lines(p_nonl)
+    fails = fails + chk("fs_read_lines count+crlf", len(rlines) == 3 && rlines[0] == "one" && rlines[1] == "two" && rlines[2] == "three")
+    fs_remove(p_nl)
+    fs_remove(p_nonl)
+    fs_remove(p_emp)
+
     if fails > 0 {
         print("STDLIB FAILURES: " + i64_to_str(fails))
         return 1
