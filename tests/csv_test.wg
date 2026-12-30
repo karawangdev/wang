@@ -1,0 +1,29 @@
+import "../std/csv.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let src = "name,city,note\r\n\"Ada, L.\",\"London\",\"said \"\"hi\"\"\"\n\"Bob\",\"Karawang\",\"line1\nline2\"\nempty,trail,"
+    let doc = csv_parse(src)
+    f = f + chk("rows", csv_rows(doc) == 4)
+    f = f + chk("hdr", csv_cell(doc, 0, 0) == "name" && csv_cell(doc, 0, 2) == "note")
+    f = f + chk("quoted comma", csv_cell(doc, 1, 0) == "Ada, L.")
+    f = f + chk("escaped quote", csv_cell(doc, 1, 2) == "said \"hi\"")
+    f = f + chk("multiline", csv_cell(doc, 2, 2) == "line1\nline2")
+    f = f + chk("trailing empty", csv_cols(doc, 3) == 3 && csv_cell(doc, 3, 2) == "")
+
+    let rt = csv_parse(csv_stringify(doc))
+    f = f + chk("roundtrip rows", csv_rows(rt) == 4)
+    f = f + chk("roundtrip cell", csv_cell(rt, 1, 2) == "said \"hi\"" && csv_cell(rt, 2, 2) == "line1\nline2")
+    f = f + chk("empty input", csv_rows(csv_parse("")) == 0)
+
+    if f == 0 {
+        print("CSV_TEST_ALL_PASS")
+    }
+    return f
+}
