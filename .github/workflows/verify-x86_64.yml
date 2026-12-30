@@ -1001,6 +1001,19 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_cat_env.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_cat_env.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/wa64_proc.wg
+          fn main() -> i64 {
+              let o1 = proc_run("echo Karawang_A64")
+              let c1 = proc_last_code()
+              let _o2 = proc_run("exit /b 5")
+              let c2 = proc_last_code()
+              print(o1)
+              print_num(c1)
+              print_num(c2)
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/wa64_proc.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_proc.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1152,7 +1165,8 @@ jobs:
             @("wa64_cli_args.exe", "3,alpha,beta gamma,0", 0, 'alpha "beta gamma"'),
             @("wa64_shims.exe", "KARAWANG DEV,1,1,9,Karawang|Dev,11,a,m,z", 0, ''),
             @("wa64_f64.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0, ''),
-            @("wa64_fs_time.exe", "0,1,1,1,16,3,alpha,beta,gamma,1,0,1", 0, '')
+            @("wa64_fs_time.exe", "0,1,1,1,16,3,alpha,beta,gamma,1,0,1", 0, ''),
+            @("wa64_proc.exe", "Karawang_A64,0,5", 0, '')
           )
           $pass = 0
           foreach ($t in $cases) {
