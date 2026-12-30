@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65`).
+
+## [0.1.65] - 2026-12-30
+- **WASM backend FS & stdin host imports (`--target=wasm`: `9/35 → 21/35`!):**
+  - Extended `emit_wasm` with `imp_shift = 9` (12 imports) adding `env.fs_exists`, `env.fs_read`, `env.fs_write`, `env.fs_remove`, `env.fs_size`, and `env.read_all_stdin` while preserving pure 3-import (`fib.wg`) and 6-import (`fs_append`/`time_ms`/`env_get`) modules.
+  - Added `is_wasm_t` pure-Wang `fs_cat` shim alongside `fs_count_lines`.
+  - Unlocks all **21/21 non-`proc_run`** examples on `--target=wasm` (`v10_demo`, `v16_test`, `v17_test`, `wcat`, `wcount`, `wcp`, `wenv`, `wjq`, `wlog`, `wtail`, `wuniq`, `wwhich`); verified live in Node.js (`1, 17, 3, alpha, beta, gamma, 0, stdin=karawang_wasm`).
 
 ## [0.1.64] - 2026-12-30
 - **ARM64 NEON 4x `2d` (`8 i64/iter`) SIMD + `USRA.2D` fusion for shift-combine reduction loops (ties `clang -O2`!):**

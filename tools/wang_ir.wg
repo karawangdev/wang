@@ -1247,7 +1247,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "input" { return "__rt_input" }
     if name == "jit_exec_arm64" { return "__rt_jit_exec_arm64" }
     if name == "fs_append" { return "__rt_fs_append" }
-    if name == "fs_cat" { return "__rt_fs_cat" }
+    if name == "fs_cat" {
+        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        return "__rt_fs_cat"
+    }
     if name == "time_ms" { return "__rt_time_ms" }
     if name == "env_get" { return "__rt_env_get" }
     if name == "len" { return "__rt_vec_len" }
@@ -3041,6 +3044,9 @@ fn ir_append_needed_shims(src: str) -> str {
         }
         if is_wasm_t && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
             extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
+        }
+        if is_wasm_t && str_contains(cur, "fs_cat(") && !str_contains(cur, "fn fs_cat(") {
+            extra = extra + "\nfn fs_cat(path: str) -> bool {\n    if !fs_exists(path) { return false }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n > 0 {\n        if str_byte(raw, n - 1) == 10 { print(str_sub(raw, 0, n - 1)) }\n        else { print(raw) }\n    }\n    return true\n}\n"
         }
         if str_contains(cur, "fs_mkdir(") && !str_contains(cur, "fn fs_mkdir(") {
             extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let _o = proc_run(\"mkdir -p '\" + str_replace(p, \"'\", \"'\\\\''\") + \"'\")\n    return fs_is_dir(p)\n}\n"
@@ -13935,10 +13941,18 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         let callee = f_s(f, k)
         var cidx: i64 = -1
         if use_rt == 1 {
-            if imp_shift == 3 {
+            if imp_shift >= 3 {
                 if callee == "__rt_fs_append" { cidx = 3 }
                 else if callee == "__rt_time_ms" { cidx = 4 }
                 else if callee == "__rt_env_get" { cidx = 5 }
+            }
+            if imp_shift == 9 && cidx < 0 {
+                if callee == "__rt_fs_exists" { cidx = 6 }
+                else if callee == "__rt_fs_read" { cidx = 7 }
+                else if callee == "__rt_fs_write" { cidx = 8 }
+                else if callee == "__rt_fs_remove" { cidx = 9 }
+                else if callee == "__rt_fs_size" { cidx = 10 }
+                else if callee == "__rt_read_all_stdin" { cidx = 11 }
             }
             if cidx < 0 {
                 if callee == "__rt_strlen" { cidx = 4 + imp_shift }
@@ -16842,8 +16856,11 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         while ck < cic {
             if f_op(cf, ck) == "CALL" {
                 let cn = f_s(cf, ck)
-                if cn == "__rt_fs_append" || cn == "__rt_time_ms" || cn == "__rt_env_get" {
-                    imp_shift = 3
+                if cn == "__rt_fs_exists" || cn == "__rt_fs_read" || cn == "__rt_fs_write" || cn == "__rt_fs_remove" || cn == "__rt_fs_size" || cn == "__rt_read_all_stdin" {
+                    imp_shift = 9
+                    use_rt = 1
+                } else if cn == "__rt_fs_append" || cn == "__rt_time_ms" || cn == "__rt_env_get" {
+                    if imp_shift < 3 { imp_shift = 3 }
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
                     if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
@@ -16880,10 +16897,18 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_i64"); push(imp_sec, 0); push(imp_sec, 0)
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_str"); push(imp_sec, 0); push(imp_sec, 1)
     imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "exit"); push(imp_sec, 0); push(imp_sec, 0)
-    if imp_shift == 3 {
+    if imp_shift >= 3 {
         imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_append"); push(imp_sec, 0); push(imp_sec, 4)
         imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "time_ms"); push(imp_sec, 0); push(imp_sec, 2)
         imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "env_get"); push(imp_sec, 0); push(imp_sec, 3)
+    }
+    if imp_shift == 9 {
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_exists"); push(imp_sec, 0); push(imp_sec, 3)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_read"); push(imp_sec, 0); push(imp_sec, 3)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_write"); push(imp_sec, 0); push(imp_sec, 4)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_remove"); push(imp_sec, 0); push(imp_sec, 3)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_size"); push(imp_sec, 0); push(imp_sec, 3)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "read_all_stdin"); push(imp_sec, 0); push(imp_sec, 2)
     }
 
     // Function section
@@ -16985,10 +17010,10 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
 
     var exp_sec: [i64] = []
     var n_exp = 1 + fc
-    if imp_shift == 3 { n_exp = n_exp + 1 }
+    if imp_shift >= 3 { n_exp = n_exp + 1 }
     exp_sec = emit_uleb(exp_sec, n_exp)
     exp_sec = wasm_name(exp_sec, "memory"); push(exp_sec, 2); push(exp_sec, 0)
-    if imp_shift == 3 {
+    if imp_shift >= 3 {
         exp_sec = wasm_name(exp_sec, "__w_alloc"); push(exp_sec, 0); exp_sec = emit_uleb(exp_sec, 3 + imp_shift)
     }
     fi = 0

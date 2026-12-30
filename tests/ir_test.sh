@@ -2214,4 +2214,82 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# v0.1.64: ARM64 NEON 4x2d + USRA.2D shift-reduce parity (on == off == no-opt)
+cat << 'EOF' > "$TMPD/neon_sr.wg"
+fn xor_add(n: i64, start: i64) -> i64 {
+    var acc: i64 = 1234567
+    var i: i64 = start
+    while i < n { acc = acc ^ (i + (i / 8)); i = i + 1 }
+    return acc
+}
+fn add_xor(n: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < n { acc = acc + (i ^ (i / 4)); i = i + 1 }
+    return acc
+}
+fn main() -> i64 {
+    print_num(xor_add(0, 0))
+    print_num(xor_add(7, 0))
+    print_num(xor_add(8, 0))
+    print_num(xor_add(17, -5))
+    print_num(xor_add(1000, 0))
+    print_num(add_xor(1000))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/neon_sr.wg" --target=macos-arm64 -o "$TMPD/neon_sr.on" >/dev/null
+"$WANG_IR" "$TMPD/neon_sr.wg" --target=macos-arm64 --no-neon -o "$TMPD/neon_sr.off" >/dev/null
+"$WANG_IR" "$TMPD/neon_sr.wg" --target=macos-arm64 --no-opt -o "$TMPD/neon_sr.noopt" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/neon_sr.on" "$TMPD/neon_sr.off" "$TMPD/neon_sr.noopt" >/dev/null 2>&1 || true
+GOT_NSR_ON=$("$TMPD/neon_sr.on" | tr '\n' ',')
+GOT_NSR_OFF=$("$TMPD/neon_sr.off" | tr '\n' ',')
+GOT_NSR_NOOPT=$("$TMPD/neon_sr.noopt" | tr '\n' ',')
+test "$GOT_NSR_ON" = "$GOT_NSR_OFF" || fail "neon_sr on [$GOT_NSR_ON] != off [$GOT_NSR_OFF]"
+test "$GOT_NSR_ON" = "$GOT_NSR_NOOPT" || fail "neon_sr on [$GOT_NSR_ON] != noopt [$GOT_NSR_NOOPT]"
+ok
+
+# v0.1.65: WASM 12-import FS & stdin host imports + fs_cat/fs_count_lines shims
+cat << 'EOF' > "$TMPD/wasm_fs.wg"
+fn main() -> i64 {
+    let p = "/tmp/wang_ir_wasm_fs_test.txt"
+    let _w = fs_write(p, "alpha\nbeta\ngamma\n")
+    print_num(fs_exists(p))
+    print_num(fs_size(p))
+    print_num(fs_count_lines(p))
+    let _c = fs_cat(p)
+    let _rm = fs_remove(p)
+    print_num(fs_exists(p))
+    print("stdin=" + str_trim(read_all_stdin()))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wasm_fs.wg" --target=wasm -o "$TMPD/wasm_fs.wasm" >/dev/null
+if command -v node >/dev/null 2>&1; then
+    GOT_WFS=$(printf "karawang_wasm\n" | node -e '
+const fs = require("fs");
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+if (WebAssembly.Module.imports(mod).length !== 12) process.exit(3);
+let mem, alloc;
+const readC = p => { const u8 = new Uint8Array(mem.buffer); let i = Number(p), e = i; while (u8[e] !== 0) e++; return new TextDecoder().decode(u8.subarray(i, e)); };
+const writeC = s => { const enc = new TextEncoder().encode(s); const ptr = Number(alloc(BigInt(enc.length + 1))); const u8 = new Uint8Array(mem.buffer); u8.set(enc, ptr); u8[ptr + enc.length] = 0; return BigInt(ptr); };
+WebAssembly.instantiate(mod, { env: {
+  print_i64: v => console.log(v.toString()),
+  print_str: (p, l) => console.log(new TextDecoder().decode(new Uint8Array(mem.buffer, p, l))),
+  exit: c => process.exit(Number(c)),
+  fs_append: (pp, cp) => { fs.appendFileSync(readC(pp), readC(cp)); return 1n; },
+  time_ms: () => BigInt(Date.now()),
+  env_get: np => writeC(process.env[readC(np)] || ""),
+  fs_exists: pp => fs.existsSync(readC(pp)) ? 1n : 0n,
+  fs_read: pp => { try { return writeC(fs.readFileSync(readC(pp), "utf8")); } catch { return writeC(""); } },
+  fs_write: (pp, cp) => { try { fs.writeFileSync(readC(pp), readC(cp)); return 1n; } catch { return 0n; } },
+  fs_remove: pp => { try { fs.unlinkSync(readC(pp)); return 1n; } catch { return 0n; } },
+  fs_size: pp => { try { return BigInt(fs.statSync(readC(pp)).size); } catch { return -1n; } },
+  read_all_stdin: () => { try { return writeC(fs.readFileSync(0, "utf8")); } catch { return writeC(""); } },
+}}).then(inst => { mem = inst.exports.memory; alloc = inst.exports.__w_alloc; if (inst.exports.main() !== 0n) process.exit(4); });
+' "$TMPD/wasm_fs.wasm" | tr '\n' ',')
+    test "$GOT_WFS" = "1,17,3,alpha,beta,gamma,0,stdin=karawang_wasm," || fail "wasm_fs got [$GOT_WFS]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
