@@ -889,6 +889,28 @@ jobs:
           }
           EOF
           /tmp/wang_ir /tmp/x64tests/wa64_cli_args.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_cli_args.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/wa64_shims.wg
+          fn main() -> i64 {
+              let t = str_trim("  Karawang Dev \n")
+              print(str_upper(t))
+              var sw: i64 = 0
+              if str_starts_with(t, "Kara") { sw = 1 }
+              var ew: i64 = 0
+              if str_ends_with(t, "Dev") { ew = 1 }
+              print_num(sw)
+              print_num(ew)
+              print_num(str_index_of(t, "Dev"))
+              let p = str_split(t, " ")
+              print(str_join(p, "|"))
+              let m = map_new()
+              map_set_i64(m, "a", 10)
+              let _i = map_inc(m, "a")
+              print_num(map_get_i64(m, "a"))
+              print(str_join(sort_str(["z", "a", "m"]), ","))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/wa64_shims.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_shims.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -1019,7 +1041,8 @@ jobs:
             @("fn_ptr.exe", "10,42,12,37,42", 0),
             @("wa64_str_rt.exe", "Hello, Karawang!,16,1,1,0", 0),
             @("wa64_vec_i64_slice.exe", "11,162,42,0,-9223372036854775808,9223372036854775807,Karawang,Dev,0", 0),
-            @("wa64_cli_args.exe", "3,alpha,beta gamma,0", 0, 'alpha "beta gamma"')
+            @("wa64_cli_args.exe", "3,alpha,beta gamma,0", 0, 'alpha "beta gamma"'),
+            @("wa64_shims.exe", "KARAWANG DEV,1,1,9,Karawang|Dev,11,a,m,z", 0, '')
           )
           $pass = 0
           foreach ($t in $cases) {

@@ -1218,11 +1218,19 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_contains" { return "__rt_str_contains" }
     if name == "str_join" {
         let _t_sj = ir_arg_val("--target", "macos-arm64")
-        if _t_sj == "wasm" || _t_sj == "linux-x86_64" || _t_sj == "windows-x86_64" { return "" }
+        if _t_sj == "wasm" || _t_sj == "linux-x86_64" || _t_sj == "windows-x86_64" || _t_sj == "windows-arm64" { return "" }
         return "__rt_str_join"
     }
-    if name == "str_starts_with" { return "__rt_str_starts" }
-    if name == "str_ends_with" { return "__rt_str_ends" }
+    if name == "str_starts_with" {
+        let _t_sw = ir_arg_val("--target", "macos-arm64")
+        if _t_sw == "windows-arm64" { return "" }
+        return "__rt_str_starts"
+    }
+    if name == "str_ends_with" {
+        let _t_ew = ir_arg_val("--target", "macos-arm64")
+        if _t_ew == "windows-arm64" { return "" }
+        return "__rt_str_ends"
+    }
     if name == "i64_to_str" { return "__rt_i64_to_str" }
     if name == "fs_exists" { return "__rt_fs_exists" }
     if name == "fs_size" { return "__rt_fs_size" }
@@ -1247,7 +1255,7 @@ fn ir_map_rt(name: str) -> str {
     if name == "pop" { return "__rt_vec_pop" }
     if name == "map_new" || name == "map_del" || name == "map_set_i64" || name == "map_get_i64" || name == "map_get_or" || name == "map_inc" || name == "map_has" || name == "map_len" || name == "map_set_str" || name == "map_get_str" || name == "map_keys" {
         let _t_mp = ir_arg_val("--target", "macos-arm64")
-        if _t_mp == "linux-x86_64" || _t_mp == "windows-x86_64" { return "" }
+        if _t_mp == "linux-x86_64" || _t_mp == "windows-x86_64" || _t_mp == "windows-arm64" { return "" }
         if name == "map_new" { return "__rt_map_new" }
         if name == "map_del" { return "__rt_map_del" }
         if name == "map_set_i64" { return "__rt_map_set_i64" }
@@ -1267,38 +1275,38 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
     if name == "str_split" {
         let _t_sp = ir_arg_val("--target", "macos-arm64")
-        if _t_sp == "linux-x86_64" || _t_sp == "windows-x86_64" { return "" }
+        if _t_sp == "linux-x86_64" || _t_sp == "windows-x86_64" || _t_sp == "windows-arm64" { return "" }
         return "__rt_str_split"
     }
     if name == "str_trim" {
         let _t_st = ir_arg_val("--target", "macos-arm64")
-        if _t_st == "linux-x86_64" || _t_st == "windows-x86_64" { return "" }
+        if _t_st == "linux-x86_64" || _t_st == "windows-x86_64" || _t_st == "windows-arm64" { return "" }
         return "__rt_str_trim"
     }
     if name == "str_upper" {
         let _t_su = ir_arg_val("--target", "macos-arm64")
-        if _t_su == "wasm" || _t_su == "linux-x86_64" || _t_su == "windows-x86_64" { return "" }
+        if _t_su == "wasm" || _t_su == "linux-x86_64" || _t_su == "windows-x86_64" || _t_su == "windows-arm64" { return "" }
         return "__rt_str_upper"
     }
     if name == "str_lower" {
         let _t_sl = ir_arg_val("--target", "macos-arm64")
-        if _t_sl == "wasm" || _t_sl == "linux-x86_64" || _t_sl == "windows-x86_64" { return "" }
+        if _t_sl == "wasm" || _t_sl == "linux-x86_64" || _t_sl == "windows-x86_64" || _t_sl == "windows-arm64" { return "" }
         return "__rt_str_lower"
     }
     if name == "str_index_of" {
         let _t_si = ir_arg_val("--target", "macos-arm64")
-        if _t_si == "wasm" || _t_si == "linux-x86_64" || _t_si == "windows-x86_64" { return "" }
+        if _t_si == "wasm" || _t_si == "linux-x86_64" || _t_si == "windows-x86_64" || _t_si == "windows-arm64" { return "" }
         return "__rt_str_index_of"
     }
     if name == "read_all_stdin" { return "__rt_read_all_stdin" }
     if name == "sort_i64" {
         let _t_si64 = ir_arg_val("--target", "macos-arm64")
-        if _t_si64 == "linux-x86_64" || _t_si64 == "windows-x86_64" { return "" }
+        if _t_si64 == "linux-x86_64" || _t_si64 == "windows-x86_64" || _t_si64 == "windows-arm64" { return "" }
         return "__rt_sort_i64"
     }
     if name == "sort_str" {
         let _t_sstr = ir_arg_val("--target", "macos-arm64")
-        if _t_sstr == "linux-x86_64" || _t_sstr == "windows-x86_64" { return "" }
+        if _t_sstr == "linux-x86_64" || _t_sstr == "windows-x86_64" || _t_sstr == "windows-arm64" { return "" }
         return "__rt_sort_str"
     }
     return ""
@@ -2913,7 +2921,8 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
     let is_wasm_t: bool = tgt_arg == "wasm"
-    let is_x64_t: bool = tgt_arg == "linux-x86_64" || tgt_arg == "windows-x86_64"
+    let is_x64_t: bool = tgt_arg == "linux-x86_64" || tgt_arg == "windows-x86_64" || tgt_arg == "windows-arm64"
+    let is_wa64_t: bool = tgt_arg == "windows-arm64"
     let use_str_shims: bool = is_wasm_t || is_x64_t
     var cur = src
     var round: i64 = 0
@@ -3060,6 +3069,14 @@ fn ir_append_needed_shims(src: str) -> str {
             }
             if str_contains(cur, "str_lower(") && !str_contains(cur, "fn str_lower(") {
                 extra = extra + "\nfn str_lower(s: str) -> str {\n    let lo = \"abcdefghijklmnopqrstuvwxyz\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 65 && c <= 90 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(lo, c - 65, c - 64)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
+            }
+        }
+        if is_wa64_t {
+            if str_contains(cur, "str_starts_with(") && !str_contains(cur, "fn str_starts_with(") {
+                extra = extra + "\nfn str_starts_with(s: str, pfx: str) -> bool {\n    let pn = str_len(pfx)\n    if pn > str_len(s) { return false }\n    var i: i64 = 0\n    while i < pn {\n        if str_byte(s, i) != str_byte(pfx, i) { return false }\n        i = i + 1\n    }\n    return true\n}\n"
+            }
+            if str_contains(cur, "str_ends_with(") && !str_contains(cur, "fn str_ends_with(") {
+                extra = extra + "\nfn str_ends_with(s: str, sfx: str) -> bool {\n    let sn = str_len(s)\n    let pn = str_len(sfx)\n    if pn > sn { return false }\n    let off = sn - pn\n    var i: i64 = 0\n    while i < pn {\n        if str_byte(s, off + i) != str_byte(sfx, i) { return false }\n        i = i + 1\n    }\n    return true\n}\n"
             }
         }
         if is_x64_t {
@@ -13930,8 +13947,8 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" {
-                        fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported (string/heap/vec/i64_to_str/strslice/args supported); use macos-arm64, --jit, or --target=c")
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" {
+                        fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported (string/heap/vec/i64_to_str/strslice/args/map/sort supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
                 ck = ck + 1
@@ -14461,6 +14478,30 @@ fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
         push(code, arm_add_sp(16))
         push(code, arm_ldp_fp_lr_post())
         push(code, arm_ret())
+
+        // __rt_strbyte(x0 = s, x1 = idx) -> x0 (bounds-safe leaf, x18 untouched)
+        map_set_i64(fn_pc, "__rt_strbyte", len(code))
+        let wsb_z0 = len(code); push(code, 0)
+        push(code, arm_cmp_imm(1, 0))
+        let wsb_z1 = len(code); push(code, 0)
+        push(code, arm_movz(9, 0))
+        let wsb_lp = len(code)
+        push(code, arm_ldrb_idx(10, 0, 9))
+        let wsb_z2 = len(code); push(code, 0)
+        push(code, arm_cmp_reg(9, 1))
+        let wsb_ht = len(code); push(code, 0)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wsb_lp - len(code)))
+        let wsb_hit = len(code)
+        push(code, arm_mov_reg(0, 10))
+        push(code, arm_ret())
+        let wsb_zero = len(code)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+        code[wsb_z0] = arm_cbz(0, wsb_zero - wsb_z0)
+        code[wsb_z1] = arm_b_cond(11, wsb_zero - wsb_z1)
+        code[wsb_z2] = arm_cbz(10, wsb_zero - wsb_z2)
+        code[wsb_ht] = arm_b_cond(0, wsb_hit - wsb_ht)
 
         // __win_a64_parse_args() -> x0 (vec of NUL-terminated args from GetCommandLineA)
         map_set_i64(fn_pc, "__win_a64_parse_args", len(code))
