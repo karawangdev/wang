@@ -2307,6 +2307,9 @@ fn main() -> i64 {
     print_num(time_ms() > 1700000000000)
     print("env=" + env_get("KW_WASI"))
     print("stdin=" + str_trim(read_all_stdin()))
+    print_num(args_count())
+    print("arg1=" + arg(1))
+    print("oob=" + arg(99) + "|" + arg(-1))
     return 0
 }
 EOF
@@ -2314,12 +2317,12 @@ EOF
 if command -v node >/dev/null 2>&1 && node --input-type=module -e 'import("node:wasi").then(()=>process.exit(0)).catch(()=>process.exit(1))' >/dev/null 2>&1; then
     GOT_WASI=$(printf "karawang_wasi\n" | node --input-type=module -e '
 import { WASI } from "node:wasi"; import fs from "node:fs";
-const wasi = new WASI({ version: "preview1", env: { KW_WASI: "mantap" }, preopens: { "/tmp": "/tmp" } });
+const wasi = new WASI({ version: "preview1", args: ["wang_cli", "ok42"], env: { KW_WASI: "mantap" }, preopens: { "/tmp": "/tmp" } });
 const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());
 wasi.start(inst);
 ' "$TMPD/wasi_full.wasm" 2>/dev/null | tr '\n' ',')
-    test "$GOT_WASI" = "1,17,3,alpha,beta,gamma,0,1,env=mantap,stdin=karawang_wasi," || fail "wasi_full got [$GOT_WASI]"
+    test "$GOT_WASI" = "1,17,3,alpha,beta,gamma,0,1,env=mantap,stdin=karawang_wasi,2,arg1=ok42,oob=|," || fail "wasi_full got [$GOT_WASI]"
 fi
 ok
 
