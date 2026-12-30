@@ -16586,6 +16586,33 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 66); push(code, 198); push(code, 4); push(code, 48); push(code, 0) // mov byte [rax+r14], 0
     push(code, 72); push(code, 131); push(code, 196); push(code, 8)
     push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+    // __rt_str_slice_len(rdi = s, rsi = lo, rdx = hi) -> rax (zero-alloc clamped length)
+    map_set_i64(fn_off, "__rt_str_slice_len", len(code))
+    push(code, 65); push(code, 84); push(code, 65); push(code, 85)
+    push(code, 73); push(code, 137); push(code, 244)
+    push(code, 73); push(code, 137); push(code, 213)
+    push(code, 232); let lssl_sl = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lssl_sl, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 77); push(code, 133); push(code, 228)
+    push(code, 121); push(code, 3)
+    push(code, 77); push(code, 49); push(code, 228)
+    push(code, 73); push(code, 57); push(code, 196)
+    push(code, 126); push(code, 3)
+    push(code, 73); push(code, 137); push(code, 196)
+    push(code, 77); push(code, 133); push(code, 237)
+    push(code, 121); push(code, 3)
+    push(code, 77); push(code, 49); push(code, 237)
+    push(code, 73); push(code, 57); push(code, 197)
+    push(code, 126); push(code, 3)
+    push(code, 73); push(code, 137); push(code, 197)
+    push(code, 77); push(code, 57); push(code, 229)
+    push(code, 125); push(code, 4)
+    push(code, 49); push(code, 192)
+    push(code, 235); push(code, 6)
+    push(code, 76); push(code, 137); push(code, 232)
+    push(code, 76); push(code, 41); push(code, 224)
+    push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
     return code
 }
 
@@ -16601,7 +16628,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -17160,7 +17187,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
                         fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -17687,6 +17714,35 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         push(code, 66); push(code, 198); push(code, 4); push(code, 48); push(code, 0)
         push(code, 72); push(code, 131); push(code, 196); push(code, 40)
         push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_str_slice_len(rcx = s, rdx = lo, r8 = hi) -> rax (MS x64 ABI, zero-alloc)
+        map_set_i64(fn_off, "__rt_str_slice_len", len(code))
+        push(code, 65); push(code, 84); push(code, 65); push(code, 85)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40)
+        push(code, 73); push(code, 137); push(code, 212)
+        push(code, 77); push(code, 137); push(code, 197)
+        push(code, 232); let wssl_sl = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wssl_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 77); push(code, 133); push(code, 228)
+        push(code, 121); push(code, 3)
+        push(code, 77); push(code, 49); push(code, 228)
+        push(code, 73); push(code, 57); push(code, 196)
+        push(code, 126); push(code, 3)
+        push(code, 73); push(code, 137); push(code, 196)
+        push(code, 77); push(code, 133); push(code, 237)
+        push(code, 121); push(code, 3)
+        push(code, 77); push(code, 49); push(code, 237)
+        push(code, 73); push(code, 57); push(code, 197)
+        push(code, 126); push(code, 3)
+        push(code, 73); push(code, 137); push(code, 197)
+        push(code, 77); push(code, 57); push(code, 229)
+        push(code, 125); push(code, 4)
+        push(code, 49); push(code, 192)
+        push(code, 235); push(code, 6)
+        push(code, 76); push(code, 137); push(code, 232)
+        push(code, 76); push(code, 41); push(code, 224)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)

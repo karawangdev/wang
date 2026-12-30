@@ -6,7 +6,7 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 
 ## [0.1.34] - 2026-12-30
 - **Hand-assembled `__rt_strslice` on x86_64 (`31/31` CI) & `__rt_vec_pop` on WASM (`73/73` IR parity):**
-  - Added clamped, NUL-terminated `__rt_strslice` to both `linux-x86_64` ELF64 and `windows-x86_64` PE32+ (`s[lo..hi]`, `s[..hi]`, `s[lo..]`, negative/OOB/inverted clamp).
+  - Added clamped, NUL-terminated `__rt_strslice` and zero-alloc `__rt_str_slice_len` to both `linux-x86_64` ELF64 and `windows-x86_64` PE32+ (`s[lo..hi]`, `s[..hi]`, `s[lo..]`, negative/OOB/inverted clamp).
   - Added `__w_vec_pop` (slot `42 + imp_shift`, bumped `fn_base = 43 + imp_shift`, `total_fns = fc + 40`) to the WASM backend.
   - Added `strslice_rt` to `.github/workflows/verify-x86_64.yml` (**31/31 Linux & Windows**) and test #73 (`wasm_vec_pop`) to `tests/ir_test.sh` (ARM64 + Node WASM).
 
