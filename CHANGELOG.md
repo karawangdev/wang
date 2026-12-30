@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34`).
+
+## [0.1.34] - 2026-12-30
+- **Hand-assembled `__rt_strslice` on x86_64 (`31/31` CI) & `__rt_vec_pop` on WASM (`73/73` IR parity):**
+  - Added clamped, NUL-terminated `__rt_strslice` to both `linux-x86_64` ELF64 and `windows-x86_64` PE32+ (`s[lo..hi]`, `s[..hi]`, `s[lo..]`, negative/OOB/inverted clamp).
+  - Added `__w_vec_pop` (slot `42 + imp_shift`, bumped `fn_base = 43 + imp_shift`, `total_fns = fc + 40`) to the WASM backend.
+  - Added `strslice_rt` to `.github/workflows/verify-x86_64.yml` (**31/31 Linux & Windows**) and test #73 (`wasm_vec_pop`) to `tests/ir_test.sh` (ARM64 + Node WASM).
 
 ## [0.1.33] - 2026-12-30
 - **Hand-assembled dynamic vectors (`__rt_vec_*`) on `linux-x86_64` ELF64 & `windows-x86_64` PE32+ (`30/30` CI):**

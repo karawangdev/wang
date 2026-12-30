@@ -13675,6 +13675,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
                 else if callee == "__rt_vec_clone" { cidx = 39 + imp_shift }
                 else if callee == "__rt_str_starts" { cidx = 40 + imp_shift }
                 else if callee == "__rt_str_ends" { cidx = 41 + imp_shift }
+                else if callee == "__rt_vec_pop" { cidx = 42 + imp_shift }
             }
         }
         if cidx < 0 {
@@ -15276,6 +15277,23 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     push(b41, 12); push(b41, 0); push(b41, 11); push(b41, 11)
     push(b41, 66); push(b41, 1); push(b41, 11) // return 1
     cs = wasm_push_body(cs, b41)
+
+    // 42: __w_vec_pop(v: i64) -> i64
+    // locals: 0=v(i64), 1=h(i32), 2=n(i64)
+    var b42: [i64] = []
+    push(b42, 2); push(b42, 1); push(b42, 127); push(b42, 1); push(b42, 126) // 1 i32, 1 i64
+    push(b42, 32); push(b42, 0); push(b42, 167); push(b42, 33); push(b42, 1) // h = i32(v)
+    push(b42, 32); push(b42, 1); push(b42, 69); push(b42, 4); push(b42, 64)   // if h == 0 return 0
+    push(b42, 66); push(b42, 0); push(b42, 15); push(b42, 11)
+    push(b42, 32); push(b42, 1); push(b42, 41); push(b42, 3); push(b42, 8); push(b42, 33); push(b42, 2) // n = *(i64*)(h+8)
+    push(b42, 32); push(b42, 2); push(b42, 66); push(b42, 0); push(b42, 87); push(b42, 4); push(b42, 64) // if n <= 0 return 0
+    push(b42, 66); push(b42, 0); push(b42, 15); push(b42, 11)
+    push(b42, 32); push(b42, 2); push(b42, 66); push(b42, 1); push(b42, 125); push(b42, 33); push(b42, 2) // n = n - 1
+    push(b42, 32); push(b42, 1); push(b42, 32); push(b42, 2); push(b42, 55); push(b42, 3); push(b42, 8) // *(i64*)(h+8) = n
+    push(b42, 32); push(b42, 1); push(b42, 41); push(b42, 3); push(b42, 0); push(b42, 167) // data
+    push(b42, 32); push(b42, 2); push(b42, 167); push(b42, 65); push(b42, 8); push(b42, 108); push(b42, 106) // + n*8
+    push(b42, 41); push(b42, 3); push(b42, 0); push(b42, 11) // i64.load
+    cs = wasm_push_body(cs, b42)
     return cs
 }
 
@@ -15300,7 +15318,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
                     imp_shift = 3
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
-                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
+                    if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
                         fail_msg("WASM backend: builtin '" + cn + "' is not yet ported; use macos-arm64, linux-arm64, --jit, or --target=c")
                     }
                 }
@@ -15311,7 +15329,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     }
 
     var fn_base: i64 = 3
-    if use_rt == 1 { fn_base = 42 + imp_shift }
+    if use_rt == 1 { fn_base = 43 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64) for k=0..16
     var types_sec: [i64] = []
@@ -15343,7 +15361,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     // Function section
     var fn_sec: [i64] = []
     var total_fns = fc
-    if use_rt == 1 { total_fns = fc + 39 }
+    if use_rt == 1 { total_fns = fc + 40 }
     fn_sec = emit_uleb(fn_sec, total_fns)
     if use_rt == 1 {
         fn_sec = emit_uleb(fn_sec, 3) // 3: __w_alloc (i64)->i64
@@ -15385,6 +15403,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         fn_sec = emit_uleb(fn_sec, 3) // 39: __w_vec_clone (i64)->i64
         fn_sec = emit_uleb(fn_sec, 4) // 40: __w_str_starts (i64,i64)->i64
         fn_sec = emit_uleb(fn_sec, 4) // 41: __w_str_ends (i64,i64)->i64
+        fn_sec = emit_uleb(fn_sec, 3) // 42: __w_vec_pop (i64)->i64
     }
     var fi: i64 = 0
     while fi < fc {
@@ -16525,6 +16544,48 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 76); push(code, 137); push(code, 224)                     // mov rax, r12
     code[lvc_ret] = len(code) - (lvc_ret + 1)
     push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+    // __rt_strslice(rdi = s, rsi = lo, rdx = hi) -> rax (clamped, NUL-terminated)
+    map_set_i64(fn_off, "__rt_strslice", len(code))
+    push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push rbx, r12, r13, r14
+    push(code, 72); push(code, 131); push(code, 236); push(code, 8)      // sub rsp, 8
+    push(code, 72); push(code, 137); push(code, 251)                     // mov rbx, rdi
+    push(code, 73); push(code, 137); push(code, 244)                     // mov r12, rsi
+    push(code, 73); push(code, 137); push(code, 213)                     // mov r13, rdx
+    push(code, 232); let lss_sl = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lss_sl, map_get_i64(fn_off, "__rt_strlen"))
+    push(code, 77); push(code, 133); push(code, 228)                     // test r12, r12
+    push(code, 121); push(code, 3)                                       // jns +3
+    push(code, 77); push(code, 49); push(code, 228)                      // xor r12, r12
+    push(code, 73); push(code, 57); push(code, 196)                      // cmp r12, rax
+    push(code, 126); push(code, 3)                                       // jle +3
+    push(code, 73); push(code, 137); push(code, 196)                     // mov r12, rax
+    push(code, 77); push(code, 133); push(code, 237)                     // test r13, r13
+    push(code, 121); push(code, 3)                                       // jns +3
+    push(code, 77); push(code, 49); push(code, 237)                      // xor r13, r13
+    push(code, 73); push(code, 57); push(code, 197)                      // cmp r13, rax
+    push(code, 126); push(code, 3)                                       // jle +3
+    push(code, 73); push(code, 137); push(code, 197)                     // mov r13, rax
+    push(code, 77); push(code, 57); push(code, 229)                      // cmp r13, r12
+    push(code, 125); push(code, 3)                                       // jge +3
+    push(code, 77); push(code, 137); push(code, 229)                     // mov r13, r12
+    push(code, 77); push(code, 137); push(code, 238)                     // mov r14, r13
+    push(code, 77); push(code, 41); push(code, 230)                      // sub r14, r12
+    push(code, 73); push(code, 141); push(code, 126); push(code, 1)      // lea rdi, [r14+1]
+    push(code, 232); let lss_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lss_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 49); push(code, 201)                                      // xor ecx, ecx
+    push(code, 77); push(code, 133); push(code, 246)                     // test r14, r14
+    push(code, 126); push(code, 18)                                      // jle +18
+    push(code, 66); push(code, 138); push(code, 20); push(code, 35)      // mov dl, [rbx+r12]
+    push(code, 136); push(code, 20); push(code, 8)                       // mov [rax+rcx], dl
+    push(code, 73); push(code, 255); push(code, 196)                     // inc r12
+    push(code, 72); push(code, 255); push(code, 193)                     // inc rcx
+    push(code, 76); push(code, 57); push(code, 241)                      // cmp rcx, r14
+    push(code, 124); push(code, 238)                                     // jl -18
+    push(code, 66); push(code, 198); push(code, 4); push(code, 48); push(code, 0) // mov byte [rax+r14], 0
+    push(code, 72); push(code, 131); push(code, 196); push(code, 8)
+    push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
     return code
 }
 
@@ -16540,7 +16601,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -17099,7 +17160,7 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" {
                         fail_msg("windows-x86_64 backend: builtin '" + cn + "' is not yet ported (string/vec/heap ops supported); use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -17584,6 +17645,48 @@ fn emit_windows_x86_64_pe(ir: i64, out_path: str) -> void {
         code[wvc_ret] = len(code) - (wvc_ret + 1)
         push(code, 72); push(code, 131); push(code, 196); push(code, 32)
         push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
+
+        // __rt_strslice(rcx = s, rdx = lo, r8 = hi) -> rax (MS x64 ABI, clamped, NUL-terminated)
+        map_set_i64(fn_off, "__rt_strslice", len(code))
+        push(code, 83); push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86)
+        push(code, 72); push(code, 131); push(code, 236); push(code, 40) // sub rsp, 40
+        push(code, 72); push(code, 137); push(code, 203)                 // mov rbx, rcx
+        push(code, 73); push(code, 137); push(code, 212)                 // mov r12, rdx
+        push(code, 77); push(code, 137); push(code, 197)                 // mov r13, r8
+        push(code, 232); let wss_sl = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wss_sl, map_get_i64(fn_off, "__rt_strlen"))
+        push(code, 77); push(code, 133); push(code, 228)
+        push(code, 121); push(code, 3)
+        push(code, 77); push(code, 49); push(code, 228)
+        push(code, 73); push(code, 57); push(code, 196)
+        push(code, 126); push(code, 3)
+        push(code, 73); push(code, 137); push(code, 196)
+        push(code, 77); push(code, 133); push(code, 237)
+        push(code, 121); push(code, 3)
+        push(code, 77); push(code, 49); push(code, 237)
+        push(code, 73); push(code, 57); push(code, 197)
+        push(code, 126); push(code, 3)
+        push(code, 73); push(code, 137); push(code, 197)
+        push(code, 77); push(code, 57); push(code, 229)
+        push(code, 125); push(code, 3)
+        push(code, 77); push(code, 137); push(code, 229)
+        push(code, 77); push(code, 137); push(code, 238)
+        push(code, 77); push(code, 41); push(code, 230)
+        push(code, 73); push(code, 141); push(code, 78); push(code, 1)   // lea rcx, [r14+1]
+        push(code, 232); let wss_al = len(code); code = x64_u32_le(code, 0)
+        code = x64_patch_rel32(code, wss_al, map_get_i64(fn_off, "__win_alloc"))
+        push(code, 49); push(code, 201)
+        push(code, 77); push(code, 133); push(code, 246)
+        push(code, 126); push(code, 18)
+        push(code, 66); push(code, 138); push(code, 20); push(code, 35)
+        push(code, 136); push(code, 20); push(code, 8)
+        push(code, 73); push(code, 255); push(code, 196)
+        push(code, 72); push(code, 255); push(code, 193)
+        push(code, 76); push(code, 57); push(code, 241)
+        push(code, 124); push(code, 238)
+        push(code, 66); push(code, 198); push(code, 4); push(code, 48); push(code, 0)
+        push(code, 72); push(code, 131); push(code, 196); push(code, 40)
+        push(code, 65); push(code, 94); push(code, 65); push(code, 93); push(code, 65); push(code, 92); push(code, 91); push(code, 195)
     }
 
     // __win_get_str(rcx = str_id) -> rax OR __win_print_str(rcx = str_id)

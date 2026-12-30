@@ -649,6 +649,20 @@ jobs:
           }
           EOF
           check_elf vec_struct_enum /tmp/x64tests/vec_struct_enum.wg "12,0,110,999,110,11,42,77,boom,"
+          cat <<'EOF' > /tmp/x64tests/strslice_rt.wg
+          fn main() -> i64 {
+              let s = "karawangdev"
+              print(s[0..4])
+              print(s[4..8])
+              print(s[8..])
+              print(s[..4])
+              print(s[-5..4])
+              print(s[8..99])
+              print_num(str_len(s[5..3]))
+              return 0
+          }
+          EOF
+          check_elf strslice_rt /tmp/x64tests/strslice_rt.wg "kara,wang,dev,kara,kara,dev,0,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -658,12 +672,12 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 30/30 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 31/31 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
           set -euo pipefail
-          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2 i64_str_rt vec_struct_enum; do
+          for name in hello fib ra ctrl expr fns_i64 fold exit7 tco_magic scev gvn_cse ml_dfe nekat_opt tst_csel bitwise ctfe sroa scev_madd4 dead_write bin_accum args12 str_rt str_ops2 fns_str fn_ptr f64_sse2 i64_str_rt vec_struct_enum strslice_rt; do
             /tmp/wang_ir "/tmp/x64tests/${name}.wg" --target=windows-x86_64 -o "/tmp/pe_out/${name}.exe" >/dev/null
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
@@ -720,7 +734,8 @@ jobs:
             @("fn_ptr.exe", "10,42,12,37,42", 0),
             @("f64_sse2.exe", "1,1,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,1", 0),
             @("i64_str_rt.exe", "0,42,-12345,9223372036854775807,-9223372036854775808,n=42,ok=true,sum=-15", 0),
-            @("vec_struct_enum.exe", "12,0,110,999,110,11,42,77,boom", 0)
+            @("vec_struct_enum.exe", "12,0,110,999,110,11,42,77,boom", 0),
+            @("strslice_rt.exe", "kara,wang,dev,kara,kara,dev,0", 0)
           )
           $pass = 0
           foreach ($t in $cases) {
