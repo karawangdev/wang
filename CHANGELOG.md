@@ -2,7 +2,14 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23`).
+
+## [0.1.23] - 2026-12-30
+- **Fast-path `opt_fn` reachability skip & lazy unary arrays (`tools/wang_ir.wg`):**
+  - Skipped allocating and running the `reach[]`/`rlbl[]` fixpoint when a function has no early `JMP`/`RET`/`EXIT` before the last instruction, and used a single linear pass when no `LABEL` exists.
+  - Lazily allocated `unary_kind[]`/`unary_src[]` only when a function actually contains `NEG` or `BNOT`.
+  - A/B interleaved self-compile (`ns1 --opt`): `1,025.6 ms → 983.3 ms` median (**-4.1%**, min `792.7 → 765.2 ms` under loaded CPU).
+  - Verified `67/67` IR parity, `21/21` ARM64, `verify-selfhost`, `test-stdlib`, and `verify-native-selfhost` (`589,824 B / 0 diffs`).
 
 ## [0.1.22] - 2026-12-30
 - **Documentation, 8-target backend matrix & verified benchmark refresh:**
