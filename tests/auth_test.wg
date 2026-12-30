@@ -1,0 +1,59 @@
+import "../std/jwt.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+
+    // RFC 4231 Test Case 1 (HMAC-SHA256)
+    let k1 = "Jefe"
+    let m1 = "what do ya want for nothing?"
+    f = f + chk("rfc4231 tc1", hmac_sha256_hex(k1, m1) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+
+    // RFC 4231 Test Case 6 (131-byte 0xaa key > 64B triggers SHA-256 key hashing)
+    let lk = buf_new()
+    var li: i64 = 0
+    while li < 131 { buf_push(lk, 170); li = li + 1 }
+    let lm_s = "Test Using Larger Than Block-Size Key - Hash Key First"
+    let lm = buf_new()
+    var lmi: i64 = 0
+    while lmi < str_len(lm_s) { buf_push(lm, str_byte(lm_s, lmi)); lmi = lmi + 1 }
+    let lraw = hmac_sha256_bytes(lk, lm)
+    let lhex_t = "0123456789abcdef"
+    var lparts: [str] = []
+    var lhi: i64 = 0
+    while lhi < 32 {
+        let b = buf_get(lraw, lhi) & 255
+        push(lparts, str_sub(lhex_t, (b >> 4) & 15, ((b >> 4) & 15) + 1))
+        push(lparts, str_sub(lhex_t, b & 15, (b & 15) + 1))
+        lhi = lhi + 1
+    }
+    f = f + chk("rfc4231 tc6 long key", str_join(lparts, "") == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+
+    // Constant-time compare
+    f = f + chk("const_eq true", hmac_const_eq("abc123", "abc123"))
+    f = f + chk("const_eq false", !hmac_const_eq("abc123", "abc124"))
+    f = f + chk("const_eq len", !hmac_const_eq("abc", "abcd"))
+
+    // JWT HS256 sign + verify + fail-closed tamper tests
+    let payload = "{\"sub\":\"karawang\",\"role\":\"dev\"}"
+    let secret = "super-secret-wang-key"
+    let tok = jwt_sign_hs256(payload, secret)
+    f = f + chk("jwt verify ok", jwt_verify_hs256(tok, secret) == payload)
+    f = f + chk("jwt wrong secret", jwt_verify_hs256(tok, "wrong-secret") == "")
+    f = f + chk("jwt tampered sig", jwt_verify_hs256(tok + "x", secret) == "")
+    f = f + chk("jwt malformed", jwt_verify_hs256("a.b", secret) == "")
+
+    // Reject alg=none attack
+    let none_tok = base64_url_encode("{\"alg\":\"none\",\"typ\":\"JWT\"}") + "." + base64_url_encode(payload) + ".abc"
+    f = f + chk("jwt reject alg=none", jwt_verify_hs256(none_tok, secret) == "")
+
+    if f == 0 {
+        print("AUTH_TEST_ALL_PASS")
+    }
+    return f
+}

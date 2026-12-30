@@ -1,0 +1,94 @@
+// std/hmac.wg — Pure-Wang RFC 2104 HMAC-SHA256 + constant-time comparison.
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+import "./sha256.wg"
+
+fn _hm_hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return -1
+}
+
+fn hmac_hex_to_bytes(hex: str) -> i64 {
+    let out = buf_new()
+    let n = str_len(hex)
+    var i: i64 = 0
+    while i + 1 < n {
+        let hi = _hm_hex_val(str_byte(hex, i))
+        let lo = _hm_hex_val(str_byte(hex, i + 1))
+        if hi < 0 || lo < 0 { break }
+        buf_push(out, (hi * 16 + lo) & 255)
+        i = i + 2
+    }
+    return out
+}
+
+fn hmac_sha256_bytes(key_bytes: i64, msg_bytes: i64) -> i64 {
+    let klen = buf_len(key_bytes)
+    let kbuf = buf_new()
+    if klen > 64 {
+        let kh = sha256_bytes_hex(key_bytes)
+        let kraw = hmac_hex_to_bytes(kh)
+        var ki: i64 = 0
+        while ki < 32 { buf_push(kbuf, buf_get(kraw, ki)); ki = ki + 1 }
+    } else {
+        var ki: i64 = 0
+        while ki < klen { buf_push(kbuf, buf_get(key_bytes, ki) & 255); ki = ki + 1 }
+    }
+    while buf_len(kbuf) < 64 { buf_push(kbuf, 0) }
+
+    let inner = buf_new()
+    var i: i64 = 0
+    while i < 64 { buf_push(inner, (buf_get(kbuf, i) ^ 54) & 255); i = i + 1 }
+    let mlen = buf_len(msg_bytes)
+    var j: i64 = 0
+    while j < mlen { buf_push(inner, buf_get(msg_bytes, j) & 255); j = j + 1 }
+    let ih = sha256_bytes_hex(inner)
+    let iraw = hmac_hex_to_bytes(ih)
+
+    let outer = buf_new()
+    var oi: i64 = 0
+    while oi < 64 { buf_push(outer, (buf_get(kbuf, oi) ^ 92) & 255); oi = oi + 1 }
+    var oj: i64 = 0
+    while oj < 32 { buf_push(outer, buf_get(iraw, oj) & 255); oj = oj + 1 }
+    let oh = sha256_bytes_hex(outer)
+    return hmac_hex_to_bytes(oh)
+}
+
+fn hmac_sha256_hex(key: str, msg: str) -> str {
+    let kb = buf_new()
+    let kn = str_len(key)
+    var ki: i64 = 0
+    while ki < kn { buf_push(kb, str_byte(key, ki) & 255); ki = ki + 1 }
+    let mb = buf_new()
+    let mn = str_len(msg)
+    var mi: i64 = 0
+    while mi < mn { buf_push(mb, str_byte(msg, mi) & 255); mi = mi + 1 }
+    let raw = hmac_sha256_bytes(kb, mb)
+    let t = "0123456789abcdef"
+    var parts: [str] = []
+    var i: i64 = 0
+    while i < 32 {
+        let b = buf_get(raw, i) & 255
+        let hi = (b >> 4) & 15
+        let lo = b & 15
+        push(parts, str_sub(t, hi, hi + 1))
+        push(parts, str_sub(t, lo, lo + 1))
+        i = i + 1
+    }
+    return str_join(parts, "")
+}
+
+// Constant-time string equality (returns true only if lengths and all bytes match).
+fn hmac_const_eq(a: str, b: str) -> bool {
+    let na = str_len(a)
+    let nb = str_len(b)
+    if na != nb { return false }
+    var diff: i64 = 0
+    var i: i64 = 0
+    while i < na {
+        diff = diff | (str_byte(a, i) ^ str_byte(b, i))
+        i = i + 1
+    }
+    return diff == 0
+}

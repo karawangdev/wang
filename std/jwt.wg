@@ -1,0 +1,65 @@
+// std/jwt.wg — Pure-Wang HS256 JWT sign & verify (RFC 7519 subset).
+// Zero OS syscalls: works on ALL 8 targets including Windows & WASI.
+import "./hmac.wg"
+import "./base64.wg"
+
+fn _jwt_b64url_bytes(bytes: i64) -> str {
+    let alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    let n = buf_len(bytes)
+    var parts: [str] = []
+    var i: i64 = 0
+    while i < n {
+        let b0 = buf_get(bytes, i) & 255
+        var b1: i64 = 0
+        var b2: i64 = 0
+        let rem = n - i
+        if rem > 1 { b1 = buf_get(bytes, i + 1) & 255 }
+        if rem > 2 { b2 = buf_get(bytes, i + 2) & 255 }
+        let triple = b0 * 65536 + b1 * 256 + b2
+        let c0 = (triple / 262144) % 64
+        let c1 = (triple / 4096) % 64
+        let c2 = (triple / 64) % 64
+        let c3 = triple % 64
+        push(parts, str_sub(alpha, c0, c0 + 1))
+        push(parts, str_sub(alpha, c1, c1 + 1))
+        if rem > 1 { push(parts, str_sub(alpha, c2, c2 + 1)) }
+        if rem > 2 { push(parts, str_sub(alpha, c3, c3 + 1)) }
+        i = i + 3
+    }
+    return str_join(parts, "")
+}
+
+fn _jwt_str_to_buf(s: str) -> i64 {
+    let b = buf_new()
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n { buf_push(b, str_byte(s, i) & 255); i = i + 1 }
+    return b
+}
+
+fn jwt_sign_hs256(payload_json: str, secret: str) -> str {
+    let header_b64 = base64_url_encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")
+    let payload_b64 = base64_url_encode(payload_json)
+    let signing_input = header_b64 + "." + payload_b64
+    let sig_raw = hmac_sha256_bytes(_jwt_str_to_buf(secret), _jwt_str_to_buf(signing_input))
+    let sig_b64 = _jwt_b64url_bytes(sig_raw)
+    return signing_input + "." + sig_b64
+}
+
+// Verifies HS256 signature in constant time and checks alg header == HS256.
+// Returns decoded payload JSON string on success, or "" on invalid/tampered token.
+fn jwt_verify_hs256(token: str, secret: str) -> str {
+    let parts = str_split(token, ".")
+    if len(parts) != 3 { return "" }
+    let h_b64 = parts[0]
+    let p_b64 = parts[1]
+    let s_b64 = parts[2]
+    if str_len(h_b64) == 0 || str_len(p_b64) == 0 || str_len(s_b64) == 0 { return "" }
+    let hdr = base64_url_decode(h_b64)
+    if !str_contains(hdr, "\"HS256\"") { return "" }
+    let signing_input = h_b64 + "." + p_b64
+    let expected_raw = hmac_sha256_bytes(_jwt_str_to_buf(secret), _jwt_str_to_buf(signing_input))
+    let expected_b64 = _jwt_b64url_bytes(expected_raw)
+    if !hmac_const_eq(s_b64, expected_b64) { return "" }
+    return base64_url_decode(p_b64)
+}
