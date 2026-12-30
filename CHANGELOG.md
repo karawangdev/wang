@@ -2,7 +2,15 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18`).
+
+## [0.1.18] - 2026-12-30
+- **IEEE-754 `f64` foundation in `wang_ir` (`35/35` runnable `examples/*.wg` native, `64/64` IR parity tests):**
+  - Added lexer token kind `6` for decimal float literals (`3.14`, `10.0`, `0.5`) and a pure-`i64` exact IEEE-754 decimal→bits converter (`ir_f64_str_to_bits`, zero floating-point ops in the compiler itself so `ns1 == ns2` self-hosting stays 100% pure-integer).
+  - Added `ps_mark_f64`/`ps_is_f64` type propagation across params, returns, structs, vars, unary `-` (sign-bit flip), binary `+ - * /` (`FADD`/`FSUB`/`FMUL`/`FDIV`), comparisons `== != < <= > >=` (`FCMP_*`), `print()`, and f-strings.
+  - Added verified ARM64 scalar FP encodings (`FMOV d,x`, `FMOV x,d`, `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP` verified via `clang`/`otool`) plus pure-`i64` `str_to_f64` and `f64_to_str` shims.
+  - Excluded `opt_is_fbinop` from integer constant folding while keeping full DCE/regalloc live-range tracking.
+  - Added test #64 (`f64_core` + native execution of `examples/typed_demo.wg`, `examples/v08_demo.wg` with `math_mod.wg` import, and `examples/v10_demo.wg`; `64/64`, `21/21`, `verify-selfhost`, `test-stdlib`, `verify-native-selfhost` `573,440 B / 0 diffs`).
 
 ## [0.1.17] - 2026-12-29
 - **ARM64 shift-add/sub `MUL` strength reduction (`63/63` IR parity tests):**

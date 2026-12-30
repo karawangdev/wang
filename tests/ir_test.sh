@@ -1818,4 +1818,41 @@ if command -v node >/dev/null 2>&1; then
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 64. v0.1.18: IEEE-754 f64 foundation on wang_ir (typed_demo, v08_demo, v10_demo, v16_test native!)
+cat << 'EOF' > "$TMPD/f64_core.wg"
+struct Pt { x: f64, y: f64 }
+fn avg2(a: f64, b: f64) -> f64 { return (a + b) / 2.0 }
+fn main() -> i64 {
+    let m: f64 = avg2(10.0, 25.0)
+    print(m)
+    print(f64_to_str(3.14))
+    let f = str_to_f64("3.5") * 2.0
+    print(f == 7.0)
+    print(f > 6.5)
+    print(f < 6.5)
+    var p = Pt { x: 3.0, y: -4.0 }
+    p.x = 6.0
+    print(p.x + (-p.y))
+    print(f"pi={3.5}")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/f64_core.wg" --target=macos-arm64 -o "$TMPD/f64_core.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/f64_core.arm64" >/dev/null 2>&1 || true
+GOT_F64=$("$TMPD/f64_core.arm64" | tr '\n' ',')
+WANT_F64="17.5,3.14,1,1,0,10,pi=3.5,"
+test "$GOT_F64" = "$WANT_F64" || fail "f64_core (arm64) got [$GOT_F64] want [$WANT_F64]"
+"$WANG_IR" examples/typed_demo.wg --target=macos-arm64 -o "$TMPD/typed_demo.arm64" >/dev/null
+"$WANG_IR" examples/v08_demo.wg --target=macos-arm64 -o "$TMPD/v08_demo.arm64" >/dev/null
+"$WANG_IR" examples/v10_demo.wg --target=macos-arm64 -o "$TMPD/v10_demo.arm64" >/dev/null
+"$WANG_IR" examples/v16_test.wg --target=macos-arm64 -o "$TMPD/v16_test.arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/typed_demo.arm64" "$TMPD/v08_demo.arm64" "$TMPD/v10_demo.arm64" >/dev/null 2>&1 || true
+GOT_TD=$("$TMPD/typed_demo.arm64" | tr '\n' ',')
+echo "$GOT_TD" | grep -q '17.5,30,1,' || fail "typed_demo (arm64) got [$GOT_TD]"
+GOT_V08=$("$TMPD/v08_demo.arm64" | tr '\n' ',')
+test "$GOT_V08" = "10,95,4,15,halo,wang-v0.8,1,1," || fail "v08_demo (arm64) got [$GOT_V08]"
+GOT_V10=$("$TMPD/v10_demo.arm64" | tr '\n' ',')
+echo "$GOT_V10" | grep -q 'parts=3,pi=3.14,Wang,' || fail "v10_demo (arm64) got [$GOT_V10]"
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."

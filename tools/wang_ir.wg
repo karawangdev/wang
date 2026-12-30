@@ -375,12 +375,28 @@ fn lex_source(src: str) -> i64 {
                     i = i + 1
                 }
             } else {
+                let d_start = i
                 while i < n {
                     let dc = str_byte(src, i)
                     if dc == 95 { i = i + 1; continue }
                     if dc < 48 || dc > 57 { break }
                     val = val * 10 + (dc - 48)
                     i = i + 1
+                }
+                if i + 1 < n && str_byte(src, i) == 46 && str_byte(src, i + 1) >= 48 && str_byte(src, i + 1) <= 57 {
+                    i = i + 1
+                    while i < n {
+                        let fc = str_byte(src, i)
+                        if fc == 95 { i = i + 1; continue }
+                        if fc < 48 || fc > 57 { break }
+                        i = i + 1
+                    }
+                    buf_push(vk, 6)
+                    sbuf_push(vs, str_sub(src, d_start, i))
+                    buf_push(vv, 0)
+                    buf_push(vl, line)
+                    tcnt = tcnt + 1
+                    continue
                 }
             }
             buf_push(vk, 1)
@@ -843,6 +859,12 @@ fn emit_ir_call(lx: i64, ps: i64, name: str, args: [i64]) -> i64 {
     if name == "print" {
         if ps_is_str(ps, args[0]) {
             let _p = fn_emit(f, "PRINT_STR", 0, args[0], 1)
+        } else if ps_is_f64(ps, args[0]) {
+            map_set_i64(ir, "needs_rt", 1)
+            map_set_i64(ir, "needs_str_rt", 1)
+            let fs = fn_new_reg(f)
+            let _fc = fn_emit_call(f, fs, "f64_to_str", args)
+            let _p = fn_emit(f, "PRINT_STR", 0, fs, 1)
         } else {
             let _p = fn_emit(f, "PRINT_I64", 0, args[0], 0)
         }
@@ -921,6 +943,9 @@ fn emit_ir_call(lx: i64, ps: i64, name: str, args: [i64]) -> i64 {
     let _c = fn_emit_call(f, dst, name, args)
     if map_get_or(ir, "fn_ret_str_" + name, 0) == 1 {
         ps_mark_str(ps, dst)
+    }
+    if map_get_or(ir, "fn_ret_f64_" + name, 0) == 1 || name == "str_to_f64" {
+        ps_mark_f64(ps, dst)
     }
     let fr_a = map_get_or(ir, "fn_ret_arr_" + name, 0)
     if fr_a > 0 {
@@ -1088,6 +1113,79 @@ fn ps_is_str(ps: i64, reg: i64) -> bool {
     return map_get_or(ps, "rstr_" + i64_to_str(reg), 0) == 1
 }
 
+fn ps_mark_f64(ps: i64, reg: i64) -> void {
+    let rk = i64_to_str(reg)
+    map_set_i64(ps, "rf64_" + rk, 1)
+    map_set_i64(map_get_i64(ps, "f"), "rf64_" + rk, 1)
+}
+
+fn ps_is_f64(ps: i64, reg: i64) -> bool {
+    return map_get_or(ps, "rf64_" + i64_to_str(reg), 0) == 1
+}
+
+fn ir_f64_str_to_bits(s: str) -> i64 {
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }
+    if i >= n { return 0 }
+    var neg: i64 = 0
+    if str_byte(s, i) == 45 { neg = 1; i = i + 1 }
+    else if str_byte(s, i) == 43 { i = i + 1 }
+    var num: i64 = 0
+    var den: i64 = 1
+    var saw_dot: i64 = 0
+    var fdigs: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 95 { i = i + 1; continue }
+        if c == 46 && saw_dot == 0 { saw_dot = 1; i = i + 1; continue }
+        if c < 48 || c > 57 { break }
+        if saw_dot == 0 {
+            if num < 90000000000000000 { num = num * 10 + (c - 48) }
+        } else if fdigs < 12 && den < 1000000000000 && num < 90000000000000000 {
+            num = num * 10 + (c - 48)
+            den = den * 10
+            fdigs = fdigs + 1
+        }
+        i = i + 1
+    }
+    if num == 0 {
+        if neg == 1 { return -9223372036854775807 - 1 }
+        return 0
+    }
+    var exp: i64 = 0
+    while num >= den * 2 {
+        den = den * 2
+        exp = exp + 1
+    }
+    while num < den {
+        num = num * 2
+        exp = exp - 1
+    }
+    num = num - den
+    var mant: i64 = 0
+    var bi: i64 = 0
+    while bi < 52 {
+        num = num * 2
+        mant = mant * 2
+        if num >= den {
+            mant = mant + 1
+            num = num - den
+        }
+        bi = bi + 1
+    }
+    num = num * 2
+    if num > den || (num == den && (mant & 1) == 1) {
+        mant = mant + 1
+        if mant == 4503599627370496 {
+            mant = 0
+            exp = exp + 1
+        }
+    }
+    let sign_b = neg << 63
+    return sign_b | ((exp + 1023) << 52) | mant
+}
+
 fn ps_mark_arr(ps: i64, reg: i64, kind: i64) -> void {
     if kind <= 0 { return }
     let rk = i64_to_str(reg)
@@ -1169,7 +1267,7 @@ fn ir_map_rt(name: str) -> str {
 }
 
 fn ir_builtin_ret_str(name: str) -> i64 {
-    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
+    if name == "arg" || name == "env_get" || name == "str_cat" || name == "str_slice" || name == "str_sub" || name == "str_trim" || name == "str_upper" || name == "str_lower" || name == "i64_to_str" || name == "f64_to_str" || name == "fs_read" || name == "map_get_str" || name == "sbuf_get" || name == "read_all_stdin" || name == "proc_run" || name == "proc_exec" || name == "proc_capture" || name == "input" || name == "arg_val" || name == "json_quote" || name == "shell_quote" || name == "str_join" || name == "str_replace" {
         return 1
     }
     return 0
@@ -1222,6 +1320,7 @@ fn parse_type_kind(lx: i64) -> i64 {
         let t = tk_str(lx)
         tk_adv(lx)
         if t == "str" { return 3 }
+        if t == "f64" { return 5 }
     }
     return 0
 }
@@ -1423,6 +1522,9 @@ fn parse_eq(lx: i64, ps: i64) -> i64 {
                 let _e = fn_emit(f, "STR_EQ", eq_t, lhs, rhs)
                 let _n = fn_emit(f, "NOT", dst, eq_t, 0)
             }
+        } else if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
+            if op == "==" { let _e = fn_emit(f, "FCMP_EQ", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "FCMP_NE", dst, lhs, rhs) }
         } else {
             if op == "==" { let _e = fn_emit(f, "CMP_EQ", dst, lhs, rhs) }
             else { let _e = fn_emit(f, "CMP_NE", dst, lhs, rhs) }
@@ -1440,10 +1542,17 @@ fn parse_rel(lx: i64, ps: i64) -> i64 {
         tk_adv(lx)
         let rhs = parse_shift(lx, ps)
         let dst = fn_new_reg(f)
-        if op == "<" { let _e = fn_emit(f, "CMP_LT", dst, lhs, rhs) }
-        else if op == "<=" { let _e = fn_emit(f, "CMP_LE", dst, lhs, rhs) }
-        else if op == ">" { let _e = fn_emit(f, "CMP_GT", dst, lhs, rhs) }
-        else { let _e = fn_emit(f, "CMP_GE", dst, lhs, rhs) }
+        if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
+            if op == "<" { let _e = fn_emit(f, "FCMP_LT", dst, lhs, rhs) }
+            else if op == "<=" { let _e = fn_emit(f, "FCMP_LE", dst, lhs, rhs) }
+            else if op == ">" { let _e = fn_emit(f, "FCMP_GT", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "FCMP_GE", dst, lhs, rhs) }
+        } else {
+            if op == "<" { let _e = fn_emit(f, "CMP_LT", dst, lhs, rhs) }
+            else if op == "<=" { let _e = fn_emit(f, "CMP_LE", dst, lhs, rhs) }
+            else if op == ">" { let _e = fn_emit(f, "CMP_GT", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "CMP_GE", dst, lhs, rhs) }
+        }
         lhs = dst
     }
     return lhs
@@ -1478,6 +1587,10 @@ fn parse_add(lx: i64, ps: i64) -> i64 {
             map_set_i64(ir, "needs_rt", 1)
             let _e = fn_emit(f, "STR_CAT", dst, lhs, rhs)
             ps_mark_str(ps, dst)
+        } else if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
+            if op == "+" { let _e = fn_emit(f, "FADD", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "FSUB", dst, lhs, rhs) }
+            ps_mark_f64(ps, dst)
         } else if op == "+" {
             let _e = fn_emit(f, "ADD", dst, lhs, rhs)
         } else {
@@ -1496,9 +1609,15 @@ fn parse_mul(lx: i64, ps: i64) -> i64 {
         tk_adv(lx)
         let rhs = parse_cast(lx, ps)
         let dst = fn_new_reg(f)
-        if op == "*" { let _e = fn_emit(f, "MUL", dst, lhs, rhs) }
-        else if op == "/" { let _e = fn_emit(f, "DIV", dst, lhs, rhs) }
-        else { let _e = fn_emit(f, "MOD", dst, lhs, rhs) }
+        if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
+            if op == "*" { let _e = fn_emit(f, "FMUL", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "FDIV", dst, lhs, rhs) }
+            ps_mark_f64(ps, dst)
+        } else {
+            if op == "*" { let _e = fn_emit(f, "MUL", dst, lhs, rhs) }
+            else if op == "/" { let _e = fn_emit(f, "DIV", dst, lhs, rhs) }
+            else { let _e = fn_emit(f, "MOD", dst, lhs, rhs) }
+        }
         lhs = dst
     }
     return lhs
@@ -1542,7 +1661,14 @@ fn parse_unary(lx: i64, ps: i64) -> i64 {
         tk_adv(lx)
         let r = parse_unary(lx, ps)
         let dst = fn_new_reg(f)
-        let _e = fn_emit(f, "NEG", dst, r, 0)
+        if ps_is_f64(ps, r) {
+            let sb = fn_new_reg(f)
+            let _cs = fn_emit(f, "CONST_I64", sb, -9223372036854775807 - 1, 0)
+            let _e = fn_emit(f, "BXOR", dst, r, sb)
+            ps_mark_f64(ps, dst)
+        } else {
+            let _e = fn_emit(f, "NEG", dst, r, 0)
+        }
         return dst
     }
     if tk_is_op(lx, "!") {
@@ -1582,6 +1708,15 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
         tk_adv(lx)
         let dst = fn_new_reg(f)
         let _e = fn_emit(f, "CONST_I64", dst, v, 0)
+        return dst
+    }
+    if k == 6 {
+        let fs_lit = tk_str(lx)
+        tk_adv(lx)
+        let fb = ir_f64_str_to_bits(fs_lit)
+        let dst = fn_new_reg(f)
+        let _e = fn_emit(f, "CONST_I64", dst, fb, 0)
+        ps_mark_f64(ps, dst)
         return dst
     }
     if k == 2 {
@@ -1660,7 +1795,11 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                     var ia: [i64] = []
                     push(ia, vr)
                     let sr = fn_new_reg(f)
-                    let _is = fn_emit_call(f, sr, "__rt_i64_to_str", ia)
+                    if ps_is_f64(ps, vr) {
+                        let _is = fn_emit_call(f, sr, "f64_to_str", ia)
+                    } else {
+                        let _is = fn_emit_call(f, sr, "__rt_i64_to_str", ia)
+                    }
                     ps_mark_str(ps, sr)
                     vr = sr
                 }
@@ -1951,6 +2090,7 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 let dst = fn_new_reg(f)
                 let _g = fn_emit_call(f, dst, "__rt_vec_get", ga)
                 if fk == 3 { ps_mark_str(ps, dst) }
+                else if fk == 5 { ps_mark_f64(ps, dst) }
                 else if fk == 1 || fk == 2 { ps_mark_arr(ps, dst, fk) }
                 if map_has(ir, ft_key) {
                     let ftn = map_get_str(ir, ft_key)
@@ -2137,6 +2277,7 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
         let slot = fn_new_reg(f)
         let _cp = fn_emit(f, "COPY", slot, val, 0)
         if ann_k == 3 || ps_is_str(ps, val) { ps_mark_str(ps, slot) }
+        if ann_k == 5 || ps_is_f64(ps, val) { ps_mark_f64(ps, slot) }
         if ann_k == 4 || ps_is_fnptr(ps, val) { ps_mark_fnptr(ps, slot) }
         if ann_k == 1 || ann_k == 2 {
             ps_mark_arr(ps, slot, ann_k)
@@ -2637,6 +2778,7 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
                         let rtn = parse_type_name(lx)
                         let rk = parse_type_kind(lx)
                         if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fn_name, 1) }
+                        else if rk == 5 { map_set_i64(ir, "fn_ret_f64_" + fn_name, 1) }
                         else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fn_name, rk) }
                         if rtn != "" {
                             if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fn_name, rtn) }
@@ -2776,6 +2918,12 @@ fn ir_append_needed_shims(src: str) -> str {
         }
         if str_contains(cur, "str_is_f64(") && !str_contains(cur, "fn str_is_f64(") {
             extra = extra + "\nfn str_is_f64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return false }\n    var saw_dot: i64 = 0\n    var saw_dig: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c >= 48 && c <= 57 { saw_dig = 1 }\n        else if c == 46 && saw_dot == 0 { saw_dot = 1 }\n        else if (c == 101 || c == 69) && saw_dig == 1 {\n            i = i + 1\n            if i < end && (str_byte(s, i) == 45 || str_byte(s, i) == 43) { i = i + 1 }\n            var edig: i64 = 0\n            while i < end {\n                let ec = str_byte(s, i)\n                if ec < 48 || ec > 57 { return false }\n                edig = 1\n                i = i + 1\n            }\n            return edig == 1\n        } else { return false }\n        i = i + 1\n    }\n    return saw_dig == 1\n}\n"
+        }
+        if str_contains(cur, "str_to_f64(") && !str_contains(cur, "fn str_to_f64(") {
+            extra = extra + "\nfn str_to_f64(s: str) -> f64 {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    if i >= n { return 0.0 }\n    var neg: i64 = 0\n    if str_byte(s, i) == 45 { neg = 1; i = i + 1 }\n    else if str_byte(s, i) == 43 { i = i + 1 }\n    var num: i64 = 0\n    var den: i64 = 1\n    var saw_dot: i64 = 0\n    var fdigs: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c == 46 && saw_dot == 0 { saw_dot = 1; i = i + 1; continue }\n        if c < 48 || c > 57 { break }\n        if saw_dot == 0 { if num < 90000000000000000 { num = num * 10 + (c - 48) } }\n        else if fdigs < 12 && den < 1000000000000 && num < 90000000000000000 { num = num * 10 + (c - 48); den = den * 10; fdigs = fdigs + 1 }\n        i = i + 1\n    }\n    if num == 0 { if neg == 1 { return -0.0 }; return 0.0 }\n    var exp: i64 = 0\n    while num >= den * 2 { den = den * 2; exp = exp + 1 }\n    while num < den { num = num * 2; exp = exp - 1 }\n    num = num - den\n    var mant: i64 = 0\n    var bi: i64 = 0\n    while bi < 52 { num = num * 2; mant = mant * 2; if num >= den { mant = mant + 1; num = num - den }; bi = bi + 1 }\n    num = num * 2\n    if num > den || (num == den && (mant & 1) == 1) { mant = mant + 1; if mant == 4503599627370496 { mant = 0; exp = exp + 1 } }\n    return (neg << 63) | ((exp + 1023) << 52) | mant\n}\n"
+        }
+        if !str_contains(cur, "fn f64_to_str(") && !str_contains(cur, "fn ir_f64_str_to_bits(") && (str_contains(cur, "f64_to_str(") || (str_contains(cur, "print(") && str_contains(cur, ".")) || (str_contains(cur, "f\"") && str_contains(cur, "."))) {
+            extra = extra + "\nfn f64_to_str(bits: i64) -> str {\n    let neg = (bits >> 63) & 1\n    let exp = ((bits >> 52) & 2047) - 1023\n    let mant = bits & 4503599627370495\n    if exp == -1023 && mant == 0 { if neg == 1 { return \"-0\" }; return \"0\" }\n    if exp == 1024 { if mant != 0 { return \"nan\" }; if neg == 1 { return \"-inf\" }; return \"inf\" }\n    var sig = mant | 4503599627370496\n    var e2 = exp - 52\n    var intp: i64 = 0\n    var frac_n: i64 = 0\n    var frac_d: i64 = 1\n    if e2 >= 0 {\n        if e2 < 10 { intp = sig << e2 }\n        else { intp = sig }\n    } else {\n        let sh = -e2\n        if sh <= 52 {\n            intp = sig >> sh\n            let mask = (1 << sh) - 1\n            frac_n = sig & mask\n            frac_d = 1 << sh\n        } else {\n            intp = 0\n            frac_n = sig\n            frac_d = 1 << 52\n            var rsh = sh - 52\n            while rsh > 0 && frac_n > 0 { frac_n = frac_n >> 1; rsh = rsh - 1 }\n        }\n    }\n    // Extract 6 rounded decimal fractional digits\n    var scaled: i64 = 0\n    var di: i64 = 0\n    while di < 6 {\n        let rem_hi = frac_n >> 32\n        if rem_hi > 0 && frac_d > 1000000 {\n            frac_n = frac_n >> 10\n            frac_d = frac_d >> 10\n        }\n        frac_n = frac_n * 10\n        let dig = frac_n / frac_d\n        frac_n = frac_n - dig * frac_d\n        scaled = scaled * 10 + dig\n        di = di + 1\n    }\n    if frac_n * 2 >= frac_d {\n        scaled = scaled + 1\n        if scaled == 1000000 { scaled = 0; intp = intp + 1 }\n    }\n    var out = i64_to_str(intp)\n    if scaled > 0 {\n        var fs = i64_to_str(scaled)\n        while str_len(fs) < 6 { fs = \"0\" + fs }\n        var fl = str_len(fs)\n        while fl > 0 && str_byte(fs, fl - 1) == 48 { fl = fl - 1 }\n        if fl > 0 { out = out + \".\" + str_sub(fs, 0, fl) }\n    }\n    if neg == 1 { return \"-\" + out }\n    return out\n}\n"
         }
         if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
             extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
@@ -3503,6 +3651,7 @@ fn parse_program(src: str) -> i64 {
             }
             let preg = fn_new_reg(f)
             if pk == 3 { ps_mark_str(ps, preg) }
+            else if pk == 5 { ps_mark_f64(ps, preg) }
             else if pk == 1 || pk == 2 { ps_mark_arr(ps, preg, pk) }
             else if pk == 4 { ps_mark_fnptr(ps, preg) }
             if ptn != "" {
@@ -3541,6 +3690,7 @@ fn parse_program(src: str) -> i64 {
                 let rtn = parse_type_name(lx)
                 let rk = parse_type_kind(lx)
                 if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fname, 1) }
+                else if rk == 5 { map_set_i64(ir, "fn_ret_f64_" + fname, 1) }
                 else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fname, rk) }
                 if rtn != "" {
                     if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fname, rtn) }
@@ -3579,16 +3729,20 @@ fn opt_is_binop(op: str) -> bool {
     return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
 }
 
+fn opt_is_fbinop(op: str) -> bool {
+    return op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" || op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE"
+}
+
 fn opt_is_pure_def(op: str) -> bool {
-    return op == "CONST_I64" || op == "CONST_STR" || op == "FN_ADDR" || op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op)
+    return op == "CONST_I64" || op == "CONST_STR" || op == "FN_ADDR" || op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op) || opt_is_fbinop(op)
 }
 
 fn opt_uses_a(op: str) -> bool {
-    return op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "JMP_Z" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_RESET" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || op == "CALL_IND" || opt_is_binop(op)
+    return op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "JMP_Z" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_RESET" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || op == "CALL_IND" || opt_is_binop(op) || opt_is_fbinop(op)
 }
 
 fn opt_uses_b(op: str) -> bool {
-    return opt_is_binop(op) || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS"
+    return opt_is_binop(op) || opt_is_fbinop(op) || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS"
 }
 
 fn opt_writes_d(op: str) -> bool {
@@ -7403,6 +7557,13 @@ fn arm_cmp_op_cond(op: str) -> i64 {
 }
 fn arm_add_lsl1(rd: i64, rn: i64, rm: i64) -> i64 { return 2332034048 + rm * 65536 + rn * 32 + rd }
 fn arm_add_lsl_imm(rd: i64, rn: i64, rm: i64, sh: i64) -> i64 { return 2332033024 + sh * 1024 + rm * 65536 + rn * 32 + rd }
+fn arm_fmov_dx(vd: i64, rn: i64) -> i64 { return 2657550336 + rn * 32 + vd }
+fn arm_fmov_xd(rd: i64, vn: i64) -> i64 { return 2657484800 + vn * 32 + rd }
+fn arm_fadd_d(vd: i64, vn: i64, vm: i64) -> i64 { return 509618176 + vm * 65536 + vn * 32 + vd }
+fn arm_fsub_d(vd: i64, vn: i64, vm: i64) -> i64 { return 509622272 + vm * 65536 + vn * 32 + vd }
+fn arm_fmul_d(vd: i64, vn: i64, vm: i64) -> i64 { return 509609984 + vm * 65536 + vn * 32 + vd }
+fn arm_fdiv_d(vd: i64, vn: i64, vm: i64) -> i64 { return 509614080 + vm * 65536 + vn * 32 + vd }
+fn arm_fcmp_d(vn: i64, vm: i64) -> i64 { return 509616128 + vm * 65536 + vn * 32 }
 fn arm_lsl_imm(rd: i64, rn: i64, k: i64) -> i64 { return 3544186880 + (64 - k) * 65536 + (63 - k) * 1024 + rn * 32 + rd }
 fn arm_add_lsr63(rd: i64, rn: i64, rm: i64) -> i64 { return 2336291840 + rm * 65536 + rn * 32 + rd }
 fn arm_asr1(rd: i64, rn: i64) -> i64 { return 2470575104 + rn * 32 + rd }
@@ -12234,6 +12395,41 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 } else if sr_done == 1 {
                     ra_store_if_spill(st, ra, d, dr)
                 }
+            } else if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+                let dr = ra_dst_reg(ra, d, 9)
+                var ar = 9
+                if ra_has_c(ra, a) == 1 { ac_imm64(st, 9, ra_cval(ra, a)) }
+                else { ar = ra_load(st, ra, a, 9) }
+                var br = 10
+                if ra_has_c(ra, b) == 1 { ac_imm64(st, 10, ra_cval(ra, b)) }
+                else { br = ra_load(st, ra, b, 10) }
+                let _fa0 = ac_emit(st, arm_fmov_dx(0, ar))
+                let _fa1 = ac_emit(st, arm_fmov_dx(1, br))
+                if op == "FADD" { let _fop = ac_emit(st, arm_fadd_d(2, 0, 1)) }
+                else if op == "FSUB" { let _fop = ac_emit(st, arm_fsub_d(2, 0, 1)) }
+                else if op == "FMUL" { let _fop = ac_emit(st, arm_fmul_d(2, 0, 1)) }
+                else { let _fop = ac_emit(st, arm_fdiv_d(2, 0, 1)) }
+                let _fr = ac_emit(st, arm_fmov_xd(dr, 2))
+                ra_store_if_spill(st, ra, d, dr)
+            } else if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+                let dr = ra_dst_reg(ra, d, 9)
+                var ar = 9
+                if ra_has_c(ra, a) == 1 { ac_imm64(st, 9, ra_cval(ra, a)) }
+                else { ar = ra_load(st, ra, a, 9) }
+                var br = 10
+                if ra_has_c(ra, b) == 1 { ac_imm64(st, 10, ra_cval(ra, b)) }
+                else { br = ra_load(st, ra, b, 10) }
+                let _fc0 = ac_emit(st, arm_fmov_dx(0, ar))
+                let _fc1 = ac_emit(st, arm_fmov_dx(1, br))
+                let _fc2 = ac_emit(st, arm_fcmp_d(0, 1))
+                var fc_cond: i64 = 0
+                if op == "FCMP_NE" { fc_cond = 1 }
+                else if op == "FCMP_LT" { fc_cond = 4 }
+                else if op == "FCMP_LE" { fc_cond = 9 }
+                else if op == "FCMP_GT" { fc_cond = 12 }
+                else if op == "FCMP_GE" { fc_cond = 10 }
+                let _fcs = ac_emit(st, arm_cset(dr, fc_cond))
+                ra_store_if_spill(st, ra, d, dr)
             } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
                 var ar = 9
                 if ra_has_c(ra, a) == 1 {
