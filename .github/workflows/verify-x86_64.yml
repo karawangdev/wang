@@ -720,6 +720,20 @@ jobs:
           done
           /tmp/wang_ir examples/hello.wg --target=windows-x86_64 -o /tmp/pe_out/repo_hello.exe >/dev/null
           /tmp/wang_ir examples/fib.wg --target=windows-x86_64 -o /tmp/pe_out/repo_fib.exe >/dev/null
+          /tmp/wang_ir examples/wcount.wg --target=windows-x86_64 -o /tmp/pe_out/repo_wcount.exe >/dev/null
+          cat <<'EOF' > /tmp/x64tests/fs_ops_win.wg
+          fn main() -> i64 {
+              let p = "wg_win_fs_test.txt"
+              print_num(fs_exists(p))
+              print_num(fs_write(p, "alpha\nbeta\ngamma"))
+              print_num(fs_exists(p))
+              print_num(fs_count_lines(p))
+              print_num(fs_remove(p))
+              print_num(fs_exists(p))
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/fs_ops_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_ops_win.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -861,6 +875,24 @@ jobs:
           Write-Host "cli_args_rt.exe -> rc=$cliRc out='$cliOut'"
           if ($cliRc -ne 0 -or $cliOut -ne "3,alpha,beta gamma,0") {
             throw "cli_args_rt.exe failed: rc=$cliRc out='$cliOut'"
+          }
+          $pass++
+          $fsRaw = & ".\pe_out\fs_ops_win.exe"
+          $fsRc = $LASTEXITCODE
+          $fsOut = (($fsRaw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Write-Host "fs_ops_win.exe -> rc=$fsRc out='$fsOut'"
+          if ($fsRc -ne 0 -or $fsOut -ne "0,1,1,3,1,0") {
+            throw "fs_ops_win.exe failed: rc=$fsRc out='$fsOut'"
+          }
+          $pass++
+          Set-Content -Path "wg_wc_sample.txt" -Value "one`ntwo`nthree`nfour" -NoNewline
+          $wcRaw = & ".\pe_out\repo_wcount.exe" "wg_wc_sample.txt"
+          $wcRc = $LASTEXITCODE
+          $wcOut = (($wcRaw | ForEach-Object { $_.ToString().TrimEnd() }) -join ",")
+          Remove-Item "wg_wc_sample.txt" -Force -ErrorAction SilentlyContinue
+          Write-Host "repo_wcount.exe -> rc=$wcRc out='$wcOut'"
+          if ($wcRc -ne 0 -or $wcOut -ne "4 wg_wc_sample.txt") {
+            throw "repo_wcount.exe failed: rc=$wcRc out='$wcOut'"
           }
           $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
