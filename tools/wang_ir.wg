@@ -1218,7 +1218,7 @@ fn ir_map_rt(name: str) -> str {
     if name == "str_contains" { return "__rt_str_contains" }
     if name == "str_join" {
         let _t_sj = ir_arg_val("--target", "macos-arm64")
-        if _t_sj == "wasm" || _t_sj == "linux-x86_64" || _t_sj == "windows-x86_64" || _t_sj == "windows-arm64" { return "" }
+        if _t_sj == "wasm" || _t_sj == "wasi" || _t_sj == "linux-x86_64" || _t_sj == "windows-x86_64" || _t_sj == "windows-arm64" { return "" }
         return "__rt_str_join"
     }
     if name == "str_starts_with" {
@@ -1236,7 +1236,8 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_size" { return "__rt_fs_size" }
     if name == "fs_read" { return "__rt_fs_read" }
     if name == "fs_count_lines" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_fcl = ir_arg_val("--target", "macos-arm64")
+        if _t_fcl == "wasm" || _t_fcl == "wasi" { return "" }
         return "__rt_fs_count_lines"
     }
     if name == "fs_write" { return "__rt_fs_write" }
@@ -1248,7 +1249,8 @@ fn ir_map_rt(name: str) -> str {
     if name == "jit_exec_arm64" { return "__rt_jit_exec_arm64" }
     if name == "fs_append" { return "__rt_fs_append" }
     if name == "fs_cat" {
-        if ir_arg_val("--target", "macos-arm64") == "wasm" { return "" }
+        let _t_fcat = ir_arg_val("--target", "macos-arm64")
+        if _t_fcat == "wasm" || _t_fcat == "wasi" { return "" }
         return "__rt_fs_cat"
     }
     if name == "time_ms" { return "__rt_time_ms" }
@@ -1288,17 +1290,17 @@ fn ir_map_rt(name: str) -> str {
     }
     if name == "str_upper" {
         let _t_su = ir_arg_val("--target", "macos-arm64")
-        if _t_su == "wasm" || _t_su == "linux-x86_64" || _t_su == "windows-x86_64" || _t_su == "windows-arm64" { return "" }
+        if _t_su == "wasm" || _t_su == "wasi" || _t_su == "linux-x86_64" || _t_su == "windows-x86_64" || _t_su == "windows-arm64" { return "" }
         return "__rt_str_upper"
     }
     if name == "str_lower" {
         let _t_sl = ir_arg_val("--target", "macos-arm64")
-        if _t_sl == "wasm" || _t_sl == "linux-x86_64" || _t_sl == "windows-x86_64" || _t_sl == "windows-arm64" { return "" }
+        if _t_sl == "wasm" || _t_sl == "wasi" || _t_sl == "linux-x86_64" || _t_sl == "windows-x86_64" || _t_sl == "windows-arm64" { return "" }
         return "__rt_str_lower"
     }
     if name == "str_index_of" {
         let _t_si = ir_arg_val("--target", "macos-arm64")
-        if _t_si == "wasm" || _t_si == "linux-x86_64" || _t_si == "windows-x86_64" || _t_si == "windows-arm64" { return "" }
+        if _t_si == "wasm" || _t_si == "wasi" || _t_si == "linux-x86_64" || _t_si == "windows-x86_64" || _t_si == "windows-arm64" { return "" }
         return "__rt_str_index_of"
     }
     if name == "read_all_stdin" { return "__rt_read_all_stdin" }
@@ -2923,7 +2925,7 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
 
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
-    let is_wasm_t: bool = tgt_arg == "wasm"
+    let is_wasm_t: bool = tgt_arg == "wasm" || tgt_arg == "wasi"
     let is_x64_t: bool = tgt_arg == "linux-x86_64" || tgt_arg == "windows-x86_64" || tgt_arg == "windows-arm64"
     let is_wa64_t: bool = tgt_arg == "windows-arm64"
     let use_str_shims: bool = is_wasm_t || is_x64_t
@@ -13708,6 +13710,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
     let use_rt = map_get_i64(wctx, "use_rt")
     let fn_base = map_get_i64(wctx, "fn_base")
     let imp_shift = map_get_i64(wctx, "imp_shift")
+    let prt_base = map_get_or(wctx, "prt_base", 0)
     var out = body
     let op = f_op(f, k)
     let d = f_d(f, k)
@@ -13942,17 +13945,17 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         var cidx: i64 = -1
         if use_rt == 1 {
             if imp_shift >= 3 {
-                if callee == "__rt_fs_append" { cidx = 3 }
-                else if callee == "__rt_time_ms" { cidx = 4 }
-                else if callee == "__rt_env_get" { cidx = 5 }
+                if callee == "__rt_fs_append" { cidx = 3 + prt_base }
+                else if callee == "__rt_time_ms" { cidx = 4 + prt_base }
+                else if callee == "__rt_env_get" { cidx = 5 + prt_base }
             }
-            if imp_shift == 9 && cidx < 0 {
-                if callee == "__rt_fs_exists" { cidx = 6 }
-                else if callee == "__rt_fs_read" { cidx = 7 }
-                else if callee == "__rt_fs_write" { cidx = 8 }
-                else if callee == "__rt_fs_remove" { cidx = 9 }
-                else if callee == "__rt_fs_size" { cidx = 10 }
-                else if callee == "__rt_read_all_stdin" { cidx = 11 }
+            if imp_shift >= 9 && cidx < 0 {
+                if callee == "__rt_fs_exists" { cidx = 6 + prt_base }
+                else if callee == "__rt_fs_read" { cidx = 7 + prt_base }
+                else if callee == "__rt_fs_write" { cidx = 8 + prt_base }
+                else if callee == "__rt_fs_remove" { cidx = 9 + prt_base }
+                else if callee == "__rt_fs_size" { cidx = 10 + prt_base }
+                else if callee == "__rt_read_all_stdin" { cidx = 11 + prt_base }
             }
             if cidx < 0 {
                 if callee == "__rt_strlen" { cidx = 4 + imp_shift }
@@ -14016,7 +14019,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         push(out, 32)
         out = emit_uleb(out, a)
         push(out, 16)
-        push(out, 0)
+        out = emit_uleb(out, prt_base)
         return out
     }
     if op == "PRINT_STR" {
@@ -14030,7 +14033,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
             push(out, 32); out = emit_uleb(out, a)
             push(out, 167); push(out, 65); push(out, 8); push(out, 108)
             push(out, 40); push(out, 2); push(out, 4)
-            push(out, 16); push(out, 1)
+            push(out, 16); out = emit_uleb(out, 1 + prt_base)
         }
         return out
     }
@@ -14038,7 +14041,7 @@ fn wasm_emit_inst(body: [i64], ir: i64, f: i64, k: i64, wctx: i64) -> [i64] {
         push(out, 32)
         out = emit_uleb(out, a)
         push(out, 16)
-        push(out, 2)
+        out = emit_uleb(out, 2 + prt_base)
         return out
     }
     if op == "RET" {
@@ -16158,11 +16161,13 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     cs = wasm_push_body(cs, b7)
 
     // 8: __w_print_cstr(s: i64) -> ()
+    var ps_idx_rt: i64 = 1
+    if imp_shift == 23 { ps_idx_rt = 14 }
     var b8: [i64] = []
     push(b8, 0)
     push(b8, 32); push(b8, 0); push(b8, 167)
     push(b8, 32); push(b8, 0); push(b8, 16); push(b8, 4 + imp_shift); push(b8, 167)
-    push(b8, 16); push(b8, 1); push(b8, 11)
+    push(b8, 16); push(b8, ps_idx_rt); push(b8, 11)
     cs = wasm_push_body(cs, b8)
 
     // 9: __w_vec_new() -> hdr: i64  (hdr: data@0, len@8, cap@16; init cap=16)
@@ -16839,14 +16844,71 @@ fn wasm_emit_rt_funcs(code_sec_in: [i64], imp_shift: i64) -> [i64] {
     return cs
 }
 
+fn wasm_emit_wasi_wrappers(code_sec_in: [i64]) -> [i64] {
+    var cs = code_sec_in
+    // 13: __wasi_print_i64(v: i64) -> () (19B)
+    let wb13: [i64] = [1, 1, 127, 32, 0, 16, 37, 167, 34, 1, 32, 1, 173, 16, 27, 167, 16, 14, 11]
+    cs = wasm_push_body(cs, wb13)
+    // 14: __wasi_print_str(p: i32, l: i32) -> () (41B)
+    let wb14: [i64] = [0, 65, 16, 32, 0, 54, 2, 0, 65, 20, 32, 1, 54, 2, 0, 65, 24, 65, 15, 54, 2, 0, 65, 28, 65, 1, 54, 2, 0, 65, 1, 65, 16, 65, 2, 65, 32, 16, 0, 26, 11]
+    cs = wasm_push_body(cs, wb14)
+    // 15: __wasi_exit(c: i64) -> () (7B)
+    let wb15: [i64] = [0, 32, 0, 167, 16, 1, 11]
+    cs = wasm_push_body(cs, wb15)
+    // 16: __wasi_fs_append(p: i64, c: i64) -> i64 (107B)
+    let wb16: [i64] = [1, 4, 127, 32, 0, 16, 27, 167, 33, 2, 32, 0, 167, 32, 2, 16, 25, 33, 3, 32, 3, 65, 0, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 1, 66, 230, 128, 128, 1, 66, 230, 128, 128, 1, 65, 1, 65, 36, 16, 5, 4, 64, 66, 0, 15, 11, 65, 36, 40, 2, 0, 33, 4, 32, 1, 16, 27, 167, 33, 5, 65, 16, 32, 1, 167, 54, 2, 0, 65, 20, 32, 5, 54, 2, 0, 32, 4, 65, 16, 65, 1, 65, 32, 16, 0, 26, 32, 4, 16, 3, 26, 66, 1, 11]
+    cs = wasm_push_body(cs, wb16)
+    // 17: __wasi_time_ms() -> i64 (21B)
+    let wb17: [i64] = [0, 65, 0, 66, 0, 65, 40, 16, 8, 26, 65, 40, 41, 3, 0, 66, 192, 132, 61, 128, 11]
+    cs = wasm_push_body(cs, wb17)
+    // 18: __wasi_env_get(key: i64) -> i64 (199B)
+    let wb18: [i64] = [1, 9, 127, 65, 132, 1, 65, 136, 1, 16, 9, 4, 64, 66, 4, 15, 11, 65, 132, 1, 40, 2, 0, 33, 1, 65, 136, 1, 40, 2, 0, 33, 2, 32, 1, 65, 4, 108, 173, 16, 26, 167, 33, 3, 32, 2, 173, 16, 26, 167, 33, 4, 32, 3, 32, 4, 16, 10, 4, 64, 66, 4, 15, 11, 32, 0, 16, 27, 167, 33, 7, 65, 0, 33, 5, 2, 64, 3, 64, 32, 5, 32, 1, 79, 13, 1, 32, 3, 32, 5, 65, 4, 108, 106, 40, 2, 0, 33, 6, 65, 1, 33, 9, 65, 0, 33, 8, 2, 64, 3, 64, 32, 8, 32, 7, 79, 13, 1, 32, 6, 32, 8, 106, 45, 0, 0, 32, 0, 167, 32, 8, 106, 45, 0, 0, 71, 4, 64, 65, 0, 33, 9, 12, 2, 11, 32, 8, 65, 1, 106, 33, 8, 12, 0, 11, 11, 32, 9, 4, 64, 32, 6, 32, 7, 106, 45, 0, 0, 65, 61, 70, 4, 64, 32, 6, 32, 7, 106, 65, 1, 106, 173, 15, 11, 11, 32, 5, 65, 1, 106, 33, 5, 12, 0, 11, 11, 66, 4, 11]
+    cs = wasm_push_body(cs, wb18)
+    // 19: __wasi_fs_exists(p: i64) -> i64 (42B)
+    let wb19: [i64] = [1, 2, 127, 32, 0, 16, 27, 167, 33, 2, 32, 0, 167, 32, 2, 16, 25, 33, 1, 32, 1, 65, 1, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 48, 16, 6, 69, 173, 11]
+    cs = wasm_push_body(cs, wb19)
+    // 20: __wasi_fs_read(p: i64) -> i64 (199B)
+    let wb20: [i64] = [1, 7, 127, 32, 0, 16, 27, 167, 33, 2, 32, 0, 167, 32, 2, 16, 25, 33, 3, 32, 3, 65, 1, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 48, 16, 6, 4, 64, 66, 4, 15, 11, 65, 208, 0, 41, 3, 0, 167, 33, 4, 32, 3, 65, 0, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 0, 66, 166, 128, 128, 1, 66, 166, 128, 128, 1, 65, 0, 65, 36, 16, 5, 4, 64, 66, 4, 15, 11, 65, 36, 40, 2, 0, 33, 1, 32, 4, 65, 1, 106, 173, 16, 26, 167, 33, 5, 65, 0, 33, 6, 2, 64, 3, 64, 32, 6, 32, 4, 79, 13, 1, 65, 16, 32, 5, 32, 6, 106, 54, 2, 0, 65, 20, 32, 4, 32, 6, 107, 54, 2, 0, 32, 1, 65, 16, 65, 1, 65, 32, 16, 2, 13, 1, 65, 32, 40, 2, 0, 34, 7, 69, 13, 1, 32, 6, 32, 7, 106, 33, 6, 12, 0, 11, 11, 32, 1, 16, 3, 26, 32, 5, 32, 6, 106, 65, 0, 58, 0, 0, 32, 5, 173, 11]
+    cs = wasm_push_body(cs, wb20)
+    // 21: __wasi_fs_write(p: i64, c: i64) -> i64 (107B)
+    let wb21: [i64] = [1, 4, 127, 32, 0, 16, 27, 167, 33, 2, 32, 0, 167, 32, 2, 16, 25, 33, 3, 32, 3, 65, 0, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 9, 66, 230, 128, 128, 1, 66, 230, 128, 128, 1, 65, 0, 65, 36, 16, 5, 4, 64, 66, 0, 15, 11, 65, 36, 40, 2, 0, 33, 4, 32, 1, 16, 27, 167, 33, 5, 65, 16, 32, 1, 167, 54, 2, 0, 65, 20, 32, 5, 54, 2, 0, 32, 4, 65, 16, 65, 1, 65, 32, 16, 0, 26, 32, 4, 16, 3, 26, 66, 1, 11]
+    cs = wasm_push_body(cs, wb21)
+    // 22: __wasi_fs_remove(p: i64) -> i64 (38B)
+    let wb22: [i64] = [1, 2, 127, 32, 0, 16, 27, 167, 33, 1, 32, 0, 167, 32, 1, 16, 25, 33, 2, 32, 2, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 16, 7, 69, 173, 11]
+    cs = wasm_push_body(cs, wb22)
+    // 23: __wasi_fs_size(p: i64) -> i64 (52B)
+    let wb23: [i64] = [1, 2, 127, 32, 0, 16, 27, 167, 33, 1, 32, 0, 167, 32, 1, 16, 25, 33, 2, 32, 2, 65, 1, 65, 252, 0, 40, 2, 0, 65, 128, 1, 40, 2, 0, 65, 48, 16, 6, 4, 64, 66, 127, 15, 11, 65, 208, 0, 41, 3, 0, 11]
+    cs = wasm_push_body(cs, wb23)
+    // 24: __wasi_read_all_stdin() -> i64 (98B)
+    let wb24: [i64] = [1, 3, 127, 66, 128, 128, 4, 16, 26, 167, 33, 0, 65, 0, 33, 1, 2, 64, 3, 64, 32, 1, 65, 255, 255, 3, 79, 13, 1, 65, 16, 32, 0, 32, 1, 106, 54, 2, 0, 65, 20, 65, 255, 255, 3, 32, 1, 107, 54, 2, 0, 65, 0, 65, 16, 65, 1, 65, 32, 16, 2, 13, 1, 65, 32, 40, 2, 0, 34, 2, 69, 13, 1, 32, 1, 32, 2, 106, 33, 1, 12, 0, 11, 11, 32, 0, 32, 1, 106, 65, 0, 58, 0, 0, 32, 0, 173, 11]
+    cs = wasm_push_body(cs, wb24)
+    // 25: __wasi_rel_path(p: i32, plen: i32) -> dirfd: i32 (332B)
+    let wb25: [i64] = [1, 6, 127, 65, 252, 0, 32, 0, 54, 2, 0, 65, 128, 1, 32, 1, 54, 2, 0, 32, 1, 69, 4, 64, 65, 3, 15, 11, 32, 0, 45, 0, 0, 65, 47, 71, 4, 64, 65, 3, 15, 11, 65, 3, 33, 2, 2, 64, 3, 64, 32, 2, 65, 16, 79, 13, 1, 32, 2, 65, 240, 0, 16, 11, 13, 1, 65, 240, 0, 45, 0, 0, 13, 1, 65, 244, 0, 40, 2, 0, 33, 3, 32, 3, 65, 1, 106, 173, 16, 26, 167, 33, 4, 32, 2, 32, 4, 32, 3, 16, 12, 13, 1, 32, 1, 32, 3, 79, 4, 64, 65, 1, 33, 6, 65, 0, 33, 5, 2, 64, 3, 64, 32, 5, 32, 3, 79, 13, 1, 32, 4, 32, 5, 106, 45, 0, 0, 32, 0, 32, 5, 106, 45, 0, 0, 71, 4, 64, 65, 0, 33, 6, 12, 2, 11, 32, 5, 65, 1, 106, 33, 5, 12, 0, 11, 11, 32, 6, 4, 64, 32, 3, 33, 7, 32, 7, 32, 1, 70, 4, 64, 65, 252, 0, 65, 14, 54, 2, 0, 65, 128, 1, 65, 1, 54, 2, 0, 32, 2, 15, 11, 32, 0, 32, 7, 106, 45, 0, 0, 65, 47, 70, 4, 64, 32, 7, 65, 1, 106, 33, 7, 65, 252, 0, 32, 0, 32, 7, 106, 54, 2, 0, 65, 128, 1, 32, 1, 32, 7, 107, 54, 2, 0, 32, 2, 15, 11, 32, 3, 4, 64, 32, 4, 32, 3, 65, 1, 107, 106, 45, 0, 0, 65, 47, 70, 4, 64, 65, 252, 0, 32, 0, 32, 7, 106, 54, 2, 0, 65, 128, 1, 32, 1, 32, 7, 107, 54, 2, 0, 32, 2, 15, 11, 11, 11, 11, 32, 2, 65, 1, 106, 33, 2, 12, 0, 11, 11, 65, 252, 0, 32, 0, 65, 1, 106, 54, 2, 0, 65, 128, 1, 32, 1, 65, 1, 107, 54, 2, 0, 65, 3, 11]
+    cs = wasm_push_body(cs, wb25)
+    return cs
+}
+
 fn emit_wasm(ir: i64, out_path: str) -> void {
+    emit_wasm_mode(ir, out_path, 0)
+}
+
+fn emit_wasi(ir: i64, out_path: str) -> void {
+    emit_wasm_mode(ir, out_path, 1)
+}
+
+fn emit_wasm_mode(ir: i64, out_path: str, is_wasi: i64) -> void {
     let fc = map_get_i64(ir, "fn_cnt")
     let sc = map_get_i64(ir, "str_cnt")
     var use_rt: i64 = 0
-    if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
+    if is_wasi == 1 || map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
         use_rt = 1
     }
     var imp_shift: i64 = 0
+    var prt_base: i64 = 0
+    if is_wasi == 1 {
+        imp_shift = 23
+        prt_base = 13
+    }
     // Check that all called __rt_* builtins have WASM runtime/host equivalents
     var cfi: i64 = 0
     while cfi < fc {
@@ -16857,10 +16919,10 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
             if f_op(cf, ck) == "CALL" {
                 let cn = f_s(cf, ck)
                 if cn == "__rt_fs_exists" || cn == "__rt_fs_read" || cn == "__rt_fs_write" || cn == "__rt_fs_remove" || cn == "__rt_fs_size" || cn == "__rt_read_all_stdin" {
-                    imp_shift = 9
+                    if is_wasi == 0 && imp_shift < 9 { imp_shift = 9 }
                     use_rt = 1
                 } else if cn == "__rt_fs_append" || cn == "__rt_time_ms" || cn == "__rt_env_get" {
-                    if imp_shift < 3 { imp_shift = 3 }
+                    if is_wasi == 0 && imp_shift < 3 { imp_shift = 3 }
                     use_rt = 1
                 } else if str_starts_with(cn, "__rt_") {
                     if cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_vec_new" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_trim" && cn != "__rt_str_slice_len" && cn != "__rt_str_trim_len" && cn != "__rt_str_trim_slice_len" && cn != "__rt_map_new" && cn != "__rt_map_set_i64" && cn != "__rt_map_get_i64" && cn != "__rt_map_get_or" && cn != "__rt_map_inc" && cn != "__rt_map_has" && cn != "__rt_map_len" && cn != "__rt_map_set_str" && cn != "__rt_map_get_str" && cn != "__rt_map_keys" && cn != "__rt_str_split" && cn != "__rt_sort_i64" && cn != "__rt_sort_str" && cn != "__rt_strbyte" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_input" && cn != "__rt_vec_clone" && cn != "__rt_str_starts" && cn != "__rt_str_ends" {
@@ -16877,8 +16939,11 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
     if use_rt == 1 { fn_base = 43 + imp_shift }
 
     // Type table: type 0=(i64)->(), type 1=(i32,i32)->(), type 2+k=(k*i64)->(i64) for k=0..16
+    // (When is_wasi==1, append types 19..28 for wasi_snapshot_preview1 + _start)
     var types_sec: [i64] = []
-    types_sec = emit_uleb(types_sec, 19)
+    var n_types: i64 = 19
+    if is_wasi == 1 { n_types = 29 }
+    types_sec = emit_uleb(types_sec, n_types)
     push(types_sec, 96); push(types_sec, 1); push(types_sec, 126); push(types_sec, 0)
     push(types_sec, 96); push(types_sec, 2); push(types_sec, 127); push(types_sec, 127); push(types_sec, 0)
     var ar: i64 = 0
@@ -16891,31 +16956,89 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         ar = ar + 1
     }
 
-    // Imports: env.print_i64, env.print_str, env.exit (+ optional OS host imports)
-    var imp_sec: [i64] = []
-    imp_sec = emit_uleb(imp_sec, 3 + imp_shift)
-    imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_i64"); push(imp_sec, 0); push(imp_sec, 0)
-    imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_str"); push(imp_sec, 0); push(imp_sec, 1)
-    imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "exit"); push(imp_sec, 0); push(imp_sec, 0)
-    if imp_shift >= 3 {
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_append"); push(imp_sec, 0); push(imp_sec, 4)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "time_ms"); push(imp_sec, 0); push(imp_sec, 2)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "env_get"); push(imp_sec, 0); push(imp_sec, 3)
+    if is_wasi == 1 {
+        // 19: ()->()
+        push(types_sec, 96); push(types_sec, 0); push(types_sec, 0)
+        // 20: (i32,i32,i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 4); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 21: (i32)->()
+        push(types_sec, 96); push(types_sec, 1); push(types_sec, 127); push(types_sec, 0)
+        // 22: (i32)->i32
+        push(types_sec, 96); push(types_sec, 1); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 23: (i32,i64,i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 4); push(types_sec, 127); push(types_sec, 126); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 24: (i32,i32,i32,i32,i32,i64,i64,i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 9); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 126); push(types_sec, 126); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 25: (i32,i32,i32,i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 5); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 26: (i32,i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 3); push(types_sec, 127); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 27: (i32,i64,i32)->i32
+        push(types_sec, 96); push(types_sec, 3); push(types_sec, 127); push(types_sec, 126); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
+        // 28: (i32,i32)->i32
+        push(types_sec, 96); push(types_sec, 2); push(types_sec, 127); push(types_sec, 127); push(types_sec, 1); push(types_sec, 127)
     }
-    if imp_shift == 9 {
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_exists"); push(imp_sec, 0); push(imp_sec, 3)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_read"); push(imp_sec, 0); push(imp_sec, 3)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_write"); push(imp_sec, 0); push(imp_sec, 4)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_remove"); push(imp_sec, 0); push(imp_sec, 3)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_size"); push(imp_sec, 0); push(imp_sec, 3)
-        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "read_all_stdin"); push(imp_sec, 0); push(imp_sec, 2)
+
+    // Imports: env.* (wasm) or wasi_snapshot_preview1.* (wasi)
+    var imp_sec: [i64] = []
+    if is_wasi == 1 {
+        imp_sec = emit_uleb(imp_sec, 13)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_write"); push(imp_sec, 0); push(imp_sec, 20)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "proc_exit"); push(imp_sec, 0); push(imp_sec, 21)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_read"); push(imp_sec, 0); push(imp_sec, 20)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_close"); push(imp_sec, 0); push(imp_sec, 22)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_seek"); push(imp_sec, 0); push(imp_sec, 23)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "path_open"); push(imp_sec, 0); push(imp_sec, 24)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "path_filestat_get"); push(imp_sec, 0); push(imp_sec, 25)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "path_unlink_file"); push(imp_sec, 0); push(imp_sec, 26)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "clock_time_get"); push(imp_sec, 0); push(imp_sec, 27)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "environ_sizes_get"); push(imp_sec, 0); push(imp_sec, 28)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "environ_get"); push(imp_sec, 0); push(imp_sec, 28)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_prestat_get"); push(imp_sec, 0); push(imp_sec, 28)
+        imp_sec = wasm_name(imp_sec, "wasi_snapshot_preview1"); imp_sec = wasm_name(imp_sec, "fd_prestat_dir_name"); push(imp_sec, 0); push(imp_sec, 26)
+    } else {
+        imp_sec = emit_uleb(imp_sec, 3 + imp_shift)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_i64"); push(imp_sec, 0); push(imp_sec, 0)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "print_str"); push(imp_sec, 0); push(imp_sec, 1)
+        imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "exit"); push(imp_sec, 0); push(imp_sec, 0)
+        if imp_shift >= 3 {
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_append"); push(imp_sec, 0); push(imp_sec, 4)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "time_ms"); push(imp_sec, 0); push(imp_sec, 2)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "env_get"); push(imp_sec, 0); push(imp_sec, 3)
+        }
+        if imp_shift == 9 {
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_exists"); push(imp_sec, 0); push(imp_sec, 3)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_read"); push(imp_sec, 0); push(imp_sec, 3)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_write"); push(imp_sec, 0); push(imp_sec, 4)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_remove"); push(imp_sec, 0); push(imp_sec, 3)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "fs_size"); push(imp_sec, 0); push(imp_sec, 3)
+            imp_sec = wasm_name(imp_sec, "env"); imp_sec = wasm_name(imp_sec, "read_all_stdin"); push(imp_sec, 0); push(imp_sec, 2)
+        }
     }
 
     // Function section
+    let has_wasi_start = is_wasi == 1 && map_has(ir, "fidx_main")
     var fn_sec: [i64] = []
     var total_fns = fc
     if use_rt == 1 { total_fns = fc + 40 }
+    if is_wasi == 1 { total_fns = total_fns + 13 }
+    if has_wasi_start { total_fns = total_fns + 1 }
     fn_sec = emit_uleb(fn_sec, total_fns)
+    if is_wasi == 1 {
+        fn_sec = emit_uleb(fn_sec, 0)  // 13: print_i64
+        fn_sec = emit_uleb(fn_sec, 1)  // 14: print_str
+        fn_sec = emit_uleb(fn_sec, 0)  // 15: exit
+        fn_sec = emit_uleb(fn_sec, 4)  // 16: fs_append
+        fn_sec = emit_uleb(fn_sec, 2)  // 17: time_ms
+        fn_sec = emit_uleb(fn_sec, 3)  // 18: env_get
+        fn_sec = emit_uleb(fn_sec, 3)  // 19: fs_exists
+        fn_sec = emit_uleb(fn_sec, 3)  // 20: fs_read
+        fn_sec = emit_uleb(fn_sec, 4)  // 21: fs_write
+        fn_sec = emit_uleb(fn_sec, 3)  // 22: fs_remove
+        fn_sec = emit_uleb(fn_sec, 3)  // 23: fs_size
+        fn_sec = emit_uleb(fn_sec, 2)  // 24: read_all_stdin
+        fn_sec = emit_uleb(fn_sec, 28) // 25: rel_path
+    }
     if use_rt == 1 {
         fn_sec = emit_uleb(fn_sec, 3) // 3: __w_alloc (i64)->i64
         fn_sec = emit_uleb(fn_sec, 3) // 4: __w_strlen
@@ -16964,12 +17087,21 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         fn_sec = emit_uleb(fn_sec, 2 + map_get_i64(f, "nparams"))
         fi = fi + 1
     }
+    if has_wasi_start {
+        fn_sec = emit_uleb(fn_sec, 19) // _start ()->()
+    }
 
     // Data payload
     var data_bytes: [i64] = []
     if use_rt == 1 {
-        // Reserve 16B header: [0..3]=heap_ptr (filled after string bytes)
-        data_bytes = emit_zeros(data_bytes, 16)
+        // Reserve 16B header (wasm) or 144B WASI scratch header (wasi)
+        if is_wasi == 1 {
+            data_bytes = emit_zeros(data_bytes, 144)
+            data_bytes[14] = 46 // "."
+            data_bytes[15] = 10 // "\n"
+        } else {
+            data_bytes = emit_zeros(data_bytes, 16)
+        }
         var si: i64 = 0
         while si < sc {
             let s = map_get_str(ir, "str_" + i64_to_str(si))
@@ -17010,11 +17142,15 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
 
     var exp_sec: [i64] = []
     var n_exp = 1 + fc
-    if imp_shift >= 3 { n_exp = n_exp + 1 }
+    if is_wasi == 0 && imp_shift >= 3 { n_exp = n_exp + 1 }
+    if has_wasi_start { n_exp = n_exp + 1 }
     exp_sec = emit_uleb(exp_sec, n_exp)
     exp_sec = wasm_name(exp_sec, "memory"); push(exp_sec, 2); push(exp_sec, 0)
-    if imp_shift >= 3 {
+    if is_wasi == 0 && imp_shift >= 3 {
         exp_sec = wasm_name(exp_sec, "__w_alloc"); push(exp_sec, 0); exp_sec = emit_uleb(exp_sec, 3 + imp_shift)
+    }
+    if has_wasi_start {
+        exp_sec = wasm_name(exp_sec, "_start"); push(exp_sec, 0); exp_sec = emit_uleb(exp_sec, fn_base + fc)
     }
     fi = 0
     while fi < fc {
@@ -17027,6 +17163,9 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
 
     var code_sec: [i64] = []
     code_sec = emit_uleb(code_sec, total_fns)
+    if is_wasi == 1 {
+        code_sec = wasm_emit_wasi_wrappers(code_sec)
+    }
     if use_rt == 1 {
         code_sec = wasm_emit_rt_funcs(code_sec, imp_shift)
     }
@@ -17080,6 +17219,7 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         map_set_i64(wctx, "use_rt", use_rt)
         map_set_i64(wctx, "fn_base", fn_base)
         map_set_i64(wctx, "imp_shift", imp_shift)
+        map_set_i64(wctx, "prt_base", prt_base)
         if need_pc == 0 {
             k = 0
             while k < icnt {
@@ -17116,6 +17256,13 @@ fn emit_wasm(ir: i64, out_path: str) -> void {
         push(body, 66); push(body, 0); push(body, 11)
         code_sec = wasm_push_body(code_sec, body)
         fi = fi + 1
+    }
+    if has_wasi_start {
+        var sbody: [i64] = []
+        push(sbody, 0)
+        push(sbody, 16); sbody = emit_uleb(sbody, fn_base + map_get_i64(ir, "fidx_main"))
+        push(sbody, 167); push(sbody, 16); push(sbody, 1); push(sbody, 11)
+        code_sec = wasm_push_body(code_sec, sbody)
     }
 
     let has_fnptr = map_get_or(ir, "has_fnptr", 0)
@@ -21418,6 +21565,11 @@ fn main() -> i64 {
         emit_wasm(ir, out_path)
         return 0
     }
+    if target == "wasi" {
+        let out_path = ir_arg_val("-o", "a.wasm")
+        emit_wasi(ir, out_path)
+        return 0
+    }
     if target == "linux-arm64" {
         let out_path = ir_arg_val("-o", "a.elf")
         emit_arm64_linux_elf(ir, out_path)
@@ -21448,6 +21600,6 @@ fn main() -> i64 {
         emit_arm64_macho(ir, out_path)
         return 0
     }
-    fail_msg("unknown target: " + target + " (expected macos-arm64, linux-arm64, windows-arm64, windows-x86_64, wasm, linux-x86_64, or c)")
+    fail_msg("unknown target: " + target + " (expected macos-arm64, linux-arm64, windows-arm64, windows-x86_64, wasm, wasi, linux-x86_64, or c)")
     return 1
 }

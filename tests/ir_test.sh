@@ -2292,4 +2292,35 @@ WebAssembly.instantiate(mod, { env: {
 fi
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# v0.1.66: Real WASI Preview 1 (--target=wasi) runnable directly via node:wasi
+cat << 'EOF' > "$TMPD/wasi_full.wg"
+fn main() -> i64 {
+    let p = "/tmp/wang_ir_wasi_test.txt"
+    let _w = fs_write(p, "alpha\nbeta\n")
+    let _a = fs_append(p, "gamma\n")
+    print_num(fs_exists(p))
+    print_num(fs_size(p))
+    print_num(fs_count_lines(p))
+    let _c = fs_cat(p)
+    let _rm = fs_remove(p)
+    print_num(fs_exists(p))
+    print_num(time_ms() > 1700000000000)
+    print("env=" + env_get("KW_WASI"))
+    print("stdin=" + str_trim(read_all_stdin()))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wasi_full.wg" --target=wasi -o "$TMPD/wasi_full.wasm" >/dev/null
+if command -v node >/dev/null 2>&1 && node --input-type=module -e 'import("node:wasi").then(()=>process.exit(0)).catch(()=>process.exit(1))' >/dev/null 2>&1; then
+    GOT_WASI=$(printf "karawang_wasi\n" | node --input-type=module -e '
+import { WASI } from "node:wasi"; import fs from "node:fs";
+const wasi = new WASI({ version: "preview1", env: { KW_WASI: "mantap" }, preopens: { "/tmp": "/tmp" } });
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());
+wasi.start(inst);
+' "$TMPD/wasi_full.wasm" 2>/dev/null | tr '\n' ',')
+    test "$GOT_WASI" = "1,17,3,alpha,beta,gamma,0,1,env=mantap,stdin=karawang_wasi," || fail "wasi_full got [$GOT_WASI]"
+fi
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
