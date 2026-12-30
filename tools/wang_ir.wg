@@ -1259,6 +1259,9 @@ fn ir_map_rt(name: str) -> str {
     if name == "net_tcp_send" { return "__rt_net_tcp_send" }
     if name == "net_tcp_recv" { return "__rt_net_tcp_recv" }
     if name == "net_tcp_close" { return "__rt_net_tcp_close" }
+    if name == "arena_mark" { return "__rt_arena_mark" }
+    if name == "arena_reset" { return "__rt_arena_reset" }
+    if name == "arena_used" { return "__rt_arena_used" }
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
     if name == "pop" { return "__rt_vec_pop" }
@@ -10682,6 +10685,37 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_imm64(st, 0, -1)
     let _ntcl5 = ac_emit(st, arm_ret())
 
+    // __rt_arena_mark() -> cur: x0
+    ac_reg_fn(st, "__rt_arena_mark")
+    let _am0 = ac_emit(st, arm_ldr_slot(0, 28, 0))
+    let _am1 = ac_emit(st, arm_ret())
+
+    // __rt_arena_reset(mark: x0) -> 0: x0 (fail-safe: rewinds only if mark is inside current 16MB arena chunk)
+    ac_reg_fn(st, "__rt_arena_reset")
+    let _ar0 = ac_emit(st, arm_ldr_slot(9, 28, 0))   // cur
+    let _ar1 = ac_emit(st, arm_ldr_slot(10, 28, 1))  // end
+    ac_imm64(st, 11, 16777216)
+    let _ar2 = ac_emit(st, arm_sub_reg(10, 10, 11))  // base = end - 16MB (conservative lower bound)
+    let _ar3 = ac_emit(st, arm_cmp_reg(0, 9))
+    let ar_skip1 = ac_emit(st, arm_b_cond(8, 0))     // b.hi skip
+    let _ar4 = ac_emit(st, arm_cmp_reg(0, 10))
+    let ar_skip2 = ac_emit(st, arm_b_cond(3, 0))     // b.lo skip
+    let _ar5 = ac_emit(st, arm_str_slot(0, 28, 0))
+    let ar_done = ac_pc(st)
+    ac_patch(st, ar_skip1, arm_b_cond(8, ar_done - ar_skip1))
+    ac_patch(st, ar_skip2, arm_b_cond(3, ar_done - ar_skip2))
+    let _ar6 = ac_emit(st, arm_movz(0, 0))
+    let _ar7 = ac_emit(st, arm_ret())
+
+    // __rt_arena_used() -> bytes used relative to current chunk end offset (16MB - (end - cur))
+    ac_reg_fn(st, "__rt_arena_used")
+    let _au0 = ac_emit(st, arm_ldr_slot(9, 28, 0))
+    let _au1 = ac_emit(st, arm_ldr_slot(10, 28, 1))
+    let _au2 = ac_emit(st, arm_sub_reg(10, 10, 9))
+    ac_imm64(st, 0, 16777216)
+    let _au3 = ac_emit(st, arm_sub_reg(0, 0, 10))
+    let _au4 = ac_emit(st, arm_ret())
+
     // __rt_fs_count_lines(path: x0) -> i64: x0 (64KB streaming read + 8-byte SWAR newline skip, zero heap growth!)
     ac_reg_fn(st, "__rt_fs_count_lines")
     let _fcl0 = ac_emit(st, arm_stp_fp_lr_pre())
@@ -19341,6 +19375,35 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     push(code, 72); push(code, 199); push(code, 192); code = x64_u32_le(code, -1)
     push(code, 195)
 
+    // __rt_arena_mark() -> rax (reads [0x420000])
+    map_set_i64(fn_off, "__rt_arena_mark", len(code))
+    push(code, 72); push(code, 139); push(code, 4); push(code, 37); code = x64_u32_le(code, 4325376)
+    push(code, 195)
+
+    // __rt_arena_reset(rdi = mark) -> rax (0; fail-safe check within active 16MB chunk)
+    map_set_i64(fn_off, "__rt_arena_reset", len(code))
+    push(code, 72); push(code, 139); push(code, 12); push(code, 37); code = x64_u32_le(code, 4325376) // rcx = cur
+    push(code, 72); push(code, 139); push(code, 20); push(code, 37); code = x64_u32_le(code, 4325384) // rdx = end
+    push(code, 72); push(code, 129); push(code, 234); code = x64_u32_le(code, 16777216)              // rdx = end - 16MB
+    push(code, 72); push(code, 57); push(code, 207)                                                  // cmp rdi, rcx
+    let x_ar1 = len(code); push(code, 119); push(code, 0)                                            // ja skip
+    push(code, 72); push(code, 57); push(code, 215)                                                  // cmp rdi, rdx
+    let x_ar2 = len(code); push(code, 114); push(code, 0)                                            // jb skip
+    push(code, 72); push(code, 137); push(code, 60); push(code, 37); code = x64_u32_le(code, 4325376) // [0x420000] = rdi
+    let x_ard = len(code)
+    code[x_ar1 + 1] = x_ard - (x_ar1 + 2)
+    code[x_ar2 + 1] = x_ard - (x_ar2 + 2)
+    push(code, 49); push(code, 192); push(code, 195)
+
+    // __rt_arena_used() -> rax (16MB - (end - cur))
+    map_set_i64(fn_off, "__rt_arena_used", len(code))
+    push(code, 72); push(code, 139); push(code, 12); push(code, 37); code = x64_u32_le(code, 4325376)
+    push(code, 72); push(code, 139); push(code, 20); push(code, 37); code = x64_u32_le(code, 4325384)
+    push(code, 72); push(code, 41); push(code, 202)                                                  // sub rdx, rcx
+    push(code, 184); code = x64_u32_le(code, 16777216)
+    push(code, 72); push(code, 41); push(code, 208)                                                  // sub rax, rdx
+    push(code, 195)
+
     // __rt_read_all_stdin() -> rax (reads fd 0 up to 1MB-1 into NUL-terminated heap buf)
     map_set_i64(fn_off, "__rt_read_all_stdin", len(code))
     push(code, 65); push(code, 84); push(code, 65); push(code, 85)   // push r12; push r13
@@ -19598,7 +19661,7 @@ fn emit_linux_x86_64_elf(ir: i64, out_path: str) -> void {
             while ck < cic {
                 if f_op(cf, ck) == "CALL" {
                     let cn = f_s(cf, ck)
-                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" {
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_str_starts" && cn != "__rt_str_ends" && cn != "__rt_str_index_of" && cn != "__rt_strbyte" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_count_lines" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
                         fail_msg("linux-x86_64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
                     }
                 }
@@ -22038,6 +22101,10 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_net_tcp_send(long long fd, long long d) { const char *s = (const char *)d; if (fd < 0 || !s) return -1LL; size_t len = strlen(s), off = 0; while (off < len) { ssize_t w = write((int)fd, s + off, len - off); if (w <= 0) return -1LL; off += (size_t)w; } return (long long)off; }\n"
         out = out + "static long long wg_fn___rt_net_tcp_recv(long long fd, long long m) { if (fd < 0) return (long long)\"\"; if (m <= 0) m = 4096; if (m > 65536) m = 65536; char *b = (char *)malloc((size_t)m + 1); ssize_t r = read((int)fd, b, (size_t)m); if (r <= 0) { b[0] = '\\0'; return (long long)b; } b[r] = '\\0'; return (long long)b; }\n"
         out = out + "static long long wg_fn___rt_net_tcp_close(long long fd) { if (fd < 0) return -1LL; return close((int)fd) == 0 ? 0LL : -1LL; }\n"
+        out = out + "static long long wg_arena_mark_ctr = 0;\n"
+        out = out + "static long long wg_fn___rt_arena_mark(void) { return wg_arena_mark_ctr; }\n"
+        out = out + "static long long wg_fn___rt_arena_reset(long long m) { (void)m; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_arena_used(void) { return 0LL; }\n"
         out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n"
         out = out + "static long long wg_last_rc = 0;\n"
         out = out + "static long long wg_fn___rt_proc_run(long long c) { if (!c) return (long long)\"\"; FILE *fp = popen((const char *)c, \"r\"); if (!fp) { wg_last_rc = -1; return (long long)\"\"; } size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), fp)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; wg_last_rc = (long long)pclose(fp); while (len > 0 && (b[len - 1] == '\\n' || b[len - 1] == '\\r')) b[--len] = '\\0'; return (long long)b; }\n"

@@ -246,6 +246,9 @@ fn c_builtin_name(name: str) -> str {
     if name == "stdin_read_line" { return "wgs_stdin_read_line" }
     if name == "stdin_read_n" { return "wgs_stdin_read_n" }
     if name == "stdout_write_raw" { return "wgs_stdout_write_raw" }
+    if name == "arena_mark" { return "wg_user_arena_mark" }
+    if name == "arena_reset" { return "wg_user_arena_reset" }
+    if name == "arena_used" { return "wg_user_arena_used" }
     if name == "sleep_ms" { return "wg_sleep_ms" }
     if name == "poll_ctrl_c" { return "wg_poll_ctrl_c" }
     if name == "pty_open" { return "wgs_pty_open" }
@@ -3372,6 +3375,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "arena_mark" || ct == "arena_reset" || ct == "arena_used" { u_arena_mark = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
                             if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
@@ -3580,6 +3584,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
+                if tt == "arena_mark" || tt == "arena_reset" || tt == "arena_used" { u_arena_mark = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
                 if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
@@ -4033,6 +4038,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "typedef struct { WgChunk *c; unsigned char *cur; } WgMark;")
         push(out, "WG_INLINE WgMark wg_arena_mark(void) { if (WG_UNLIKELY(!wg_arena)) (void)wg_alloc(8); WgMark m; m.c = wg_arena; m.cur = wg_arena_cur; return m; }")
         push(out, "WG_INLINE void wg_arena_reset(WgMark m) { if (WG_LIKELY(m.c && wg_arena == m.c)) { wg_arena_cur = m.cur; } }")
+        push(out, "WG_INLINE long long wg_user_arena_mark(void) { if (WG_UNLIKELY(!wg_arena)) (void)wg_alloc(8); return (long long)(intptr_t)wg_arena_cur; }")
+        push(out, "WG_INLINE void wg_user_arena_reset(long long m) { unsigned char *p = (unsigned char *)(intptr_t)m; if (WG_LIKELY(wg_arena && p >= wg_arena->data && p <= wg_arena_cur)) { wg_arena_cur = p; } }")
+        push(out, "WG_INLINE long long wg_user_arena_used(void) { if (WG_UNLIKELY(!wg_arena)) return 0; return (long long)(wg_arena_cur - wg_arena->data); }")
     }
     if u_str_join {
         push(out, "static WgStr wg_str_join(WgVecStr v, WgStr sep) { if (v.len == 0) return WG_EMPTY; size_t sl = (size_t)sep.len, tot = 0; for (long long i = 0; i < v.len; i++) { tot += (size_t)v.data[i].len; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep.ptr, sl); q += sl; } WgStr s = v.data[i]; if (s.ptr && s.len > 0) { memcpy(q, s.ptr, (size_t)s.len); q += s.len; } } *q = '\\0'; return (WgStr){ o, (long long)tot }; }")
@@ -4870,7 +4878,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.80 (pure-Wang self-hosted)")
+        print("wangc 0.1.81 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

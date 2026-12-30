@@ -1,0 +1,28 @@
+// Regression test: explicit scoped arena memory (arena_mark / arena_reset / arena_used)
+// Proves 100,000 iterations of string allocation keep arena usage strictly flat (O(1) memory).
+
+fn main() -> i64 {
+    let base = arena_used()
+    let m0 = arena_mark()
+    var checksum: i64 = 0
+    var i: i64 = 0
+    while i < 100000 {
+        let m = arena_mark()
+        let s = "req-" + i64_to_str(i) + "-payload-0123456789abcdef-0123456789abcdef-0123456789abcdef"
+        checksum = checksum + str_len(s)
+        arena_reset(m)
+        i = i + 1
+    }
+    let after = arena_used()
+    arena_reset(m0)
+    if checksum <= 0 {
+        print("FAIL: bad checksum")
+        return 1
+    }
+    if after > base + 256 {
+        print("FAIL: arena grew from " + i64_to_str(base) + " to " + i64_to_str(after))
+        return 1
+    }
+    print("ARENA_SCOPE_100K_FLAT_PASS used=" + i64_to_str(after))
+    return 0
+}

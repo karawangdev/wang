@@ -905,7 +905,11 @@ jobs:
               srv.shutdown()
           PYEOF
           echo "PASS linux-x86_64 net_tcp_http"
-          echo "linux-x86_64 ELF64 parity suite: 43/43 PASS"
+          /tmp/wang_ir tests/arena_test.wg --target=linux-x86_64 -o /tmp/x64tests/atest_elf >/dev/null
+          chmod +x /tmp/x64tests/atest_elf
+          /tmp/x64tests/atest_elf | grep -q "^ARENA_SCOPE_100K_FLAT_PASS" || { echo "FAIL linux-x86_64 arena_scope" >&2; exit 1; }
+          echo "PASS linux-x86_64 arena_scope"
+          echo "linux-x86_64 ELF64 parity suite: 44/44 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -1462,6 +1466,10 @@ jobs:
               srv.shutdown()
           PYEOF
           echo "PASS linux-arm64 net_tcp_http"
+          /tmp/wang_ir tests/arena_test.wg --target=linux-arm64 -o /tmp/la64_out/atest_elf >/dev/null
+          chmod +x /tmp/la64_out/atest_elf
+          /tmp/la64_out/atest_elf | grep -q "^ARENA_SCOPE_100K_FLAT_PASS"
+          echo "PASS linux-arm64 arena_scope"
           # Compile check all 35 runnable examples on linux-arm64
           pass=0
           for f in examples/*.wg; do
@@ -1470,4 +1478,4 @@ jobs:
               /tmp/wang_ir "$f" --target=linux-arm64 -o "/tmp/la64_out/$b.elf" >/dev/null
               pass=$((pass+1))
           done
-          echo "linux-arm64 ELF64 CI: 8/8 runtime PASS + $pass/35 compile PASS"
+          echo "linux-arm64 ELF64 CI: 9/9 runtime PASS + $pass/35 compile PASS"

@@ -19,12 +19,12 @@ strip "$TMPD/wangc_s2"
 diff -u "$TMPD/s2.c" "$TMPD/s3.c"
 
 # 2. Version, doctor, cache, init, lsp
-"$TMPD/wangc_s2" --version | grep -q "wangc 0.1.80"
+"$TMPD/wangc_s2" --version | grep -q "wangc 0.1.81"
 "$TMPD/wangc_s2" doctor | grep -q "\[ok\] cc found"
 "$TMPD/wangc_s2" cache stats > /dev/null
 "$TMPD/wangc_s2" init "$TMPD/newapp" > /dev/null
 test -f "$TMPD/newapp/wang.toml" && test -f "$TMPD/newapp/src/main.wg" && test -f "$TMPD/newapp/tests/main_test.wg"
-"$TMPD/wangc_s2" lsp | grep -q "documentSymbolProvider"
+python3 -c 'import json; f=lambda o: (b:=json.dumps(o).encode(), f"Content-Length: {len(b)}\r\n\r\n".encode()+b)[1]; print((f({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})+f({"jsonrpc":"2.0","id":2,"method":"shutdown"})+f({"jsonrpc":"2.0","method":"exit"})).decode(), end="")' | "$TMPD/wangc_s2" lsp | grep -q "documentSymbolProvider"
 
 # 3. AI JSON CLI & formatter
 "$TMPD/wangc_s2" outline --json bootstrap/wangc_mini.wg | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["items"]) >= 20'
