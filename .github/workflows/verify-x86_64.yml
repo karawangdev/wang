@@ -731,6 +731,44 @@ jobs:
           }
           EOF
           check_elf str_shims_x64 /tmp/x64tests/str_shims_x64.wg "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c,"
+          # pure-Wang map_* & sort_* shims
+          cat <<'EOF' > /tmp/x64tests/map_sort_x64.wg
+          fn main() -> i64 {
+              let m = map_new()
+              var i: i64 = 0
+              while i < 24 {
+                  let k = "k" + i64_to_str(i)
+                  map_set_i64(m, k, i * 10)
+                  map_set_str(m, k, "v" + i64_to_str(i))
+                  i = i + 1
+              }
+              let _d = map_del(m, "k3")
+              let _inc = map_inc(m, "k3")
+              let _inc2 = map_inc(m, "k5")
+              let ks = map_keys(m) |> sort_str
+              var h3: i64 = 0
+              if map_has(m, "k3") { h3 = 1 }
+              let _d2 = map_del(m, "k2")
+              var h2: i64 = 0
+              if map_has(m, "k2") { h2 = 1 }
+              print_num(map_len(m))
+              print_num(len(ks))
+              print_num(map_get_i64(m, "k3"))
+              print_num(map_get_i64(m, "k5"))
+              print(map_get_str(m, "k20"))
+              print_num(map_get_or(m, "nope", 77))
+              print_num(h3)
+              print_num(h2)
+              let nums = [9, -3, 42, 0, 7, 7, -10]
+              let sn = sort_i64(nums)
+              print_num(sn[0])
+              print_num(sn[6])
+              let ss = sort_str(["zeta", "alpha", "mid", "beta"])
+              print(str_join(ss, ","))
+              return 0
+          }
+          EOF
+          check_elf map_sort_x64 /tmp/x64tests/map_sort_x64.wg "23,24,1,51,v20,77,1,0,-10,42,alpha,beta,mid,zeta,"
           # Exit code test
           /tmp/wang_ir /tmp/x64tests/exit7.wg --target=linux-x86_64 -o /tmp/x64tests/exit7_elf >/dev/null
           chmod +x /tmp/x64tests/exit7_elf
@@ -740,7 +778,7 @@ jobs:
           set -e
           test "$RC" = "7" || { echo "FAIL linux-x86_64 exit7: rc=$RC" >&2; exit 1; }
           echo "PASS linux-x86_64 exit7"
-          echo "linux-x86_64 ELF64 parity suite: 36/36 PASS"
+          echo "linux-x86_64 ELF64 parity suite: 37/37 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
@@ -765,6 +803,7 @@ jobs:
           EOF
           /tmp/wang_ir /tmp/x64tests/fs_ops_win.wg --target=windows-x86_64 -o /tmp/pe_out/fs_ops_win.exe >/dev/null
           /tmp/wang_ir /tmp/x64tests/str_shims_x64.wg --target=windows-x86_64 -o /tmp/pe_out/str_shims_x64.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/map_sort_x64.wg --target=windows-x86_64 -o /tmp/pe_out/map_sort_x64.exe >/dev/null
 
       - name: Upload PE32+ test binaries
         uses: actions/upload-artifact@v4
@@ -887,7 +926,8 @@ jobs:
             @("i64_str_rt.exe", "0,42,-12345,9223372036854775807,-9223372036854775808,n=42,ok=true,sum=-15", 0),
             @("vec_struct_enum.exe", "12,0,110,999,110,11,42,77,boom", 0),
             @("strslice_rt.exe", "kara,wang,dev,kara,kara,dev,0", 0),
-            @("str_shims_x64.exe", "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c", 0)
+            @("str_shims_x64.exe", "Karawang Dev,KARAWANG DEV,karawang dev,3,a|b|c", 0),
+            @("map_sort_x64.exe", "23,24,1,51,v20,77,1,0,-10,42,alpha,beta,mid,zeta", 0)
           )
           $pass = 0
           foreach ($t in $cases) {

@@ -1245,17 +1245,21 @@ fn ir_map_rt(name: str) -> str {
     if name == "len" { return "__rt_vec_len" }
     if name == "push" { return "__rt_vec_push" }
     if name == "pop" { return "__rt_vec_pop" }
-    if name == "map_new" { return "__rt_map_new" }
-    if name == "map_del" { return "__rt_map_del" }
-    if name == "map_set_i64" { return "__rt_map_set_i64" }
-    if name == "map_get_i64" { return "__rt_map_get_i64" }
-    if name == "map_get_or" { return "__rt_map_get_or" }
-    if name == "map_inc" { return "__rt_map_inc" }
-    if name == "map_has" { return "__rt_map_has" }
-    if name == "map_len" { return "__rt_map_len" }
-    if name == "map_set_str" { return "__rt_map_set_str" }
-    if name == "map_get_str" { return "__rt_map_get_str" }
-    if name == "map_keys" { return "__rt_map_keys" }
+    if name == "map_new" || name == "map_del" || name == "map_set_i64" || name == "map_get_i64" || name == "map_get_or" || name == "map_inc" || name == "map_has" || name == "map_len" || name == "map_set_str" || name == "map_get_str" || name == "map_keys" {
+        let _t_mp = ir_arg_val("--target", "macos-arm64")
+        if _t_mp == "linux-x86_64" || _t_mp == "windows-x86_64" { return "" }
+        if name == "map_new" { return "__rt_map_new" }
+        if name == "map_del" { return "__rt_map_del" }
+        if name == "map_set_i64" { return "__rt_map_set_i64" }
+        if name == "map_get_i64" { return "__rt_map_get_i64" }
+        if name == "map_get_or" { return "__rt_map_get_or" }
+        if name == "map_inc" { return "__rt_map_inc" }
+        if name == "map_has" { return "__rt_map_has" }
+        if name == "map_len" { return "__rt_map_len" }
+        if name == "map_set_str" { return "__rt_map_set_str" }
+        if name == "map_get_str" { return "__rt_map_get_str" }
+        return "__rt_map_keys"
+    }
     if name == "buf_new" || name == "sbuf_new" { return "__rt_vec_new" }
     if name == "buf_push" || name == "sbuf_push" { return "__rt_vec_push" }
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
@@ -1287,8 +1291,16 @@ fn ir_map_rt(name: str) -> str {
         return "__rt_str_index_of"
     }
     if name == "read_all_stdin" { return "__rt_read_all_stdin" }
-    if name == "sort_i64" { return "__rt_sort_i64" }
-    if name == "sort_str" { return "__rt_sort_str" }
+    if name == "sort_i64" {
+        let _t_si64 = ir_arg_val("--target", "macos-arm64")
+        if _t_si64 == "linux-x86_64" || _t_si64 == "windows-x86_64" { return "" }
+        return "__rt_sort_i64"
+    }
+    if name == "sort_str" {
+        let _t_sstr = ir_arg_val("--target", "macos-arm64")
+        if _t_sstr == "linux-x86_64" || _t_sstr == "windows-x86_64" { return "" }
+        return "__rt_sort_str"
+    }
     return ""
 }
 
@@ -3056,6 +3068,30 @@ fn ir_append_needed_shims(src: str) -> str {
             }
             if str_contains(cur, "str_split(") && !str_contains(cur, "fn str_split(") {
                 extra = extra + "\nfn str_split(s: str, sep: str) -> [str] {\n    var out: [str] = []\n    let sn = str_len(s)\n    let dn = str_len(sep)\n    if dn == 0 {\n        var i: i64 = 0\n        while i < sn { push(out, str_sub(s, i, i + 1)); i = i + 1 }\n        return out\n    }\n    var st: i64 = 0\n    var i: i64 = 0\n    while i <= sn - dn {\n        if str_sub(s, i, i + dn) == sep {\n            push(out, str_sub(s, st, i))\n            i = i + dn\n            st = i\n        } else {\n            i = i + 1\n        }\n    }\n    push(out, str_sub(s, st, sn))\n    return out\n}\n"
+            }
+            if !str_contains(cur, "fn map_new(") && (str_contains(cur, "map_new(") || str_contains(cur, "map_len(") || str_contains(cur, "map_has(") || str_contains(cur, "map_get_i64(") || str_contains(cur, "map_get_or(") || str_contains(cur, "map_set_i64(") || str_contains(cur, "map_inc(") || str_contains(cur, "map_del(") || str_contains(cur, "map_set_str(") || str_contains(cur, "map_get_str(") || str_contains(cur, "map_keys(")) {
+                extra = extra + "\nfn __wg_map_hash(k: str) -> i64 {\n    let n = str_len(k)\n    var h: i64 = 5381\n    var i: i64 = 0\n    while i < n {\n        h = ((h * 33) ^ str_byte(k, i)) & 9223372036854775807\n        i = i + 1\n    }\n    return h\n}\n"
+                extra = extra + "\nfn map_new() -> i64 {\n    let cap: i64 = 16\n    let m = buf_new()\n    let ks = sbuf_new()\n    let ivs = buf_new()\n    let svs = sbuf_new()\n    let st = buf_new()\n    var i: i64 = 0\n    while i < cap {\n        sbuf_push(ks, \"\")\n        buf_push(ivs, 0)\n        sbuf_push(svs, \"\")\n        buf_push(st, 0)\n        i = i + 1\n    }\n    buf_push(m, cap)\n    buf_push(m, 0)\n    buf_push(m, ks)\n    buf_push(m, ivs)\n    buf_push(m, svs)\n    buf_push(m, st)\n    buf_push(m, 0)\n    return m\n}\n"
+                extra = extra + "\nfn __wg_map_grow(m: i64) -> void {\n    let cap = buf_get(m, 0)\n    let ks = buf_get(m, 2)\n    let ivs = buf_get(m, 3)\n    let svs = buf_get(m, 4)\n    let st = buf_get(m, 5)\n    let ncap = cap * 2\n    let nks = sbuf_new()\n    let nivs = buf_new()\n    let nsvs = sbuf_new()\n    let nst = buf_new()\n    var i: i64 = 0\n    while i < ncap {\n        sbuf_push(nks, \"\")\n        buf_push(nivs, 0)\n        sbuf_push(nsvs, \"\")\n        buf_push(nst, 0)\n        i = i + 1\n    }\n    let mask = ncap - 1\n    var used: i64 = 0\n    i = 0\n    while i < cap {\n        if buf_get(st, i) == 1 {\n            let k = sbuf_get(ks, i)\n            var idx = __wg_map_hash(k) & mask\n            while buf_get(nst, idx) == 1 { idx = (idx + 1) & mask }\n            sbuf_set(nks, idx, k)\n            buf_set(nivs, idx, buf_get(ivs, i))\n            sbuf_set(nsvs, idx, sbuf_get(svs, i))\n            buf_set(nst, idx, 1)\n            used = used + 1\n        }\n        i = i + 1\n    }\n    buf_set(m, 0, ncap)\n    buf_set(m, 2, nks)\n    buf_set(m, 3, nivs)\n    buf_set(m, 4, nsvs)\n    buf_set(m, 5, nst)\n    buf_set(m, 6, used)\n}\n"
+                extra = extra + "\nfn __wg_map_find(m: i64, k: str) -> i64 {\n    let cap = buf_get(m, 0)\n    let ks = buf_get(m, 2)\n    let st = buf_get(m, 5)\n    let mask = cap - 1\n    var idx = __wg_map_hash(k) & mask\n    var probes: i64 = 0\n    while probes < cap {\n        let tag = buf_get(st, idx)\n        if tag == 0 { return -1 }\n        if tag == 1 && sbuf_get(ks, idx) == k { return idx }\n        idx = (idx + 1) & mask\n        probes = probes + 1\n    }\n    return -1\n}\n"
+                extra = extra + "\nfn __wg_map_put_slot(m: i64, k: str) -> i64 {\n    var used = buf_get(m, 6)\n    var cap = buf_get(m, 0)\n    if (used + 1) * 2 > cap { __wg_map_grow(m); cap = buf_get(m, 0) }\n    let ks = buf_get(m, 2)\n    let st = buf_get(m, 5)\n    let mask = cap - 1\n    var idx = __wg_map_hash(k) & mask\n    var tomb: i64 = -1\n    var probes: i64 = 0\n    while probes < cap {\n        let tag = buf_get(st, idx)\n        if tag == 0 {\n            var target = idx\n            if tomb >= 0 { target = tomb } else { buf_set(m, 6, buf_get(m, 6) + 1) }\n            sbuf_set(ks, target, k)\n            buf_set(st, target, 1)\n            buf_set(m, 1, buf_get(m, 1) + 1)\n            return target\n        }\n        if tag == 1 && sbuf_get(ks, idx) == k { return idx }\n        if tag == 2 && tomb < 0 { tomb = idx }\n        idx = (idx + 1) & mask\n        probes = probes + 1\n    }\n    return -1\n}\n"
+                extra = extra + "\nfn map_len(m: i64) -> i64 { return buf_get(m, 1) }\n"
+                extra = extra + "\nfn map_has(m: i64, k: str) -> bool { return __wg_map_find(m, k) >= 0 }\n"
+                extra = extra + "\nfn map_set_i64(m: i64, k: str, v: i64) -> void {\n    let idx = __wg_map_put_slot(m, k)\n    if idx >= 0 { buf_set(buf_get(m, 3), idx, v) }\n}\n"
+                extra = extra + "\nfn map_get_i64(m: i64, k: str) -> i64 {\n    let idx = __wg_map_find(m, k)\n    if idx < 0 { return 0 }\n    return buf_get(buf_get(m, 3), idx)\n}\n"
+                extra = extra + "\nfn map_get_or(m: i64, k: str, def_v: i64) -> i64 {\n    let idx = __wg_map_find(m, k)\n    if idx < 0 { return def_v }\n    return buf_get(buf_get(m, 3), idx)\n}\n"
+                extra = extra + "\nfn map_inc(m: i64, k: str) -> i64 {\n    let idx = __wg_map_put_slot(m, k)\n    if idx < 0 { return 0 }\n    let ivs = buf_get(m, 3)\n    let nv = buf_get(ivs, idx) + 1\n    buf_set(ivs, idx, nv)\n    return nv\n}\n"
+                extra = extra + "\nfn map_del(m: i64, k: str) -> bool {\n    let idx = __wg_map_find(m, k)\n    if idx < 0 { return false }\n    buf_set(buf_get(m, 5), idx, 2)\n    buf_set(buf_get(m, 3), idx, 0)\n    sbuf_set(buf_get(m, 4), idx, \"\")\n    buf_set(m, 1, buf_get(m, 1) - 1)\n    return true\n}\n"
+                extra = extra + "\nfn map_set_str(m: i64, k: str, v: str) -> void {\n    let idx = __wg_map_put_slot(m, k)\n    if idx >= 0 { sbuf_set(buf_get(m, 4), idx, v) }\n}\n"
+                extra = extra + "\nfn map_get_str(m: i64, k: str) -> str {\n    let idx = __wg_map_find(m, k)\n    if idx < 0 { return \"\" }\n    return sbuf_get(buf_get(m, 4), idx)\n}\n"
+                extra = extra + "\nfn map_keys(m: i64) -> [str] {\n    var out: [str] = []\n    let cap = buf_get(m, 0)\n    let ks = buf_get(m, 2)\n    let st = buf_get(m, 5)\n    var i: i64 = 0\n    while i < cap {\n        if buf_get(st, i) == 1 { push(out, sbuf_get(ks, i)) }\n        i = i + 1\n    }\n    return out\n}\n"
+            }
+            if str_contains(cur, "sort_str") && !str_contains(cur, "fn sort_str(") {
+                extra = extra + "\nfn __wg_str_lt(a: str, b: str) -> bool {\n    let na = str_len(a)\n    let nb = str_len(b)\n    var lim = na\n    if nb < lim { lim = nb }\n    var i: i64 = 0\n    while i < lim {\n        let ca = str_byte(a, i)\n        let cb = str_byte(b, i)\n        if ca != cb { return ca < cb }\n        i = i + 1\n    }\n    return na < nb\n}\n"
+                extra = extra + "\nfn sort_str(xs: [str]) -> [str] {\n    let n = len(xs)\n    var out: [str] = []\n    var i: i64 = 0\n    while i < n { push(out, xs[i]); i = i + 1 }\n    var gap = n / 2\n    while gap > 0 {\n        i = gap\n        while i < n {\n            let tmp = out[i]\n            var j = i\n            while j >= gap && __wg_str_lt(tmp, out[j - gap]) {\n                out[j] = out[j - gap]\n                j = j - gap\n            }\n            out[j] = tmp\n            i = i + 1\n        }\n        gap = gap / 2\n    }\n    return out\n}\n"
+            }
+            if str_contains(cur, "sort_i64") && !str_contains(cur, "fn sort_i64(") {
+                extra = extra + "\nfn sort_i64(xs: [i64]) -> [i64] {\n    let n = len(xs)\n    var out: [i64] = []\n    var i: i64 = 0\n    while i < n { push(out, xs[i]); i = i + 1 }\n    var gap = n / 2\n    while gap > 0 {\n        i = gap\n        while i < n {\n            let tmp = out[i]\n            var j = i\n            while j >= gap && tmp < out[j - gap] {\n                out[j] = out[j - gap]\n                j = j - gap\n            }\n            out[j] = tmp\n            i = i + 1\n        }\n        gap = gap / 2\n    }\n    return out\n}\n"
             }
         }
         if extra == "" { break }
