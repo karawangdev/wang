@@ -2,7 +2,13 @@
 
 All notable changes to **Wang (`.wg`)** are documented in this file.
 
-> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28`).
+> Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29`).
+
+## [0.1.29] - 2026-12-30
+- **`windows-arm64` PE32+ dynamic heap & string runtime (`70/70` IR parity):**
+  - Extended `emit_windows_arm64_pe` `.idata` from 3 to 5 `kernel32.dll` imports (`ExitProcess`, `GetStdHandle`, `WriteFile`, `GetProcessHeap`, `HeapAlloc`).
+  - Added ARM64 zero-`cc` `__win_a64_alloc`, `__rt_strlen`, `__rt_streq`, `__rt_strcat`, `__rt_str_contains`, `__win_a64_get_str`, and `__win_a64_print_cstr` (all preserving `x18` for the Windows TEB) plus NUL-terminated string table support under `use_rt == 1`.
+  - Added test #70 (`wa64_str_rt`) verifying PE32+ `0xAA64` headers and all 5 imports. *(Note: structurally verified only on macOS ARM64; not executed on Windows ARM64 hardware.)*
 
 ## [0.1.28] - 2026-12-30
 - **Regression test coverage for `fs_count_lines` & `fs_read_lines` (`69/69` IR parity + `stdlib.wg`):**

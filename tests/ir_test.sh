@@ -2034,4 +2034,31 @@ WANT_FL="3,3,0,-1,3,alpha,gamma,"
 test "$GOT_FL" = "$WANT_FL" || fail "fs_lines_rt got [$GOT_FL] want [$WANT_FL]"
 ok
 
-echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
+# 70) windows-arm64 PE32+ dynamic heap & string runtime structural verification (x18 untouched)
+cat <<'EOF' > "$TMPD/wa64_str_rt.wg"
+fn main() -> i64 {
+    let g = "Hello, " + "Karawang!"
+    print(g)
+    print_num(str_len(g))
+    print_num(g == "Hello, Karawang!")
+    print_num(str_contains(g, "raw"))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/wa64_str_rt.wg" --target=windows-arm64 -o "$TMPD/wa64_str_rt.exe" >/dev/null
+python3 - "$TMPD/wa64_str_rt.exe" <<'PY' || fail "wa64_str_rt structural check failed"
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+assert b[:2] == b"MZ"
+pe = struct.unpack_from("<I", b, 60)[0]
+assert b[pe:pe+4] == b"PE\0\0"
+mach, nsec = struct.unpack_from("<HH", b, pe+4)
+assert mach == 0xAA64 and nsec == 2, (hex(mach), nsec)
+for sym in [b"ExitProcess", b"GetStdHandle", b"WriteFile", b"GetProcessHeap", b"HeapAlloc"]:
+    assert sym in b, f"missing import {sym}"
+assert b"Hello, " in b and b"Karawang!" in b
+print("wa64_str_rt PE32+ structural check PASS:", len(b), "bytes")
+PY
+ok
+
+echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/x86_64/C99)."
