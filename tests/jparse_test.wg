@@ -31,7 +31,8 @@ fn main() {
     assert(!jok(bad2), "trailing data rejected")
 
     // jparse_file round-trip
-    let tmp = "/tmp/wg_jparse_test_" + i64_to_str(time_ms()) + ".json"
+    let tmp = fs_temp_path("wg_jparse_test")
+    assert(fs_exists(tmp), "fs_temp_path exists")
     assert(fs_write(tmp, raw), "write tmp json")
     let df = jparse_file(tmp)
     assert(jok(df), "jparse_file ok")

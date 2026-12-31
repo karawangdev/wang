@@ -237,6 +237,7 @@ static const char *wg_read_key(void) { if (!isatty(STDIN_FILENO)) return "__ESC_
 static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, "wb"); if (!f) return false; size_t l = strlen(s ? s : ""); bool ok = fwrite(s ? s : "", 1, l, f) == l; fclose(f); return ok; }
 static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, "wb"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }
 static bool wg_fs_remove(const char *p) { return remove(p) == 0; }
+static const char *wg_fs_temp_path(const char *prefix) { char clean[33]; size_t n = 0; if (prefix) { for (size_t i = 0; prefix[i] && n < 32; i++) { unsigned char c = (unsigned char)prefix[i]; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean[n++] = (char)c; } } if (n == 0) { memcpy(clean, "wang", 4); n = 4; } clean[n] = '\0'; char tmpl[96]; snprintf(tmpl, sizeof(tmpl), "/tmp/%s_XXXXXX", clean); int fd = mkstemp(tmpl); if (fd < 0) return ""; close(fd); size_t tl = strlen(tmpl); char *o = (char *)wg_alloc(tl + 1); memcpy(o, tmpl, tl + 1); return o; }
 WG_INLINE bool wgs_fs_exists(WgStr p) { return wg_fs_exists(wg_cstr(p)); }
 WG_INLINE WgVecI64 wgs_fs_read_bytes(WgStr p) { return wg_fs_read_bytes(wg_cstr(p)); }
 WG_INLINE bool wgs_fs_cat(WgStr p) { return wg_fs_cat(wg_cstr(p)); }
@@ -250,6 +251,7 @@ WG_INLINE WgStr wgs_read_key(void) { return wg_from_cstr(wg_read_key()); }
 WG_INLINE bool wgs_fs_write(WgStr p, WgStr s) { return wg_fs_write(wg_cstr(p), wg_cstr(s)); }
 WG_INLINE bool wgs_fs_write_bytes(WgStr p, WgVecI64 v) { return wg_fs_write_bytes(wg_cstr(p), v); }
 WG_INLINE bool wgs_fs_remove(WgStr p) { return wg_fs_remove(wg_cstr(p)); }
+WG_INLINE WgStr wgs_fs_temp_path(WgStr p) { return wg_from_cstr(wg_fs_temp_path(wg_cstr(p))); }
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -655,7 +657,7 @@ static bool wg_fn_has_str(WgVecStr wg_v_arr, WgStr wg_v_key) {
 }
 
 static bool wg_fn_is_str_builtin(WgStr wg_v_name) {
-    return wg_str_eq(wg_v_name, WG_S("chr"))||wg_str_eq(wg_v_name, WG_S("net_udp_query_hex"))||wg_str_eq(wg_v_name, WG_S("str_sub"))||wg_str_eq(wg_v_name, WG_S("str_slice"))||wg_str_eq(wg_v_name, WG_S("str_join"))||wg_str_eq(wg_v_name, WG_S("str_trim"))||wg_str_eq(wg_v_name, WG_S("i64_to_str"))||wg_str_eq(wg_v_name, WG_S("f64_to_str"))||wg_str_eq(wg_v_name, WG_S("json_quote"))||wg_str_eq(wg_v_name, WG_S("json_escape"))||wg_str_eq(wg_v_name, WG_S("json_get"))||wg_str_eq(wg_v_name, WG_S("json_get_path"))||wg_str_eq(wg_v_name, WG_S("fs_read"))||wg_str_eq(wg_v_name, WG_S("read_all_stdin"))||wg_str_eq(wg_v_name, WG_S("stdin_read_line"))||wg_str_eq(wg_v_name, WG_S("stdin_read_n"))||wg_str_eq(wg_v_name, WG_S("input"))||wg_str_eq(wg_v_name, WG_S("input_chat"))||wg_str_eq(wg_v_name, WG_S("read_key"))||wg_str_eq(wg_v_name, WG_S("arg"))||wg_str_eq(wg_v_name, WG_S("arg_val"))||wg_str_eq(wg_v_name, WG_S("proc_run"))||wg_str_eq(wg_v_name, WG_S("proc_capture"))||wg_str_eq(wg_v_name, WG_S("shell_quote"))||wg_str_eq(wg_v_name, WG_S("http_get"))||wg_str_eq(wg_v_name, WG_S("http_post"))||wg_str_eq(wg_v_name, WG_S("http_post_spin"))||wg_str_eq(wg_v_name, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_name, WG_S("net_tls_recv"))||wg_str_eq(wg_v_name, WG_S("sqlite_query_json"))||wg_str_eq(wg_v_name, WG_S("str_replace"))||wg_str_eq(wg_v_name, WG_S("str_upper"))||wg_str_eq(wg_v_name, WG_S("str_lower"))||wg_str_eq(wg_v_name, WG_S("str_repeat"))||wg_str_eq(wg_v_name, WG_S("map_get_str"))||wg_str_eq(wg_v_name, WG_S("sbuf_get"))||wg_str_eq(wg_v_name, WG_S("path_join"))||wg_str_eq(wg_v_name, WG_S("path_dir"))||wg_str_eq(wg_v_name, WG_S("path_base"))||wg_str_eq(wg_v_name, WG_S("path_ext"))||wg_str_eq(wg_v_name, WG_S("fs_cwd"))||wg_str_eq(wg_v_name, WG_S("env_get"))||wg_str_eq(wg_v_name, WG_S("pty_read"))||wg_str_eq(wg_v_name, WG_S("strip_ansi"))||wg_str_eq(wg_v_name, WG_S("time_now_ts"))||wg_str_eq(wg_v_name, WG_S("time_today"))||wg_str_eq(wg_v_name, WG_S("time_yesterday"))||wg_str_eq(wg_v_name, WG_S("jerr"))||wg_str_eq(wg_v_name, WG_S("jkey"))||wg_str_eq(wg_v_name, WG_S("jstr"))||wg_str_eq(wg_v_name, WG_S("bytes_to_str"));
+    return wg_str_eq(wg_v_name, WG_S("chr"))||wg_str_eq(wg_v_name, WG_S("net_udp_query_hex"))||wg_str_eq(wg_v_name, WG_S("str_sub"))||wg_str_eq(wg_v_name, WG_S("str_slice"))||wg_str_eq(wg_v_name, WG_S("str_join"))||wg_str_eq(wg_v_name, WG_S("str_trim"))||wg_str_eq(wg_v_name, WG_S("i64_to_str"))||wg_str_eq(wg_v_name, WG_S("f64_to_str"))||wg_str_eq(wg_v_name, WG_S("json_quote"))||wg_str_eq(wg_v_name, WG_S("json_escape"))||wg_str_eq(wg_v_name, WG_S("json_get"))||wg_str_eq(wg_v_name, WG_S("json_get_path"))||wg_str_eq(wg_v_name, WG_S("fs_read"))||wg_str_eq(wg_v_name, WG_S("fs_temp_path"))||wg_str_eq(wg_v_name, WG_S("read_all_stdin"))||wg_str_eq(wg_v_name, WG_S("stdin_read_line"))||wg_str_eq(wg_v_name, WG_S("stdin_read_n"))||wg_str_eq(wg_v_name, WG_S("input"))||wg_str_eq(wg_v_name, WG_S("input_chat"))||wg_str_eq(wg_v_name, WG_S("read_key"))||wg_str_eq(wg_v_name, WG_S("arg"))||wg_str_eq(wg_v_name, WG_S("arg_val"))||wg_str_eq(wg_v_name, WG_S("proc_run"))||wg_str_eq(wg_v_name, WG_S("proc_capture"))||wg_str_eq(wg_v_name, WG_S("shell_quote"))||wg_str_eq(wg_v_name, WG_S("http_get"))||wg_str_eq(wg_v_name, WG_S("http_post"))||wg_str_eq(wg_v_name, WG_S("http_post_spin"))||wg_str_eq(wg_v_name, WG_S("net_tcp_recv"))||wg_str_eq(wg_v_name, WG_S("net_tls_recv"))||wg_str_eq(wg_v_name, WG_S("sqlite_query_json"))||wg_str_eq(wg_v_name, WG_S("str_replace"))||wg_str_eq(wg_v_name, WG_S("str_upper"))||wg_str_eq(wg_v_name, WG_S("str_lower"))||wg_str_eq(wg_v_name, WG_S("str_repeat"))||wg_str_eq(wg_v_name, WG_S("map_get_str"))||wg_str_eq(wg_v_name, WG_S("sbuf_get"))||wg_str_eq(wg_v_name, WG_S("path_join"))||wg_str_eq(wg_v_name, WG_S("path_dir"))||wg_str_eq(wg_v_name, WG_S("path_base"))||wg_str_eq(wg_v_name, WG_S("path_ext"))||wg_str_eq(wg_v_name, WG_S("fs_cwd"))||wg_str_eq(wg_v_name, WG_S("env_get"))||wg_str_eq(wg_v_name, WG_S("pty_read"))||wg_str_eq(wg_v_name, WG_S("strip_ansi"))||wg_str_eq(wg_v_name, WG_S("time_now_ts"))||wg_str_eq(wg_v_name, WG_S("time_today"))||wg_str_eq(wg_v_name, WG_S("time_yesterday"))||wg_str_eq(wg_v_name, WG_S("jerr"))||wg_str_eq(wg_v_name, WG_S("jkey"))||wg_str_eq(wg_v_name, WG_S("jstr"))||wg_str_eq(wg_v_name, WG_S("bytes_to_str"));
 }
 
 static bool wg_fn_is_bool_builtin(WgStr wg_v_name) {
@@ -746,6 +748,8 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("jit_exec_arm64"))) {return WG_S("wg_jit_exec_arm64");
     }
         if (wg_str_eq(wg_v_name, WG_S("fs_remove"))) {return WG_S("wgs_fs_remove");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("fs_temp_path"))) {return WG_S("wgs_fs_temp_path");
     }
         if (wg_str_eq(wg_v_name, WG_S("fs_mkdir"))) {return WG_S("wgs_fs_mkdir");
     }
@@ -3919,7 +3923,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         }
                             if (wg_str_eq(wg_v_dt, WG_S("print_num"))) {wg_v_u_print_i64=true;
                         }
-                            if (wg_str_eq(wg_v_dt, WG_S("fs_remove"))||wg_str_eq(wg_v_dt, WG_S("fs_write"))||wg_str_eq(wg_v_dt, WG_S("fs_exists"))||wg_str_eq(wg_v_dt, WG_S("fs_read"))) {wg_v_u_fs=true;
+                            if (wg_str_eq(wg_v_dt, WG_S("fs_remove"))||wg_str_eq(wg_v_dt, WG_S("fs_write"))||wg_str_eq(wg_v_dt, WG_S("fs_exists"))||wg_str_eq(wg_v_dt, WG_S("fs_read"))||wg_str_eq(wg_v_dt, WG_S("fs_temp_path"))) {wg_v_u_fs=true;
                         }
                         wg_vec_str_push(&wg_v_dbuf,wg_fn_c_fn_name(wg_v_dt));
                         }else if (wg_v_dk==15LL) {
@@ -4365,7 +4369,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("json_quote"))||wg_str_eq(wg_v_ct, WG_S("json_escape"))||wg_str_eq(wg_v_ct, WG_S("json_get"))||wg_str_eq(wg_v_ct, WG_S("json_get_path"))) {wg_v_u_json=true;
                             }
-                                if (wg_str_eq(wg_v_ct, WG_S("fs_exists"))||wg_str_eq(wg_v_ct, WG_S("fs_read"))||wg_str_eq(wg_v_ct, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_write"))||wg_str_eq(wg_v_ct, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_remove"))||wg_str_eq(wg_v_ct, WG_S("fs_cat"))||wg_str_eq(wg_v_ct, WG_S("fs_copy"))||wg_str_eq(wg_v_ct, WG_S("fs_tail"))||wg_str_eq(wg_v_ct, WG_S("read_all_stdin"))||wg_str_eq(wg_v_ct, WG_S("input"))||wg_str_eq(wg_v_ct, WG_S("input_chat"))||wg_str_eq(wg_v_ct, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                                if (wg_str_eq(wg_v_ct, WG_S("fs_exists"))||wg_str_eq(wg_v_ct, WG_S("fs_read"))||wg_str_eq(wg_v_ct, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_write"))||wg_str_eq(wg_v_ct, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_remove"))||wg_str_eq(wg_v_ct, WG_S("fs_temp_path"))||wg_str_eq(wg_v_ct, WG_S("fs_cat"))||wg_str_eq(wg_v_ct, WG_S("fs_copy"))||wg_str_eq(wg_v_ct, WG_S("fs_tail"))||wg_str_eq(wg_v_ct, WG_S("read_all_stdin"))||wg_str_eq(wg_v_ct, WG_S("input"))||wg_str_eq(wg_v_ct, WG_S("input_chat"))||wg_str_eq(wg_v_ct, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("args_count"))||wg_str_eq(wg_v_ct, WG_S("arg"))||wg_str_eq(wg_v_ct, WG_S("arg_has"))||wg_str_eq(wg_v_ct, WG_S("arg_val"))||wg_str_eq(wg_v_ct, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                             }
@@ -4616,7 +4620,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("json_quote"))||wg_str_eq(wg_v_tt, WG_S("json_escape"))||wg_str_eq(wg_v_tt, WG_S("json_get"))||wg_str_eq(wg_v_tt, WG_S("json_get_path"))) {wg_v_u_json=true;
                 }
-                    if (wg_str_eq(wg_v_tt, WG_S("fs_exists"))||wg_str_eq(wg_v_tt, WG_S("fs_read"))||wg_str_eq(wg_v_tt, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_write"))||wg_str_eq(wg_v_tt, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_remove"))||wg_str_eq(wg_v_tt, WG_S("fs_cat"))||wg_str_eq(wg_v_tt, WG_S("fs_copy"))||wg_str_eq(wg_v_tt, WG_S("fs_tail"))||wg_str_eq(wg_v_tt, WG_S("read_all_stdin"))||wg_str_eq(wg_v_tt, WG_S("input"))||wg_str_eq(wg_v_tt, WG_S("input_chat"))||wg_str_eq(wg_v_tt, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_tt, WG_S("fs_exists"))||wg_str_eq(wg_v_tt, WG_S("fs_read"))||wg_str_eq(wg_v_tt, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_write"))||wg_str_eq(wg_v_tt, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_remove"))||wg_str_eq(wg_v_tt, WG_S("fs_temp_path"))||wg_str_eq(wg_v_tt, WG_S("fs_cat"))||wg_str_eq(wg_v_tt, WG_S("fs_copy"))||wg_str_eq(wg_v_tt, WG_S("fs_tail"))||wg_str_eq(wg_v_tt, WG_S("read_all_stdin"))||wg_str_eq(wg_v_tt, WG_S("input"))||wg_str_eq(wg_v_tt, WG_S("input_chat"))||wg_str_eq(wg_v_tt, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("args_count"))||wg_str_eq(wg_v_tt, WG_S("arg"))||wg_str_eq(wg_v_tt, WG_S("arg_has"))||wg_str_eq(wg_v_tt, WG_S("arg_val"))||wg_str_eq(wg_v_tt, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                 }
@@ -5311,6 +5315,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, \"wb\"); if (!f) return false; size_t l = strlen(s ? s : \"\"); bool ok = fwrite(s ? s : \"\", 1, l, f) == l; fclose(f); return ok; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, \"wb\"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_fs_remove(const char *p) { return remove(p) == 0; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_fs_temp_path(const char *prefix) { char clean[33]; size_t n = 0; if (prefix) { for (size_t i = 0; prefix[i] && n < 32; i++) { unsigned char c = (unsigned char)prefix[i]; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean[n++] = (char)c; } } if (n == 0) { memcpy(clean, \"wang\", 4); n = 4; } clean[n] = '\\0'; char tmpl[96]; snprintf(tmpl, sizeof(tmpl), \"/tmp/%s_XXXXXX\", clean); int fd = mkstemp(tmpl); if (fd < 0) return \"\"; close(fd); size_t tl = strlen(tmpl); char *o = (char *)wg_alloc(tl + 1); memcpy(o, tmpl, tl + 1); return o; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_exists(WgStr p) { return wg_fs_exists(wg_cstr(p)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecI64 wgs_fs_read_bytes(WgStr p) { return wg_fs_read_bytes(wg_cstr(p)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_cat(WgStr p) { return wg_fs_cat(wg_cstr(p)); }"));
@@ -5324,6 +5329,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_write(WgStr p, WgStr s) { return wg_fs_write(wg_cstr(p), wg_cstr(s)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_write_bytes(WgStr p, WgVecI64 v) { return wg_fs_write_bytes(wg_cstr(p), v); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_remove(WgStr p) { return wg_fs_remove(wg_cstr(p)); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wgs_fs_temp_path(WgStr p) { return wg_from_cstr(wg_fs_temp_path(wg_cstr(p))); }"));
     }
         if (wg_v_u_proc) {
         wg_vec_str_push(&wg_v_out,WG_S("#include <arpa/inet.h>"));
@@ -6313,7 +6319,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.141 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.142 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

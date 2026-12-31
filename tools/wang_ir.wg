@@ -3075,6 +3075,9 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "fs_copy(") && !str_contains(cur, "fn fs_copy(") {
             extra = extra + "\nfn fs_copy(src: str, dst: str) -> i64 {\n    if !fs_exists(src) { return -1 }\n    let data = fs_read(src)\n    if !fs_write(dst, data) { return -1 }\n    return str_len(data)\n}\n"
         }
+        if str_contains(cur, "fs_temp_path(") && !str_contains(cur, "fn fs_temp_path(") {
+            extra = extra + "\nfn fs_temp_path(prefix: str) -> str {\n    var clean = \"\"\n    let n = str_len(prefix)\n    var i: i64 = 0\n    while i < n && str_len(clean) < 32 {\n        let c = str_byte(prefix, i)\n        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45 {\n            clean = clean + str_sub(prefix, i, i + 1)\n        }\n        i = i + 1\n    }\n    if clean == \"\" { clean = \"wang\" }\n    let salt = time_ms()\n    var k: i64 = 0\n    while k < 64 {\n        let p = \"/tmp/\" + clean + \"_\" + i64_to_str(salt + k)\n        if !fs_exists(p) {\n            let _w = fs_write(p, \"\")\n            return p\n        }\n        k = k + 1\n    }\n    let p_fb = \"/tmp/\" + clean + \"_\" + i64_to_str(salt)\n    let _w2 = fs_write(p_fb, \"\")\n    return p_fb\n}\n"
+        }
         if str_contains(cur, "path_join(") && !str_contains(cur, "fn path_join(") {
             extra = extra + "\nfn path_join(a: str, b: str) -> str {\n    if a == \"\" { return b }\n    if b == \"\" { return a }\n    if str_ends_with(a, \"/\") { return a + b }\n    return a + \"/\" + b\n}\n"
         }
