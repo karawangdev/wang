@@ -1,15 +1,9 @@
-// wdu - Pure Wang disk usage summary by file extension & largest files
+// wdu - Pure Wang disk usage summary by file extension
+// Reuses std/size.wg and std/color.wg (NO_COLOR/TTY-aware).
 // Usage: wdu [dir] [--top N]
 
-fn fmt_size(bytes: i64) -> str {
-    if bytes >= 1048576 {
-        return f"{bytes / 1048576}M"
-    }
-    if bytes >= 1024 {
-        return f"{bytes / 1024}K"
-    }
-    f"{bytes}B"
-}
+import "../std/size.wg"
+import "../std/color.wg"
 
 fn main() {
     let pos = args_pos()
@@ -22,6 +16,7 @@ fn main() {
     if str_is_i64(top_s) {
         top_n = str_to_i64(top_s)
     }
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
 
     let files = fs_find_files(dir)
     let ext_bytes = map_new()
@@ -43,7 +38,7 @@ fn main() {
         let _c = map_inc(ext_cnt, ext)
     }
 
-    print(f"Total: {fmt_size(total)} across {len(files)} files")
+    print(f"Total: {size_fmt_iec(total)} across {len(files)} files")
     let max_bar = 24
     let all_exts = map_keys(ext_bytes)
     let used = map_new()
@@ -79,8 +74,8 @@ fn main() {
             j += 1
         }
         let cnt = map_get_i64(ext_cnt, be)
-        let sz_s = fmt_size(bv)
-        print(f"  {sz_s}\t{bar}\t{be} ({cnt})")
+        let sz_s = size_fmt_iec(bv)
+        print(f"  {sz_s}\t" + color_opt(use_col, color_cyan_code(), bar) + f"\t{be} ({cnt})")
         rank += 1
     }
 }

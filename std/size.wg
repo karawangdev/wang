@@ -1,0 +1,65 @@
+// std/size.wg — Pure-Wang zero-syscall byte-size formatter & parser (all 8 targets incl. WASM/WASI).
+
+fn _sz_fmt_scaled(bytes: i64, unit: i64, label: str) -> str {
+    let whole = bytes / unit
+    let rem = bytes % unit
+    let tenth = (rem * 10) / unit
+    return i64_to_str(whole) + "." + i64_to_str(tenth) + " " + label
+}
+
+// Binary (IEC) formatting: 1024 -> "1.0 KiB", 1536 -> "1.5 KiB", 1048576 -> "1.0 MiB".
+fn size_fmt_iec(bytes: i64) -> str {
+    var b = bytes
+    var neg = ""
+    if b < 0 {
+        neg = "-"
+        b = 0 - b
+    }
+    if b < 1024 { return neg + i64_to_str(b) + " B" }
+    if b < 1048576 { return neg + _sz_fmt_scaled(b, 1024, "KiB") }
+    if b < 1073741824 { return neg + _sz_fmt_scaled(b, 1048576, "MiB") }
+    if b < 1099511627776 { return neg + _sz_fmt_scaled(b, 1073741824, "GiB") }
+    return neg + _sz_fmt_scaled(b, 1099511627776, "TiB")
+}
+
+// Decimal (SI) formatting: 1000 -> "1.0 KB", 1500 -> "1.5 KB", 1000000 -> "1.0 MB".
+fn size_fmt_si(bytes: i64) -> str {
+    var b = bytes
+    var neg = ""
+    if b < 0 {
+        neg = "-"
+        b = 0 - b
+    }
+    if b < 1000 { return neg + i64_to_str(b) + " B" }
+    if b < 1000000 { return neg + _sz_fmt_scaled(b, 1000, "KB") }
+    if b < 1000000000 { return neg + _sz_fmt_scaled(b, 1000000, "MB") }
+    if b < 1000000000000 { return neg + _sz_fmt_scaled(b, 1000000000, "GB") }
+    return neg + _sz_fmt_scaled(b, 1000000000000, "TB")
+}
+
+// Parses byte size strings like "512", "512B", "4KB", "2KiB", "12MB", "1GiB". Returns -1 if invalid.
+fn size_parse_bytes(s: str) -> i64 {
+    let t = str_trim(s)
+    let n = str_len(t)
+    if n == 0 { return -1 }
+    var i: i64 = 0
+    var val: i64 = 0
+    while i < n {
+        let c = str_byte(t, i)
+        if c < 48 || c > 57 { break }
+        val = val * 10 + (c - 48)
+        i = i + 1
+    }
+    if i == 0 { return -1 }
+    let unit = str_lower(str_trim(str_sub(t, i, n)))
+    if unit == "" || unit == "b" { return val }
+    if unit == "k" || unit == "kb" { return val * 1000 }
+    if unit == "kib" { return val * 1024 }
+    if unit == "m" || unit == "mb" { return val * 1000000 }
+    if unit == "mib" { return val * 1048576 }
+    if unit == "g" || unit == "gb" { return val * 1000000000 }
+    if unit == "gib" { return val * 1073741824 }
+    if unit == "t" || unit == "tb" { return val * 1000000000000 }
+    if unit == "tib" { return val * 1099511627776 }
+    return -1
+}

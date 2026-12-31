@@ -1,5 +1,10 @@
 // wrepo - Fast repository summary & health CLI written in Wang (.wg)
+// Reuses std/size.wg, std/table.wg, and std/color.wg (NO_COLOR/TTY-aware).
 // Usage: wrepo [dir] [-j|--json]
+
+import "../std/size.wg"
+import "../std/table.wg"
+import "../std/color.wg"
 
 fn main() {
     if arg_has("-h") || arg_has("--help") {
@@ -14,6 +19,7 @@ fn main() {
     }
 
     let as_json = arg_has("-j") || arg_has("--json")
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     let pos = args_pos()
     var dir = "."
     if len(pos) > 0 { dir = pos[0] }
@@ -56,14 +62,20 @@ fn main() {
         }
         print("{\"dir\":" + json_quote(dir) + ",\"files\":" + i64_to_str(total_files) + ",\"bytes\":" + i64_to_str(total_bytes) + ",\"git_dirty\":" + i64_to_str(dirty_count) + ",\"extensions\":[" + str_join(eitems, ",") + "]}")
     } else {
-        print(f"Repo   : {dir}")
-        print(f"Files  : {total_files} ({total_bytes} bytes)")
-        print(f"Dirty  : {dirty_count}")
-        print("By extension:")
-        for ext in exts {
-            let fc = map_get_i64(by_ext_cnt, ext)
-            let bc = map_get_i64(by_ext_sz, ext)
-            print(f"  {ext}  {fc} files  {bc} bytes")
+        print(color_opt(use_col, color_bold_code(), "Repo") + f"   : {dir}")
+        print(f"Files  : {total_files} ({size_fmt_iec(total_bytes)})")
+        var dirty_lbl = i64_to_str(dirty_count)
+        if dirty_count > 0 { dirty_lbl = color_opt(use_col, color_yellow_code(), dirty_lbl) }
+        else { dirty_lbl = color_opt(use_col, color_green_code(), dirty_lbl) }
+        print("Dirty  : " + dirty_lbl)
+        if len(exts) > 0 {
+            var rows: [str] = []
+            for ext in exts {
+                let fc = map_get_i64(by_ext_cnt, ext)
+                let bc = map_get_i64(by_ext_sz, ext)
+                push(rows, ext + "\t" + i64_to_str(fc) + "\t" + size_fmt_iec(bc))
+            }
+            print(table_ascii("Ext\tFiles\tSize", str_join(rows, "\n")))
         }
     }
 }

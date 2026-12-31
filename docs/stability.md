@@ -2,20 +2,20 @@
 
 Wang uses **slow pre-1.0 SemVer** (`0.1.PATCH` on `main` only):
 
-- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (current: **`v0.1.186`**).
+- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (current: **`v0.1.190`**).
 - Version strings are synchronized across `bootstrap/wangc_mini.wg`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `CHANGELOG.md`, `llms.txt`, and `SKILL.md`.
 - Every release is gated by:
   - `make bootstrap` (`s1 == s2`)
   - `make verify-selfhost` (`seed.c == s2.c == s3.c`, fuzz, zero-`cc` ARM64 Mach-O)
   - `make test-stdlib` (`26/26`)
   - `make test-deep` (`DEEP_SUITE_ALL_PASS`)
-  - `make test-std-all` (`40/40` offline suites across `42` `std/` modules)
-  - `make test-lsp` (`296` completions, 12 LSP methods)
+  - `make test-std-all` (`41/41` offline suites across `43` `std/` modules)
+  - `make test-lsp` (`299` completions, 12 LSP methods)
   - `make test-tools` (`wang_fmt`, `wang_pkg`, `wang_test`)
-  - `make test-apps` (`tap_lint`, `wang_site` XSS/sitemap, `sqlite_test` parameterized SQLi, `notes_api` security + `5,000`-req RSS soak + `200` mixed `POST/GET/DELETE` WAL cycles + `PRAGMA integrity_check=ok` + `SIGTERM`)
-  - `tests/arm64_test.sh` (`40/40`) & `tests/ir_test.sh` (`85/85` parity)
+  - `make test-apps` (`tap_lint`, `wang_site` XSS/sitemap, 8 daily `w*` CLIs, `sqlite_test` parameterized SQLi, `notes_api` security + `5,000`-req RSS soak + `200` mixed `POST/GET/DELETE` WAL cycles + `PRAGMA integrity_check=ok` + `SIGTERM`)
+  - `tests/arm64_test.sh` (`41/41`) & `tests/ir_test.sh` (`85/85` parity)
   - `make verify-native-selfhost` (`wang_ir` zero-`cc` fixed point, `0` differing bytes before `LC_CODE_SIGNATURE`)
-  - GitHub Actions `CI` (`ubuntu-latest`, `macos-latest`, `Fast WASM Parity Smoke` with `29/29` zero-syscall `std/` modules) & `Release` (`darwin-arm64`, `linux-x86_64` tarballs + `SHA256SUMS`).
+  - GitHub Actions `CI` (`ubuntu-latest`, `macos-latest`, `Fast WASM Parity Smoke` with `30/30` zero-syscall `std/` modules) & `Release` (`darwin-arm64`, `linux-x86_64` tarballs + `SHA256SUMS`).
 
 ## Scope & Non-Goals
 Wang targets **daily personal production use** for:

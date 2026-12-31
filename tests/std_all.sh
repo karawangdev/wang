@@ -53,6 +53,7 @@ run_one rand_test "RAND_TEST_ALL_PASS"
 run_one regex_test "REGEX_TEST_ALL_PASS"
 run_one retry_test "RETRY_TEST_ALL_PASS"
 run_one sha256_test "SHA256_TEST_ALL_PASS"
+run_one size_test "SIZE_TEST_ALL_PASS"
 run_one set_test "SET_TEST_ALL_PASS"
 run_one sort_test "SORT_TEST_ALL_PASS"
 run_one stats_test "STATS_TEST_ALL_PASS"
@@ -98,4 +99,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (40/40 offline suites)"
+echo "STD_ALL_PASS (41/41 offline suites)"

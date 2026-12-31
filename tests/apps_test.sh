@@ -99,7 +99,13 @@ printf 'PORT=\nHOST=\n' > "$TMP/cli/.env.example"
 build_bin examples/wstat.wg "$TMP/wstat"
 printf 'foo\tbar  foo\nbaz\n' > "$TMP/cli/stat.txt"
 "$TMP/wstat" "$TMP/cli/stat.txt" --top 2 | grep -q "words=4" || { echo "FAIL wstat words=4" >&2; exit 1; }
-echo "[PASS] examples/w* daily CLIs (wfind/wtask/wtodo/wenv/wstat)"
+build_bin examples/wdu.wg "$TMP/wdu"
+"$TMP/wdu" "$TMP/cli" | grep -q "Total:" || { echo "FAIL wdu" >&2; exit 1; }
+build_bin examples/wrepo.wg "$TMP/wrepo"
+"$TMP/wrepo" "$TMP/cli" --json | grep -q '"files":' || { echo "FAIL wrepo --json" >&2; exit 1; }
+build_bin examples/wtree.wg "$TMP/wtree"
+"$TMP/wtree" "$TMP/cli" --glob '**/*.wg' | grep -q "three.wg" || { echo "FAIL wtree --glob" >&2; exit 1; }
+echo "[PASS] examples/w* daily CLIs (wfind/wtask/wtodo/wenv/wstat/wdu/wrepo/wtree)"
 
 # 3. Check SQLite3 availability for sqlite_test & notes_api
 if ! printf '#include <sqlite3.h>\nint main(void){return 0;}\n' | cc -x c - -lsqlite3 -o "$TMP/sq_chk" >/dev/null 2>&1; then

@@ -1,0 +1,32 @@
+import "../std/size.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("iec B", size_fmt_iec(512) == "512 B")
+    f = f + chk("iec 1KiB", size_fmt_iec(1024) == "1.0 KiB")
+    f = f + chk("iec 1.5KiB", size_fmt_iec(1536) == "1.5 KiB")
+    f = f + chk("iec 1MiB", size_fmt_iec(1048576) == "1.0 MiB")
+    f = f + chk("iec neg", size_fmt_iec(-2048) == "-2.0 KiB")
+    f = f + chk("si B", size_fmt_si(999) == "999 B")
+    f = f + chk("si 1.5KB", size_fmt_si(1500) == "1.5 KB")
+    f = f + chk("si 2.5MB", size_fmt_si(2500000) == "2.5 MB")
+    f = f + chk("parse plain", size_parse_bytes("512") == 512)
+    f = f + chk("parse B", size_parse_bytes("512B") == 512)
+    f = f + chk("parse KB", size_parse_bytes("4 KB") == 4000)
+    f = f + chk("parse KiB", size_parse_bytes("2KiB") == 2048)
+    f = f + chk("parse MB", size_parse_bytes("12MB") == 12000000)
+    f = f + chk("parse MiB", size_parse_bytes("2MiB") == 2097152)
+    f = f + chk("parse GiB", size_parse_bytes("1GiB") == 1073741824)
+    f = f + chk("parse bad empty", size_parse_bytes("") == -1)
+    f = f + chk("parse bad unit", size_parse_bytes("5XB") == -1)
+    if f == 0 {
+        print("SIZE_TEST_ALL_PASS")
+    }
+    return f
+}
