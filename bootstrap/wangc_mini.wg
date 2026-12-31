@@ -4910,6 +4910,35 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         if arg_has("--strip") {
             cc_cmd = cc_cmd + " && strip " + bin
         }
+        let use_bcache = arg_has("--cache")
+        var bcache_bin = ""
+        if use_bcache {
+            var bh: i64 = 1469598103
+            let bkey = cc_flags + "|" + cc_cmd + "|" + i64_to_str(str_len(c_code))
+            var bi: i64 = 0
+            while bi < str_len(bkey) {
+                bh = (bh * 16777619 + str_byte(bkey, bi)) % 2147483647
+                if bh < 0 { bh = bh + 2147483647 }
+                bi = bi + 1
+            }
+            var ci2: i64 = 0
+            let cl2 = str_len(c_code)
+            while ci2 < cl2 {
+                bh = (bh * 16777619 + str_byte(c_code, ci2)) % 2147483647
+                if bh < 0 { bh = bh + 2147483647 }
+                ci2 = ci2 + 1
+            }
+            let bhome = env_get("HOME")
+            let bdir = bhome + "/.cache/wang"
+            bcache_bin = bdir + "/bld_" + i64_to_str(cl2) + "_" + i64_to_str(bh) + ".bin"
+            if fs_exists(bcache_bin) {
+                let _cp = proc_run("cp -f " + shell_quote(bcache_bin) + " " + shell_quote(bin))
+                let _rm0 = fs_remove(tmp_c)
+                if arg_has("--verbose") { print("cache hit: " + bcache_bin) }
+                return
+            }
+            let _mkb = proc_run("mkdir -p " + shell_quote(bdir))
+        }
         let _o = proc_run(cc_cmd)
         let rc = proc_last_code()
         let _rm = fs_remove(tmp_c)
@@ -4917,6 +4946,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             report_cc_failure(src_p, tmp_c, err_log)
         }
         let _rme = fs_remove(err_log)
+        if use_bcache && bcache_bin != "" {
+            let _sv = proc_run("cp -f " + shell_quote(bin) + " " + shell_quote(bcache_bin))
+        }
         return
     }
     if cmd == "run" {
@@ -5218,9 +5250,28 @@ fn fmt_source(src: str) -> str {
     return str_join(out, "\n")
 }
 
+fn cmd_explain(code: str) -> void {
+    if code == "W0001" {
+        print("W0001: File not found\nCheck the path passed to wangc or verify the imported module exists relative to the importing file.")
+    } else if code == "W0101" {
+        print("W0101: Unexpected character in source\nThe lexer encountered a byte outside valid Wang syntax (check smart quotes, stray symbols, or encoding).")
+    } else if code == "W0102" {
+        print("W0102: Unterminated string or f-string literal\nEvery opening '\"' or f\"...\" must close on the same literal without unescaped newlines.")
+    } else if code == "W0103" {
+        print("W0103: Unterminated block comment\nEvery '/*' must be closed with a matching '*/'.")
+    } else if code == "W0201" {
+        print("W0201: Syntax error in declaration\nCheck braces, colons, and parameter lists in struct, enum, impl, or fn declarations.")
+    } else if code == "W0303" {
+        print("W0303: Duplicate function declaration\nTwo functions in the same compilation unit share the same name. Rename one or move it into an impl block.")
+    } else {
+        eprint("wangc explain: unknown diagnostic code '" + code + "' (known: W0001, W0101, W0102, W0103, W0201, W0303)")
+        os_exit(1)
+    }
+}
+
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.135 (pure-Wang self-hosted)")
+        print("wangc 0.1.136 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
@@ -5316,6 +5367,70 @@ fn main() {
         }
         let _lo = proc_system(shell_quote(tool))
         if proc_last_code() != 0 { os_exit(1) }
+        return
+    }
+    if src_p == "explain" {
+        if len(pos) < 2 {
+            eprint("usage: wangc explain <Wxxxx>")
+            os_exit(1)
+        }
+        cmd_explain(pos[1])
+        return
+    }
+    if src_p == "bench" {
+        if len(pos) < 2 {
+            eprint("usage: wangc bench [--warmup N] [--runs N] [--json] <file.wg>")
+            os_exit(1)
+        }
+        let bsrc = pos[len(pos) - 1]
+        if !fs_exists(bsrc) {
+            diag_fail(bsrc, arg_has("--json"), "W0001", 0, 0, "file not found: " + bsrc)
+        }
+        var warm = str_to_i64(arg_val("--warmup", "2"))
+        var runs = str_to_i64(arg_val("--runs", "5"))
+        if warm < 0 { warm = 0 }
+        if runs < 1 { runs = 1 }
+        let bbin = "/tmp/wang_bench_bin"
+        let t_b0 = time_ms()
+        let _bc = proc_run("wangc build --cache --strip " + shell_quote(bsrc) + " -o " + shell_quote(bbin))
+        if proc_last_code() != 0 {
+            eprint("wangc bench: build failed")
+            os_exit(1)
+        }
+        let build_ms = time_ms() - t_b0
+        let bsz = fs_size(bbin)
+        var wi: i64 = 0
+        while wi < warm {
+            let _w = proc_run(shell_quote(bbin) + " >/dev/null")
+            wi = wi + 1
+        }
+        var ts: [i64] = []
+        var mn: i64 = 999999999
+        var mx: i64 = 0
+        var sum: i64 = 0
+        var ri: i64 = 0
+        while ri < runs {
+            let t0 = time_ms()
+            let _r = proc_run(shell_quote(bbin) + " >/dev/null")
+            let dt = time_ms() - t0
+            push(ts, dt)
+            if dt < mn { mn = dt }
+            if dt > mx { mx = dt }
+            sum = sum + dt
+            ri = ri + 1
+        }
+        let sorted = sort_i64(ts)
+        let med = sorted[len(sorted) / 2]
+        let p95i = ((len(sorted) - 1) * 95) / 100
+        let p95 = sorted[p95i]
+        let _rmb = fs_remove(bbin)
+        if arg_has("--json") {
+            print("{\"ok\":true,\"file\":" + json_quote(bsrc) + ",\"runs\":" + i64_to_str(runs) + ",\"warmup\":" + i64_to_str(warm) + ",\"build_ms\":" + i64_to_str(build_ms) + ",\"binary_bytes\":" + i64_to_str(bsz) + ",\"min_ms\":" + i64_to_str(mn) + ",\"median_ms\":" + i64_to_str(med) + ",\"p95_ms\":" + i64_to_str(p95) + ",\"max_ms\":" + i64_to_str(mx) + ",\"mean_ms\":" + i64_to_str(sum / runs) + "}")
+        } else {
+            print("bench " + bsrc + " (" + i64_to_str(runs) + " runs, " + i64_to_str(warm) + " warmup)")
+            print("  binary: " + i64_to_str(bsz) + " B  build: " + i64_to_str(build_ms) + " ms")
+            print("  min=" + i64_to_str(mn) + "ms  med=" + i64_to_str(med) + "ms  p95=" + i64_to_str(p95) + "ms  max=" + i64_to_str(mx) + "ms")
+        }
         return
     }
     if src_p == "check" || src_p == "outline" || src_p == "fmt" || src_p == "test" || src_p == "fuzz" || src_p == "emit-c" || src_p == "build" || src_p == "run" {

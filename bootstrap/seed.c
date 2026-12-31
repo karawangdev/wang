@@ -455,6 +455,7 @@ static long long wg_fn_eff_bit_for(WgStr wg_v_nm);
 static WgStr wg_fn_eff_list_str(long long wg_v_mask, bool wg_v_json_arr);
 static void wg_fn_run_effects_report(WgVecI64 wg_v_tk_kind, WgVecStr wg_v_tk_text, long long wg_v_nt, WgStr wg_v_src_p, bool wg_v_json_mode);
 static WgStr wg_fn_fmt_source(WgStr wg_v_src);
+static void wg_fn_cmd_explain(WgStr wg_v_code);
 
 static bool wg_fn_is_digit(long long wg_v_b) {
     return wg_v_b>=48LL&&wg_v_b<=57LL;
@@ -5906,6 +5907,38 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
             if (wgs_arg_has(WG_S("--strip"))) {
             wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_v_cc_cmd, WG_S(" && strip ")), wg_v_bin);
         }
+        bool wg_v_use_bcache=wgs_arg_has(WG_S("--cache"));
+        WgStr wg_v_bcache_bin=WG_S("");
+            if (wg_v_use_bcache) {
+            long long wg_v_bh=1469598103LL;
+            WgStr wg_v_bkey=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_v_cc_flags, WG_S("|")), wg_v_cc_cmd), WG_S("|")), wg_i64_to_str(wg_str_len(wg_v_c_code)));
+            long long wg_v_bi=0LL;
+                while (wg_v_bi<wg_str_len(wg_v_bkey)) {
+                wg_v_bh=(wg_v_bh*16777619LL+wg_str_byte(wg_v_bkey,wg_v_bi))%2147483647LL;
+                    if (wg_v_bh<0LL) {wg_v_bh=wg_v_bh+2147483647LL;
+                }
+                wg_v_bi=wg_v_bi+1LL;
+            }
+            long long wg_v_ci2=0LL;
+            long long wg_v_cl2=wg_str_len(wg_v_c_code);
+                while (wg_v_ci2<wg_v_cl2) {
+                wg_v_bh=(wg_v_bh*16777619LL+wg_str_byte(wg_v_c_code,wg_v_ci2))%2147483647LL;
+                    if (wg_v_bh<0LL) {wg_v_bh=wg_v_bh+2147483647LL;
+                }
+                wg_v_ci2=wg_v_ci2+1LL;
+            }
+            WgStr wg_v_bhome=wgs_env_get(WG_S("HOME"));
+            WgStr wg_v_bdir=wg_str_cat(wg_v_bhome, WG_S("/.cache/wang"));
+            wg_v_bcache_bin=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_v_bdir, WG_S("/bld_")), wg_i64_to_str(wg_v_cl2)), WG_S("_")), wg_i64_to_str(wg_v_bh)), WG_S(".bin"));
+                if (wgs_fs_exists(wg_v_bcache_bin)) {
+                WgStr wg_v__cp=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cp -f "), wgs_shell_quote(wg_v_bcache_bin)), WG_S(" ")), wgs_shell_quote(wg_v_bin)));
+                bool wg_v__rm0=wgs_fs_remove(wg_v_tmp_c);
+                    if (wgs_arg_has(WG_S("--verbose"))) {wg_print_str(wg_str_cat(WG_S("cache hit: "), wg_v_bcache_bin));
+                }
+                return;
+            }
+            WgStr wg_v__mkb=wgs_proc_run(wg_str_cat(WG_S("mkdir -p "), wgs_shell_quote(wg_v_bdir)));
+        }
         WgStr wg_v__o=wgs_proc_run(wg_v_cc_cmd);
         long long wg_v_rc=wg_proc_last_code();
         bool wg_v__rm=wgs_fs_remove(wg_v_tmp_c);
@@ -5913,6 +5946,9 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
             wg_fn_report_cc_failure(wg_v_src_p,wg_v_tmp_c,wg_v_err_log);
         }
         bool wg_v__rme=wgs_fs_remove(wg_v_err_log);
+            if (wg_v_use_bcache&&(!wg_str_eq(wg_v_bcache_bin, WG_S("")))) {
+            WgStr wg_v__sv=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cp -f "), wgs_shell_quote(wg_v_bin)), WG_S(" ")), wgs_shell_quote(wg_v_bcache_bin)));
+        }
         return;
     }
         if (wg_str_eq(wg_v_cmd, WG_S("run"))) {
@@ -6239,10 +6275,29 @@ static WgStr wg_fn_fmt_source(WgStr wg_v_src) {
     return wg_str_join(wg_v_out,WG_S("\n"));
 }
 
+static void wg_fn_cmd_explain(WgStr wg_v_code) {
+        if (wg_str_eq(wg_v_code, WG_S("W0001"))) {
+        wg_print_str(WG_S("W0001: File not found\nCheck the path passed to wangc or verify the imported module exists relative to the importing file."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0101"))) {
+        wg_print_str(WG_S("W0101: Unexpected character in source\nThe lexer encountered a byte outside valid Wang syntax (check smart quotes, stray symbols, or encoding)."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0102"))) {
+        wg_print_str(WG_S("W0102: Unterminated string or f-string literal\nEvery opening '\"' or f\"...\" must close on the same literal without unescaped newlines."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0103"))) {
+        wg_print_str(WG_S("W0103: Unterminated block comment\nEvery '/*' must be closed with a matching '*/'."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0201"))) {
+        wg_print_str(WG_S("W0201: Syntax error in declaration\nCheck braces, colons, and parameter lists in struct, enum, impl, or fn declarations."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0303"))) {
+        wg_print_str(WG_S("W0303: Duplicate function declaration\nTwo functions in the same compilation unit share the same name. Rename one or move it into an impl block."));
+        }else  {
+        wg_eprint(wg_str_cat(wg_str_cat(WG_S("wangc explain: unknown diagnostic code '"), wg_v_code), WG_S("' (known: W0001, W0101, W0102, W0103, W0201, W0303)")));
+        wg_exit(1LL);
+    }
+}
+
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.135 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.136 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
@@ -6346,6 +6401,74 @@ int main(int argc, char **argv) {
         }
         long long wg_v__lo=wgs_proc_system(wgs_shell_quote(wg_v_tool));
             if (wg_proc_last_code()!=0LL) {wg_exit(1LL);
+        }
+        return 0;
+    }
+        if (wg_str_eq(wg_v_src_p, WG_S("explain"))) {
+            if (wg_v_pos.len<2LL) {
+            wg_eprint(WG_S("usage: wangc explain <Wxxxx>"));
+            wg_exit(1LL);
+        }
+        wg_fn_cmd_explain(wg_v_pos.data[1LL]);
+        return 0;
+    }
+        if (wg_str_eq(wg_v_src_p, WG_S("bench"))) {
+            if (wg_v_pos.len<2LL) {
+            wg_eprint(WG_S("usage: wangc bench [--warmup N] [--runs N] [--json] <file.wg>"));
+            wg_exit(1LL);
+        }
+        WgStr wg_v_bsrc=wg_v_pos.data[wg_v_pos.len-1LL];
+            if (!wgs_fs_exists(wg_v_bsrc)) {
+            wg_fn_diag_fail(wg_v_bsrc,wgs_arg_has(WG_S("--json")),WG_S("W0001"),0LL,0LL,wg_str_cat(WG_S("file not found: "), wg_v_bsrc));
+        }
+        long long wg_v_warm=wgs_str_to_i64(wgs_arg_val(WG_S("--warmup"),WG_S("2")));
+        long long wg_v_runs=wgs_str_to_i64(wgs_arg_val(WG_S("--runs"),WG_S("5")));
+            if (wg_v_warm<0LL) {wg_v_warm=0LL;
+        }
+            if (wg_v_runs<1LL) {wg_v_runs=1LL;
+        }
+        WgStr wg_v_bbin=WG_S("/tmp/wang_bench_bin");
+        long long wg_v_t_b0=wg_time_ms();
+        WgStr wg_v__bc=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wangc build --cache --strip "), wgs_shell_quote(wg_v_bsrc)), WG_S(" -o ")), wgs_shell_quote(wg_v_bbin)));
+            if (wg_proc_last_code()!=0LL) {
+            wg_eprint(WG_S("wangc bench: build failed"));
+            wg_exit(1LL);
+        }
+        long long wg_v_build_ms=wg_time_ms()-wg_v_t_b0;
+        long long wg_v_bsz=wgs_fs_size(wg_v_bbin);
+        long long wg_v_wi=0LL;
+            while (wg_v_wi<wg_v_warm) {
+            WgStr wg_v__w=wgs_proc_run(wg_str_cat(wgs_shell_quote(wg_v_bbin), WG_S(" >/dev/null")));
+            wg_v_wi=wg_v_wi+1LL;
+        }
+        WgVecI64 wg_v_ts={0};
+        long long wg_v_mn=999999999LL;
+        long long wg_v_mx=0LL;
+        long long wg_v_sum=0LL;
+        long long wg_v_ri=0LL;
+            while (wg_v_ri<wg_v_runs) {
+            long long wg_v_t0=wg_time_ms();
+            WgStr wg_v__r=wgs_proc_run(wg_str_cat(wgs_shell_quote(wg_v_bbin), WG_S(" >/dev/null")));
+            long long wg_v_dt=wg_time_ms()-wg_v_t0;
+            wg_vec_i64_push(&wg_v_ts,wg_v_dt);
+                if (wg_v_dt<wg_v_mn) {wg_v_mn=wg_v_dt;
+            }
+                if (wg_v_dt>wg_v_mx) {wg_v_mx=wg_v_dt;
+            }
+            wg_v_sum=wg_v_sum+wg_v_dt;
+            wg_v_ri=wg_v_ri+1LL;
+        }
+        WgVecI64 wg_v_sorted=wg_sort_i64(wg_v_ts);
+        long long wg_v_med=wg_v_sorted.data[wg_v_sorted.len/2LL];
+        long long wg_v_p95i=((wg_v_sorted.len-1LL)*95LL)/100LL;
+        long long wg_v_p95=wg_v_sorted.data[wg_v_p95i];
+        bool wg_v__rmb=wgs_fs_remove(wg_v_bbin);
+            if (wgs_arg_has(WG_S("--json"))) {
+            wg_print_str(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("{\"ok\":true,\"file\":"), wgs_json_quote(wg_v_bsrc)), WG_S(",\"runs\":")), wg_i64_to_str(wg_v_runs)), WG_S(",\"warmup\":")), wg_i64_to_str(wg_v_warm)), WG_S(",\"build_ms\":")), wg_i64_to_str(wg_v_build_ms)), WG_S(",\"binary_bytes\":")), wg_i64_to_str(wg_v_bsz)), WG_S(",\"min_ms\":")), wg_i64_to_str(wg_v_mn)), WG_S(",\"median_ms\":")), wg_i64_to_str(wg_v_med)), WG_S(",\"p95_ms\":")), wg_i64_to_str(wg_v_p95)), WG_S(",\"max_ms\":")), wg_i64_to_str(wg_v_mx)), WG_S(",\"mean_ms\":")), wg_i64_to_str(wg_v_sum/wg_v_runs)), WG_S("}")));
+            }else  {
+            wg_print_str(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("bench "), wg_v_bsrc), WG_S(" (")), wg_i64_to_str(wg_v_runs)), WG_S(" runs, ")), wg_i64_to_str(wg_v_warm)), WG_S(" warmup)")));
+            wg_print_str(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("  binary: "), wg_i64_to_str(wg_v_bsz)), WG_S(" B  build: ")), wg_i64_to_str(wg_v_build_ms)), WG_S(" ms")));
+            wg_print_str(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("  min="), wg_i64_to_str(wg_v_mn)), WG_S("ms  med=")), wg_i64_to_str(wg_v_med)), WG_S("ms  p95=")), wg_i64_to_str(wg_v_p95)), WG_S("ms  max=")), wg_i64_to_str(wg_v_mx)), WG_S("ms")));
         }
         return 0;
     }
