@@ -1,0 +1,185 @@
+// apps/wang_site.wg — Pure-Wang static docs/blog generator.
+// Reuses std/markdown.wg, std/template.wg, std/path.wg, and std/log.wg.
+// Parses --- frontmatter (title, date, desc) from *.md, renders clean HTML pages
+// with sidebar nav, generates index.html, and writes sitemap.xml (--base-url).
+//
+// Usage:
+//   wang_site <content_dir> <out_dir> [--title <name>] [--base-url <https://...>]
+
+import "../std/markdown.wg"
+import "../std/template.wg"
+import "../std/path.wg"
+import "../std/log.wg"
+
+fn _ws_parse_fm(raw: str) -> i64 {
+    let m = map_new()
+    map_set_str(m, "title", "")
+    map_set_str(m, "date", "")
+    map_set_str(m, "desc", "")
+    map_set_str(m, "body", raw)
+    if !str_starts_with(raw, "---\n") { return m }
+    let rest = str_sub(raw, 4, str_len(raw))
+    let end_pos = str_index_of(rest, "\n---\n")
+    if end_pos < 0 { return m }
+    let fm = str_sub(rest, 0, end_pos)
+    let body = str_sub(rest, end_pos + 5, str_len(rest))
+    map_set_str(m, "body", body)
+    let lines = str_split(fm, "\n")
+    var i: i64 = 0
+    while i < len(lines) {
+        let ln = str_trim(lines[i])
+        let col = str_index_of(ln, ":")
+        if col > 0 {
+            let k = str_lower(str_trim(str_sub(ln, 0, col)))
+            var v = str_trim(str_sub(ln, col + 1, str_len(ln)))
+            if str_len(v) >= 2 && str_byte(v, 0) == 34 && str_byte(v, str_len(v) - 1) == 34 {
+                v = str_sub(v, 1, str_len(v) - 1)
+            }
+            map_set_str(m, k, v)
+        }
+        i = i + 1
+    }
+    return m
+}
+
+fn _ws_slug(fp: str) -> str {
+    let bn = path_basename(fp)
+    let ext = path_extname(bn)
+    if str_len(ext) > 0 && str_len(bn) > str_len(ext) {
+        return str_sub(bn, 0, str_len(bn) - str_len(ext))
+    }
+    return bn
+}
+
+fn _ws_layout() -> str {
+    var h = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+    h = h + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+    h = h + "<title>{{title}} — {{site}}</title>\n"
+    h = h + "<meta name=\"description\" content=\"{{desc}}\">\n"
+    h = h + "<style>\n"
+    h = h + ":root{--bg:#fafaf9;--fg:#1c1917;--muted:#57534e;--line:#e7e5e4;--card:#fff;--accent:#0f766e}\n"
+    h = h + "@media(prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#f5f5f4;--muted:#a8a29e;--line:#292524;--card:#1c1917;--accent:#2dd4bf}}\n"
+    h = h + "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,sans-serif}\n"
+    h = h + ".wrap{max-width:960px;margin:0 auto;display:grid;grid-template-columns:220px 1fr;gap:32px;padding:32px 20px}\n"
+    h = h + "nav{border-right:1px solid var(--line);padding-right:16px}nav .brand{font-weight:700;display:block;margin-bottom:14px;color:var(--fg);text-decoration:none}\n"
+    h = h + "nav a{display:block;padding:5px 0;color:var(--muted);text-decoration:none;font-size:14px}nav a:hover{color:var(--accent)}\n"
+    h = h + "main{min-width:0}h1,h2,h3{line-height:1.25}a{color:var(--accent)}pre{background:var(--card);border:1px solid var(--line);padding:14px;overflow-x:auto;border-radius:6px}\n"
+    h = h + "code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:0.9em}blockquote{border-left:3px solid var(--accent);margin:16px 0;padding:4px 14px;color:var(--muted)}\n"
+    h = h + ".meta{color:var(--muted);font-size:13px;margin-bottom:20px}.cards{display:grid;gap:12px}.card{display:block;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--fg)}\n"
+    h = h + ".card:hover{border-color:var(--accent)}.card small{color:var(--muted)}\n"
+    h = h + "@media(max-width:720px){.wrap{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line);padding:0 0 12px}}\n"
+    h = h + "</style>\n</head>\n<body>\n<div class=\"wrap\">\n"
+    h = h + "<nav><a class=\"brand\" href=\"index.html\">{{site}}</a>{{{nav}}}</nav>\n"
+    h = h + "<main>{{{content}}}</main>\n</div>\n</body>\n</html>\n"
+    return h
+}
+
+fn main() -> i64 {
+    let pos = args_pos()
+    if len(pos) < 2 {
+        eprint("usage: wang_site <content_dir> <out_dir> [--title <name>] [--base-url <https://...>]")
+        return 1
+    }
+    let src_dir = pos[0]
+    let out_dir = pos[1]
+    let site_title = arg_val("--title", "Wang Docs")
+    let base_url = arg_val("--base-url", "")
+    if !fs_exists(src_dir) {
+        eprint("wang_site: content dir not found: " + src_dir)
+        return 1
+    }
+    let t0 = time_ms()
+    let _mk = proc_run("mkdir -p " + shell_quote(out_dir))
+    let all = sort_str(fs_find_files(src_dir))
+    var files: [str] = []
+    var i: i64 = 0
+    while i < len(all) {
+        if str_ends_with(all[i], ".md") { push(files, all[i]) }
+        i = i + 1
+    }
+    if len(files) == 0 {
+        eprint("wang_site: no .md files found in " + src_dir)
+        return 1
+    }
+
+    var slugs: [str] = []
+    var titles: [str] = []
+    var dates: [str] = []
+    var descs: [str] = []
+    var bodies: [str] = []
+    var fi: i64 = 0
+    while fi < len(files) {
+        let slug = _ws_slug(files[fi])
+        let fm = _ws_parse_fm(fs_read(files[fi]))
+        var title = map_get_str(fm, "title")
+        if str_len(title) == 0 { title = slug }
+        push(slugs, slug)
+        push(titles, title)
+        push(dates, map_get_str(fm, "date"))
+        push(descs, map_get_str(fm, "desc"))
+        push(bodies, map_get_str(fm, "body"))
+        fi = fi + 1
+    }
+
+    var nav = ""
+    var ni: i64 = 0
+    while ni < len(slugs) {
+        nav = nav + "<a href=\"" + tpl_escape_html(slugs[ni]) + ".html\">" + tpl_escape_html(titles[ni]) + "</a>\n"
+        ni = ni + 1
+    }
+
+    let layout = _ws_layout()
+    var pi: i64 = 0
+    while pi < len(slugs) {
+        let ctx = map_new()
+        map_set_str(ctx, "site", site_title)
+        map_set_str(ctx, "title", titles[pi])
+        map_set_str(ctx, "desc", descs[pi])
+        map_set_str(ctx, "nav", nav)
+        var meta = ""
+        if str_len(dates[pi]) > 0 {
+            meta = "<div class=\"meta\">" + tpl_escape_html(dates[pi]) + "</div>\n"
+        }
+        map_set_str(ctx, "content", meta + md_to_html(bodies[pi]))
+        let html = tpl_render(layout, ctx)
+        let _w = fs_write(path_join2(out_dir, slugs[pi] + ".html"), html)
+        pi = pi + 1
+    }
+
+    // Build index.html
+    var cards = "<h1>" + tpl_escape_html(site_title) + "</h1>\n<div class=\"cards\">\n"
+    var ci: i64 = 0
+    while ci < len(slugs) {
+        cards = cards + "<a class=\"card\" href=\"" + tpl_escape_html(slugs[ci]) + ".html\"><strong>" + tpl_escape_html(titles[ci]) + "</strong>"
+        if str_len(dates[ci]) > 0 { cards = cards + " <small>· " + tpl_escape_html(dates[ci]) + "</small>" }
+        if str_len(descs[ci]) > 0 { cards = cards + "<br><small>" + tpl_escape_html(descs[ci]) + "</small>" }
+        cards = cards + "</a>\n"
+        ci = ci + 1
+    }
+    cards = cards + "</div>\n"
+    let ictx = map_new()
+    map_set_str(ictx, "site", site_title)
+    map_set_str(ictx, "title", "Index")
+    map_set_str(ictx, "desc", site_title + " documentation index")
+    map_set_str(ictx, "nav", nav)
+    map_set_str(ictx, "content", cards)
+    let _wi = fs_write(path_join2(out_dir, "index.html"), tpl_render(layout, ictx))
+
+    if str_len(base_url) > 0 {
+        var b = base_url
+        if str_ends_with(b, "/") { b = str_sub(b, 0, str_len(b) - 1) }
+        var sm = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+        sm = sm + "<url><loc>" + tpl_escape_html(b + "/index.html") + "</loc></url>\n"
+        var si: i64 = 0
+        while si < len(slugs) {
+            sm = sm + "<url><loc>" + tpl_escape_html(b + "/" + slugs[si] + ".html") + "</loc></url>\n"
+            si = si + 1
+        }
+        sm = sm + "</urlset>\n"
+        let _ws = fs_write(path_join2(out_dir, "sitemap.xml"), sm)
+    }
+
+    let dt = time_ms() - t0
+    print(log_format_cli(1, "Built " + i64_to_str(len(slugs)) + " page(s) + index.html in " + out_dir + " (" + i64_to_str(dt) + " ms)", false))
+    return 0
+}
