@@ -5392,11 +5392,25 @@ fn opt_arena_reset_fn(f: i64) -> void {
             continue
         }
         let l_hdr = ds[hdr]
+        var last_back: i64 = -1
+        var back_cnt: i64 = 0
+        var bs = hdr + 1
+        while bs < icnt {
+            if ops[bs] == "JMP" && ds[bs] == l_hdr {
+                last_back = bs
+                back_cnt = back_cnt + 1
+            }
+            bs = bs + 1
+        }
+        if back_cnt != 1 {
+            hdr = hdr + 1
+            continue
+        }
         var back: i64 = -1
         var s = hdr + 1
         var has_alloc: i64 = 0
         var safe: i64 = 1
-        while s < icnt {
+        while s <= last_back {
             let sop = ops[s]
             if sop == "JMP" && ds[s] == l_hdr {
                 back = s

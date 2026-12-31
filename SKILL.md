@@ -1,6 +1,6 @@
 ---
 name: wang-lang
-description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v0.1.176.
+description: Write, check, format, test, and build Wang (.wg) programs efficiently with minimal tokens using wangc v0.1.177.
 ---
 
 # Wang (.wg) Coding Skill

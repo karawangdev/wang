@@ -136,6 +136,8 @@ jobs:
           test "$(run_wasm /tmp/hex.wasm | tr '\n' ',')" = "HEX_TEST_ALL_PASS," || { echo "FAIL wasm hex_test" >&2; exit 1; }
           /tmp/wang_ir tests/heap_test.wg --target=wasm -o /tmp/heap.wasm >/dev/null
           test "$(run_wasm /tmp/heap.wasm | tr '\n' ',')" = "HEAP_TEST_ALL_PASS," || { echo "FAIL wasm heap_test" >&2; exit 1; }
+          /tmp/wang_ir tests/ini_test.wg --target=wasm -o /tmp/ini.wasm >/dev/null
+          test "$(run_wasm /tmp/ini.wasm | tr '\n' ',')" = "INI_TEST_ALL_PASS," || { echo "FAIL wasm ini_test" >&2; exit 1; }
           cat <<'EOF' > /tmp/jp_wasm.wg
           fn main() -> i64 {
               let d = jparse("{\"a\":1,\"a\":9,\"arr\":[{\"k\":\"ok\",\"n\":-42}]}")

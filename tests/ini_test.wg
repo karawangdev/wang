@@ -1,0 +1,20 @@
+// tests/ini_test.wg — Verification suite for std/ini.wg (all targets incl. WASM/WASI)
+import "../std/ini.wg"
+
+fn main() {
+    let src = "# global comment\napp = wang\n\n[server]\nhost = \"127.0.0.1\"\nport = 8080\n; semicolon comment\ndebug = yes\n\n[db]\npath = '/data/app.db'\nreadonly = false\n"
+    let cfg = ini_parse(src)
+
+    assert(ini_get(cfg, "", "app", "") == "wang", "global app")
+    assert(ini_has(cfg, "server", "host"), "has host")
+    assert(!ini_has(cfg, "server", "missing"), "no missing")
+    assert(ini_get(cfg, "server", "host", "") == "127.0.0.1", "quoted host")
+    assert(ini_get_i64(cfg, "server", "port", 0) == 8080, "port i64")
+    assert(ini_get_i64(cfg, "server", "missing", 99) == 99, "port default")
+    assert(ini_get_bool(cfg, "server", "debug", false), "debug yes")
+    assert(!ini_get_bool(cfg, "db", "readonly", true), "readonly false")
+    assert(ini_get_bool(cfg, "db", "unknown", true), "bool default")
+    assert(ini_get(cfg, "db", "path", "") == "/data/app.db", "single quoted")
+
+    print("INI_TEST_ALL_PASS")
+}

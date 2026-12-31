@@ -33,6 +33,7 @@ run_one diff_test "DIFF_TEST_ALL_PASS"
 run_one dns_test "DNS_TEST_ALL_PASS"
 run_one heap_test "HEAP_TEST_ALL_PASS"
 run_one hex_test "HEX_TEST_ALL_PASS"
+run_one ini_test "INI_TEST_ALL_PASS"
 run_one http_server_extras_test "HTTP_SERVER_EXTRAS_TEST_ALL_PASS"
 run_one http_server_test "HTTP_SERVER_TEST_ALL_PASS"
 run_one jparse_test "JPARSE_TEST_ALL_PASS"
@@ -89,4 +90,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (31/31 offline suites)"
+echo "STD_ALL_PASS (32/32 offline suites)"
