@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-arm64 test-ir install install-ir install-arm64 install-pkg install-lsp install-fmt install-test clean
+.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-deep test-arm64 test-ir install install-ir install-arm64 install-pkg install-lsp install-fmt install-test clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -41,6 +41,9 @@ test-stdlib: wangc
 	./wangc build tests/stdlib.wg -o /tmp/wg_stdlib --strip
 	command -v codesign >/dev/null 2>&1 && codesign --force --sign - /tmp/wg_stdlib >/dev/null 2>&1 || true
 	/tmp/wg_stdlib; rc=$$?; rm -f /tmp/wg_stdlib; exit $$rc
+
+test-deep: wangc
+	sh tests/deep_test.sh ./wangc
 
 test-arm64: wangc
 	./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test

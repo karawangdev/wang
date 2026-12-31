@@ -1,0 +1,46 @@
+// tests/jparse_test.wg — Regression test for native flat-tape RFC-8259 JSON runtime
+// and std/json.wg streaming helper json_sum_field_i64.
+
+import "../std/json.wg"
+
+fn main() {
+    let raw = "{\"ok\":true,\"flag\":false,\"nil\":null,\"n\":-42,\"esc\":\"a\\nb\\tc\\\"d\",\"uni\":\"\\u0041\\uD83D\\uDE00\",\"items\":[{\"id\":7,\"val\":100},{\"id\":42,\"val\":250}]}"
+    let d = jparse(raw)
+    assert(jok(d), "jok valid")
+    assert(jerr(d) == "", "jerr empty")
+    let root = jroot(d)
+    assert(jkind(d, root) == 6, "root object")
+    assert(jbool(d, jpath(d, "ok")), "bool true")
+    assert(!jbool(d, jpath(d, "flag")), "bool false")
+    assert(jkind(d, jpath(d, "nil")) == 1, "null kind")
+    assert(ji64(d, jpath(d, "n")) == -42, "neg int")
+    assert(jstr(d, jpath(d, "esc")) == "a\nb\tc\"d", "escape decode")
+    assert(jstr(d, jpath(d, "uni")) == "A😀", "unicode surrogate pair")
+    assert(jlen(d, jpath(d, "items")) == 2, "items len")
+    assert(ji64(d, jpath(d, "items.0.id")) == 7, "path items.0.id")
+    assert(ji64(d, jpath(d, "items.1.val")) == 250, "path items.1.val")
+    assert(jkey(d, jpath(d, "items.1"), 0) == "id", "jkey")
+    assert(jpath(d, "items.9.id") == -1, "oob path")
+
+    // Invalid JSON rejected cleanly
+    let bad = jparse("{\"a\":01}")
+    assert(!jok(bad), "leading zero rejected")
+    assert(str_len(jerr(bad)) > 0, "jerr non-empty")
+
+    let bad2 = jparse("[1,2] trailing")
+    assert(!jok(bad2), "trailing data rejected")
+
+    // jparse_file round-trip
+    let tmp = "/tmp/wg_jparse_test_" + i64_to_str(time_ms()) + ".json"
+    assert(fs_write(tmp, raw), "write tmp json")
+    let df = jparse_file(tmp)
+    assert(jok(df), "jparse_file ok")
+    assert(ji64(df, jpath(df, "items.1.id")) == 42, "jparse_file val")
+    let _rm = fs_remove(tmp)
+
+    // std/json.wg zero-DOM streaming helper
+    let total = json_sum_field_i64(raw, "val")
+    assert(total == 350, "json_sum_field_i64")
+
+    print("JPARSE_TEST_ALL_PASS")
+}

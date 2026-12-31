@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+WANGC="${1:-./wangc}"
+TMPD="$(mktemp -d)"
+trap 'rm -rf "$TMPD"' EXIT
+
+# 1. bytes_v2 & jparse regressions (wangc C99 backend)
+"$WANGC" build --strip tests/bytes_v2_test.wg -o "$TMPD/bytes_v2"
+"$TMPD/bytes_v2" | grep -q "BYTES_V2_TEST_ALL_PASS"
+
+"$WANGC" build --strip tests/jparse_test.wg -o "$TMPD/jparse"
+"$TMPD/jparse" | grep -q "JPARSE_TEST_ALL_PASS"
+
+# 2. Static effect inference (wangc check --effects [--json])
+cat <<'EOF' > "$TMPD/eff.wg"
+fn add1(x: i64) -> i64 { return x + 1 }
+fn pure_top(a: i64) -> i64 { return add1(a) }
+fn read_leaf(p: str) -> str { return fs_read(p) }
+fn impure_top(p: str) -> str { return read_leaf(p) }
+fn main() {
+    let r = pure_top(1)
+    print(i64_to_str(r))
+}
+EOF
+EFF_TXT="$("$WANGC" check --effects "$TMPD/eff.wg")"
+echo "$EFF_TXT" | grep -q "pure_top	pure"
+echo "$EFF_TXT" | grep -q "impure_top	Fs"
+echo "$EFF_TXT" | grep -q "main	Stdio"
+EFF_JSON="$("$WANGC" check --effects --json "$TMPD/eff.wg")"
+echo "$EFF_JSON" | grep -q '"name":"pure_top","pure":true'
+echo "$EFF_JSON" | grep -q '"name":"impure_top","pure":false,"effects":\["Fs"\]'
+
+# 3. Content-addressed build cache (--cache)
+"$WANGC" build --cache "$TMPD/eff.wg" -o "$TMPD/c1"
+"$WANGC" build --cache "$TMPD/eff.wg" -o "$TMPD/c2"
+test "$("$TMPD/c2")" = "2"
+
+# 4. Built-in bench harness & diagnostic explainer
+BENCH_JSON="$("$WANGC" bench --warmup=1 --runs=3 --json "$TMPD/eff.wg")"
+echo "$BENCH_JSON" | grep -q '"median_ms":'
+echo "$BENCH_JSON" | grep -q '"binary_bytes":'
+"$WANGC" explain W0303 | grep -q "W0303"
+
+echo "DEEP_SUITE_ALL_PASS"

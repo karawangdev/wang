@@ -1,0 +1,53 @@
+// tests/bytes_v2_test.wg — Regression test for compact binary buffer kit (bytes_* v2)
+// Tests: bytes_new, len, get, set, fill, copy (overlap-safe), find, eq,
+// u32_le/set_u32_le, u64_le/set_u64_le, from_str, to_str.
+
+fn main() {
+    let b = bytes_new(32)
+    assert(bytes_len(b) == 32, "bytes_len")
+    bytes_fill(b, 65, 8)
+    assert(bytes_get(b, 0) == 65, "fill[0]")
+    assert(bytes_get(b, 7) == 65, "fill[7]")
+    assert(bytes_get(b, 8) == 0, "fill[8]")
+
+    bytes_set(b, 2, 66)
+    bytes_set(b, 5, 67)
+    assert(bytes_find(b, 66, 0) == 2, "find hit")
+    assert(bytes_find(b, 66, 3) == -1, "find miss after start")
+    assert(bytes_find(b, 99, 0) == -1, "find miss")
+    assert(bytes_find(b, 67, 0) == 5, "find C")
+
+    // Overlap-safe memmove forward and backward
+    bytes_copy(b, 4, b, 0, 4)
+    assert(bytes_get(b, 6) == 66, "copy overlap fwd")
+    bytes_copy(b, 1, b, 4, 4)
+    assert(bytes_get(b, 3) == 66, "copy overlap bwd")
+
+    // Unaligned-safe LE u32 / u64 round-trip
+    bytes_set_u32_le(b, 13, 305419896)
+    assert(bytes_u32_le(b, 13) == 305419896, "u32_le roundtrip")
+    assert(bytes_get(b, 13) == 120, "u32_le byte0")
+    assert(bytes_get(b, 16) == 18, "u32_le byte3")
+
+    bytes_set_u64_le(b, 19, 123456789012345)
+    assert(bytes_u64_le(b, 19) == 123456789012345, "u64_le roundtrip")
+
+    // Out-of-bounds safety
+    assert(bytes_get(b, -1) == 0, "oob neg get")
+    assert(bytes_get(b, 999) == 0, "oob hi get")
+    assert(bytes_u32_le(b, 30) == 0, "oob u32")
+    assert(bytes_u64_le(b, 28) == 0, "oob u64")
+
+    // String conversions and equality
+    let c = bytes_from_str("wang-bytes")
+    assert(bytes_len(c) == 10, "from_str len")
+    assert(bytes_to_str(c, 4) == "wang", "to_str prefix")
+    assert(bytes_to_str(c, 99) == "wang-bytes", "to_str clamp")
+    let d = bytes_from_str("wang-bytes")
+    assert(bytes_eq(c, d, 10), "bytes_eq true")
+    bytes_set(d, 9, 33)
+    assert(!bytes_eq(c, d, 10), "bytes_eq false")
+    assert(bytes_eq(c, d, 9), "bytes_eq prefix")
+
+    print("BYTES_V2_TEST_ALL_PASS")
+}
