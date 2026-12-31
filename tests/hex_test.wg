@@ -1,0 +1,32 @@
+// tests/hex_test.wg — Verification suite for std/hex.wg (all targets incl. WASM/WASI)
+import "../std/hex.wg"
+
+fn main() {
+    assert(hex_encode("") == "", "enc empty")
+    assert(hex_encode("Wang") == "57616e67", "enc Wang")
+    assert(hex_decode("") == "", "dec empty")
+    assert(hex_decode("57616e67") == "Wang", "dec lower")
+    assert(hex_decode("57616E67") == "Wang", "dec upper")
+    assert(hex_decode("576") == "", "dec odd fail")
+    assert(hex_decode("57zz") == "", "dec bad fail")
+
+    assert(hex_is_valid(""), "valid empty")
+    assert(hex_is_valid("deadBEEF"), "valid ok")
+    assert(!hex_is_valid("abc"), "valid odd")
+    assert(!hex_is_valid("zz"), "valid bad")
+
+    let b = bytes_new(4)
+    bytes_set(b, 0, 0)
+    bytes_set(b, 1, 15)
+    bytes_set(b, 2, 160)
+    bytes_set(b, 3, 255)
+    assert(hex_bytes_encode(b, 4) == "000fa0ff", "bytes enc")
+
+    let d = hex_bytes_decode("000FA0ff")
+    assert(d >= 0, "bytes dec ok")
+    assert(bytes_get(d, 0) == 0 && bytes_get(d, 1) == 15 && bytes_get(d, 2) == 160 && bytes_get(d, 3) == 255, "bytes dec vals")
+    assert(hex_bytes_decode("0") == -1, "bytes dec odd")
+    assert(hex_bytes_decode("0g") == -1, "bytes dec bad")
+
+    print("HEX_TEST_ALL_PASS")
+}

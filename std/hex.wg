@@ -1,0 +1,78 @@
+// std/hex.wg — Pure-Wang zero-syscall hexadecimal codec (all 8 targets incl. WASM/WASI).
+
+fn _hex_digit(n: i64) -> str {
+    let lut = "0123456789abcdef"
+    return str_sub(lut, n & 15, (n & 15) + 1)
+}
+
+fn _hex_nibble(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    return -1
+}
+
+fn hex_is_valid(s: str) -> bool {
+    let n = str_len(s)
+    if (n % 2) != 0 { return false }
+    var i: i64 = 0
+    while i < n {
+        if _hex_nibble(str_byte(s, i)) < 0 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn hex_encode(s: str) -> str {
+    let n = str_len(s)
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let b = str_byte(s, i) & 255
+        out = out + _hex_digit(b >> 4) + _hex_digit(b & 15)
+        i = i + 1
+    }
+    return out
+}
+
+fn hex_decode(s: str) -> str {
+    let n = str_len(s)
+    if (n % 2) != 0 { return "" }
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let hi = _hex_nibble(str_byte(s, i))
+        let lo = _hex_nibble(str_byte(s, i + 1))
+        if hi < 0 || lo < 0 { return "" }
+        out = out + chr((hi << 4) | lo)
+        i = i + 2
+    }
+    return out
+}
+
+fn hex_bytes_encode(buf: i64, n: i64) -> str {
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let b = bytes_get(buf, i) & 255
+        out = out + _hex_digit(b >> 4) + _hex_digit(b & 15)
+        i = i + 1
+    }
+    return out
+}
+
+// Returns a newly allocated bytes buffer, or -1 on odd/invalid hex input.
+fn hex_bytes_decode(s: str) -> i64 {
+    let n = str_len(s)
+    if (n % 2) != 0 { return -1 }
+    let out = bytes_new(n / 2)
+    var i: i64 = 0
+    while i < n {
+        let hi = _hex_nibble(str_byte(s, i))
+        let lo = _hex_nibble(str_byte(s, i + 1))
+        if hi < 0 || lo < 0 { return -1 }
+        bytes_set(out, i / 2, (hi << 4) | lo)
+        i = i + 2
+    }
+    return out
+}
