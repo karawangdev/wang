@@ -1,5 +1,8 @@
 // wenv - Pure Wang .env vs .env.example linter for CI
+// Reuses std/color.wg (NO_COLOR/TTY-aware).
 // Usage: wenv [.env] [--example .env.example] [--json]
+
+import "../std/color.wg"
 
 fn parse_key(line: str) -> str {
     var t = line |> str_trim
@@ -36,6 +39,7 @@ fn main() {
     }
     let example_path = arg_val("--example", ".env.example")
     let as_json = arg_has("--json")
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
 
     if !fs_exists(env_path) {
         eprint(f"wenv: missing env file: {env_path}")
@@ -79,13 +83,13 @@ fn main() {
         print("{\"ok\":" + ok_str + ",\"missing\":[" + str_join(m_json, ",") + "],\"duplicates\":[" + str_join(d_json, ",") + "]}")
     } else {
         for k in missing {
-            eprint(f"missing: {k}")
+            eprint(color_opt(use_col, color_red_code(), "missing:") + f" {k}")
         }
         for k in dupes {
-            eprint(f"duplicate: {k}")
+            eprint(color_opt(use_col, color_yellow_code(), "duplicate:") + f" {k}")
         }
         if ok {
-            print(f"OK: {env_path} matches {example_path} ({map_len(ex_keys)} keys)")
+            print(color_opt(use_col, color_green_code(), "OK:") + f" {env_path} matches {example_path} ({map_len(ex_keys)} keys)")
         }
     }
     if !ok {

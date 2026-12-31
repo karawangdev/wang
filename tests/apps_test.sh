@@ -80,6 +80,27 @@ grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$TMP/site_out/hello.html" || { 
 grep -q 'https://example.com/hello.html' "$TMP/site_out/sitemap.xml" || { echo "FAIL wang_site sitemap missing URL" >&2; exit 1; }
 echo "[PASS] apps/wang_site"
 
+# 2b. Daily-driver CLI smoke (wfind, wtask, wtodo, wenv, wstat)
+mkdir -p "$TMP/cli/sub"
+printf 'alpha\n' > "$TMP/cli/one.wg"
+printf 'beta\n' > "$TMP/cli/two.txt"
+printf '// TODO: check glob\n' > "$TMP/cli/sub/three.wg"
+build_bin examples/wfind.wg "$TMP/wfind"
+test "$("$TMP/wfind" "$TMP/cli" --glob '**/*.wg' --sort | wc -l | tr -d ' ')" = "2" || { echo "FAIL wfind --glob" >&2; exit 1; }
+build_bin examples/wtask.wg "$TMP/wtask"
+printf 'ping: echo CLI_TASK_OK\n' > "$TMP/cli/tasks.txt"
+"$TMP/wtask" ping --file "$TMP/cli/tasks.txt" | grep -q "OK: ping (" || { echo "FAIL wtask" >&2; exit 1; }
+build_bin examples/wtodo.wg "$TMP/wtodo"
+"$TMP/wtodo" "$TMP/cli" --glob '**/*.wg' --json | grep -q '"tag":"TODO"' || { echo "FAIL wtodo --glob --json" >&2; exit 1; }
+build_bin examples/wenv.wg "$TMP/wenv"
+printf 'PORT=8080\nHOST=localhost\n' > "$TMP/cli/.env"
+printf 'PORT=\nHOST=\n' > "$TMP/cli/.env.example"
+"$TMP/wenv" "$TMP/cli/.env" --example "$TMP/cli/.env.example" --json | grep -q '"ok":true' || { echo "FAIL wenv" >&2; exit 1; }
+build_bin examples/wstat.wg "$TMP/wstat"
+printf 'foo\tbar  foo\nbaz\n' > "$TMP/cli/stat.txt"
+"$TMP/wstat" "$TMP/cli/stat.txt" --top 2 | grep -q "words=4" || { echo "FAIL wstat words=4" >&2; exit 1; }
+echo "[PASS] examples/w* daily CLIs (wfind/wtask/wtodo/wenv/wstat)"
+
 # 3. Check SQLite3 availability for sqlite_test & notes_api
 if ! printf '#include <sqlite3.h>\nint main(void){return 0;}\n' | cc -x c - -lsqlite3 -o "$TMP/sq_chk" >/dev/null 2>&1; then
     echo "[SKIP] sqlite_test & apps/notes_api (libsqlite3-dev not installed)"

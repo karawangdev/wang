@@ -1,9 +1,9 @@
 // wstat - Pure Wang text statistics & top-N word frequency with ASCII bar chart
+// Reuses std/str.wg (str_words) and std/color.wg (NO_COLOR/TTY-aware).
 // Usage: wstat [file] [--top N]
 
-fn is_sep(ch: str) -> bool {
-    ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "," || ch == "." || ch == ";" || ch == ":" || ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "\"" || ch == "'"
-}
+import "../std/str.wg"
+import "../std/color.wg"
 
 fn main() {
     let pos = args_pos()
@@ -34,19 +34,16 @@ fn main() {
     let counts = map_new()
     var n_words = 0
 
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     for line in lines {
         let lower = line |> str_lower |> str_trim
         if lower == "" {
             continue
         }
-        let tokens = str_split(lower, " ")
+        let tokens = str_words(lower)
         for tok in tokens {
-            let w = tok |> str_trim
-            if w == "" {
-                continue
-            }
             n_words += 1
-            let _c = map_inc(counts, w)
+            let _c = map_inc(counts, tok)
         }
     }
 
@@ -94,7 +91,7 @@ fn main() {
             bar += "#"
             j += 1
         }
-        print(f"  {bv}  {bar}  {bk}")
+        print(f"  {bv}  " + color_opt(use_col, color_cyan_code(), bar) + f"  {bk}")
         rank += 1
     }
 }
