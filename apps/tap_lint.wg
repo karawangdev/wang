@@ -1,0 +1,175 @@
+// apps/tap_lint.wg — Pure-Wang CLI validator & bump-preview helper for homebrew-tap / krwg-tap formulas.
+// Reuses std/regex.wg, std/semver.wg, and std/diff.wg.
+//
+// Usage:
+//   tap_lint <FormulaDir|file.rb> [--json]
+//   tap_lint --bump <file.rb> <new_ver> <new_sha256>
+
+import "../std/regex.wg"
+import "../std/semver.wg"
+import "../std/diff.wg"
+
+fn _tl_extract_quoted(src: str, key: str) -> str {
+    let lines = str_split(src, "\n")
+    var i: i64 = 0
+    while i < len(lines) {
+        let tr = str_trim(lines[i])
+        if str_starts_with(tr, key + " ") {
+            let q1 = str_index_of(tr, "\"")
+            if q1 >= 0 {
+                let rest = str_sub(tr, q1 + 1, str_len(tr))
+                let q2 = str_index_of(rest, "\"")
+                if q2 >= 0 { return str_sub(rest, 0, q2) }
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn _tl_extract_ver(url: str) -> str {
+    let m = regex_find("v[0-9]+\\.[0-9]+\\.[0-9]+", url)
+    if str_len(m) > 1 { return str_sub(m, 1, str_len(m)) }
+    return ""
+}
+
+fn _tl_is_sha256(s: str) -> bool {
+    if str_len(s) != 64 { return false }
+    var i: i64 = 0
+    while i < 64 {
+        let c = str_byte(s, i)
+        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn _tl_check_file(fp: str, as_json: bool) -> i64 {
+    let src = fs_read(fp)
+    var errs: [str] = []
+    let bn = path_base(fp)
+    if !regex_match("class [A-Z][A-Za-z0-9]* < Formula", src) {
+        push(errs, "missing 'class <Name> < Formula'")
+    }
+    let desc = _tl_extract_quoted(src, "desc")
+    let home = _tl_extract_quoted(src, "homepage")
+    let url = _tl_extract_quoted(src, "url")
+    let sha = _tl_extract_quoted(src, "sha256")
+    let lic = _tl_extract_quoted(src, "license")
+    let ver = _tl_extract_ver(url)
+
+    if str_len(desc) == 0 { push(errs, "missing desc") }
+    if !str_starts_with(home, "https://") { push(errs, "homepage must use https://") }
+    if !str_starts_with(url, "https://") { push(errs, "url must use https://") }
+    if !_tl_is_sha256(sha) { push(errs, "invalid sha256 (expected 64 lowercase hex)") }
+    if str_len(lic) == 0 { push(errs, "missing license") }
+    if !str_contains(src, "def install") { push(errs, "missing 'def install' block") }
+    if !str_contains(src, "test do") { push(errs, "missing 'test do' block") }
+    if str_len(ver) > 0 && str_contains(src, "assert_match") && !str_contains(src, ver) {
+        // Only flag if test block mentions a different explicit semver
+        let tpos = str_index_of(src, "test do")
+        if tpos >= 0 {
+            let tbody = str_sub(src, tpos, str_len(src))
+            let tver = regex_find("[0-9]+\\.[0-9]+\\.[0-9]+", tbody)
+            if str_len(tver) > 0 && semver_cmp(tver, ver) != 0 {
+                push(errs, "test version " + tver + " != url version " + ver)
+            }
+        }
+    }
+
+    if as_json {
+        var je: [str] = []
+        var ei: i64 = 0
+        while ei < len(errs) {
+            push(je, json_quote(errs[ei]))
+            ei = ei + 1
+        }
+        var ok_s = "false"
+        if len(errs) == 0 { ok_s = "true" }
+        print("{\"formula\":" + json_quote(bn) + ",\"version\":" + json_quote(ver) + ",\"ok\":" + ok_s + ",\"errors\":[" + str_join(je, ",") + "]}")
+    } else {
+        var vstr = ""
+        if str_len(ver) > 0 { vstr = "@" + ver }
+        if len(errs) == 0 {
+            print("OK    " + bn + vstr + " (sha256:" + str_sub(sha, 0, 12) + "...)")
+        } else {
+            print("FAIL  " + bn + vstr + ": " + str_join(errs, "; "))
+        }
+    }
+    if len(errs) > 0 { return 1 }
+    return 0
+}
+
+fn _tl_bump_preview(fp: str, new_ver: str, new_sha: str) -> i64 {
+    if !fs_exists(fp) {
+        eprint("tap_lint: file not found: " + fp)
+        return 1
+    }
+    if !_tl_is_sha256(new_sha) {
+        eprint("tap_lint: invalid new sha256 (expected 64 lowercase hex)")
+        return 1
+    }
+    let orig = fs_read(fp)
+    let url = _tl_extract_quoted(orig, "url")
+    let old_ver = _tl_extract_ver(url)
+    let old_sha = _tl_extract_quoted(orig, "sha256")
+    if str_len(old_ver) == 0 || str_len(old_sha) == 0 {
+        eprint("tap_lint: could not locate existing version/sha256 in " + fp)
+        return 1
+    }
+    var updated = str_replace(orig, old_ver, new_ver)
+    updated = str_replace(updated, old_sha, new_sha)
+    print(diff_unified(orig, updated, "a/" + path_base(fp), "b/" + path_base(fp)))
+    return 0
+}
+
+fn main() -> i64 {
+    if arg_has("--bump") {
+        let pos = args_pos()
+        if len(pos) < 3 {
+            eprint("usage: tap_lint --bump <file.rb> <new_ver> <new_sha256>")
+            return 1
+        }
+        return _tl_bump_preview(pos[0], pos[1], pos[2])
+    }
+    let as_json = arg_has("--json")
+    let pos = args_pos()
+    if len(pos) < 1 {
+        eprint("usage: tap_lint <FormulaDir|file.rb> [--json]")
+        return 1
+    }
+    let target = pos[0]
+    if !fs_exists(target) {
+        eprint("tap_lint: path not found: " + target)
+        return 1
+    }
+    var files: [str] = []
+    if str_ends_with(target, ".rb") {
+        push(files, target)
+    } else {
+        let all = sort_str(fs_find_files(target))
+        var i: i64 = 0
+        while i < len(all) {
+            if str_ends_with(all[i], ".rb") { push(files, all[i]) }
+            i = i + 1
+        }
+    }
+    if len(files) == 0 {
+        eprint("tap_lint: no .rb formulas found in " + target)
+        return 1
+    }
+    var fails: i64 = 0
+    var fi: i64 = 0
+    while fi < len(files) {
+        fails = fails + _tl_check_file(files[fi], as_json)
+        fi = fi + 1
+    }
+    if !as_json {
+        print("---")
+        print("Checked " + i64_to_str(len(files)) + " formula(s), " + i64_to_str(fails) + " failed")
+    }
+    if fails > 0 { return 1 }
+    return 0
+}
