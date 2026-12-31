@@ -120,4 +120,23 @@ jobs:
           /tmp/wang_ir /tmp/wasm_smoke.wg --target=wasm -o /tmp/wasm_smoke.wasm >/dev/null
           GOT=$(run_wasm /tmp/wasm_smoke.wasm | tr '\n' ',')
           test "$GOT" = "512,6,10,z,7,ok," || { echo "FAIL wasm_smoke: $GOT" >&2; exit 1; }
+          /tmp/wang_ir tests/bytes_v2_test.wg --target=wasm -o /tmp/bv4.wasm >/dev/null
+          test "$(run_wasm /tmp/bv4.wasm | tr '\n' ',')" = "BYTES_V2_TEST_ALL_PASS," || { echo "FAIL wasm bytes_v2_test" >&2; exit 1; }
+          /tmp/wang_ir tests/math_test.wg --target=wasm -o /tmp/math.wasm >/dev/null
+          test "$(run_wasm /tmp/math.wasm | tr '\n' ',')" = "MATH_TEST_ALL_PASS," || { echo "FAIL wasm math_test" >&2; exit 1; }
+          cat <<'EOF' > /tmp/jp_wasm.wg
+          fn main() -> i64 {
+              let d = jparse("{\"a\":1,\"a\":9,\"arr\":[{\"k\":\"ok\",\"n\":-42}]}")
+              assert(jok(d), "ok")
+              assert(ji64(d, jpath(d, "a")) == 9, "dup key")
+              assert(jstr(d, jpath(d, "arr.0.k")) == "ok", "arr.0.k")
+              assert(ji64(d, jpath(d, "arr.0.n")) == -42, "arr.0.n")
+              assert(!jok(jparse("{\"a\":01}")), "leading zero")
+              assert(!jok(jparse("\"\\uDE00\"")), "lone surrogate")
+              print("JP_WASM_ALL_PASS")
+              return 0
+          }
+          EOF
+          /tmp/wang_ir /tmp/jp_wasm.wg --target=wasm -o /tmp/jp_wasm.wasm >/dev/null
+          test "$(run_wasm /tmp/jp_wasm.wasm | tr '\n' ',')" = "JP_WASM_ALL_PASS," || { echo "FAIL wasm jparse" >&2; exit 1; }
           echo "Fast WASM parity smoke: PASS"
