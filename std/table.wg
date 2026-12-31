@@ -1,0 +1,84 @@
+// std/table.wg — Pure-Wang zero-syscall ASCII & Markdown table formatter (reuses std/str.wg).
+import "./str.wg"
+
+fn _tbl_row_split(line: str) -> [str] {
+    return str_split(line, "\t")
+}
+
+fn _tbl_col_widths(header: str, body: str) -> [i64] {
+    let hcols = _tbl_row_split(header)
+    let ncols = len(hcols)
+    var widths: [i64] = []
+    var c: i64 = 0
+    while c < ncols {
+        push(widths, str_len(hcols[c]))
+        c = c + 1
+    }
+    let rows = str_lines(body)
+    var r: i64 = 0
+    while r < len(rows) {
+        let cols = _tbl_row_split(rows[r])
+        c = 0
+        while c < ncols && c < len(cols) {
+            let l = str_len(cols[c])
+            if l > widths[c] { widths[c] = l }
+            c = c + 1
+        }
+        r = r + 1
+    }
+    return widths
+}
+
+fn _tbl_line(widths: [i64], sep: str, fill: str) -> str {
+    var out = sep
+    var c: i64 = 0
+    while c < len(widths) {
+        var seg = ""
+        let target = widths[c] + 2
+        while str_len(seg) < target { seg = seg + fill }
+        out = out + seg + sep
+        c = c + 1
+    }
+    return out
+}
+
+fn _tbl_fmt_row(cols: [str], widths: [i64], sep: str) -> str {
+    var out = sep
+    var c: i64 = 0
+    while c < len(widths) {
+        var cell = ""
+        if c < len(cols) { cell = cols[c] }
+        out = out + " " + str_pad_right(cell, widths[c], " ") + " " + sep
+        c = c + 1
+    }
+    return out
+}
+
+// Render TSV header + body as a bordered ASCII table.
+fn table_ascii(header: str, body: str) -> str {
+    if str_len(header) == 0 { return "" }
+    let widths = _tbl_col_widths(header, body)
+    let border = _tbl_line(widths, "+", "-")
+    var out = border + "\n" + _tbl_fmt_row(_tbl_row_split(header), widths, "|") + "\n" + border
+    let rows = str_lines(body)
+    var r: i64 = 0
+    while r < len(rows) {
+        out = out + "\n" + _tbl_fmt_row(_tbl_row_split(rows[r]), widths, "|")
+        r = r + 1
+    }
+    return out + "\n" + border
+}
+
+// Render TSV header + body as a GitHub-Flavored Markdown table.
+fn table_markdown(header: str, body: str) -> str {
+    if str_len(header) == 0 { return "" }
+    let widths = _tbl_col_widths(header, body)
+    var out = _tbl_fmt_row(_tbl_row_split(header), widths, "|") + "\n" + _tbl_line(widths, "|", "-")
+    let rows = str_lines(body)
+    var r: i64 = 0
+    while r < len(rows) {
+        out = out + "\n" + _tbl_fmt_row(_tbl_row_split(rows[r]), widths, "|")
+        r = r + 1
+    }
+    return out
+}

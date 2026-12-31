@@ -1,4 +1,4 @@
-# Wang (.wg) v0.1.169 — AI Reference
+# Wang (.wg) v0.1.170 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -48,8 +48,8 @@
 - JSON: `jparse(src)->i64`, `jparse_file(path)->i64`, `jok(d)->bool`, `jerr(d)->str`, `jroot(d)->i64`, `jkind(d, id)->i64`, `jlen(d, id)->i64`, `jat(d, id, i)->i64`, `jget(d, id, key)->i64`, `jkey(d, id, i)->str`, `ji64(d, id)->i64`, `jbool(d, id)->bool`, `jstr(d, id)->str`, `jpath(d, "a.0.b")->i64` (native flat-tape RFC-8259, full 3-backend parity `wangc`/`wang_ir` ARM64/`--target=c`); `std/json.wg`: `json_parse`, `json_stringify`, `json_path`, `json_sum_field_i64`; builtin: `json_get(json, key)->str`, `json_escape(str)->str`, `json_quote(str)->str`
 - Search: `wgrep_file(path, pat)->i64`, `wgrep_dir(dir, pat)->i64`, `wgrep_auto(target, pat)->i64`
 
-## Stdlib (`std/*.wg`, 28 modules)
-- Format/Data: `json.wg` (`json_parse`, `json_stringify`, `json_path`, `json_sum_field_i64`), `csv.wg` (`csv_parse`, `csv_rows`, `csv_cols`, `csv_cell`, `csv_stringify`), `toml.wg` (`toml_parse`, `toml_get_str`, `toml_get_i64`, `toml_get_bool`), `dotenv.wg` (`dotenv_parse`, `dotenv_get`), `markdown.wg` (`md_to_html`), `template.wg` (`tpl_escape_html`, `tpl_render`)
+## Stdlib (`std/*.wg`, 29 modules)
+- Format/Data: `json.wg` (`json_parse`, `json_stringify`, `json_path`, `json_sum_field_i64`), `csv.wg` (`csv_parse`, `csv_rows`, `csv_cols`, `csv_cell`, `csv_stringify`), `toml.wg` (`toml_parse`, `toml_get_str`, `toml_get_i64`, `toml_get_bool`), `dotenv.wg` (`dotenv_parse`, `dotenv_get`), `markdown.wg` (`md_to_html`), `table.wg` (`table_ascii`, `table_markdown`), `template.wg` (`tpl_escape_html`, `tpl_render`)
 - Web/Net: `http.wg` (`http_client_get`, `http_client_post`, `http_status`, `http_header`, `http_body`), `http_server.wg` (`http_read_request`, `http_route_match`, `http_route_param`, `http_resp_json`, `http_resp_text`, `http_resp_html`, `http_query_get`, `http_mime_type`), `http_tls.wg` (`https_get_raw`, `https_post_raw`, `wangc` only), `cookie.wg` (`cookie_get`, `cookie_set_header`, `cookie_session_header`), `url.wg` (`url_encode`, `url_decode`, `url_query_parse`), `dns.wg` (`dns_build_query_hex`, `dns_parse_a_hex`)
 - Crypto/Auth/ID: `sha256.wg` (`sha256_hex`, `sha256_bytes_hex`), `hmac.wg` (`hmac_sha256_hex`, `hmac_sha256_bytes`, `hmac_const_eq`), `jwt.wg` (`jwt_sign_hs256`, `jwt_verify_hs256`), `rand.wg` (`rand_u64`, `rand_range`, `rand_hex`, `rand_token`, `rng_new`, `rng_next`, `rng_range`), `uuid.wg` (`uuid_v4`, `uuid_v4_from_bytes`, `uuid_v4_seeded`, `uuid_is_valid`)
 - Text/Codec: `str.wg` (`str_is_blank`, `str_is_digit`, `str_is_alpha`, `str_is_hex`, `str_strip_prefix`, `str_strip_suffix`, `str_pad_left`, `str_pad_right`, `str_truncate`, `str_count`, `str_reverse`, `str_lines`, `str_words`), `base64.wg` (`base64_encode`, `base64_decode`, `base64_url_encode`, `base64_url_decode`), `regex.wg` (`regex_compile`, `regex_match`, `regex_full_match`, `regex_find`, `regex_replace`, `regex_split`), `diff.wg` (`diff_unified`)

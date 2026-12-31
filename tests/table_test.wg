@@ -1,0 +1,19 @@
+// tests/table_test.wg — Verification suite for std/table.wg (reuses std/str.wg, all targets)
+import "../std/table.wg"
+
+fn main() {
+    let hdr = "Name\tScore"
+    let body = "Wang\t100\nKara\t98"
+    let asc = table_ascii(hdr, body)
+    let exp_asc = "+------+-------+\n| Name | Score |\n+------+-------+\n| Wang | 100   |\n| Kara | 98    |\n+------+-------+"
+    assert(asc == exp_asc, "ascii mismatch")
+
+    let md = table_markdown(hdr, body)
+    let exp_md = "| Name | Score |\n|------|-------|\n| Wang | 100   |\n| Kara | 98    |"
+    assert(md == exp_md, "markdown mismatch")
+
+    assert(table_ascii("", body) == "", "empty header ascii")
+    assert(table_markdown("", body) == "", "empty header md")
+
+    print("TABLE_TEST_ALL_PASS")
+}

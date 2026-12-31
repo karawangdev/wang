@@ -2455,4 +2455,11 @@ GOT_AR=$("$TMPD/atest_arm64")
 echo "$GOT_AR" | grep -q "^ARENA_SCOPE_100K_FLAT_PASS" || fail "arena_test arm64 got [$GOT_AR]"
 ok
 
+# v0.1.170: opt_arena_reset_fn def_alloc soundness lock (string-accumulating loops via std/str.wg & std/table.wg)
+"$WANG_IR" "$REPO_ROOT/tests/table_test.wg" -o "$TMPD/tbl_arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/tbl_arm64" >/dev/null 2>&1 || true
+GOT_TB=$("$TMPD/tbl_arm64")
+echo "$GOT_TB" | grep -q "^TABLE_TEST_ALL_PASS" || fail "table_test arm64 got [$GOT_TB]"
+ok
+
 echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + std_regex_nfa + net_tcp_http + arena_scope + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."
