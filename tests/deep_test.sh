@@ -76,5 +76,7 @@ EOF
 test "$(echo "$("$TMPD/wrand" uuid 2)" | wc -l | tr -d ' ')" = "2"
 test "$(echo "$("$TMPD/wrand" hex 16)" | wc -c | tr -d ' ')" = "33"
 test "$(echo "$("$TMPD/wrand" token 24)" | wc -c | tr -d ' ')" = "33"
+RV="$("$TMPD/wrand" int -50 -10)"
+test "$RV" -ge -50 && test "$RV" -lt -10
 
 echo "DEEP_SUITE_ALL_PASS"

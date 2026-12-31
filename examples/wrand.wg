@@ -46,12 +46,29 @@ fn main() {
         return
     }
     if sub == "int" {
-        if len(pos) < 3 || !str_is_i64(pos[1]) || !str_is_i64(pos[2]) {
+        var lo_s = ""
+        var hi_s = ""
+        let ac = args_count()
+        var ai: i64 = 1
+        var saw_int = false
+        while ai < ac {
+            let av = arg(ai)
+            if !saw_int {
+                if av == "int" { saw_int = true }
+            } else if lo_s == "" {
+                lo_s = av
+            } else if hi_s == "" {
+                hi_s = av
+                break
+            }
+            ai = ai + 1
+        }
+        if lo_s == "" || hi_s == "" || !str_is_i64(lo_s) || !str_is_i64(hi_s) {
             eprint("usage: wrand int <lo> <hi>")
             os_exit(1)
         }
-        let lo = str_to_i64(pos[1])
-        let hi = str_to_i64(pos[2])
+        let lo = str_to_i64(lo_s)
+        let hi = str_to_i64(hi_s)
         print(i64_to_str(rand_range(lo, hi)))
         return
     }
