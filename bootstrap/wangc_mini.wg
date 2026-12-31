@@ -173,7 +173,7 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "chr" || name == "net_udp_query_hex" || name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "fs_temp_path" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday" || name == "jerr" || name == "jkey" || name == "jstr" || name == "bytes_to_str"
+    return name == "chr" || name == "net_udp_query_hex" || name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "fs_temp_path" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "proc_exec" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday" || name == "jerr" || name == "jkey" || name == "jstr" || name == "bytes_to_str"
 }
 
 fn is_bool_builtin(name: str) -> bool {
@@ -236,6 +236,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "args_pos" { return "wg_args_pos" }
     if name == "proc_run" { return "wgs_proc_run" }
     if name == "proc_capture" { return "wgs_proc_capture" }
+    if name == "proc_exec" { return "wgs_proc_exec" }
     if name == "proc_system" { return "wgs_proc_system" }
     if name == "shell_quote" { return "wgs_shell_quote" }
     if name == "http_get" { return "wgs_http_get" }
@@ -1309,6 +1310,8 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
                     let cn = str_trim(str_sub(ex_raw, 0, lp))
                     if is_str_builtin(cn) {
                         ex_ty = "str"
+                    } else if is_bool_builtin(cn) {
+                        ex_ty = "bool"
                     } else {
                         ex_ty = lookup_str_map(fn_names, fn_rets, cn, "i64")
                     }
@@ -1318,6 +1321,7 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
                         let an = str_trim(str_sub(ex_raw, 0, lb))
                         let at = lookup_str_map(sym_names, sym_tys, an, "")
                         if at == "[str]" { ex_ty = "str" }
+                        else if at == "[bool]" { ex_ty = "bool" }
                     } else {
                         ex_ty = lookup_str_map(sym_names, sym_tys, ex_raw, "i64")
                     }
@@ -1363,6 +1367,10 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
             }
             if ex_ty == "str" {
                 push(parts, c_ex)
+            } else if ex_ty == "f64" {
+                push(parts, "wgs_f64_to_str(" + c_ex + ")")
+            } else if ex_ty == "bool" {
+                push(parts, "((" + c_ex + ") ? WG_S(\"true\") : WG_S(\"false\"))")
             } else {
                 push(parts, "wg_i64_to_str(" + c_ex + ")")
             }
@@ -3532,7 +3540,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_temp_path" || ct == "rand_bytes" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "net_poll_batch" || ct == "net_ev_create" || ct == "net_ev_add" || ct == "net_ev_del" || ct == "net_ev_wait" { u_proc = true; u_map = true }
-                            if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_listen" || ct == "net_tcp_accept" || ct == "net_tcp_set_timeout" || ct == "net_poll_fd" || ct == "net_udp_query_hex" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "proc_run" || ct == "proc_capture" || ct == "proc_exec" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_listen" || ct == "net_tcp_accept" || ct == "net_tcp_set_timeout" || ct == "net_poll_fd" || ct == "net_udp_query_hex" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
+                            if ct == "proc_exec" { u_proc = true; u_vec_str = true }
                             if ct == "arena_mark" || ct == "arena_reset" || ct == "arena_used" { u_arena_mark = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -3733,6 +3742,70 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
+            // Inline array literal [e1, e2, ...] in call argument or return
+            if tt == "[" && p > 0 && (tk_text[p - 1] == "(" || tk_text[p - 1] == "," || tk_text[p - 1] == "return") {
+                p = p + 1
+                var ia_elems: [str] = []
+                var ia_is_str = false
+                var ia_buf: [str] = []
+                var ia_ty: [str] = []
+                var ia_pd: i64 = 0
+                var ia_bd: i64 = 0
+                while p < nt {
+                    let it = tk_text[p]
+                    let ik = tk_kind[p]
+                    if it == "]" && ia_pd == 0 && ia_bd == 0 {
+                        if len(ia_buf) > 0 {
+                            push(ia_elems, str_trim(rewrite_str_expr(ia_buf, ia_ty)))
+                        }
+                        p = p + 1
+                        break
+                    }
+                    if it == "," && ia_pd == 0 && ia_bd == 0 {
+                        if len(ia_buf) > 0 {
+                            push(ia_elems, str_trim(rewrite_str_expr(ia_buf, ia_ty)))
+                        }
+                        ia_buf = empty_buf
+                        ia_ty = empty_ty
+                        p = p + 1
+                        continue
+                    }
+                    if it == "(" { ia_pd = ia_pd + 1 }
+                    else if it == ")" { ia_pd = ia_pd - 1 }
+                    else if it == "[" { ia_bd = ia_bd + 1 }
+                    else if it == "]" { ia_bd = ia_bd - 1 }
+                    var itag = "n"
+                    if ik == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                        if is_str_builtin(it) { itag = "s"; ia_is_str = true }
+                        push(ia_buf, c_fn_name(it))
+                    } else if ik == 15 {
+                        if lookup_str_map(sym_names, sym_tys, it, "") == "str" { itag = "s"; ia_is_str = true }
+                        push(ia_buf, "wg_v_" + it)
+                    } else if ik == 16 {
+                        push(ia_buf, c_num_lit(it))
+                    } else if ik == 17 {
+                        itag = "s"
+                        ia_is_str = true
+                        push(ia_buf, "WG_S(" + c_fix_hex(it) + ")")
+                    } else {
+                        push(ia_buf, it)
+                    }
+                    push(ia_ty, itag)
+                    p = p + 1
+                }
+                let ia_cnt = i64_to_str(len(ia_elems))
+                if ia_is_str {
+                    u_vec_str = true
+                    push(buf, "(WgVecStr){ (WgStr[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ", " + ia_cnt + " }")
+                } else {
+                    u_vec_i64 = true
+                    push(buf, "(WgVecI64){ (long long[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ", " + ia_cnt + " }")
+                }
+                push(buf_ty, "n")
+                need_semi = true
+                continue
+            }
+
             // Function / builtin call
             if tk == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
                 if tt == "print" { u_print_str = true }
@@ -3745,7 +3818,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_temp_path" || tt == "rand_bytes" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "net_poll_batch" || tt == "net_ev_create" || tt == "net_ev_add" || tt == "net_ev_del" || tt == "net_ev_wait" { u_proc = true; u_map = true }
-                if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_listen" || tt == "net_tcp_accept" || tt == "net_tcp_set_timeout" || tt == "net_poll_fd" || tt == "net_udp_query_hex" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
+                if tt == "proc_run" || tt == "proc_capture" || tt == "proc_exec" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_listen" || tt == "net_tcp_accept" || tt == "net_tcp_set_timeout" || tt == "net_poll_fd" || tt == "net_udp_query_hex" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
+                if tt == "proc_exec" { u_proc = true; u_vec_str = true }
                 if tt == "arena_mark" || tt == "arena_reset" || tt == "arena_used" { u_arena_mark = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
@@ -4332,7 +4406,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     if u_json {
         push(out, "static const char *wg_json_escape(const char *s) { if (!s) return \"\"; static const char *hx = \"0123456789abcdef\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 6 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else if (c < 0x20) { *q++ = '\\\\'; *q++ = 'u'; *q++ = '0'; *q++ = '0'; *q++ = hx[c >> 4]; *q++ = hx[c & 15]; } else { *q++ = (char)c; } } *q = '\\0'; return o; }")
         push(out, "static const char *wg_json_quote(const char *s) { if (!s) return \"\\\"\\\"\"; static const char *hx = \"0123456789abcdef\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 6 + 4), *q = o; *q++ = '\"'; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else if (c < 0x20) { *q++ = '\\\\'; *q++ = 'u'; *q++ = '0'; *q++ = '0'; *q++ = hx[c >> 4]; *q++ = hx[c & 15]; } else { *q++ = (char)c; } } *q++ = '\"'; *q = '\\0'; return o; }")
-        push(out, "static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; while ((p = strchr(p, '\"'))) { const char *ks = p + 1; if (strncmp(ks, key, kl) == 0 && ks[kl] == '\"') { const char *q = ks + kl + 1; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; const char *vs = q; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = ks; } return \"\"; }")
+        push(out, "static const char *wg_json_get(const char *json, const char *key) { if (!json || !key || !*key) return \"\"; size_t kl = strlen(key); const char *p = json; int depth = 0; while (*p) { if (*p == '{' || *p == '[') { depth++; p++; continue; } if (*p == '}' || *p == ']') { if (depth > 0) depth--; p++; continue; } if (*p == '\"') { const char *ks = p + 1; const char *ke = ks; while (*ke && *ke != '\"') { if (*ke == '\\\\' && ke[1]) ke++; ke++; } if (depth == 1 && (size_t)(ke - ks) == kl && strncmp(ks, key, kl) == 0) { const char *q = *ke ? ke + 1 : ke; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == ':') { q++; while (*q == ' ' || *q == '\\t' || *q == '\\r' || *q == '\\n') q++; if (*q == '\"') { q++; char *o = (char *)wg_alloc(strlen(q) + 1); size_t ol = 0; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) { q++; char c = *q; if (c == 'n') o[ol++] = '\\n'; else if (c == 'r') o[ol++] = '\\r'; else if (c == 't') o[ol++] = '\\t'; else if (c == 'b') o[ol++] = '\\b'; else if (c == 'f') o[ol++] = '\\f'; else o[ol++] = c; q++; } else o[ol++] = *q++; } o[ol] = '\\0'; return o; } if (*q == '{' || *q == '[') { char op = *q, cl = op == '{' ? '}' : ']'; int d = 1; const char *vs = q++; while (*q && d > 0) { if (*q == '\"') { q++; while (*q && *q != '\"') { if (*q == '\\\\' && q[1]) q++; q++; } if (*q) q++; continue; } if (*q == op) d++; else if (*q == cl) d--; q++; } size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } const char *vs = q; while (*q && *q != ',' && *q != '}' && *q != ']' && *q != ' ' && *q != '\\n' && *q != '\\r' && *q != '\\t') q++; size_t n = (size_t)(q - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; return o; } } p = *ke ? ke + 1 : ke; continue; } p++; } return \"\"; }")
         push(out, "static const char *wg_json_get_path(const char *json, const char *path) { if (!json || !path || !*path) return \"\"; const char *cur = json, *pp = path; while (*pp) { const char *dot = strchr(pp, '.'); size_t sl = dot ? (size_t)(dot - pp) : strlen(pp); if (sl == 0) { if (!dot) break; pp = dot + 1; continue; } while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; int is_idx = 1; for (size_t ii = 0; ii < sl; ii++) { if (pp[ii] < '0' || pp[ii] > '9') { is_idx = 0; break; } } if (*cur == '[' && is_idx) { long long idx = 0; for (size_t ii = 0; ii < sl; ii++) idx = idx * 10 + (pp[ii] - '0'); cur++; long long ci = 0; int found = 0; while (*cur) { while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; if (*cur == ']') break; const char *vs = cur; if (*cur == '\"') { cur++; while (*cur && *cur != '\"') { if (*cur == '\\\\' && cur[1]) cur++; cur++; } if (*cur) cur++; } else if (*cur == '{' || *cur == '[') { char op = *cur, cl = op == '{' ? '}' : ']'; int d = 1; cur++; while (*cur && d > 0) { if (*cur == '\"') { cur++; while (*cur && *cur != '\"') { if (*cur == '\\\\' && cur[1]) cur++; cur++; } if (*cur) cur++; continue; } if (*cur == op) d++; else if (*cur == cl) d--; cur++; } } else { while (*cur && *cur != ',' && *cur != ']') cur++; } if (ci == idx) { const char *ve = cur; if (*vs == '\"' && ve > vs + 1 && ve[-1] == '\"') { vs++; ve--; } else { while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\\t' || ve[-1] == '\\r' || ve[-1] == '\\n')) ve--; } size_t n = (size_t)(ve - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; cur = o; found = 1; break; } while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; if (*cur == ',') cur++; ci++; } if (!found) return \"\"; } else if (*cur == '{') { cur++; int found = 0; while (*cur) { while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; if (*cur == '}') break; if (*cur != '\"') return \"\"; cur++; const char *ks = cur; while (*cur && *cur != '\"') { if (*cur == '\\\\' && cur[1]) cur++; cur++; } size_t kl = (size_t)(cur - ks); if (*cur) cur++; while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; if (*cur != ':') return \"\"; cur++; while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; const char *vs = cur; if (*cur == '\"') { cur++; while (*cur && *cur != '\"') { if (*cur == '\\\\' && cur[1]) cur++; cur++; } if (*cur) cur++; } else if (*cur == '{' || *cur == '[') { char op = *cur, cl = op == '{' ? '}' : ']'; int d = 1; cur++; while (*cur && d > 0) { if (*cur == '\"') { cur++; while (*cur && *cur != '\"') { if (*cur == '\\\\' && cur[1]) cur++; cur++; } if (*cur) cur++; continue; } if (*cur == op) d++; else if (*cur == cl) d--; cur++; } } else { while (*cur && *cur != ',' && *cur != '}' && *cur != ' ' && *cur != '\\n' && *cur != '\\r' && *cur != '\\t') cur++; } if (kl == sl && strncmp(ks, pp, sl) == 0) { const char *ve = cur; if (*vs == '\"' && ve > vs + 1 && ve[-1] == '\"') { vs++; ve--; } size_t n = (size_t)(ve - vs); char *o = (char *)wg_alloc(n + 1); memcpy(o, vs, n); o[n] = '\\0'; cur = o; found = 1; break; } while (*cur == ' ' || *cur == '\\t' || *cur == '\\r' || *cur == '\\n') cur++; if (*cur == ',') cur++; } if (!found) return \"\"; } else { return \"\"; } if (!dot) break; pp = dot + 1; } return cur ? cur : \"\"; }")
         push(out, "WG_INLINE WgStr wgs_json_escape(WgStr s) { return wg_from_cstr(wg_json_escape(wg_cstr(s))); }")
         push(out, "WG_INLINE WgStr wgs_json_quote(WgStr s) { return wg_from_cstr(wg_json_quote(wg_cstr(s))); }")
@@ -4521,6 +4595,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "#include <sys/stat.h>")
         push(out, "#include <sys/time.h>")
         push(out, "#include <unistd.h>")
+        push(out, "#ifndef _WIN32")
+        push(out, "#include <sys/wait.h>")
+        push(out, "#endif")
         push(out, "static int wg_last_rc = 0;")
         push(out, "static const char *wg_proc_run(const char *c) { wg_last_rc = system(c ? c : \"\"); return \"\"; }")
         push(out, "static long long wg_proc_last_code(void) { return (long long)wg_last_rc; }")
@@ -4590,6 +4667,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE WgStr wgs_proc_run(WgStr c) { return wg_from_cstr(wg_proc_run(wg_cstr(c))); }")
         push(out, "WG_INLINE WgStr wgs_shell_quote(WgStr s) { return wg_from_cstr(wg_shell_quote(wg_cstr(s))); }")
         push(out, "WG_INLINE WgStr wgs_proc_capture(WgStr c) { return wg_from_cstr(wg_proc_capture(wg_cstr(c))); }")
+        if u_vec_str {
+            push(out, "#ifndef _WIN32")
+            push(out, "static const char *wg_proc_exec(WgVecStr args) { if (args.len <= 0) { wg_last_rc = -1; return \"\"; } int fds[2]; if (pipe(fds) != 0) { wg_last_rc = -1; return \"\"; } pid_t pid = fork(); if (pid < 0) { close(fds[0]); close(fds[1]); wg_last_rc = -1; return \"\"; } if (pid == 0) { close(fds[0]); dup2(fds[1], 1); close(fds[1]); char **av = (char **)malloc(((size_t)args.len + 1) * sizeof(char *)); if (!av) _exit(127); for (long long i = 0; i < args.len; i++) av[i] = (char *)wg_cstr(args.data[i]); av[args.len] = NULL; execvp(av[0], av); _exit(127); } close(fds[1]); size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); if (!b) { close(fds[0]); int st = 0; waitpid(pid, &st, 0); wg_last_rc = -1; return \"\"; } while (1) { if (len + 4096 + 1 > cap) { cap *= 2; b = (char *)realloc(b, cap); if (!b) break; } ssize_t r = read(fds[0], b + len, 4096); if (r <= 0) break; len += (size_t)r; } close(fds[0]); int st = 0; waitpid(pid, &st, 0); wg_last_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1; if (!b) return \"\"; while (len > 0 && (b[len - 1] == '\\n' || b[len - 1] == '\\r')) len--; b[len] = '\\0'; return b; }")
+            push(out, "WG_INLINE WgStr wgs_proc_exec(WgVecStr a) { return wg_from_cstr(wg_proc_exec(a)); }")
+            push(out, "#endif")
+        }
         push(out, "WG_INLINE WgStr wgs_http_get(WgStr u) { return wg_from_cstr(wg_http_get(wg_cstr(u))); }")
         push(out, "WG_INLINE long long wgs_proc_system(WgStr c) { return wg_proc_system(wg_cstr(c)); }")
         push(out, "WG_INLINE WgStr wgs_http_post(WgStr u, WgStr b, WgStr t) { return wg_from_cstr(wg_http_post(wg_cstr(u), wg_cstr(b), wg_cstr(t))); }")
@@ -4624,7 +4707,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static WgStr wg_str_lower(WgStr s) { if (!s.ptr || s.len == 0) return WG_EMPTY; size_t l = (size_t)s.len; char *o = (char *)wg_alloc(l + 1); for (size_t i = 0; i < l; i++) o[i] = (s.ptr[i] >= 'A' && s.ptr[i] <= 'Z') ? (char)(s.ptr[i] + 32) : s.ptr[i]; o[l] = '\\0'; return (WgStr){ o, s.len }; }")
         push(out, "static long long wg_str_index_of(WgStr s, WgStr sub) { if (sub.len == 0) return 0; if (!s.ptr || !sub.ptr || sub.len > s.len) return -1; size_t nl = (size_t)sub.len; const char *p = s.ptr, *end = s.ptr + ((size_t)s.len - nl + 1); unsigned char f = (unsigned char)sub.ptr[0]; while ((p = (const char *)memchr(p, f, (size_t)(end - p))) != NULL) { if (nl == 1 || memcmp(p + 1, sub.ptr + 1, nl - 1) == 0) return (long long)(p - s.ptr); p++; } return -1; }")
         push(out, "static WgStr wg_str_repeat(WgStr s, long long n) { if (!s.ptr || s.len == 0 || n <= 0) return WG_EMPTY; size_t l = (size_t)s.len, tot = l * (size_t)n; char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < n; i++) { memcpy(q, s.ptr, l); q += l; } *q = '\\0'; return (WgStr){ o, (long long)tot }; }")
-        push(out, "static long long wg_str_to_i64(const char *s) { return s ? (long long)strtoll(s, NULL, 10) : 0; }")
+        push(out, "static long long wg_str_to_i64(const char *s) { if (!s || !*s) return 0; char *e = NULL; long long v = (long long)strtoll(s, &e, 10); if (e == s) return 0; while (*e == ' ' || *e == '\\t' || *e == '\\n' || *e == '\\r') e++; return *e == '\\0' ? v : 0; }")
         push(out, "static bool wg_str_is_i64(const char *s) { if (!s || !*s) return false; char *e = NULL; (void)strtoll(s, &e, 10); if (e == s) return false; while (*e == ' ' || *e == '\\t' || *e == '\\n' || *e == '\\r') e++; return *e == '\\0'; }")
         push(out, "static bool wg_str_is_f64(const char *s) { if (!s || !*s) return false; while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++; if (!*s) return false; if (*s == '+' || *s == '-') s++; int d = 0, dot = 0; while (*s) { if (*s >= '0' && *s <= '9') { d = 1; s++; } else if (*s == '.' && !dot) { dot = 1; s++; } else if ((*s == 'e' || *s == 'E') && d) { s++; if (*s == '+' || *s == '-') s++; int ed = 0; while (*s >= '0' && *s <= '9') { ed = 1; s++; } if (!ed) return false; break; } else break; } while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++; return d && *s == '\\0'; }")
         push(out, "WG_INLINE WgStr wgs_str_replace(WgStr s, WgStr f, WgStr t) { return wg_from_cstr(wg_str_replace(wg_cstr(s), wg_cstr(f), wg_cstr(t))); }")
@@ -5472,7 +5555,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.165 (pure-Wang self-hosted)")
+        print("wangc 0.1.166 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

@@ -101,4 +101,9 @@ EOF
 "$WANGC" build --strip "$TMPD/v165.wg" -o "$TMPD/v165"
 "$TMPD/v165" -- -50 -10 | grep -q "V165_ALL_PASS"
 
+# 10. v14/v16/v17 regression tests (f-string f64/bool, proc_exec no-shell, inline arrays, json_get, str_to_i64)
+"$WANGC" test examples/v14_test.wg | grep -q "Passed 5/5"
+"$WANGC" test examples/v16_test.wg | grep -q "Passed 4/4"
+"$WANGC" test examples/v17_test.wg | grep -q "Passed 3/3"
+
 echo "DEEP_SUITE_ALL_PASS"
