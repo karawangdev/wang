@@ -42,4 +42,11 @@ echo "$BENCH_JSON" | grep -q '"median_ms":'
 echo "$BENCH_JSON" | grep -q '"binary_bytes":'
 "$WANGC" explain W0303 | grep -q "W0303"
 
+# 5. Compiler correctness regressions (c_fix_hex, fn()[i], json_escape, map_del, len(expr), match arms, enum builtin payloads)
+"$WANGC" test examples/v15_test.wg | grep -q "Passed 4/4 tests."
+"$WANGC" test examples/v18_test.wg | grep -q "Passed 3/3 tests."
+"$WANGC" test examples/v20_test.wg | grep -q "Passed 3/3 tests."
+"$WANGC" build --strip examples/wjq.wg -o "$TMPD/wjq"
+test "$(echo '{"a":{"b":"ok"}}' | "$TMPD/wjq" a.b)" = "ok"
+
 echo "DEEP_SUITE_ALL_PASS"
