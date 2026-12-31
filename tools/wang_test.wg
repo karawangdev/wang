@@ -64,9 +64,16 @@ fn main() -> i64 {
     while ti < len(tests) {
         let fp = tests[ti]
         let bn = path_base(fp)
-        let bin = "/tmp/.wg_test_bin"
+        let bin = fs_temp_path("wg_test_bin")
+        let errp = fs_temp_path("wg_test_err")
+        let outp = fs_temp_path("wg_test_out")
+        let src = fs_read(fp)
+        let has_main = str_contains(src, "fn main(") || str_contains(src, "fn main (")
         let t0 = time_ms()
-        let cmd = shell_quote(wc) + " build --strip " + shell_quote(fp) + " -o " + shell_quote(bin) + " >/tmp/.wg_test_err 2>&1 && " + shell_quote(bin) + " >/tmp/.wg_test_out 2>&1"
+        var cmd = shell_quote(wc) + " test " + shell_quote(fp) + " >" + shell_quote(outp) + " 2>" + shell_quote(errp)
+        if has_main {
+            cmd = shell_quote(wc) + " build --strip " + shell_quote(fp) + " -o " + shell_quote(bin) + " >" + shell_quote(errp) + " 2>&1 && " + shell_quote(bin) + " >" + shell_quote(outp) + " 2>&1"
+        }
         let _rc = proc_run(cmd)
         let code = proc_last_code()
         let dt = time_ms() - t0
@@ -81,12 +88,14 @@ fn main() -> i64 {
             failed = failed + 1
             if !as_json {
                 print("FAIL  " + bn + " (exit=" + i64_to_str(code) + ", " + i64_to_str(dt) + " ms)")
-                if fs_exists("/tmp/.wg_test_err") {
-                    let e = str_trim(fs_read("/tmp/.wg_test_err"))
+                if fs_exists(errp) {
+                    let e = str_trim(fs_read(errp))
                     if str_len(e) > 0 { eprint("      " + e) }
                 }
             }
         }
+        let _rm1 = fs_remove(errp)
+        let _rm2 = fs_remove(outp)
         if as_json {
             var ok_s = "false"
             if ok { ok_s = "true" }
@@ -95,8 +104,6 @@ fn main() -> i64 {
         ti = ti + 1
     }
 
-    let _rm1 = fs_remove("/tmp/.wg_test_err")
-    let _rm2 = fs_remove("/tmp/.wg_test_out")
     let total_ms = time_ms() - t_all
 
     if as_json {
