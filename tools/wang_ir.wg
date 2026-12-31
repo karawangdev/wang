@@ -1291,6 +1291,16 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
     if name == "buf_set" || name == "sbuf_set" { return "__rt_vec_set" }
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
+    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" {
+        let _t_by = ir_arg_val("--target", "macos-arm64")
+        if _t_by == "macos-arm64" || _t_by == "linux-arm64" {
+            if name == "bytes_new" { return "__rt_bytes_new" }
+            if name == "bytes_get" { return "__rt_bytes_get" }
+            if name == "bytes_set" { return "__rt_bytes_set" }
+            return "__rt_bytes_len"
+        }
+        return ""
+    }
     if name == "str_split" {
         let _t_sp = ir_arg_val("--target", "macos-arm64")
         if _t_sp == "linux-x86_64" || _t_sp == "windows-x86_64" || _t_sp == "windows-arm64" { return "" }
@@ -8045,6 +8055,150 @@ fn arm_match_msr_iter(f: i64, ra: i64, pos: i64, icnt: i64, iv_n: i64, out_map: 
 
 // 4-lane scaled-IV + shared-shift ARM64 pre-loop for:
 //   while iv < lim { acc <aop>= (iv * C) <comb> (iv >> k); iv += 1 }
+// General range-check-eliminated fast loops for compact u8 byte slabs (__rt_bytes_set / __rt_bytes_get).
+// Guards once before the loop (b != 0, idx >= 0, step > 0, hi < bytes_len(b)) and falls back safely otherwise.
+fn arm64_try_bytes_loop_rce(st: i64, ir: i64, f: i64, ra: i64, lbl_refs: i64, k: i64, d: i64) -> void {
+    if map_get_or(ir, "skip_neon", 0) != 0 { return }
+    if map_get_or(lbl_refs, i64_to_str(d), 0) != 1 { return }
+    let icnt = map_get_i64(f, "icnt")
+    // Pattern 1: strided fill loop
+    //   L: CMP_LE idx, hi; JMP_Z L_exit; CALL __rt_bytes_set(b, idx, val); idx = ADD idx, step; JMP L; LABEL L_exit
+    if k + 6 < icnt && f_op(f, k + 1) == "CMP_LE" && f_op(f, k + 2) == "JMP_Z" && f_op(f, k + 3) == "CALL" && f_op(f, k + 4) == "ADD" && f_op(f, k + 5) == "JMP" && f_op(f, k + 6) == "LABEL" {
+        let idx_n = f_a(f, k + 1)
+        let hi_n = f_b(f, k + 1)
+        let l_exit = f_b(f, k + 2)
+        if f_a(f, k + 2) == f_d(f, k + 1) && f_s(f, k + 3) == "__rt_bytes_set" && f_ac(f, k + 3) == 3 && f_d(f, k + 5) == d && f_d(f, k + 6) == l_exit {
+            let b_n = f_arg(f, k + 3, 0)
+            let a_idx = f_arg(f, k + 3, 1)
+            let val_n = f_arg(f, k + 3, 2)
+            let add_d = f_d(f, k + 4)
+            let add_a = f_a(f, k + 4)
+            let step_n = f_b(f, k + 4)
+            if a_idx == idx_n && add_d == idx_n && add_a == idx_n && b_n != idx_n && hi_n != idx_n && step_n != idx_n && val_n != idx_n {
+                let _sp0 = ac_emit(st, arm_sub_sp(48))
+                let _sv0 = ac_emit(st, arm_str_slot(12, 31, 0))
+                let _sv1 = ac_emit(st, arm_str_slot(13, 31, 1))
+                ra_load_into(st, ra, idx_n, 9)
+                let _p0 = ac_emit(st, arm_str_slot(9, 31, 2))
+                ra_load_into(st, ra, hi_n, 9)
+                let _p1 = ac_emit(st, arm_str_slot(9, 31, 3))
+                ra_load_into(st, ra, b_n, 9)
+                let _p2 = ac_emit(st, arm_str_slot(9, 31, 4))
+                ra_load_into(st, ra, step_n, 9)
+                let _p3 = ac_emit(st, arm_str_slot(9, 31, 5))
+                if ra_has_c(ra, val_n) == 1 { ac_imm64(st, 13, ra_cval(ra, val_n)) }
+                else { ra_load_into(st, ra, val_n, 13) }
+                let _l0 = ac_emit(st, arm_ldr_slot(9, 31, 2))  // idx
+                let _l1 = ac_emit(st, arm_ldr_slot(10, 31, 3)) // hi
+                let _l2 = ac_emit(st, arm_ldr_slot(11, 31, 4)) // b
+                let _l3 = ac_emit(st, arm_ldr_slot(12, 31, 5)) // step
+                // Guard: b != 0 && idx >= 0 && step > 0 && idx <= hi && hi < bytes_len(b)
+                let g_nil = ac_emit(st, arm_cbz(11, 0))
+                let g_neg = ac_emit(st, arm_tbnz_63(9, 0))
+                let _g1 = ac_emit(st, arm_cmp_imm(12, 0))
+                let g_stp = ac_emit(st, arm_b_cond(13, 0)) // b.le skip
+                let _g2 = ac_emit(st, arm_cmp_reg(9, 10))
+                let g_emp = ac_emit(st, arm_b_cond(12, 0)) // b.gt skip
+                let _g3 = ac_emit(st, arm_sub_imm(14, 11, 16))
+                let _g4 = ac_emit(st, arm_ldr_slot(14, 14, 0)) // len
+                let _g5 = ac_emit(st, arm_cmp_reg(10, 14))
+                let g_oob = ac_emit(st, arm_b_cond(2, 0))  // b.hs skip
+                // 4-instruction range-check-free inner loop!
+                let lp = ac_pc(st)
+                let _f0 = ac_emit(st, arm_strb_idx(13, 11, 9))
+                let _f1 = ac_emit(st, arm_add_reg(9, 9, 12))
+                let _f2 = ac_emit(st, arm_cmp_reg(9, 10))
+                let _f3 = ac_emit(st, arm_b_cond(13, lp - ac_pc(st))) // b.le lp
+                let _st0 = ac_emit(st, arm_str_slot(9, 31, 2))
+                let g_epc = ac_pc(st)
+                ac_patch(st, g_nil, arm_cbz(11, g_epc - g_nil))
+                ac_patch(st, g_neg, arm_tbnz_63(9, g_epc - g_neg))
+                ac_patch(st, g_stp, arm_b_cond(13, g_epc - g_stp))
+                ac_patch(st, g_emp, arm_b_cond(12, g_epc - g_emp))
+                ac_patch(st, g_oob, arm_b_cond(2, g_epc - g_oob))
+                let _rs0 = ac_emit(st, arm_ldr_slot(9, 31, 2))
+                let _rs1 = ac_emit(st, arm_ldr_slot(12, 31, 0))
+                let _rs2 = ac_emit(st, arm_ldr_slot(13, 31, 1))
+                let _sp1 = ac_emit(st, arm_add_sp(48))
+                let idr = ra_dst_reg(ra, idx_n, 14)
+                if idr != 9 { let _mv = ac_emit(st, arm_mov_reg(idr, 9)) }
+                ra_store_if_spill(st, ra, idx_n, idr)
+                return
+            }
+        }
+    }
+    // Pattern 2: branchless zero-byte count loop
+    //   L: CMP_LE idx, hi; JMP_Z L_exit; CALL r = __rt_bytes_get(b, idx); CMP_EQ r, 0; JMP_Z L_skip;
+    //      CONST_I64 1; cnt = ADD cnt, 1; LABEL L_skip; CONST_I64 1; idx = ADD idx, 1; JMP L; LABEL L_exit
+    if k + 11 < icnt && f_op(f, k + 1) == "CMP_LE" && f_op(f, k + 2) == "JMP_Z" && f_op(f, k + 3) == "CALL" && f_op(f, k + 4) == "CMP_EQ" && f_op(f, k + 5) == "JMP_Z" && f_op(f, k + 6) == "CONST_I64" && f_op(f, k + 7) == "ADD" && f_op(f, k + 8) == "LABEL" && f_op(f, k + 9) == "CONST_I64" && f_op(f, k + 10) == "ADD" && f_op(f, k + 11) == "JMP" {
+        let idx_n = f_a(f, k + 1)
+        let hi_n = f_b(f, k + 1)
+        let l_exit = f_b(f, k + 2)
+        let r_n = f_d(f, k + 3)
+        let z_n = f_b(f, k + 4)
+        let l_skip = f_b(f, k + 5)
+        let cnt_n = f_d(f, k + 7)
+        if f_a(f, k + 2) == f_d(f, k + 1) && f_s(f, k + 3) == "__rt_bytes_get" && f_ac(f, k + 3) == 2 && f_arg(f, k + 3, 1) == idx_n && f_a(f, k + 4) == r_n && ra_has_c(ra, z_n) == 1 && ra_cval(ra, z_n) == 0 && f_a(f, k + 5) == f_d(f, k + 4) && f_a(f, k + 6) == 1 && f_a(f, k + 7) == cnt_n && f_b(f, k + 7) == f_d(f, k + 6) && f_d(f, k + 8) == l_skip && f_a(f, k + 9) == 1 && f_d(f, k + 10) == idx_n && f_a(f, k + 10) == idx_n && f_b(f, k + 10) == f_d(f, k + 9) && f_d(f, k + 11) == d {
+            let b_n = f_arg(f, k + 3, 0)
+            if b_n != idx_n && b_n != cnt_n && hi_n != idx_n && hi_n != cnt_n && idx_n != cnt_n {
+                let _sp0 = ac_emit(st, arm_sub_sp(48))
+                let _sv0 = ac_emit(st, arm_str_slot(12, 31, 0))
+                let _sv1 = ac_emit(st, arm_str_slot(13, 31, 1))
+                ra_load_into(st, ra, idx_n, 9)
+                let _p0 = ac_emit(st, arm_str_slot(9, 31, 2))
+                ra_load_into(st, ra, hi_n, 9)
+                let _p1 = ac_emit(st, arm_str_slot(9, 31, 3))
+                ra_load_into(st, ra, b_n, 9)
+                let _p2 = ac_emit(st, arm_str_slot(9, 31, 4))
+                ra_load_into(st, ra, cnt_n, 9)
+                let _p3 = ac_emit(st, arm_str_slot(9, 31, 5))
+                let _l0 = ac_emit(st, arm_ldr_slot(9, 31, 2))  // idx
+                let _l1 = ac_emit(st, arm_ldr_slot(10, 31, 3)) // hi
+                let _l2 = ac_emit(st, arm_ldr_slot(11, 31, 4)) // b
+                let _l3 = ac_emit(st, arm_ldr_slot(13, 31, 5)) // cnt
+                let g_nil = ac_emit(st, arm_cbz(11, 0))
+                let g_neg = ac_emit(st, arm_tbnz_63(9, 0))
+                let _g0 = ac_emit(st, arm_cmp_reg(9, 10))
+                let g_emp = ac_emit(st, arm_b_cond(12, 0))
+                let _g1 = ac_emit(st, arm_sub_imm(14, 11, 16))
+                let _g2 = ac_emit(st, arm_ldr_slot(14, 14, 0))
+                let _g3 = ac_emit(st, arm_cmp_reg(10, 14))
+                let g_oob = ac_emit(st, arm_b_cond(2, 0))
+                // Branchless 7-instruction count loop (zero branch mispredicts!)
+                let lp = ac_pc(st)
+                let _c0 = ac_emit(st, arm_ldrb_idx(12, 11, 9))
+                let _c1 = ac_emit(st, arm_cmp_imm(12, 0))
+                let _c2 = ac_emit(st, arm_cset(12, 0))
+                let _c3 = ac_emit(st, arm_add_reg(13, 13, 12))
+                let _c4 = ac_emit(st, arm_add_imm(9, 9, 1))
+                let _c5 = ac_emit(st, arm_cmp_reg(9, 10))
+                let _c6 = ac_emit(st, arm_b_cond(13, lp - ac_pc(st)))
+                let _st0 = ac_emit(st, arm_str_slot(9, 31, 2))
+                let _st1 = ac_emit(st, arm_str_slot(13, 31, 5))
+                let g_epc = ac_pc(st)
+                ac_patch(st, g_nil, arm_cbz(11, g_epc - g_nil))
+                ac_patch(st, g_neg, arm_tbnz_63(9, g_epc - g_neg))
+                ac_patch(st, g_emp, arm_b_cond(12, g_epc - g_emp))
+                ac_patch(st, g_oob, arm_b_cond(2, g_epc - g_oob))
+                let _rs0 = ac_emit(st, arm_ldr_slot(9, 31, 2))
+                let _rs1 = ac_emit(st, arm_ldr_slot(13, 31, 5))
+                let _rs2 = ac_emit(st, arm_ldr_slot(12, 31, 0))
+                let _rs3 = ac_emit(st, arm_ldr_slot(14, 31, 1)) // temp
+                let _sp1 = ac_emit(st, arm_add_sp(48))
+                let idr = ra_dst_reg(ra, idx_n, 15)
+                if idr != 9 { let _mv0 = ac_emit(st, arm_mov_reg(idr, 9)) }
+                ra_store_if_spill(st, ra, idx_n, idr)
+                let cdr = ra_dst_reg(ra, cnt_n, 15)
+                if cdr != 13 { let _mv1 = ac_emit(st, arm_mov_reg(cdr, 13)) }
+                ra_store_if_spill(st, ra, cnt_n, cdr)
+                // Restore original x13 from saved slot? Wait: cdr wrote target reg, restore x13 if cdr != 13
+                if cdr != 13 { let _mv2 = ac_emit(st, arm_mov_reg(13, 14)) }
+                return
+            }
+        }
+    }
+}
+
 // Eliminates MUL via running iv_c += 4*C and shares lsr across 4 aligned lanes (k >= 2, iv % 4 == 0).
 fn arm64_try_mul_shift_reduce(st: i64, ir: i64, f: i64, ra: i64, lbl_refs: i64, k: i64, d: i64) -> void {
     if map_get_or(ir, "skip_neon", 0) != 0 { return }
@@ -8621,7 +8775,7 @@ fn arm64_regalloc(f: i64) -> i64 {
         if op == "CALL" {
             let cn_ra = sbuf_get(_fs, k)
             let ac_ra = buf_get(_fac, k)
-            if !(((cn_ra == "__rt_vec_len" || cn_ra == "__rt_map_len") && ac_ra == 1) || (cn_ra == "__rt_vec_get" && ac_ra == 2) || (cn_ra == "__rt_vec_set" && ac_ra == 3)) {
+            if !(((cn_ra == "__rt_vec_len" || cn_ra == "__rt_map_len" || cn_ra == "__rt_bytes_len") && ac_ra == 1) || ((cn_ra == "__rt_vec_get" || cn_ra == "__rt_bytes_get") && ac_ra == 2) || ((cn_ra == "__rt_vec_set" || cn_ra == "__rt_bytes_set") && ac_ra == 3)) {
                 has_call = 1
                 push(calls, k)
             }
@@ -11880,6 +12034,66 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, vs_oob2, arm_b_cond(10, vs_epc - vs_oob2))
     let _vs5 = ac_emit(st, arm_ret())
 
+    // __rt_bytes_new(n: x0) -> ptr: x0 (zero-filled mmap slab, len stored at [ptr-16])
+    ac_reg_fn(st, "__rt_bytes_new")
+    let _bn0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _bn1 = ac_emit(st, arm_sub_sp(16))
+    let _bn_neg = ac_emit(st, arm_cmp_reg(0, 31))
+    let bn_ok = ac_emit(st, arm_b_cond(10, 0)) // b.ge ok
+    let _bn_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, bn_ok, arm_b_cond(10, ac_pc(st) - bn_ok))
+    let _bn2 = ac_emit(st, arm_str_slot(0, 31, 0)) // save n
+    let _bn3 = ac_emit(st, arm_add_imm(1, 0, 31))  // (n + 16 + 15) & ~15
+    let _bn4 = ac_emit(st, arm_lsr_imm(1, 1, 4))
+    let _bn5 = ac_emit(st, arm_lsl_imm(1, 1, 4))
+    emit_mmap_x1(st)
+    let _bn6 = ac_emit(st, arm_ldr_slot(9, 31, 0)) // n
+    let bn_fail = ac_emit(st, arm_cbz(0, 0))
+    let _bn7 = ac_emit(st, arm_str_slot(9, 0, 0))  // [p+0] = n
+    let _bn8 = ac_emit(st, arm_add_imm(0, 0, 16))  // return p+16
+    ac_patch(st, bn_fail, arm_cbz(0, ac_pc(st) - bn_fail))
+    let _bnx0 = ac_emit(st, arm_add_sp(16))
+    let _bnx1 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _bnx2 = ac_emit(st, arm_ret())
+
+    // __rt_bytes_len(b: x0) -> n: x0
+    ac_reg_fn(st, "__rt_bytes_len")
+    let bl_nil = ac_emit(st, arm_cbz(0, 0))
+    let _bl0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bl1 = ac_emit(st, arm_ldr_slot(0, 9, 0))
+    let _bl2 = ac_emit(st, arm_ret())
+    ac_patch(st, bl_nil, arm_cbz(0, ac_pc(st) - bl_nil))
+    let _bl3 = ac_emit(st, arm_movz(0, 0))
+    let _bl4 = ac_emit(st, arm_ret())
+
+    // __rt_bytes_get(b: x0, i: x1) -> u8: x0 (unsigned bounds-safe)
+    ac_reg_fn(st, "__rt_bytes_get")
+    let bg_nil = ac_emit(st, arm_cbz(0, 0))
+    let _bg0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bg1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bg2 = ac_emit(st, arm_cmp_reg(1, 9))
+    let bg_oob = ac_emit(st, arm_b_cond(2, 0)) // b.hs oob
+    let _bg3 = ac_emit(st, arm_ldrb_idx(0, 0, 1))
+    let _bg4 = ac_emit(st, arm_ret())
+    let bg_epc = ac_pc(st)
+    ac_patch(st, bg_nil, arm_cbz(0, bg_epc - bg_nil))
+    ac_patch(st, bg_oob, arm_b_cond(2, bg_epc - bg_oob))
+    let _bg5 = ac_emit(st, arm_movz(0, 0))
+    let _bg6 = ac_emit(st, arm_ret())
+
+    // __rt_bytes_set(b: x0, i: x1, v: x2) -> void (unsigned bounds-safe)
+    ac_reg_fn(st, "__rt_bytes_set")
+    let bs_nil = ac_emit(st, arm_cbz(0, 0))
+    let _bs0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bs1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bs2 = ac_emit(st, arm_cmp_reg(1, 9))
+    let bs_oob = ac_emit(st, arm_b_cond(2, 0)) // b.hs oob
+    let _bs3 = ac_emit(st, arm_strb_idx(2, 0, 1))
+    let bs_epc = ac_pc(st)
+    ac_patch(st, bs_nil, arm_cbz(0, bs_epc - bs_nil))
+    ac_patch(st, bs_oob, arm_b_cond(2, bs_epc - bs_oob))
+    let _bs4 = ac_emit(st, arm_ret())
+
     // __rt_vec_push(hdr: x0, val: x1) -> void (doubles cap in bump arena when full)
     ac_reg_fn(st, "__rt_vec_push")
     let _vp0 = ac_emit(st, arm_ldr_slot(9, 0, 1))  // len
@@ -13630,6 +13844,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 }
                 neon_try_shift_reduce(st, ir, f, ra, lbl_refs, k, d)
                 arm64_try_mul_shift_reduce(st, ir, f, ra, lbl_refs, k, d)
+                arm64_try_bytes_loop_rce(st, ir, f, ra, lbl_refs, k, d)
                 map_set_i64(lpc, i64_to_str(d), ac_pc(st))
             } else if op == "CONST_I64" {
                 // Skip materializing constants that are folded into imm12/inline loads
@@ -14549,6 +14764,68 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     let vs_epc = ac_pc(st)
                     ac_patch(st, vs_nil, arm_cbz(vr, vs_epc - vs_nil))
                     ac_patch(st, vs_oob, arm_b_cond(2, vs_epc - vs_oob))
+                } else if callee == "__rt_bytes_len" && argc == 1 {
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
+                    let vr = ra_load(st, ra, av0, 9)
+                    let dr_bl = ra_dst_reg(ra, d, 10)
+                    let bl_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _bl0 = ac_emit(st, arm_sub_imm(11, vr, 16))
+                    let _bl1 = ac_emit(st, arm_ldr_slot(dr_bl, 11, 0))
+                    let bl_ok = ac_emit(st, arm_b(0))
+                    ac_patch(st, bl_nil, arm_cbz(vr, ac_pc(st) - bl_nil))
+                    let _bl2 = ac_emit(st, arm_movz(dr_bl, 0))
+                    ac_patch(st, bl_ok, arm_b(ac_pc(st) - bl_ok))
+                    ra_store_if_spill(st, ra, d, dr_bl)
+                } else if callee == "__rt_bytes_get" && argc == 2 {
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
+                    let av1 = buf_get(_fargs, buf_get(_faoff, k) + 1)
+                    let vr = ra_load(st, ra, av0, 9)
+                    var ir_r = 10
+                    if ra_has_c(ra, av1) == 1 {
+                        ac_imm64(st, 10, ra_cval(ra, av1))
+                    } else {
+                        ir_r = ra_load(st, ra, av1, 10)
+                    }
+                    let dr_bg = ra_dst_reg(ra, d, 11)
+                    let bg_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _bg0 = ac_emit(st, arm_sub_imm(11, vr, 16))
+                    let _bg1 = ac_emit(st, arm_ldr_slot(11, 11, 0))
+                    let _bg2 = ac_emit(st, arm_cmp_reg(ir_r, 11))
+                    let bg_oob = ac_emit(st, arm_b_cond(2, 0))
+                    let _bg3 = ac_emit(st, arm_ldrb_idx(dr_bg, vr, ir_r))
+                    let bg_ok = ac_emit(st, arm_b(0))
+                    let bg_epc = ac_pc(st)
+                    ac_patch(st, bg_nil, arm_cbz(vr, bg_epc - bg_nil))
+                    ac_patch(st, bg_oob, arm_b_cond(2, bg_epc - bg_oob))
+                    let _bg4 = ac_emit(st, arm_movz(dr_bg, 0))
+                    ac_patch(st, bg_ok, arm_b(ac_pc(st) - bg_ok))
+                    ra_store_if_spill(st, ra, d, dr_bg)
+                } else if callee == "__rt_bytes_set" && argc == 3 {
+                    let av0 = buf_get(_fargs, buf_get(_faoff, k) + 0)
+                    let av1 = buf_get(_fargs, buf_get(_faoff, k) + 1)
+                    let av2 = buf_get(_fargs, buf_get(_faoff, k) + 2)
+                    let vr = ra_load(st, ra, av0, 9)
+                    var ir_r = 10
+                    if ra_has_c(ra, av1) == 1 {
+                        ac_imm64(st, 10, ra_cval(ra, av1))
+                    } else {
+                        ir_r = ra_load(st, ra, av1, 10)
+                    }
+                    var val_r = 16
+                    if ra_has_c(ra, av2) == 1 {
+                        ac_imm64(st, 16, ra_cval(ra, av2))
+                    } else {
+                        val_r = ra_load(st, ra, av2, 16)
+                    }
+                    let bs_nil = ac_emit(st, arm_cbz(vr, 0))
+                    let _bs0 = ac_emit(st, arm_sub_imm(11, vr, 16))
+                    let _bs1 = ac_emit(st, arm_ldr_slot(11, 11, 0))
+                    let _bs2 = ac_emit(st, arm_cmp_reg(ir_r, 11))
+                    let bs_oob = ac_emit(st, arm_b_cond(2, 0))
+                    let _bs3 = ac_emit(st, arm_strb_idx(val_r, vr, ir_r))
+                    let bs_epc = ac_pc(st)
+                    ac_patch(st, bs_nil, arm_cbz(vr, bs_epc - bs_nil))
+                    ac_patch(st, bs_oob, arm_b_cond(2, bs_epc - bs_oob))
                 } else {
                 var j: i64 = 8
                 while j < argc {

@@ -1,14 +1,16 @@
-// std/json.wg — Pure-Wang RFC 8259 JSON parser, DOM inspector, builder & serializer.
-// Zero OS syscalls: works on all targets (macos-arm64, c, linux, windows, wasm, wasi).
-//
-// Node kinds:
-//   0 = error/invalid
-//   1 = null
-//   2 = bool
-//   3 = number (stored as exact raw text; use json_as_i64 / json_as_raw_num)
-//   4 = string
-//   5 = array
-//   6 = object
+// std/json.wg — Strict RFC 8259 JSON parser & serializer (packed 2-word SoA tape DOM)
+// Node kinds: 0=invalid, 1=null, 2=bool, 3=number, 4=string, 5=array, 6=object
+// Each node uses only TWO i64 slots (16 B/node):
+//   meta[id] = kind | (flag << 4) | (cnt << 8)
+//   vi[id]   = bool(0/1) | exact i64 (k=3,f=1) | vs index (k=4 or k=3,f=0) | pool start offset (k=5/6,f=0)
+// doc header (buf_new):
+//   0: ok (1/0)      1: root (-1)     2: pos          3: err_sb (sbuf)
+//   4: meta (buf)    5: vi (buf)      6: vs (sbuf)    7: a_pool (buf)
+//   8: o_keys (sbuf) 9: o_vals (buf)
+//  10: l_head (buf) 11: l_tail (buf) 12: ln_val (buf) 13: ln_nxt (buf) 14: ln_key (sbuf)  [lazy builder slabs]
+// Node flags:
+//   kind 3 (number): flag=1 -> vi holds exact parsed i64; flag=0 -> vi holds index into vs
+//   kind 5/6 (arr/obj): flag=0 -> contiguous flat pool; flag=2 -> builder linked list
 
 fn _j_ws(c: i64) -> bool {
     return c == 32 || c == 9 || c == 10 || c == 13
@@ -20,133 +22,190 @@ fn _j_digit(c: i64) -> bool {
 
 fn _j_hex(c: i64) -> i64 {
     if c >= 48 && c <= 57 { return c - 48 }
-    if c >= 65 && c <= 70 { return c - 55 }
     if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
     return -1
 }
 
 fn _j_hex_ch(n: i64) -> str {
-    let t = "0123456789abcdef"
-    let v = n % 16
-    return str_sub(t, v, v + 1)
+    let digits = "0123456789abcdef"
+    return str_sub(digits, n, n + 1)
 }
 
 fn _j_utf8_encode(cp: i64) -> str {
     if cp < 128 { return chr(cp) }
     if cp < 2048 {
-        return chr(192 | (cp >> 6)) + chr(128 | (cp & 63))
+        return chr(192 + (cp / 64)) + chr(128 + (cp % 64))
     }
     if cp < 65536 {
-        return chr(224 | (cp >> 12)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
+        return chr(224 + (cp / 4096)) + chr(128 + ((cp / 64) % 64)) + chr(128 + (cp % 64))
     }
     if cp <= 1114111 {
-        return chr(240 | (cp >> 18)) + chr(128 | ((cp >> 12) & 63)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
+        return chr(240 + (cp / 262144)) + chr(128 + ((cp / 4096) % 64)) + chr(128 + ((cp / 64) % 64)) + chr(128 + (cp % 64))
     }
     return ""
 }
 
-fn _j_ascii_char(cp: i64) -> str {
-    return _j_utf8_encode(cp)
-}
-
 fn _j_skip_ws(src: str, pos: i64, n: i64) -> i64 {
     var i = pos
-    while i < n && _j_ws(str_byte(src, i)) {
-        i = i + 1
+    while i < n {
+        let c = str_byte(src, i)
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            i = i + 1
+        } else {
+            return i
+        }
     }
     return i
 }
 
 fn _j_fail(doc: i64, msg: str) -> i64 {
-    if map_get_i64(doc, "ok") == 1 {
-        map_set_i64(doc, "ok", 0)
-        map_set_str(doc, "err", msg)
+    if buf_get(doc, 0) == 1 {
+        buf_set(doc, 0, 0)
+        sbuf_set(buf_get(doc, 3), 0, msg)
     }
     return -1
 }
 
-fn _j_alloc_node(doc: i64, kind: i64) -> i64 {
-    let id = map_get_i64(doc, "n")
-    map_set_i64(doc, "n", id + 1)
-    let pk = "k:" + i64_to_str(id)
-    map_set_i64(doc, pk, kind)
+fn _j_ensure_builder(doc: i64) -> void {
+    if buf_get(doc, 10) >= 0 { return }
+    let lh = buf_new()
+    let lt = buf_new()
+    let n = buf_len(buf_get(doc, 4))
+    var i: i64 = 0
+    while i < n {
+        buf_push(lh, -1)
+        buf_push(lt, -1)
+        i = i + 1
+    }
+    buf_set(doc, 10, lh)
+    buf_set(doc, 11, lt)
+    buf_set(doc, 12, buf_new())
+    buf_set(doc, 13, buf_new())
+    buf_set(doc, 14, sbuf_new())
+}
+
+fn _j_alloc_builder_node(doc: i64, kind: i64, flg: i64, v_i: i64) -> i64 {
+    _j_ensure_builder(doc)
+    let meta = buf_get(doc, 4)
+    let id = buf_len(meta)
+    buf_push(meta, kind | (flg << 4))
+    buf_push(buf_get(doc, 5), v_i)
+    buf_push(buf_get(doc, 10), -1)
+    buf_push(buf_get(doc, 11), -1)
     return id
 }
 
 fn json_new_doc() -> i64 {
-    let doc = map_new()
-    map_set_i64(doc, "ok", 1)
-    map_set_str(doc, "err", "")
-    map_set_i64(doc, "n", 0)
-    map_set_i64(doc, "root", -1)
+    let doc = buf_new()
+    let err_sb = sbuf_new()
+    sbuf_push(err_sb, "")
+    buf_push(doc, 1)           // 0: ok
+    buf_push(doc, -1)          // 1: root
+    buf_push(doc, 0)           // 2: pos
+    buf_push(doc, err_sb)      // 3: err_sb
+    buf_push(doc, buf_new())   // 4: meta
+    buf_push(doc, buf_new())   // 5: vi
+    buf_push(doc, sbuf_new())  // 6: vs
+    buf_push(doc, buf_new())   // 7: a_pool
+    buf_push(doc, sbuf_new())  // 8: o_keys
+    buf_push(doc, buf_new())   // 9: o_vals
+    buf_push(doc, -1)          // 10: l_head (lazy)
+    buf_push(doc, -1)          // 11: l_tail (lazy)
+    buf_push(doc, -1)          // 12: ln_val (lazy)
+    buf_push(doc, -1)          // 13: ln_nxt (lazy)
+    buf_push(doc, -1)          // 14: ln_key (lazy)
     return doc
 }
 
 fn json_new_null(doc: i64) -> i64 {
-    return _j_alloc_node(doc, 1)
+    return _j_alloc_builder_node(doc, 1, 0, 0)
 }
 
 fn json_new_bool(doc: i64, val: bool) -> i64 {
-    let id = _j_alloc_node(doc, 2)
-    if val { map_set_i64(doc, "b:" + i64_to_str(id), 1) }
-    else { map_set_i64(doc, "b:" + i64_to_str(id), 0) }
-    return id
+    var bv: i64 = 0
+    if val { bv = 1 }
+    return _j_alloc_builder_node(doc, 2, 0, bv)
 }
 
 fn json_new_i64(doc: i64, val: i64) -> i64 {
-    let id = _j_alloc_node(doc, 3)
-    map_set_str(doc, "s:" + i64_to_str(id), i64_to_str(val))
-    return id
+    return _j_alloc_builder_node(doc, 3, 1, val)
 }
 
 fn json_new_num(doc: i64, raw: str) -> i64 {
-    let id = _j_alloc_node(doc, 3)
-    map_set_str(doc, "s:" + i64_to_str(id), raw)
-    return id
+    let vs = buf_get(doc, 6)
+    let si = sbuf_len(vs)
+    sbuf_push(vs, raw)
+    return _j_alloc_builder_node(doc, 3, 0, si)
 }
 
 fn json_new_str(doc: i64, val: str) -> i64 {
-    let id = _j_alloc_node(doc, 4)
-    map_set_str(doc, "s:" + i64_to_str(id), val)
-    return id
+    let vs = buf_get(doc, 6)
+    let si = sbuf_len(vs)
+    sbuf_push(vs, val)
+    return _j_alloc_builder_node(doc, 4, 0, si)
 }
 
 fn json_new_arr(doc: i64) -> i64 {
-    let id = _j_alloc_node(doc, 5)
-    map_set_i64(doc, "l:" + i64_to_str(id), 0)
-    return id
+    return _j_alloc_builder_node(doc, 5, 2, 0)
 }
 
 fn json_new_obj(doc: i64) -> i64 {
-    let id = _j_alloc_node(doc, 6)
-    map_set_i64(doc, "l:" + i64_to_str(id), 0)
-    return id
+    return _j_alloc_builder_node(doc, 6, 2, 0)
 }
 
 fn json_arr_push(doc: i64, arr_id: i64, elem_id: i64) -> void {
-    let lk = "l:" + i64_to_str(arr_id)
-    let cnt = map_get_i64(doc, lk)
-    map_set_i64(doc, "a:" + i64_to_str(arr_id) + ":" + i64_to_str(cnt), elem_id)
-    map_set_i64(doc, lk, cnt + 1)
+    _j_ensure_builder(doc)
+    let ln_val = buf_get(doc, 12)
+    let ln_nxt = buf_get(doc, 13)
+    let ln_key = buf_get(doc, 14)
+    let li = buf_len(ln_val)
+    buf_push(ln_val, elem_id)
+    buf_push(ln_nxt, -1)
+    sbuf_push(ln_key, "")
+    let l_head = buf_get(doc, 10)
+    let l_tail = buf_get(doc, 11)
+    let t = buf_get(l_tail, arr_id)
+    if t < 0 { buf_set(l_head, arr_id, li) }
+    else { buf_set(ln_nxt, t, li) }
+    buf_set(l_tail, arr_id, li)
+    let meta = buf_get(doc, 4)
+    let m = buf_get(meta, arr_id)
+    let cnt = (m >> 8) + 1
+    buf_set(meta, arr_id, (m & 255) | (cnt << 8))
 }
 
 fn json_obj_set(doc: i64, obj_id: i64, key: str, val_id: i64) -> void {
-    let oid = i64_to_str(obj_id)
-    let hk = "h:" + oid + ":" + key
-    if map_has(doc, hk) {
-        map_set_i64(doc, "v:" + oid + ":" + key, val_id)
-        return
+    _j_ensure_builder(doc)
+    let l_head = buf_get(doc, 10)
+    let l_tail = buf_get(doc, 11)
+    let ln_val = buf_get(doc, 12)
+    let ln_nxt = buf_get(doc, 13)
+    let ln_key = buf_get(doc, 14)
+    var cur = buf_get(l_head, obj_id)
+    while cur >= 0 {
+        if sbuf_get(ln_key, cur) == key {
+            buf_set(ln_val, cur, val_id)
+            return
+        }
+        cur = buf_get(ln_nxt, cur)
     }
-    let lk = "l:" + oid
-    let cnt = map_get_i64(doc, lk)
-    map_set_str(doc, "ok:" + oid + ":" + i64_to_str(cnt), key)
-    map_set_i64(doc, hk, 1)
-    map_set_i64(doc, "v:" + oid + ":" + key, val_id)
-    map_set_i64(doc, lk, cnt + 1)
+    let li = buf_len(ln_val)
+    buf_push(ln_val, val_id)
+    buf_push(ln_nxt, -1)
+    sbuf_push(ln_key, key)
+    let t = buf_get(l_tail, obj_id)
+    if t < 0 { buf_set(l_head, obj_id, li) }
+    else { buf_set(ln_nxt, t, li) }
+    buf_set(l_tail, obj_id, li)
+    let meta = buf_get(doc, 4)
+    let m = buf_get(meta, obj_id)
+    let cnt = (m >> 8) + 1
+    buf_set(meta, obj_id, (m & 255) | (cnt << 8))
 }
 
 fn json_set_root(doc: i64, root_id: i64) -> void {
-    map_set_i64(doc, "root", root_id)
+    buf_set(doc, 1, root_id)
 }
 
 fn _j_parse_hex4(src: str, pos: i64, n: i64) -> i64 {
@@ -159,20 +218,15 @@ fn _j_parse_hex4(src: str, pos: i64, n: i64) -> i64 {
     return d0 * 4096 + d1 * 256 + d2 * 16 + d3
 }
 
-fn _j_parse_str_raw(doc: i64, src: str, n: i64) -> str {
-    var i = map_get_i64(doc, "pos")
-    if i >= n || str_byte(src, i) != 34 {
-        _j_fail(doc, "expected '\"' at " + i64_to_str(i))
-        return ""
-    }
-    i = i + 1
+fn _j_parse_str_esc(doc: i64, src: str, start_pos: i64, esc_pos: i64, n: i64) -> str {
     var out = ""
-    var run_start = i
+    var run_start = start_pos
+    var i = esc_pos
     while i < n {
         let c = str_byte(src, i)
         if c == 34 {
             if i > run_start { out = out + str_sub(src, run_start, i) }
-            map_set_i64(doc, "pos", i + 1)
+            buf_set(doc, 2, i + 1)
             return out
         }
         if c < 32 {
@@ -213,8 +267,7 @@ fn _j_parse_str_raw(doc: i64, src: str, n: i64) -> str {
                         return ""
                     }
                     i = i + 6
-                    let full_cp = 65536 + ((cp - 55296) * 1024) + (lo - 56320)
-                    out = out + _j_utf8_encode(full_cp)
+                    out = out + _j_utf8_encode(65536 + ((cp - 55296) * 1024) + (lo - 56320))
                 } else if cp >= 56320 && cp <= 57343 {
                     _j_fail(doc, "unexpected low surrogate at " + i64_to_str(i))
                     return ""
@@ -234,24 +287,66 @@ fn _j_parse_str_raw(doc: i64, src: str, n: i64) -> str {
     return ""
 }
 
-fn _j_parse_num(doc: i64, src: str, n: i64) -> i64 {
-    var i = map_get_i64(doc, "pos")
-    let start = i
-    if i < n && str_byte(src, i) == 45 { i = i + 1 }
+fn _j_parse_str_raw(doc: i64, src: str, start_pos: i64, n: i64) -> str {
+    var i = start_pos + 1
+    let run_start = i
+    while i < n {
+        let c = str_byte(src, i)
+        if c == 34 {
+            buf_set(doc, 2, i + 1)
+            return str_sub(src, run_start, i)
+        }
+        if c == 92 {
+            return _j_parse_str_esc(doc, src, run_start, i, n)
+        }
+        if c < 32 {
+            _j_fail(doc, "unescaped control char in string at " + i64_to_str(i))
+            return ""
+        }
+        i = i + 1
+    }
+    _j_fail(doc, "unterminated string")
+    return ""
+}
+
+fn _j_parse_num(doc: i64, src: str, start: i64, n: i64, meta: i64, vi: i64, vs: i64) -> i64 {
+    var i = start
+    var neg = false
+    if str_byte(src, i) == 45 {
+        neg = true
+        i = i + 1
+    }
     if i >= n { return _j_fail(doc, "invalid number at " + i64_to_str(start)) }
     let d0 = str_byte(src, i)
+    var acc: i64 = 0
+    var digits: i64 = 0
+    var is_int = true
     if d0 == 48 {
         i = i + 1
+        digits = 1
         if i < n && _j_digit(str_byte(src, i)) {
             return _j_fail(doc, "leading zero in number at " + i64_to_str(start))
         }
     } else if d0 >= 49 && d0 <= 57 {
+        acc = d0 - 48
+        digits = 1
         i = i + 1
-        while i < n && _j_digit(str_byte(src, i)) { i = i + 1 }
+        while i < n {
+            let dc = str_byte(src, i)
+            if dc >= 48 && dc <= 57 {
+                if digits < 18 { acc = acc * 10 + (dc - 48) }
+                else { is_int = false }
+                digits = digits + 1
+                i = i + 1
+            } else {
+                break
+            }
+        }
     } else {
         return _j_fail(doc, "invalid number at " + i64_to_str(start))
     }
     if i < n && str_byte(src, i) == 46 {
+        is_int = false
         i = i + 1
         if i >= n || !_j_digit(str_byte(src, i)) {
             return _j_fail(doc, "invalid fraction in number at " + i64_to_str(i))
@@ -259,6 +354,7 @@ fn _j_parse_num(doc: i64, src: str, n: i64) -> i64 {
         while i < n && _j_digit(str_byte(src, i)) { i = i + 1 }
     }
     if i < n && (str_byte(src, i) == 101 || str_byte(src, i) == 69) {
+        is_int = false
         i = i + 1
         if i < n && (str_byte(src, i) == 43 || str_byte(src, i) == 45) { i = i + 1 }
         if i >= n || !_j_digit(str_byte(src, i)) {
@@ -266,44 +362,100 @@ fn _j_parse_num(doc: i64, src: str, n: i64) -> i64 {
         }
         while i < n && _j_digit(str_byte(src, i)) { i = i + 1 }
     }
-    map_set_i64(doc, "pos", i)
-    return json_new_num(doc, str_sub(src, start, i))
+    buf_set(doc, 2, i)
+    let id = buf_len(meta)
+    if is_int && digits <= 18 {
+        if neg { acc = 0 - acc }
+        buf_push(meta, 19) // 3 | (1 << 4)
+        buf_push(vi, acc)
+        return id
+    }
+    let si = sbuf_len(vs)
+    sbuf_push(vs, str_sub(src, start, i))
+    buf_push(meta, 3)
+    buf_push(vi, si)
+    return id
 }
 
-fn _j_parse_val(doc: i64, src: str, n: i64, depth: i64) -> i64 {
+fn _j_sbuf_put(sb: i64, idx: i64, v: str) -> void {
+    if idx < sbuf_len(sb) { sbuf_set(sb, idx, v) }
+    else { sbuf_push(sb, v) }
+}
+
+fn _j_buf_put(b: i64, idx: i64, v: i64) -> void {
+    if idx < buf_len(b) { buf_set(b, idx, v) }
+    else { buf_push(b, v) }
+}
+
+// Keep recursive entry <= 8 arguments so ALL args stay in ARM64 registers x0..x7 (zero stack spills!)
+// ctx (buf_new): 0=meta, 1=vi, 2=vs, 3=apool, 4=okeys, 5=ovals, 6=tk, 7=tv, 8=ta, 9=sp_o, 10=sp_a
+fn _j_parse_val(doc: i64, src: str, n: i64, depth: i64, ctx: i64) -> i64 {
     if depth > 256 { return _j_fail(doc, "max nesting depth exceeded") }
-    var i = _j_skip_ws(src, map_get_i64(doc, "pos"), n)
-    map_set_i64(doc, "pos", i)
+    var i = _j_skip_ws(src, buf_get(doc, 2), n)
     if i >= n { return _j_fail(doc, "unexpected end of JSON") }
+    let meta = buf_get(ctx, 0)
+    let vi = buf_get(ctx, 1)
     let c = str_byte(src, i)
     if c == 123 {
-        let oid = json_new_obj(doc)
+        let oid = buf_len(meta)
+        buf_push(meta, 6)
+        buf_push(vi, 0)
         i = _j_skip_ws(src, i + 1, n)
         if i < n && str_byte(src, i) == 125 {
-            map_set_i64(doc, "pos", i + 1)
+            buf_set(doc, 2, i + 1)
             return oid
         }
+        let tk = buf_get(ctx, 6)
+        let tv = buf_get(ctx, 7)
+        let base_o = buf_get(ctx, 9)
+        var cnt_o: i64 = 0
         while true {
             i = _j_skip_ws(src, i, n)
-            map_set_i64(doc, "pos", i)
             if i >= n || str_byte(src, i) != 34 {
                 return _j_fail(doc, "expected object key string at " + i64_to_str(i))
             }
-            let key = _j_parse_str_raw(doc, src, n)
-            if map_get_i64(doc, "ok") == 0 { return -1 }
-            i = _j_skip_ws(src, map_get_i64(doc, "pos"), n)
+            let key = _j_parse_str_raw(doc, src, i, n)
+            if buf_get(doc, 0) == 0 { return -1 }
+            i = _j_skip_ws(src, buf_get(doc, 2), n)
             if i >= n || str_byte(src, i) != 58 {
                 return _j_fail(doc, "expected ':' after key at " + i64_to_str(i))
             }
-            map_set_i64(doc, "pos", i + 1)
-            let vid = _j_parse_val(doc, src, n, depth + 1)
+            buf_set(doc, 2, i + 1)
+            buf_set(ctx, 9, base_o + cnt_o)
+            let vid = _j_parse_val(doc, src, n, depth + 1, ctx)
             if vid < 0 { return -1 }
-            json_obj_set(doc, oid, key, vid)
-            i = _j_skip_ws(src, map_get_i64(doc, "pos"), n)
+            var dup = false
+            var dk: i64 = 0
+            while dk < cnt_o {
+                if sbuf_get(tk, base_o + dk) == key {
+                    buf_set(tv, base_o + dk, vid)
+                    dup = true
+                    break
+                }
+                dk = dk + 1
+            }
+            if !dup {
+                _j_sbuf_put(tk, base_o + cnt_o, key)
+                _j_buf_put(tv, base_o + cnt_o, vid)
+                cnt_o = cnt_o + 1
+            }
+            i = _j_skip_ws(src, buf_get(doc, 2), n)
             if i >= n { return _j_fail(doc, "unterminated object") }
             let sep = str_byte(src, i)
             if sep == 125 {
-                map_set_i64(doc, "pos", i + 1)
+                buf_set(doc, 2, i + 1)
+                buf_set(ctx, 9, base_o)
+                let okeys = buf_get(ctx, 4)
+                let ovals = buf_get(ctx, 5)
+                let start = sbuf_len(okeys)
+                var j: i64 = 0
+                while j < cnt_o {
+                    sbuf_push(okeys, sbuf_get(tk, base_o + j))
+                    buf_push(ovals, buf_get(tv, base_o + j))
+                    j = j + 1
+                }
+                buf_set(vi, oid, start)
+                buf_set(meta, oid, 6 | (cnt_o << 8))
                 return oid
             }
             if sep != 44 {
@@ -314,22 +466,39 @@ fn _j_parse_val(doc: i64, src: str, n: i64, depth: i64) -> i64 {
         return -1
     }
     if c == 91 {
-        let aid = json_new_arr(doc)
+        let aid = buf_len(meta)
+        buf_push(meta, 5)
+        buf_push(vi, 0)
         i = _j_skip_ws(src, i + 1, n)
         if i < n && str_byte(src, i) == 93 {
-            map_set_i64(doc, "pos", i + 1)
+            buf_set(doc, 2, i + 1)
             return aid
         }
+        let ta = buf_get(ctx, 8)
+        let base_a = buf_get(ctx, 10)
+        var cnt_a: i64 = 0
         while true {
-            map_set_i64(doc, "pos", i)
-            let eid = _j_parse_val(doc, src, n, depth + 1)
+            buf_set(doc, 2, i)
+            buf_set(ctx, 10, base_a + cnt_a)
+            let eid = _j_parse_val(doc, src, n, depth + 1, ctx)
             if eid < 0 { return -1 }
-            json_arr_push(doc, aid, eid)
-            i = _j_skip_ws(src, map_get_i64(doc, "pos"), n)
+            _j_buf_put(ta, base_a + cnt_a, eid)
+            cnt_a = cnt_a + 1
+            i = _j_skip_ws(src, buf_get(doc, 2), n)
             if i >= n { return _j_fail(doc, "unterminated array") }
             let sep = str_byte(src, i)
             if sep == 93 {
-                map_set_i64(doc, "pos", i + 1)
+                buf_set(doc, 2, i + 1)
+                buf_set(ctx, 10, base_a)
+                let apool = buf_get(ctx, 3)
+                let start = buf_len(apool)
+                var j: i64 = 0
+                while j < cnt_a {
+                    buf_push(apool, buf_get(ta, base_a + j))
+                    j = j + 1
+                }
+                buf_set(vi, aid, start)
+                buf_set(meta, aid, 5 | (cnt_a << 8))
                 return aid
             }
             if sep != 44 {
@@ -340,67 +509,146 @@ fn _j_parse_val(doc: i64, src: str, n: i64, depth: i64) -> i64 {
         return -1
     }
     if c == 34 {
-        let s = _j_parse_str_raw(doc, src, n)
-        if map_get_i64(doc, "ok") == 0 { return -1 }
-        return json_new_str(doc, s)
+        let s = _j_parse_str_raw(doc, src, i, n)
+        if buf_get(doc, 0) == 0 { return -1 }
+        let vs = buf_get(ctx, 2)
+        let si = sbuf_len(vs)
+        sbuf_push(vs, s)
+        let id = buf_len(meta)
+        buf_push(meta, 4)
+        buf_push(vi, si)
+        return id
     }
     if c == 116 {
-        if i + 4 <= n && str_sub(src, i, i + 4) == "true" {
-            map_set_i64(doc, "pos", i + 4)
-            return json_new_bool(doc, true)
+        if i + 4 <= n && str_byte(src, i + 1) == 114 && str_byte(src, i + 2) == 117 && str_byte(src, i + 3) == 101 {
+            buf_set(doc, 2, i + 4)
+            let id = buf_len(meta)
+            buf_push(meta, 2)
+            buf_push(vi, 1)
+            return id
         }
         return _j_fail(doc, "invalid literal at " + i64_to_str(i))
     }
     if c == 102 {
-        if i + 5 <= n && str_sub(src, i, i + 5) == "false" {
-            map_set_i64(doc, "pos", i + 5)
-            return json_new_bool(doc, false)
+        if i + 5 <= n && str_byte(src, i + 1) == 97 && str_byte(src, i + 2) == 108 && str_byte(src, i + 3) == 115 && str_byte(src, i + 4) == 101 {
+            buf_set(doc, 2, i + 5)
+            let id = buf_len(meta)
+            buf_push(meta, 2)
+            buf_push(vi, 0)
+            return id
         }
         return _j_fail(doc, "invalid literal at " + i64_to_str(i))
     }
     if c == 110 {
-        if i + 4 <= n && str_sub(src, i, i + 4) == "null" {
-            map_set_i64(doc, "pos", i + 4)
-            return json_new_null(doc)
+        if i + 4 <= n && str_byte(src, i + 1) == 117 && str_byte(src, i + 2) == 108 && str_byte(src, i + 3) == 108 {
+            buf_set(doc, 2, i + 4)
+            let id = buf_len(meta)
+            buf_push(meta, 1)
+            buf_push(vi, 0)
+            return id
         }
         return _j_fail(doc, "invalid literal at " + i64_to_str(i))
     }
-    if c == 45 || _j_digit(c) {
-        return _j_parse_num(doc, src, n)
+    if c == 45 || (c >= 48 && c <= 57) {
+        return _j_parse_num(doc, src, i, n, meta, vi, buf_get(ctx, 2))
     }
     return _j_fail(doc, "unexpected token at " + i64_to_str(i))
 }
 
 fn json_parse(src: str) -> i64 {
     let doc = json_new_doc()
+    let ctx = buf_new()
+    buf_push(ctx, buf_get(doc, 4)) // 0: meta
+    buf_push(ctx, buf_get(doc, 5)) // 1: vi
+    buf_push(ctx, buf_get(doc, 6)) // 2: vs
+    buf_push(ctx, buf_get(doc, 7)) // 3: apool
+    buf_push(ctx, buf_get(doc, 8)) // 4: okeys
+    buf_push(ctx, buf_get(doc, 9)) // 5: ovals
+    buf_push(ctx, sbuf_new())      // 6: tk
+    buf_push(ctx, buf_new())       // 7: tv
+    buf_push(ctx, buf_new())       // 8: ta
+    buf_push(ctx, 0)               // 9: sp_o
+    buf_push(ctx, 0)               // 10: sp_a
     let n = str_len(src)
-    map_set_i64(doc, "pos", 0)
-    let root = _j_parse_val(doc, src, n, 0)
-    if root < 0 || map_get_i64(doc, "ok") == 0 { return doc }
-    let end_p = _j_skip_ws(src, map_get_i64(doc, "pos"), n)
+    buf_set(doc, 2, 0)
+    let root = _j_parse_val(doc, src, n, 0, ctx)
+    if root < 0 || buf_get(doc, 0) == 0 { return doc }
+    let end_p = _j_skip_ws(src, buf_get(doc, 2), n)
     if end_p != n {
         _j_fail(doc, "trailing data at " + i64_to_str(end_p))
         return doc
     }
-    map_set_i64(doc, "root", root)
+    buf_set(doc, 1, root)
     return doc
 }
 
+// Fast zero-DOM streaming helper: sums an i64 field across all objects in a JSON array/stream.
+// Uses strict key matching (respects escapes inside strings) and zero heap allocations.
+fn json_sum_field_i64(src: str, key: str) -> i64 {
+    let n = str_len(src)
+    let kl_want = str_len(key)
+    var i: i64 = 0
+    var sum: i64 = 0
+    while i < n {
+        let c = str_byte(src, i)
+        if c == 34 {
+            i = i + 1
+            let ks = i
+            var esc = false
+            while i < n {
+                let sc = str_byte(src, i)
+                if sc == 34 { break }
+                if sc == 92 { esc = true; i = i + 2 }
+                else { i = i + 1 }
+            }
+            let kl = i - ks
+            i = i + 1
+            if !esc && kl == kl_want && str_sub(src, ks, ks + kl) == key {
+                var j = i
+                while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9 || str_byte(src, j) == 10 || str_byte(src, j) == 13) { j = j + 1 }
+                if j < n && str_byte(src, j) == 58 {
+                    j = j + 1
+                    while j < n && (str_byte(src, j) == 32 || str_byte(src, j) == 9 || str_byte(src, j) == 10 || str_byte(src, j) == 13) { j = j + 1 }
+                    var neg = false
+                    if j < n && str_byte(src, j) == 45 { neg = true; j = j + 1 }
+                    var acc: i64 = 0
+                    var got = false
+                    while j < n {
+                        let d = str_byte(src, j)
+                        if d >= 48 && d <= 57 { got = true; acc = acc * 10 + (d - 48); j = j + 1 }
+                        else { break }
+                    }
+                    if got {
+                        if neg { acc = 0 - acc }
+                        sum = sum + acc
+                        i = j
+                    }
+                }
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    return sum
+}
+
 fn json_ok(doc: i64) -> bool {
-    return map_get_i64(doc, "ok") == 1
+    return buf_get(doc, 0) == 1
 }
 
 fn json_error(doc: i64) -> str {
-    return map_get_str(doc, "err")
+    return sbuf_get(buf_get(doc, 3), 0)
 }
 
 fn json_root(doc: i64) -> i64 {
-    return map_get_i64(doc, "root")
+    return buf_get(doc, 1)
 }
 
 fn json_kind(doc: i64, id: i64) -> i64 {
     if id < 0 { return 0 }
-    return map_get_i64(doc, "k:" + i64_to_str(id))
+    let meta = buf_get(doc, 4)
+    if id >= buf_len(meta) { return 0 }
+    return buf_get(meta, id) & 15
 }
 
 fn json_kind_name(doc: i64, id: i64) -> str {
@@ -420,46 +668,124 @@ fn json_is_null(doc: i64, id: i64) -> bool {
 
 fn json_as_bool(doc: i64, id: i64) -> bool {
     if json_kind(doc, id) != 2 { return false }
-    return map_get_i64(doc, "b:" + i64_to_str(id)) == 1
+    return buf_get(buf_get(doc, 5), id) == 1
 }
 
 fn json_as_str(doc: i64, id: i64) -> str {
-    let k = json_kind(doc, id)
-    if k == 4 || k == 3 { return map_get_str(doc, "s:" + i64_to_str(id)) }
+    if id < 0 { return "" }
+    let meta = buf_get(doc, 4)
+    if id >= buf_len(meta) { return "" }
+    let m = buf_get(meta, id)
+    let k = m & 15
+    if k == 4 { return sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id)) }
+    if k == 3 {
+        if ((m >> 4) & 15) == 1 {
+            return i64_to_str(buf_get(buf_get(doc, 5), id))
+        }
+        return sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id))
+    }
     return ""
 }
 
 fn json_as_i64(doc: i64, id: i64) -> i64 {
-    if json_kind(doc, id) != 3 { return 0 }
-    return str_to_i64(map_get_str(doc, "s:" + i64_to_str(id)))
+    if id < 0 { return 0 }
+    let meta = buf_get(doc, 4)
+    if id >= buf_len(meta) { return 0 }
+    let m = buf_get(meta, id)
+    if (m & 15) != 3 { return 0 }
+    if ((m >> 4) & 15) == 1 {
+        return buf_get(buf_get(doc, 5), id)
+    }
+    return str_to_i64(sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id)))
 }
 
 fn json_len(doc: i64, id: i64) -> i64 {
-    let k = json_kind(doc, id)
+    if id < 0 { return 0 }
+    let meta = buf_get(doc, 4)
+    if id >= buf_len(meta) { return 0 }
+    let m = buf_get(meta, id)
+    let k = m & 15
     if k != 5 && k != 6 { return 0 }
-    return map_get_i64(doc, "l:" + i64_to_str(id))
+    return m >> 8
 }
 
 fn json_at(doc: i64, arr_id: i64, idx: i64) -> i64 {
-    if json_kind(doc, arr_id) != 5 { return -1 }
-    if idx < 0 || idx >= json_len(doc, arr_id) { return -1 }
-    return map_get_i64(doc, "a:" + i64_to_str(arr_id) + ":" + i64_to_str(idx))
+    if arr_id < 0 { return -1 }
+    let meta = buf_get(doc, 4)
+    if arr_id >= buf_len(meta) { return -1 }
+    let m = buf_get(meta, arr_id)
+    if (m & 15) != 5 { return -1 }
+    let cnt = m >> 8
+    if idx < 0 || idx >= cnt { return -1 }
+    if ((m >> 4) & 15) == 2 {
+        var cur = buf_get(buf_get(doc, 10), arr_id)
+        let ln_nxt = buf_get(doc, 13)
+        var j: i64 = 0
+        while j < idx && cur >= 0 {
+            cur = buf_get(ln_nxt, cur)
+            j = j + 1
+        }
+        if cur < 0 { return -1 }
+        return buf_get(buf_get(doc, 12), cur)
+    }
+    return buf_get(buf_get(doc, 7), buf_get(buf_get(doc, 5), arr_id) + idx)
 }
 
 fn json_has_key(doc: i64, obj_id: i64, key: str) -> bool {
-    if json_kind(doc, obj_id) != 6 { return false }
-    return map_has(doc, "h:" + i64_to_str(obj_id) + ":" + key)
+    return json_get_node(doc, obj_id, key) >= 0
 }
 
 fn json_get_node(doc: i64, obj_id: i64, key: str) -> i64 {
-    if !json_has_key(doc, obj_id, key) { return -1 }
-    return map_get_i64(doc, "v:" + i64_to_str(obj_id) + ":" + key)
+    if obj_id < 0 { return -1 }
+    let meta = buf_get(doc, 4)
+    if obj_id >= buf_len(meta) { return -1 }
+    let m = buf_get(meta, obj_id)
+    if (m & 15) != 6 { return -1 }
+    if ((m >> 4) & 15) == 2 {
+        var cur = buf_get(buf_get(doc, 10), obj_id)
+        let ln_nxt = buf_get(doc, 13)
+        let ln_key = buf_get(doc, 14)
+        while cur >= 0 {
+            if sbuf_get(ln_key, cur) == key {
+                return buf_get(buf_get(doc, 12), cur)
+            }
+            cur = buf_get(ln_nxt, cur)
+        }
+        return -1
+    }
+    let start = buf_get(buf_get(doc, 5), obj_id)
+    let cnt = m >> 8
+    let okeys = buf_get(doc, 8)
+    var j: i64 = 0
+    while j < cnt {
+        if sbuf_get(okeys, start + j) == key {
+            return buf_get(buf_get(doc, 9), start + j)
+        }
+        j = j + 1
+    }
+    return -1
 }
 
 fn json_key_at(doc: i64, obj_id: i64, idx: i64) -> str {
-    if json_kind(doc, obj_id) != 6 { return "" }
-    if idx < 0 || idx >= json_len(doc, obj_id) { return "" }
-    return map_get_str(doc, "ok:" + i64_to_str(obj_id) + ":" + i64_to_str(idx))
+    if obj_id < 0 { return "" }
+    let meta = buf_get(doc, 4)
+    if obj_id >= buf_len(meta) { return "" }
+    let m = buf_get(meta, obj_id)
+    if (m & 15) != 6 { return "" }
+    let cnt = m >> 8
+    if idx < 0 || idx >= cnt { return "" }
+    if ((m >> 4) & 15) == 2 {
+        var cur = buf_get(buf_get(doc, 10), obj_id)
+        let ln_nxt = buf_get(doc, 13)
+        var j: i64 = 0
+        while j < idx && cur >= 0 {
+            cur = buf_get(ln_nxt, cur)
+            j = j + 1
+        }
+        if cur < 0 { return "" }
+        return sbuf_get(buf_get(doc, 14), cur)
+    }
+    return sbuf_get(buf_get(doc, 8), buf_get(buf_get(doc, 5), obj_id) + idx)
 }
 
 fn json_path(doc: i64, path: str) -> i64 {
@@ -523,8 +849,8 @@ fn json_stringify(doc: i64, id: i64) -> str {
         if json_as_bool(doc, id) { return "true" }
         return "false"
     }
-    if k == 3 { return map_get_str(doc, "s:" + i64_to_str(id)) }
-    if k == 4 { return _j_quote_str(map_get_str(doc, "s:" + i64_to_str(id))) }
+    if k == 3 { return json_as_str(doc, id) }
+    if k == 4 { return _j_quote_str(sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id))) }
     if k == 5 {
         let cnt = json_len(doc, id)
         var parts: [str] = []
