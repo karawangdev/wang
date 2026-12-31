@@ -4,6 +4,16 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 
 > Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71 → v0.1.72 → v0.1.73 → v0.1.74 → v0.1.75 → v0.1.76 → v0.1.77 → v0.1.78 → v0.1.79 → v0.1.80 → v0.1.81 → v0.1.82 → v0.1.83 → v0.1.84 → v0.1.85 → v0.1.86 → v0.1.87 → v0.1.88 → v0.1.89 → v0.1.90 → v0.1.91 → v0.1.92 → v0.1.93 → v0.1.94 → v0.1.95 → v0.1.96 → v0.1.97 → v0.1.98 → v0.1.99 → v0.1.100 → v0.1.101 → v0.1.102 → v0.1.103 → v0.1.104 → v0.1.105 → v0.1.106 → v0.1.107 → v0.1.108 → v0.1.109 → v0.1.110 → v0.1.111 → v0.1.112 → v0.1.113 → v0.1.114 → v0.1.115 → v0.1.116 → v0.1.117 → v0.1.118 → v0.1.119 → v0.1.120 → v0.1.121 → v0.1.122 → v0.1.123 → v0.1.124 → v0.1.125 → v0.1.126 → v0.1.127 → v0.1.128 → v0.1.129 → v0.1.130`).
 
+## [0.1.179] - 2027-01-01
+### Pure-Wang `std/bit.wg`, `std/sort.wg`, `std/queue.wg` (37 Modules!) & `if`/`while` `[bool]`/`[f64]` Indexing Fix
+- Fixed `if`/`while` condition array indexing in `bootstrap/wangc_mini.wg` to emit `.data[` for `[bool]` and `[f64]` arrays (not only `[i64]`/`[str]`).
+- Fixed `fn_ret_arr_` in `tools/wang_ir.wg` to preserve `[f64]` (`rk == 7`) array return kinds across calls (caught by `tests/sort_test.wg` on WASM).
+- Added 3 pure-Wang zero-syscall stdlib modules (all 8 targets incl. WASM/WASI):
+  - `std/bit.wg` (`bit_get`, `bit_set`, `bit_clear`, `bit_toggle`, `bit_popcount`, `bit_ctz`, `bit_clz`, `bit_is_pow2`, `bit_next_pow2`, `bit_rotl32`, `bit_rotr32`).
+  - `std/sort.wg` (`sort_is_sorted_i64`, `sort_i64_copy`, `sort_f64_copy`, `sort_str_copy`, `sort_bsearch_i64`, `sort_dedup_i64`, `sort_dedup_str`).
+  - `std/queue.wg` (`q_new`/`q_len`/`q_is_empty`/`q_push`/`q_peek`/`q_pop`, `sq_new`/`sq_len`/`sq_is_empty`/`sq_push`/`sq_peek`/`sq_pop`).
+- Wired `bit_test`, `sort_test`, and `queue_test` into `tests/std_all.sh` (`35/35`), `tests/arm64_test.sh` (`35/35`), and `Fast WASM Parity Smoke` (`.github/workflows/ci.yml`), added all 30 signatures & completions to `tools/wang_lsp.wg` (`262` completions), and synced `README.md`, `llms.txt`, and `docs/support-matrix.md` to **37** `std/` modules.
+
 ## [0.1.178] - 2027-01-01
 ### Automatic Mixed `i64`/`f64` Promotion (All 8 Targets), `[f64]` Indexing Fix & `ir_test 85/85`
 - Added automatic mixed `i64`/`f64` operand promotion (`ps_as_f64` via pure-Wang `i64_to_f64` + `_ir_has_f64_lit` detection) in `tools/wang_ir.wg` `parse_eq`/`parse_rel`/`parse_add`/`parse_mul` across all 8 targets (zero raw hex, zero new opcodes). Locked in `tests/ir_test.sh` (**`85/85 PASS`**).

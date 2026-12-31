@@ -2979,7 +2979,7 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
                         let rk = parse_type_kind(lx)
                         if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fn_name, 1) }
                         else if rk == 5 { map_set_i64(ir, "fn_ret_f64_" + fn_name, 1) }
-                        else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fn_name, rk) }
+                        else if rk == 1 || rk == 2 || rk == 7 { map_set_i64(ir, "fn_ret_arr_" + fn_name, rk) }
                         if rtn != "" {
                             if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fn_name, rtn) }
                             else if map_get_or(ir, "enum_exists_" + rtn, 0) == 1 { map_set_str(ir, "fn_ret_etype_" + fn_name, rtn) }
@@ -4044,7 +4044,7 @@ fn parse_program(src: str) -> i64 {
                 let rk = parse_type_kind(lx)
                 if rk == 3 { map_set_i64(ir, "fn_ret_str_" + fname, 1) }
                 else if rk == 5 { map_set_i64(ir, "fn_ret_f64_" + fname, 1) }
-                else if rk == 1 || rk == 2 { map_set_i64(ir, "fn_ret_arr_" + fname, rk) }
+                else if rk == 1 || rk == 2 || rk == 7 { map_set_i64(ir, "fn_ret_arr_" + fname, rk) }
                 if rtn != "" {
                     if map_has(ir, "struct_nfields_" + rtn) { map_set_str(ir, "fn_ret_stype_" + fname, rtn) }
                     else if map_get_or(ir, "enum_exists_" + rtn, 0) == 1 { map_set_str(ir, "fn_ret_etype_" + fname, rtn) }

@@ -25,6 +25,7 @@ run_one() {
 
 run_one arena_test "ARENA_SCOPE_100K_FLAT_PASS"
 run_one auth_test "AUTH_TEST_ALL_PASS"
+run_one bit_test "BIT_TEST_ALL_PASS"
 run_one bytes_v2_test "BYTES_V2_TEST_ALL_PASS"
 run_one codec_test "CODEC_TEST_ALL_PASS"
 run_one config_test "CONFIG_TEST_ALL_PASS"
@@ -43,10 +44,12 @@ run_one kv_test "KV_TEST_ALL_PASS"
 run_one markdown_test "MARKDOWN_TEST_ALL_PASS"
 run_one math_test "MATH_TEST_ALL_PASS"
 run_one poll_test "POLL_TEST_ALL_PASS"
+run_one queue_test "QUEUE_TEST_ALL_PASS"
 run_one rand_test "RAND_TEST_ALL_PASS"
 run_one regex_test "REGEX_TEST_ALL_PASS"
 run_one sha256_test "SHA256_TEST_ALL_PASS"
 run_one set_test "SET_TEST_ALL_PASS"
+run_one sort_test "SORT_TEST_ALL_PASS"
 run_one stats_test "STATS_TEST_ALL_PASS"
 run_one str_test "STR_TEST_ALL_PASS"
 run_one table_test "TABLE_TEST_ALL_PASS"
@@ -90,4 +93,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (32/32 offline suites)"
+echo "STD_ALL_PASS (35/35 offline suites)"

@@ -4612,7 +4612,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             if (wg_str_eq(wg_v_at, WG_S("[str]"))) {
                             wg_v_ctag=WG_S("s");
                             wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_ct), WG_S(".data")));
-                            }else if (wg_str_eq(wg_v_at, WG_S("[i64]"))) {
+                            }else if (wg_str_eq(wg_v_at, WG_S("[i64]"))||wg_str_eq(wg_v_at, WG_S("[bool]"))||wg_str_eq(wg_v_at, WG_S("[f64]"))) {
                             wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_ct), WG_S(".data")));
                             }else  {
                             wg_vec_str_push(&wg_v_buf,wg_str_cat(WG_S("wg_v_"), wg_v_ct));
@@ -6766,7 +6766,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.178 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.179 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

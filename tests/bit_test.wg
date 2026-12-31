@@ -1,0 +1,34 @@
+// tests/bit_test.wg — Verification suite for std/bit.wg (all targets incl. WASM/WASI)
+import "../std/bit.wg"
+
+fn main() {
+    assert(bit_get(10, 0) == 0 && bit_get(10, 1) == 1 && bit_get(10, 3) == 1, "get")
+    assert(bit_set(8, 1) == 10, "set")
+    assert(bit_clear(10, 1) == 8, "clear")
+    assert(bit_toggle(10, 0) == 11 && bit_toggle(11, 0) == 10, "toggle")
+
+    assert(bit_popcount(0) == 0, "pop 0")
+    assert(bit_popcount(255) == 8, "pop 255")
+    assert(bit_popcount(1023) == 10, "pop 1023")
+
+    assert(bit_ctz(0) == 64, "ctz 0")
+    assert(bit_ctz(1) == 0, "ctz 1")
+    assert(bit_ctz(40) == 3, "ctz 40")
+
+    assert(bit_clz(0) == 64, "clz 0")
+    assert(bit_clz(1) == 63, "clz 1")
+    assert(bit_clz(16) == 59, "clz 16")
+
+    assert(bit_is_pow2(1) && bit_is_pow2(64), "pow2 true")
+    assert(!bit_is_pow2(0) && !bit_is_pow2(6) && !bit_is_pow2(-4), "pow2 false")
+
+    assert(bit_next_pow2(0) == 1 && bit_next_pow2(1) == 1, "np2 0/1")
+    assert(bit_next_pow2(5) == 8 && bit_next_pow2(16) == 16 && bit_next_pow2(17) == 32, "np2")
+
+    assert(bit_rotl32(1, 4) == 16, "rotl32 4")
+    assert(bit_rotr32(16, 4) == 1, "rotr32 4")
+    assert(bit_rotl32(2147483648, 1) == 1, "rotl32 wrap")
+    assert(bit_rotr32(1, 1) == 2147483648, "rotr32 wrap")
+
+    print("BIT_TEST_ALL_PASS")
+}

@@ -3587,7 +3587,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if at == "[str]" {
                             ctag = "s"
                             push(buf, "wg_v_" + ct + ".data")
-                        } else if at == "[i64]" {
+                        } else if at == "[i64]" || at == "[bool]" || at == "[f64]" {
                             push(buf, "wg_v_" + ct + ".data")
                         } else {
                             push(buf, "wg_v_" + ct)
@@ -5621,7 +5621,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.178 (pure-Wang self-hosted)")
+        print("wangc 0.1.179 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

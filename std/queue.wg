@@ -1,0 +1,67 @@
+// std/queue.wg — Pure-Wang zero-syscall FIFO queues over buf_new/sbuf_new (all 8 targets incl. WASM/WASI).
+// Integer queue stores [head, ...items] in one buf.
+// String queue pairs an sbuf with a metadata buf via a packed state handle (buf storing [head, sbuf_id]).
+
+fn q_new() -> i64 {
+    let b = buf_new()
+    buf_push(b, 1)
+    return b
+}
+
+fn q_len(q: i64) -> i64 {
+    return buf_len(q) - buf_get(q, 0)
+}
+
+fn q_is_empty(q: i64) -> bool {
+    return q_len(q) == 0
+}
+
+fn q_push(q: i64, val: i64) -> void {
+    buf_push(q, val)
+}
+
+fn q_peek(q: i64) -> i64 {
+    if q_len(q) == 0 { return 0 }
+    return buf_get(q, buf_get(q, 0))
+}
+
+fn q_pop(q: i64) -> i64 {
+    if q_len(q) == 0 { return 0 }
+    let hd = buf_get(q, 0)
+    let v = buf_get(q, hd)
+    buf_set(q, 0, hd + 1)
+    return v
+}
+
+fn sq_new() -> i64 {
+    let meta = buf_new()
+    let data = sbuf_new()
+    buf_push(meta, 0)
+    buf_push(meta, data)
+    return meta
+}
+
+fn sq_len(q: i64) -> i64 {
+    return sbuf_len(buf_get(q, 1)) - buf_get(q, 0)
+}
+
+fn sq_is_empty(q: i64) -> bool {
+    return sq_len(q) == 0
+}
+
+fn sq_push(q: i64, val: str) -> void {
+    sbuf_push(buf_get(q, 1), val)
+}
+
+fn sq_peek(q: i64) -> str {
+    if sq_len(q) == 0 { return "" }
+    return sbuf_get(buf_get(q, 1), buf_get(q, 0))
+}
+
+fn sq_pop(q: i64) -> str {
+    if sq_len(q) == 0 { return "" }
+    let hd = buf_get(q, 0)
+    let v = sbuf_get(buf_get(q, 1), hd)
+    buf_set(q, 0, hd + 1)
+    return v
+}

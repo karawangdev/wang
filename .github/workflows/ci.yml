@@ -138,6 +138,12 @@ jobs:
           test "$(run_wasm /tmp/heap.wasm | tr '\n' ',')" = "HEAP_TEST_ALL_PASS," || { echo "FAIL wasm heap_test" >&2; exit 1; }
           /tmp/wang_ir tests/ini_test.wg --target=wasm -o /tmp/ini.wasm >/dev/null
           test "$(run_wasm /tmp/ini.wasm | tr '\n' ',')" = "INI_TEST_ALL_PASS," || { echo "FAIL wasm ini_test" >&2; exit 1; }
+          /tmp/wang_ir tests/bit_test.wg --target=wasm -o /tmp/bit.wasm >/dev/null
+          test "$(run_wasm /tmp/bit.wasm | tr '\n' ',')" = "BIT_TEST_ALL_PASS," || { echo "FAIL wasm bit_test" >&2; exit 1; }
+          /tmp/wang_ir tests/sort_test.wg --target=wasm -o /tmp/sort.wasm >/dev/null
+          test "$(run_wasm /tmp/sort.wasm | tr '\n' ',')" = "SORT_TEST_ALL_PASS," || { echo "FAIL wasm sort_test" >&2; exit 1; }
+          /tmp/wang_ir tests/queue_test.wg --target=wasm -o /tmp/queue.wasm >/dev/null
+          test "$(run_wasm /tmp/queue.wasm | tr '\n' ',')" = "QUEUE_TEST_ALL_PASS," || { echo "FAIL wasm queue_test" >&2; exit 1; }
           cat <<'EOF' > /tmp/jp_wasm.wg
           fn main() -> i64 {
               let d = jparse("{\"a\":1,\"a\":9,\"arr\":[{\"k\":\"ok\",\"n\":-42}]}")

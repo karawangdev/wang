@@ -1,0 +1,29 @@
+// tests/sort_test.wg — Verification suite for std/sort.wg (all targets incl. WASM/WASI)
+import "../std/sort.wg"
+
+fn main() {
+    let xs = [30, -5, 12, 30, 0, -5, 7]
+    assert(!sort_is_sorted_i64(xs), "unsorted")
+    let si = sort_i64_copy(xs)
+    assert(sort_is_sorted_i64(si), "sorted")
+    assert(si[0] == -5 && si[6] == 30, "bounds")
+    assert(xs[0] == 30, "no mutate")
+
+    let bs_lo = sort_bsearch_i64(si, -5)
+    assert(bs_lo >= 0 && si[bs_lo] == -5, "bsearch lo")
+    assert(sort_bsearch_i64(si, 12) == 4, "bsearch mid")
+    assert(sort_bsearch_i64(si, 999) == -1, "bsearch miss")
+
+    let di = sort_dedup_i64(xs)
+    assert(len(di) == 5 && di[0] == -5 && di[1] == 0 && di[2] == 7 && di[3] == 12 && di[4] == 30, "dedup i64")
+
+    var fs: [f64] = [3.5, -1.2, 2.0, 0.0]
+    let sf = sort_f64_copy(fs)
+    assert(sf[0] == -1.2 && sf[1] == 0.0 && sf[2] == 2.0 && sf[3] == 3.5, "sort f64")
+
+    let ss = ["silo", "kara", "wang", "kara", "app"]
+    let ds = sort_dedup_str(ss)
+    assert(len(ds) == 4 && ds[0] == "app" && ds[1] == "kara" && ds[2] == "silo" && ds[3] == "wang", "dedup str")
+
+    print("SORT_TEST_ALL_PASS")
+}

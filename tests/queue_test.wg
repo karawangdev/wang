@@ -1,0 +1,30 @@
+// tests/queue_test.wg — Verification suite for std/queue.wg (all targets incl. WASM/WASI)
+import "../std/queue.wg"
+
+fn main() {
+    let q = q_new()
+    assert(q_is_empty(q) && q_len(q) == 0, "q empty")
+    assert(q_pop(q) == 0 && q_peek(q) == 0, "q empty pop/peek")
+    q_push(q, 10)
+    q_push(q, 20)
+    q_push(q, 30)
+    assert(q_len(q) == 3 && q_peek(q) == 10, "q push")
+    assert(q_pop(q) == 10 && q_pop(q) == 20, "q pop")
+    q_push(q, 40)
+    assert(q_len(q) == 2 && q_pop(q) == 30 && q_pop(q) == 40, "q interleave")
+    assert(q_is_empty(q), "q drained")
+
+    let sq = sq_new()
+    assert(sq_is_empty(sq) && sq_len(sq) == 0, "sq empty")
+    assert(sq_pop(sq) == "" && sq_peek(sq) == "", "sq empty pop/peek")
+    sq_push(sq, "kopi")
+    sq_push(sq, "teh")
+    sq_push(sq, "roti")
+    assert(sq_len(sq) == 3 && sq_peek(sq) == "kopi", "sq push")
+    assert(sq_pop(sq) == "kopi" && sq_pop(sq) == "teh", "sq pop")
+    sq_push(sq, "susu")
+    assert(sq_len(sq) == 2 && sq_pop(sq) == "roti" && sq_pop(sq) == "susu", "sq interleave")
+    assert(sq_is_empty(sq), "sq drained")
+
+    print("QUEUE_TEST_ALL_PASS")
+}
