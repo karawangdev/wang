@@ -177,7 +177,7 @@ fn is_str_builtin(name: str) -> bool {
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has" || name == "map_del" || name == "jok" || name == "jbool" || name == "bytes_eq"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "str_is_f64" || name == "map_has" || name == "map_del" || name == "jok" || name == "jbool" || name == "bytes_eq"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -286,6 +286,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "str_repeat" { return "wg_str_repeat" }
     if name == "str_to_i64" { return "wgs_str_to_i64" }
     if name == "str_is_i64" { return "wgs_str_is_i64" }
+    if name == "str_is_f64" { return "wgs_str_is_f64" }
     if name == "fs_append" { return "wgs_fs_append" }
     if name == "fs_read_lines" { return "wg_fs_read_lines" }
     if name == "fs_count_lines" { return "wg_fs_count_lines" }
@@ -735,7 +736,7 @@ fn c_fn_name(name: str) -> str {
 }
 
 fn is_safe_loop_builtin(nm: str) -> bool {
-    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "chr" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
+    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "chr" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_is_f64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
 }
 
 fn is_alloc_str_builtin(nm: str) -> bool {
@@ -2984,6 +2985,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             vty = "[str]"
                         } else if is_arr_i64_builtin(nt_) {
                             vty = "[i64]"
+                        } else if nt_ == "pop" && p + 3 < nt {
+                            let pop_arr_ty = lookup_str_map(sym_names, sym_tys, tk_text[p + 3], "[i64]")
+                            if pop_arr_ty == "[str]" { vty = "str" } else { vty = "i64" }
                         } else {
                             vty = lookup_str_map(fn_names, fn_rets, nt_, "i64")
                         }
@@ -3532,7 +3536,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "arena_mark" || ct == "arena_reset" || ct == "arena_used" { u_arena_mark = true }
                             if ct == "pty_open" || ct == "pty_write" || ct == "pty_read" || ct == "pty_close" || ct == "strip_ansi" { u_pty = true }
                             if ct == "str_split" { u_str_extra = true; u_vec_str = true }
-                            if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" { u_str_extra = true; u_vec_str = true }
+                            if ct == "str_replace" || ct == "str_upper" || ct == "str_lower" || ct == "str_index_of" || ct == "str_repeat" || ct == "str_to_i64" || ct == "str_is_i64" || ct == "str_is_f64" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "jparse" || ct == "jparse_file" || ct == "jpath" || ct == "jok" || ct == "jerr" || ct == "jroot" || ct == "jkind" || ct == "jlen" || ct == "jat" || ct == "jget" || ct == "jkey" || ct == "ji64" || ct == "jbool" || ct == "jstr" { u_jdoc = true; u_fs = true; u_vec_i64 = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" || ct == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
@@ -3745,7 +3749,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "arena_mark" || tt == "arena_reset" || tt == "arena_used" { u_arena_mark = true }
                 if tt == "pty_open" || tt == "pty_write" || tt == "pty_read" || tt == "pty_close" || tt == "strip_ansi" { u_pty = true }
                 if tt == "str_split" { u_str_extra = true; u_vec_str = true }
-                if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" { u_str_extra = true; u_vec_str = true }
+                if tt == "str_replace" || tt == "str_upper" || tt == "str_lower" || tt == "str_index_of" || tt == "str_repeat" || tt == "str_to_i64" || tt == "str_is_i64" || tt == "str_is_f64" { u_str_extra = true; u_vec_str = true }
                 if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "jparse" || tt == "jparse_file" || tt == "jpath" || tt == "jok" || tt == "jerr" || tt == "jroot" || tt == "jkind" || tt == "jlen" || tt == "jat" || tt == "jget" || tt == "jkey" || tt == "ji64" || tt == "jbool" || tt == "jstr" { u_jdoc = true; u_fs = true; u_vec_i64 = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" || tt == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
@@ -3777,6 +3781,23 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     need_semi = true
                     continue
                 }
+                if tt == "pop" && p + 3 < nt {
+                    p = p + 2
+                    let pa_n = tk_text[p]
+                    let pa_ty = lookup_str_map(sym_names, sym_tys, pa_n, "[i64]")
+                    if pa_ty == "[str]" {
+                        u_vec_str = true
+                        push(buf, "wg_vec_str_pop(&wg_v_" + pa_n + ")")
+                        push(buf_ty, "s")
+                    } else {
+                        u_vec_i64 = true
+                        push(buf, "wg_vec_i64_pop(&wg_v_" + pa_n + ")")
+                        push(buf_ty, "n")
+                    }
+                    p = p + 2
+                    need_semi = true
+                    continue
+                }
                 if tt == "len" {
                     if p + 3 < nt && tk_text[p + 3] == ")" {
                         p = p + 2
@@ -3794,7 +3815,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                     p = p + 2
                     let l_first = tk_text[p]
-                    let l_is_str = (p + 1 < nt && tk_text[p + 1] == "(" && (is_str_builtin(l_first) || lookup_str_map(fn_names, fn_rets, l_first, "") == "str"))
+                    let l_is_str = (p + 1 < nt && tk_text[p + 1] == "(" && (is_str_builtin(l_first) || lookup_str_map(fn_names, fn_rets, l_first, "") == "str")) || (p + 1 < nt && tk_text[p + 1] == "[" && lookup_str_map(sym_names, sym_tys, l_first, "") == "[str]")
                     var lbuf: [str] = []
                     var lpd: i64 = 1
                     while p < nt && lpd > 0 {
@@ -3812,6 +3833,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if lt == "fs_find_files" || lt == "sort_str" || lt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if lt == "args_pos" { u_args = true; u_vec_str = true }
                             push(lbuf, c_fn_name(lt))
+                        } else if lk == 15 && p + 1 < nt && tk_text[p + 1] == "[" {
+                            push(lbuf, "wg_v_" + lt + ".data")
                         } else if lk == 15 {
                             push(lbuf, "wg_v_" + lt)
                         } else if lk == 16 {
@@ -3911,7 +3934,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if at == "str_sub" { u_str_sub = true }
                             if at == "str_join" { u_str_join = true; u_vec_str = true }
                             if at == "str_contains" || at == "str_starts_with" || at == "str_ends_with" || at == "str_trim" || at == "str_slice" || at == "i64_to_str" || at == "f64_to_str" || at == "str_to_f64" { u_str_ops = true }
-                            if at == "str_replace" || at == "str_upper" || at == "str_lower" || at == "str_index_of" || at == "str_repeat" || at == "str_to_i64" || at == "str_is_i64" || at == "str_split" { u_str_extra = true; u_vec_str = true }
+                            if at == "str_replace" || at == "str_upper" || at == "str_lower" || at == "str_index_of" || at == "str_repeat" || at == "str_to_i64" || at == "str_is_i64" || at == "str_is_f64" || at == "str_split" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(at, "fs_") || at == "rand_bytes" { u_fs = true; u_vec_i64 = true }
                             push(abuf, c_fn_name(at))
                         } else if ak == 15 {
@@ -4272,11 +4295,13 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "typedef struct { long long *data; long long len; long long cap; } WgVecI64;")
         push(out, "WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecI64 wg_vec_i64_slice(WgVecI64 v, long long s, long long e) { WgVecI64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_i64_push(&o, v.data[i]); return o; }")
+        push(out, "WG_INLINE long long wg_vec_i64_pop(WgVecI64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0; }")
     }
     if u_vec_str {
         push(out, "typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;")
         push(out, "WG_INLINE void wg_vec_str_push(WgVecStr *v, WgStr x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 64; WgStr *nd = (WgStr *)wg_alloc((size_t)nc * sizeof(WgStr)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(WgStr)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecStr wg_vec_str_slice(WgVecStr v, long long s, long long e) { WgVecStr o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_str_push(&o, v.data[i]); return o; }")
+        push(out, "WG_INLINE WgStr wg_vec_str_pop(WgVecStr *v) { return (v && v->len > 0) ? v->data[--v->len] : WG_EMPTY; }")
     }
     if u_str_sub {
         push(out, "WG_INLINE WgStr wg_str_sub(WgStr s, long long st, long long en) { if (WG_UNLIKELY(!s.ptr)) return WG_EMPTY; if (st < 0) st = 0; if (en > s.len) en = s.len; if (en <= st) return WG_EMPTY; return (WgStr){ s.ptr + st, en - st }; }")
@@ -4600,10 +4625,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static long long wg_str_index_of(WgStr s, WgStr sub) { if (sub.len == 0) return 0; if (!s.ptr || !sub.ptr || sub.len > s.len) return -1; size_t nl = (size_t)sub.len; const char *p = s.ptr, *end = s.ptr + ((size_t)s.len - nl + 1); unsigned char f = (unsigned char)sub.ptr[0]; while ((p = (const char *)memchr(p, f, (size_t)(end - p))) != NULL) { if (nl == 1 || memcmp(p + 1, sub.ptr + 1, nl - 1) == 0) return (long long)(p - s.ptr); p++; } return -1; }")
         push(out, "static WgStr wg_str_repeat(WgStr s, long long n) { if (!s.ptr || s.len == 0 || n <= 0) return WG_EMPTY; size_t l = (size_t)s.len, tot = l * (size_t)n; char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < n; i++) { memcpy(q, s.ptr, l); q += l; } *q = '\\0'; return (WgStr){ o, (long long)tot }; }")
         push(out, "static long long wg_str_to_i64(const char *s) { return s ? (long long)strtoll(s, NULL, 10) : 0; }")
-        push(out, "static bool wg_str_is_i64(const char *s) { if (!s || !*s) return false; char *e = NULL; (void)strtoll(s, &e, 10); return e != s && *e == '\\0'; }")
+        push(out, "static bool wg_str_is_i64(const char *s) { if (!s || !*s) return false; char *e = NULL; (void)strtoll(s, &e, 10); if (e == s) return false; while (*e == ' ' || *e == '\\t' || *e == '\\n' || *e == '\\r') e++; return *e == '\\0'; }")
+        push(out, "static bool wg_str_is_f64(const char *s) { if (!s || !*s) return false; while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++; if (!*s) return false; if (*s == '+' || *s == '-') s++; int d = 0, dot = 0; while (*s) { if (*s >= '0' && *s <= '9') { d = 1; s++; } else if (*s == '.' && !dot) { dot = 1; s++; } else if ((*s == 'e' || *s == 'E') && d) { s++; if (*s == '+' || *s == '-') s++; int ed = 0; while (*s >= '0' && *s <= '9') { ed = 1; s++; } if (!ed) return false; break; } else break; } while (*s == ' ' || *s == '\\t' || *s == '\\n' || *s == '\\r') s++; return d && *s == '\\0'; }")
         push(out, "WG_INLINE WgStr wgs_str_replace(WgStr s, WgStr f, WgStr t) { return wg_from_cstr(wg_str_replace(wg_cstr(s), wg_cstr(f), wg_cstr(t))); }")
         push(out, "WG_INLINE long long wgs_str_to_i64(WgStr s) { return wg_str_to_i64(wg_cstr(s)); }")
         push(out, "WG_INLINE bool wgs_str_is_i64(WgStr s) { return wg_str_is_i64(wg_cstr(s)); }")
+        push(out, "WG_INLINE bool wgs_str_is_f64(WgStr s) { return wg_str_is_f64(wg_cstr(s)); }")
     }
     if u_fs_lines {
         push(out, "static bool wgs_fs_append(WgStr p, WgStr s) { FILE *f = fopen(wg_cstr(p), \"ab\"); if (!f) return false; bool ok = !s.ptr || s.len == 0 || fwrite(s.ptr, 1, (size_t)s.len, f) == (size_t)s.len; fclose(f); return ok; }")
@@ -4848,7 +4875,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_arg_val(const char *f, const char *def) { size_t fl = strlen(f); for (int i = 1; i < wg_argc; i++) { if (strcmp(wg_argv[i], f) == 0 && i + 1 < wg_argc) return wg_argv[i + 1]; if (strncmp(wg_argv[i], f, fl) == 0 && wg_argv[i][fl] == '=') return wg_argv[i] + fl + 1; } return def; }")
         push(out, "WG_INLINE bool wgs_arg_has(WgStr f) { return wg_arg_has(wg_cstr(f)); }")
         push(out, "WG_INLINE WgStr wgs_arg_val(WgStr f, WgStr d) { return wg_from_cstr(wg_arg_val(wg_cstr(f), wg_cstr(d))); }")
-        push(out, "static WgVecStr wg_args_pos(void) { WgVecStr v = {0}; for (int i = 1; i < wg_argc; i++) if (wg_argv[i][0] != '-') wg_vec_str_push(&v, wg_from_cstr(wg_argv[i])); return v; }")
+        push(out, "static WgVecStr wg_args_pos(void) { WgVecStr v = {0}; int raw = 0; for (int i = 1; i < wg_argc; i++) { if (!raw && strcmp(wg_argv[i], \"--\") == 0) { raw = 1; continue; } if (!raw && wg_argv[i][0] == '-') continue; wg_vec_str_push(&v, wg_from_cstr(wg_argv[i])); } return v; }")
     }
     push(out, "")
 
@@ -5445,7 +5472,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.164 (pure-Wang self-hosted)")
+        print("wangc 0.1.165 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

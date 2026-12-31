@@ -79,4 +79,26 @@ test "$(echo "$("$TMPD/wrand" token 24)" | wc -c | tr -d ' ')" = "33"
 RV="$("$TMPD/wrand" int -50 -10)"
 test "$RV" -ge -50 && test "$RV" -lt -10
 
+# 9. str_is_i64/f64 whitespace, pop(), len(arr[i]), and args_pos() -- end-of-flags
+cat <<'EOF' > "$TMPD/v165.wg"
+fn main() {
+    assert(str_is_i64(" -42 "), "str_is_i64 trim")
+    assert(!str_is_i64("12abc"), "str_is_i64 bad")
+    assert(str_is_f64("3.14"), "str_is_f64 ok")
+    assert(str_is_f64(" -1.5e-2 "), "str_is_f64 sci")
+    assert(!str_is_f64("3.14x"), "str_is_f64 bad")
+    var xs = [10, 20, 30]
+    let last = pop(xs)
+    assert(last == 30 && len(xs) == 2, "pop i64")
+    var ss = ["alpha", "beta"]
+    assert(len(ss[0]) == 5, "len(ss[0])")
+    assert(pop(ss) == "beta" && len(ss) == 1, "pop str")
+    let pos = args_pos()
+    assert(len(pos) == 2 && pos[0] == "-50" && pos[1] == "-10", "args_pos --")
+    print("V165_ALL_PASS")
+}
+EOF
+"$WANGC" build --strip "$TMPD/v165.wg" -o "$TMPD/v165"
+"$TMPD/v165" -- -50 -10 | grep -q "V165_ALL_PASS"
+
 echo "DEEP_SUITE_ALL_PASS"
