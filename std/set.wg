@@ -1,0 +1,84 @@
+// std/set.wg — Pure-Wang zero-syscall string set backed by hash map (all 8 targets incl. WASM/WASI).
+
+fn set_new() -> i64 {
+    return map_new()
+}
+
+fn set_add(s: i64, item: str) -> bool {
+    if map_has(s, item) { return false }
+    map_set_i64(s, item, 1)
+    return true
+}
+
+fn set_has(s: i64, item: str) -> bool {
+    return map_has(s, item)
+}
+
+fn set_del(s: i64, item: str) -> bool {
+    if !map_has(s, item) { return false }
+    let _d = map_del(s, item)
+    return true
+}
+
+fn set_len(s: i64) -> i64 {
+    return map_len(s)
+}
+
+fn set_items(s: i64) -> [str] {
+    return map_keys(s)
+}
+
+fn set_union(a: i64, b: i64) -> i64 {
+    let out = set_new()
+    let ka = map_keys(a)
+    var i: i64 = 0
+    while i < len(ka) {
+        map_set_i64(out, ka[i], 1)
+        i = i + 1
+    }
+    let kb = map_keys(b)
+    var j: i64 = 0
+    while j < len(kb) {
+        map_set_i64(out, kb[j], 1)
+        j = j + 1
+    }
+    return out
+}
+
+fn set_inter(a: i64, b: i64) -> i64 {
+    let out = set_new()
+    let ka = map_keys(a)
+    var i: i64 = 0
+    while i < len(ka) {
+        let k = ka[i]
+        if map_has(b, k) {
+            map_set_i64(out, k, 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn set_diff(a: i64, b: i64) -> i64 {
+    let out = set_new()
+    let ka = map_keys(a)
+    var i: i64 = 0
+    while i < len(ka) {
+        let k = ka[i]
+        if !map_has(b, k) {
+            map_set_i64(out, k, 1)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn set_is_subset(a: i64, b: i64) -> bool {
+    let ka = map_keys(a)
+    var i: i64 = 0
+    while i < len(ka) {
+        if !map_has(b, ka[i]) { return false }
+        i = i + 1
+    }
+    return true
+}

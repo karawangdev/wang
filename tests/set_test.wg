@@ -1,0 +1,36 @@
+// tests/set_test.wg — Verification suite for std/set.wg (all targets incl. WASM/WASI)
+import "../std/set.wg"
+
+fn main() {
+    let a = set_new()
+    assert(set_len(a) == 0, "empty len")
+    assert(set_add(a, "wang"), "add wang")
+    assert(!set_add(a, "wang"), "dup wang")
+    assert(set_add(a, "kara"), "add kara")
+    assert(set_add(a, "silo"), "add silo")
+    assert(set_len(a) == 3, "len 3")
+    assert(set_has(a, "kara") && !set_has(a, "rust"), "has")
+    assert(len(set_items(a)) == 3, "items len")
+
+    let b = set_new()
+    assert(set_add(b, "kara"), "b kara")
+    assert(set_add(b, "nusa"), "b nusa")
+
+    let u = set_union(a, b)
+    assert(set_len(u) == 4 && set_has(u, "wang") && set_has(u, "nusa"), "union")
+
+    let inter = set_inter(a, b)
+    assert(set_len(inter) == 1 && set_has(inter, "kara"), "inter")
+
+    let diff = set_diff(a, b)
+    assert(set_len(diff) == 2 && set_has(diff, "wang") && set_has(diff, "silo") && !set_has(diff, "kara"), "diff")
+
+    assert(set_is_subset(inter, a) && set_is_subset(inter, b), "subset ok")
+    assert(!set_is_subset(a, b), "subset false")
+
+    assert(set_del(a, "kara"), "del kara")
+    assert(!set_del(a, "kara"), "del missing")
+    assert(set_len(a) == 2 && !set_has(a, "kara"), "after del")
+
+    print("SET_TEST_ALL_PASS")
+}
