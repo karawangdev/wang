@@ -177,7 +177,7 @@ fn is_str_builtin(name: str) -> bool {
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has" || name == "jok" || name == "jbool" || name == "bytes_eq"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has" || name == "map_del" || name == "jok" || name == "jbool" || name == "bytes_eq"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -296,6 +296,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "map_get_or" { return "wg_map_get_or" }
     if name == "map_inc" { return "wg_map_inc" }
     if name == "map_has" { return "wg_map_has" }
+    if name == "map_del" { return "wg_map_del" }
     if name == "map_len" { return "wg_map_len" }
     if name == "map_set_str" { return "wg_map_set_str" }
     if name == "map_get_str" { return "wg_map_get_str" }
@@ -3306,6 +3307,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         piece = "wg_v_" + tx_
                     }
                     if tk_ == 16 { piece = c_num_lit(tx_) }
+                    if tk_ == 17 { piece = "WG_S(" + tx_ + ")" }
                     if is_range {
                         push(tgt_b, piece)
                     } else {
@@ -4512,21 +4514,22 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE long long wg_jpath(long long dh, WgStr path) { if (!dh) return -1; long long cur = wg_jroot(dh); if (cur < 0 || path.len == 0) return cur; const char *p = path.ptr, *e = path.ptr + path.len; while (p < e && cur >= 0) { const char *dot = (const char *)memchr(p, '.', (size_t)(e - p)); const char *end = dot ? dot : e; long long kl = (long long)(end - p); long long k = wg_jkind(dh, cur); if (k == 6) { cur = wg_jget(dh, cur, (WgStr){ p, kl }); } else if (k == 5 && kl > 0) { long long idx = 0; for (long long i = 0; i < kl; i++) { unsigned char c = (unsigned char)p[i]; if (c < '0' || c > '9') return -1; idx = idx * 10 + (c - '0'); } cur = wg_jat(dh, cur, idx); } else return -1; p = dot ? (dot + 1) : e; } return cur; }")
     }
     if u_map {
-        push(out, "typedef struct { unsigned long long h; WgStr k; WgStr sv; long long iv; bool used; } WgMapE;")
-        push(out, "typedef struct { WgMapE *e; long long cap; long long len; } WgMap;")
+        push(out, "typedef struct { unsigned long long h; WgStr k; WgStr sv; long long iv; unsigned char st; } WgMapE;")
+        push(out, "typedef struct { WgMapE *e; long long cap; long long len; long long used; } WgMap;")
         push(out, "static WgMap *wg_maps = NULL; static long long wg_nmap = 0; static long long wg_map_cap = 0;")
-        push(out, "static long long wg_map_new(void) { if (wg_nmap == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 64; wg_maps = (WgMap *)realloc(wg_maps, (size_t)wg_map_cap * sizeof(WgMap)); } long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }")
+        push(out, "static long long wg_map_new(void) { if (wg_nmap == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 64; wg_maps = (WgMap *)realloc(wg_maps, (size_t)wg_map_cap * sizeof(WgMap)); } long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].used = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }")
         push(out, "WG_INLINE unsigned long long wg_hash(WgStr s) { const unsigned char *p = (const unsigned char *)s.ptr; long long n = s.len; unsigned long long h = 1469598103934665603ULL ^ ((unsigned long long)n * 0x9E3779B97F4A7C15ULL); while (n >= 8) { unsigned long long w; memcpy(&w, p, 8); h ^= w; h *= 0xBF58476D1CE4E5B9ULL; h ^= h >> 31; p += 8; n -= 8; } if (n >= 4) { unsigned int w; memcpy(&w, p, 4); h ^= w; h *= 0x94D049BB133111EBULL; p += 4; n -= 4; } while (n > 0) { h ^= *p++; h *= 1099511628211ULL; n--; } h ^= h >> 33; h *= 0xFF51AFD7ED558CCDULL; h ^= h >> 33; return h; }")
-        push(out, "WG_INLINE WgMapE *wg_map_slot(long long id, WgStr k, bool create) { WgMap *m = &wg_maps[id]; unsigned long long h = wg_hash(k); if (WG_UNLIKELY(create && (m->len + 1) * 2 >= m->cap)) { long long nc = (m->cap < 512) ? (m->cap * 4) : (m->cap * 2); unsigned long long nmask = (unsigned long long)(nc - 1); WgMapE *ne = (WgMapE *)calloc((size_t)nc, sizeof(WgMapE)); for (long long i = 0; i < m->cap; i++) if (m->e[i].used) { unsigned long long j = m->e[i].h & nmask; while (ne[j].used) j = (j + 1) & nmask; ne[j] = m->e[i]; } free(m->e); m->e = ne; m->cap = nc; } unsigned long long mask = (unsigned long long)(m->cap - 1); unsigned long long j = h & mask; while (m->e[j].used && (m->e[j].h != h || !wg_str_eq(m->e[j].k, k))) j = (j + 1) & mask; if (!m->e[j].used) { if (!create) return NULL; m->e[j].used = true; m->e[j].h = h; m->e[j].k = k; m->len++; } return &m->e[j]; }")
+        push(out, "WG_INLINE WgMapE *wg_map_slot(long long id, WgStr k, bool create) { WgMap *m = &wg_maps[id]; unsigned long long h = wg_hash(k); if (WG_UNLIKELY(create && (m->used + 1) * 2 >= m->cap)) { long long nc = (m->len * 4 >= m->cap) ? ((m->cap < 512) ? (m->cap * 4) : (m->cap * 2)) : m->cap; unsigned long long nmask = (unsigned long long)(nc - 1); WgMapE *ne = (WgMapE *)calloc((size_t)nc, sizeof(WgMapE)); long long nu = 0; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) { unsigned long long j = m->e[i].h & nmask; while (ne[j].st == 1) j = (j + 1) & nmask; ne[j] = m->e[i]; nu++; } free(m->e); m->e = ne; m->cap = nc; m->used = nu; } unsigned long long mask = (unsigned long long)(m->cap - 1); unsigned long long j = h & mask; long long tomb = -1; while (m->e[j].st != 0) { if (m->e[j].st == 1 && m->e[j].h == h && wg_str_eq(m->e[j].k, k)) return &m->e[j]; if (m->e[j].st == 2 && tomb < 0) tomb = (long long)j; j = (j + 1) & mask; } if (!create) return NULL; unsigned long long dst = (tomb >= 0) ? (unsigned long long)tomb : j; if (tomb < 0) m->used++; m->e[dst].st = 1; m->e[dst].h = h; m->e[dst].k = k; m->e[dst].iv = 0; m->e[dst].sv = WG_EMPTY; m->len++; return &m->e[dst]; }")
         push(out, "static void wg_map_set_i64(long long id, WgStr k, long long v) { WgMapE *e = wg_map_slot(id, k, true); e->iv = v; }")
         push(out, "static long long wg_map_get_i64(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); return e ? e->iv : 0; }")
         push(out, "static long long wg_map_get_or(long long id, WgStr k, long long def) { WgMapE *e = wg_map_slot(id, k, false); return e ? e->iv : def; }")
         push(out, "static long long wg_map_inc(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, true); return ++e->iv; }")
         push(out, "static bool wg_map_has(long long id, WgStr k) { return wg_map_slot(id, k, false) != NULL; }")
+        push(out, "static bool wg_map_del(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); if (!e) return false; e->st = 2; e->iv = 0; e->sv = WG_EMPTY; wg_maps[id].len--; return true; }")
         push(out, "static long long wg_map_len(long long id) { return wg_maps[id].len; }")
         push(out, "static void wg_map_set_str(long long id, WgStr k, WgStr v) { WgMapE *e = wg_map_slot(id, k, true); e->sv = v; }")
         push(out, "static WgStr wg_map_get_str(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); return (e && e->sv.ptr) ? e->sv : WG_EMPTY; }")
-        push(out, "static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].used) wg_vec_str_push(&v, m->e[i].k); return v; }")
+        push(out, "static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_vec_str_push(&v, m->e[i].k); return v; }")
         push(out, "static WgVecI64 *wg_bufs = NULL; static long long wg_nbuf = 0; static long long wg_buf_cap = 0;")
         push(out, "static long long wg_buf_new(void) { if (wg_nbuf == wg_buf_cap) { wg_buf_cap = wg_buf_cap ? wg_buf_cap * 2 : 64; wg_bufs = (WgVecI64 *)realloc(wg_bufs, (size_t)wg_buf_cap * sizeof(WgVecI64)); } long long id = wg_nbuf++; wg_bufs[id] = (WgVecI64){0}; return id; }")
         push(out, "WG_INLINE void wg_buf_push(long long id, long long v) { wg_vec_i64_push(&wg_bufs[id], v); }")
@@ -5313,7 +5316,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.153 (pure-Wang self-hosted)")
+        print("wangc 0.1.154 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

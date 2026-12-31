@@ -666,7 +666,7 @@ static bool wg_fn_is_str_builtin(WgStr wg_v_name) {
 }
 
 static bool wg_fn_is_bool_builtin(WgStr wg_v_name) {
-    return wg_str_eq(wg_v_name, WG_S("str_contains"))||wg_str_eq(wg_v_name, WG_S("str_starts_with"))||wg_str_eq(wg_v_name, WG_S("str_ends_with"))||wg_str_eq(wg_v_name, WG_S("fs_exists"))||wg_str_eq(wg_v_name, WG_S("fs_write"))||wg_str_eq(wg_v_name, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_name, WG_S("fs_remove"))||wg_str_eq(wg_v_name, WG_S("fs_mkdir"))||wg_str_eq(wg_v_name, WG_S("fs_append"))||wg_str_eq(wg_v_name, WG_S("fs_write_lines"))||wg_str_eq(wg_v_name, WG_S("fs_is_dir"))||wg_str_eq(wg_v_name, WG_S("fs_cat"))||wg_str_eq(wg_v_name, WG_S("fs_tail"))||wg_str_eq(wg_v_name, WG_S("http_download"))||wg_str_eq(wg_v_name, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_name, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_name, WG_S("arg_has"))||wg_str_eq(wg_v_name, WG_S("str_is_i64"))||wg_str_eq(wg_v_name, WG_S("map_has"))||wg_str_eq(wg_v_name, WG_S("jok"))||wg_str_eq(wg_v_name, WG_S("jbool"))||wg_str_eq(wg_v_name, WG_S("bytes_eq"));
+    return wg_str_eq(wg_v_name, WG_S("str_contains"))||wg_str_eq(wg_v_name, WG_S("str_starts_with"))||wg_str_eq(wg_v_name, WG_S("str_ends_with"))||wg_str_eq(wg_v_name, WG_S("fs_exists"))||wg_str_eq(wg_v_name, WG_S("fs_write"))||wg_str_eq(wg_v_name, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_name, WG_S("fs_remove"))||wg_str_eq(wg_v_name, WG_S("fs_mkdir"))||wg_str_eq(wg_v_name, WG_S("fs_append"))||wg_str_eq(wg_v_name, WG_S("fs_write_lines"))||wg_str_eq(wg_v_name, WG_S("fs_is_dir"))||wg_str_eq(wg_v_name, WG_S("fs_cat"))||wg_str_eq(wg_v_name, WG_S("fs_tail"))||wg_str_eq(wg_v_name, WG_S("http_download"))||wg_str_eq(wg_v_name, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_name, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_name, WG_S("arg_has"))||wg_str_eq(wg_v_name, WG_S("str_is_i64"))||wg_str_eq(wg_v_name, WG_S("map_has"))||wg_str_eq(wg_v_name, WG_S("map_del"))||wg_str_eq(wg_v_name, WG_S("jok"))||wg_str_eq(wg_v_name, WG_S("jbool"))||wg_str_eq(wg_v_name, WG_S("bytes_eq"));
 }
 
 static bool wg_fn_is_arr_str_builtin(WgStr wg_v_name) {
@@ -891,6 +891,8 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("map_inc"))) {return WG_S("wg_map_inc");
     }
         if (wg_str_eq(wg_v_name, WG_S("map_has"))) {return WG_S("wg_map_has");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("map_del"))) {return WG_S("wg_map_del");
     }
         if (wg_str_eq(wg_v_name, WG_S("map_len"))) {return WG_S("wg_map_len");
     }
@@ -4261,6 +4263,8 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                     }
                         if (wg_v_tk_==16LL) {wg_v_piece=wg_fn_c_num_lit(wg_v_tx_);
                     }
+                        if (wg_v_tk_==17LL) {wg_v_piece=wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_tx_), WG_S(")"));
+                    }
                         if (wg_v_is_range) {
                         wg_vec_str_push(&wg_v_tgt_b,wg_v_piece);
                         }else  {
@@ -5537,21 +5541,22 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_jpath(long long dh, WgStr path) { if (!dh) return -1; long long cur = wg_jroot(dh); if (cur < 0 || path.len == 0) return cur; const char *p = path.ptr, *e = path.ptr + path.len; while (p < e && cur >= 0) { const char *dot = (const char *)memchr(p, '.', (size_t)(e - p)); const char *end = dot ? dot : e; long long kl = (long long)(end - p); long long k = wg_jkind(dh, cur); if (k == 6) { cur = wg_jget(dh, cur, (WgStr){ p, kl }); } else if (k == 5 && kl > 0) { long long idx = 0; for (long long i = 0; i < kl; i++) { unsigned char c = (unsigned char)p[i]; if (c < '0' || c > '9') return -1; idx = idx * 10 + (c - '0'); } cur = wg_jat(dh, cur, idx); } else return -1; p = dot ? (dot + 1) : e; } return cur; }"));
     }
         if (wg_v_u_map) {
-        wg_vec_str_push(&wg_v_out,WG_S("typedef struct { unsigned long long h; WgStr k; WgStr sv; long long iv; bool used; } WgMapE;"));
-        wg_vec_str_push(&wg_v_out,WG_S("typedef struct { WgMapE *e; long long cap; long long len; } WgMap;"));
+        wg_vec_str_push(&wg_v_out,WG_S("typedef struct { unsigned long long h; WgStr k; WgStr sv; long long iv; unsigned char st; } WgMapE;"));
+        wg_vec_str_push(&wg_v_out,WG_S("typedef struct { WgMapE *e; long long cap; long long len; long long used; } WgMap;"));
         wg_vec_str_push(&wg_v_out,WG_S("static WgMap *wg_maps = NULL; static long long wg_nmap = 0; static long long wg_map_cap = 0;"));
-        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_new(void) { if (wg_nmap == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 64; wg_maps = (WgMap *)realloc(wg_maps, (size_t)wg_map_cap * sizeof(WgMap)); } long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_new(void) { if (wg_nmap == wg_map_cap) { wg_map_cap = wg_map_cap ? wg_map_cap * 2 : 64; wg_maps = (WgMap *)realloc(wg_maps, (size_t)wg_map_cap * sizeof(WgMap)); } long long id = wg_nmap++; wg_maps[id].cap = 64; wg_maps[id].len = 0; wg_maps[id].used = 0; wg_maps[id].e = (WgMapE *)calloc(64, sizeof(WgMapE)); return id; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE unsigned long long wg_hash(WgStr s) { const unsigned char *p = (const unsigned char *)s.ptr; long long n = s.len; unsigned long long h = 1469598103934665603ULL ^ ((unsigned long long)n * 0x9E3779B97F4A7C15ULL); while (n >= 8) { unsigned long long w; memcpy(&w, p, 8); h ^= w; h *= 0xBF58476D1CE4E5B9ULL; h ^= h >> 31; p += 8; n -= 8; } if (n >= 4) { unsigned int w; memcpy(&w, p, 4); h ^= w; h *= 0x94D049BB133111EBULL; p += 4; n -= 4; } while (n > 0) { h ^= *p++; h *= 1099511628211ULL; n--; } h ^= h >> 33; h *= 0xFF51AFD7ED558CCDULL; h ^= h >> 33; return h; }"));
-        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgMapE *wg_map_slot(long long id, WgStr k, bool create) { WgMap *m = &wg_maps[id]; unsigned long long h = wg_hash(k); if (WG_UNLIKELY(create && (m->len + 1) * 2 >= m->cap)) { long long nc = (m->cap < 512) ? (m->cap * 4) : (m->cap * 2); unsigned long long nmask = (unsigned long long)(nc - 1); WgMapE *ne = (WgMapE *)calloc((size_t)nc, sizeof(WgMapE)); for (long long i = 0; i < m->cap; i++) if (m->e[i].used) { unsigned long long j = m->e[i].h & nmask; while (ne[j].used) j = (j + 1) & nmask; ne[j] = m->e[i]; } free(m->e); m->e = ne; m->cap = nc; } unsigned long long mask = (unsigned long long)(m->cap - 1); unsigned long long j = h & mask; while (m->e[j].used && (m->e[j].h != h || !wg_str_eq(m->e[j].k, k))) j = (j + 1) & mask; if (!m->e[j].used) { if (!create) return NULL; m->e[j].used = true; m->e[j].h = h; m->e[j].k = k; m->len++; } return &m->e[j]; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgMapE *wg_map_slot(long long id, WgStr k, bool create) { WgMap *m = &wg_maps[id]; unsigned long long h = wg_hash(k); if (WG_UNLIKELY(create && (m->used + 1) * 2 >= m->cap)) { long long nc = (m->len * 4 >= m->cap) ? ((m->cap < 512) ? (m->cap * 4) : (m->cap * 2)) : m->cap; unsigned long long nmask = (unsigned long long)(nc - 1); WgMapE *ne = (WgMapE *)calloc((size_t)nc, sizeof(WgMapE)); long long nu = 0; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) { unsigned long long j = m->e[i].h & nmask; while (ne[j].st == 1) j = (j + 1) & nmask; ne[j] = m->e[i]; nu++; } free(m->e); m->e = ne; m->cap = nc; m->used = nu; } unsigned long long mask = (unsigned long long)(m->cap - 1); unsigned long long j = h & mask; long long tomb = -1; while (m->e[j].st != 0) { if (m->e[j].st == 1 && m->e[j].h == h && wg_str_eq(m->e[j].k, k)) return &m->e[j]; if (m->e[j].st == 2 && tomb < 0) tomb = (long long)j; j = (j + 1) & mask; } if (!create) return NULL; unsigned long long dst = (tomb >= 0) ? (unsigned long long)tomb : j; if (tomb < 0) m->used++; m->e[dst].st = 1; m->e[dst].h = h; m->e[dst].k = k; m->e[dst].iv = 0; m->e[dst].sv = WG_EMPTY; m->len++; return &m->e[dst]; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static void wg_map_set_i64(long long id, WgStr k, long long v) { WgMapE *e = wg_map_slot(id, k, true); e->iv = v; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_get_i64(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); return e ? e->iv : 0; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_get_or(long long id, WgStr k, long long def) { WgMapE *e = wg_map_slot(id, k, false); return e ? e->iv : def; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_inc(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, true); return ++e->iv; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_map_has(long long id, WgStr k) { return wg_map_slot(id, k, false) != NULL; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static bool wg_map_del(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); if (!e) return false; e->st = 2; e->iv = 0; e->sv = WG_EMPTY; wg_maps[id].len--; return true; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_map_len(long long id) { return wg_maps[id].len; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static void wg_map_set_str(long long id, WgStr k, WgStr v) { WgMapE *e = wg_map_slot(id, k, true); e->sv = v; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static WgStr wg_map_get_str(long long id, WgStr k) { WgMapE *e = wg_map_slot(id, k, false); return (e && e->sv.ptr) ? e->sv : WG_EMPTY; }"));
-        wg_vec_str_push(&wg_v_out,WG_S("static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].used) wg_vec_str_push(&v, m->e[i].k); return v; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static WgVecStr wg_map_keys(long long id) { WgVecStr v = {0}; WgMap *m = &wg_maps[id]; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_vec_str_push(&v, m->e[i].k); return v; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static WgVecI64 *wg_bufs = NULL; static long long wg_nbuf = 0; static long long wg_buf_cap = 0;"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_buf_new(void) { if (wg_nbuf == wg_buf_cap) { wg_buf_cap = wg_buf_cap ? wg_buf_cap * 2 : 64; wg_bufs = (WgVecI64 *)realloc(wg_bufs, (size_t)wg_buf_cap * sizeof(WgVecI64)); } long long id = wg_nbuf++; wg_bufs[id] = (WgVecI64){0}; return id; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_buf_push(long long id, long long v) { wg_vec_i64_push(&wg_bufs[id], v); }"));
@@ -6368,7 +6373,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.153 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.154 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
