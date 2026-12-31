@@ -173,11 +173,11 @@ fn has_str(arr: [str], key: str) -> bool {
 }
 
 fn is_str_builtin(name: str) -> bool {
-    return name == "chr" || name == "net_udp_query_hex" || name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday" || name == "jerr" || name == "jkey" || name == "jstr"
+    return name == "chr" || name == "net_udp_query_hex" || name == "str_sub" || name == "str_slice" || name == "str_join" || name == "str_trim" || name == "i64_to_str" || name == "f64_to_str" || name == "json_quote" || name == "json_escape" || name == "json_get" || name == "json_get_path" || name == "fs_read" || name == "read_all_stdin" || name == "stdin_read_line" || name == "stdin_read_n" || name == "input" || name == "input_chat" || name == "read_key" || name == "arg" || name == "arg_val" || name == "proc_run" || name == "proc_capture" || name == "shell_quote" || name == "http_get" || name == "http_post" || name == "http_post_spin" || name == "net_tcp_recv" || name == "net_tls_recv" || name == "sqlite_query_json" || name == "str_replace" || name == "str_upper" || name == "str_lower" || name == "str_repeat" || name == "map_get_str" || name == "sbuf_get" || name == "path_join" || name == "path_dir" || name == "path_base" || name == "path_ext" || name == "fs_cwd" || name == "env_get" || name == "pty_read" || name == "strip_ansi" || name == "time_now_ts" || name == "time_today" || name == "time_yesterday" || name == "jerr" || name == "jkey" || name == "jstr" || name == "bytes_to_str"
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has" || name == "jok" || name == "jbool"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "str_is_i64" || name == "map_has" || name == "jok" || name == "jbool" || name == "bytes_eq"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
@@ -308,6 +308,16 @@ fn c_builtin_name(name: str) -> str {
     if name == "bytes_get" { return "wg_bytes_get" }
     if name == "bytes_set" { return "wg_bytes_set" }
     if name == "bytes_len" { return "wg_bytes_len" }
+    if name == "bytes_fill" { return "wg_bytes_fill" }
+    if name == "bytes_copy" { return "wg_bytes_copy" }
+    if name == "bytes_find" { return "wg_bytes_find" }
+    if name == "bytes_eq" { return "wg_bytes_eq" }
+    if name == "bytes_u32_le" { return "wg_bytes_u32_le" }
+    if name == "bytes_set_u32_le" { return "wg_bytes_set_u32_le" }
+    if name == "bytes_u64_le" { return "wg_bytes_u64_le" }
+    if name == "bytes_set_u64_le" { return "wg_bytes_set_u64_le" }
+    if name == "bytes_from_str" { return "wg_bytes_from_str" }
+    if name == "bytes_to_str" { return "wg_bytes_to_str" }
     if name == "jparse" { return "wg_jparse" }
     if name == "jparse_file" { return "wg_jparse_file" }
     if name == "jpath" { return "wg_jpath" }
@@ -4061,6 +4071,16 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     push(out, "WG_INLINE long long wg_bytes_get(long long b, long long i) { if (WG_UNLIKELY(!b)) return 0; unsigned char *p = (unsigned char *)(uintptr_t)b; long long n = ((const long long *)(p - 16))[0]; if (WG_UNLIKELY((unsigned long long)i >= (unsigned long long)n)) return 0; return (long long)p[i]; }")
     push(out, "WG_INLINE void wg_bytes_set(long long b, long long i, long long v) { if (WG_UNLIKELY(!b)) return; unsigned char *p = (unsigned char *)(uintptr_t)b; long long n = ((const long long *)(p - 16))[0]; if (WG_UNLIKELY((unsigned long long)i >= (unsigned long long)n)) return; p[i] = (unsigned char)v; }")
     push(out, "WG_INLINE long long wg_bytes_len(long long b) { return WG_LIKELY(b) ? ((const long long *)((const unsigned char *)(uintptr_t)b - 16))[0] : 0; }")
+    push(out, "WG_INLINE void wg_bytes_fill(long long b, long long v, long long n) { if (WG_UNLIKELY(!b || n <= 0)) return; long long cap = wg_bytes_len(b); if (n > cap) n = cap; memset((unsigned char *)(uintptr_t)b, (int)(v & 255), (size_t)n); }")
+    push(out, "WG_INLINE void wg_bytes_copy(long long dst, long long doff, long long src, long long soff, long long n) { if (WG_UNLIKELY(!dst || !src || n <= 0 || doff < 0 || soff < 0)) return; long long dc = wg_bytes_len(dst), sc = wg_bytes_len(src); if (doff >= dc || soff >= sc) return; if (doff + n > dc) n = dc - doff; if (soff + n > sc) n = sc - soff; memmove((unsigned char *)(uintptr_t)dst + doff, (const unsigned char *)(uintptr_t)src + soff, (size_t)n); }")
+    push(out, "WG_INLINE long long wg_bytes_find(long long b, long long byte, long long start) { if (WG_UNLIKELY(!b || start < 0)) return -1; long long n = wg_bytes_len(b); if (start >= n) return -1; const unsigned char *p = (const unsigned char *)(uintptr_t)b; const void *m = memchr(p + start, (int)(byte & 255), (size_t)(n - start)); return m ? (long long)((const unsigned char *)m - p) : -1; }")
+    push(out, "WG_INLINE bool wg_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return true; if (!a || !b) return false; if (n > wg_bytes_len(a) || n > wg_bytes_len(b)) return false; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0; }")
+    push(out, "WG_INLINE long long wg_bytes_u32_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }")
+    push(out, "WG_INLINE void wg_bytes_set_u32_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); }")
+    push(out, "WG_INLINE long long wg_bytes_u64_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }")
+    push(out, "WG_INLINE void wg_bytes_set_u64_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); }")
+    push(out, "WG_INLINE long long wg_bytes_from_str(WgStr s) { long long b = wg_bytes_new(s.len); if (s.ptr && s.len > 0) memcpy((unsigned char *)(uintptr_t)b, s.ptr, (size_t)s.len); return b; }")
+    push(out, "WG_INLINE WgStr wg_bytes_to_str(long long b, long long n) { if (WG_UNLIKELY(!b || n <= 0)) return WG_EMPTY; long long cap = wg_bytes_len(b); if (n > cap) n = cap; char *o = (char *)wg_alloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (WgStr){ o, n }; }")
     push(out, "static WgStr wgs_chr(long long b) { char *s = (char *)wg_alloc(2); s[0] = (char)(b & 0xFF); s[1] = '\\0'; return (WgStr){ s, 1 }; }")
     push(out, "WG_INLINE bool wg_str_eq(WgStr a, WgStr b) { if (a.len != b.len) return false; if (a.ptr == b.ptr || a.len == 0) return true; return memcmp(a.ptr, b.ptr, (size_t)a.len) == 0; }")
     push(out, "WG_INLINE WgStr wg_str_cat(WgStr a, WgStr b) { if (WG_UNLIKELY(a.len == 0)) return b.ptr ? b : WG_EMPTY; if (WG_UNLIKELY(b.len == 0)) return a.ptr ? a : WG_EMPTY; size_t la = (size_t)a.len, lb = (size_t)b.len, tot = la + lb; char *o = (char *)wg_alloc(tot + 1); memcpy(o, a.ptr, la); memcpy(o + la, b.ptr, lb); o[tot] = '\\0'; return (WgStr){ o, (long long)tot }; }")
@@ -5200,7 +5220,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.134 (pure-Wang self-hosted)")
+        print("wangc 0.1.135 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
