@@ -1,9 +1,14 @@
 // wtask - Pure Wang mini task runner (like a tiny just/make)
+// Reuses std/color.wg and std/duration.wg (NO_COLOR/TTY-aware).
 // Usage: wtask <task> [--file tasks.txt]   (format per line: name: cmd arg1 arg2)
+
+import "../std/color.wg"
+import "../std/duration.wg"
 
 fn main() {
     let pos = args_pos()
     let cfg = arg_val("--file", "tasks.txt")
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     if !fs_exists(cfg) {
         eprint(f"wtask: task file not found: {cfg}")
         os_exit(1)
@@ -36,7 +41,7 @@ fn main() {
         print("Available tasks:")
         for n in names |> sort_str {
             let v = map_get_str(tasks, n)
-            print(f"  {n}: {v}")
+            print("  " + color_opt(use_col, color_cyan_code(), n) + ": " + v)
         }
         return
     }
@@ -48,13 +53,14 @@ fn main() {
     }
     let cmd_str = map_get_str(tasks, target)
     let t0 = time_ms()
-    print(f"==> {target}: {cmd_str}")
+    print(color_opt(use_col, color_cyan_code(), "==>") + f" {target}: {cmd_str}")
     let _o = proc_run(cmd_str)
     let rc = proc_last_code()
     let dt = time_ms() - t0
+    let dur = dur_human_ms(dt)
     if rc != 0 {
-        eprint(f"FAIL: {target} exited {rc} ({dt} ms)")
+        eprint(color_opt(use_col, color_red_code(), "FAIL:") + f" {target} exited {rc} ({dur})")
         os_exit(rc)
     }
-    print(f"OK: {target} ({dt} ms)")
+    print(color_opt(use_col, color_green_code(), "OK:") + f" {target} ({dur})")
 }

@@ -1,14 +1,38 @@
-// wfind - Ultra-fast directory traversal (find) written in Wang (.wg)
-// Pure-Wang over fs_find_files. The streaming dirent builtin fs_find_dir is
-// not yet ported to the self-hosted codegen; see docs/ai-agent-notes.md.
-// Usage: wfind [dir]   (default: .)
-fn main() {
-    var dir = "."
-    if args_count() >= 2 {
-        dir = arg(1)
+// wfind - Fast directory traversal with pure-Wang glob filtering & sorting.
+// Reuses std/flags.wg and std/glob.wg (zero-syscall, portable across wangc & wang_ir).
+//
+// Usage:
+//   wfind [dir] [--glob <pat>] [--sort]
+
+import "../std/flags.wg"
+import "../std/glob.wg"
+
+fn main() -> i64 {
+    var argv: [str] = []
+    var ai: i64 = 1
+    let ac = args_count()
+    while ai < ac {
+        push(argv, arg(ai))
+        ai = ai + 1
     }
-    let files = fs_find_files(dir)
+    let parsed = flags_parse_spec(argv, ["glob"])
+    if flags_has(parsed, "h") || flags_has(parsed, "help") {
+        print("usage: wfind [dir] [--glob <pat>] [--sort]")
+        return 0
+    }
+    let pos = flags_pos(parsed)
+    var dir = "."
+    if len(pos) >= 1 { dir = pos[0] }
+    let pat = flags_get(parsed, "glob", "")
+    var files = fs_find_files(dir)
+    if str_len(pat) > 0 {
+        files = glob_filter(pat, files)
+    }
+    if flags_has(parsed, "sort") {
+        files = sort_str(files)
+    }
     for f in files {
         print(f)
     }
+    return 0
 }

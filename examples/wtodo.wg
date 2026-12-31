@@ -1,5 +1,9 @@
 // wtodo - Fast TODO/FIXME/HACK/XXX scanner written in Wang (.wg)
-// Usage: wtodo [dir] [--tag TODO|FIXME|HACK|XXX] [-j|--json]
+// Reuses std/glob.wg and std/color.wg (NO_COLOR/TTY-aware).
+// Usage: wtodo [dir] [--tag TODO|FIXME|HACK|XXX] [--glob <pat>] [-j|--json]
+
+import "../std/glob.wg"
+import "../std/color.wg"
 
 fn is_text_file(p: str) -> bool {
     let ext = path_ext(p) |> str_lower
@@ -17,11 +21,18 @@ fn find_marker(line: str) -> str {
     return ""
 }
 
+fn _tag_color(m: str) -> str {
+    if m == "FIXME" { return color_red_code() }
+    if m == "HACK" || m == "XXX" { return color_magenta_code() }
+    return color_yellow_code()
+}
+
 fn main() {
     if arg_has("-h") || arg_has("--help") {
-        print("usage: wtodo [dir] [--tag TODO|FIXME|HACK|XXX] [-j|--json]")
-        print("  --tag <TAG>  Filter by marker")
-        print("  -j, --json   Emit JSON array")
+        print("usage: wtodo [dir] [--tag TODO|FIXME|HACK|XXX] [--glob <pat>] [-j|--json]")
+        print("  --tag <TAG>    Filter by marker")
+        print("  --glob <PAT>   Filter paths by glob pattern (e.g. '**/*.wg')")
+        print("  -j, --json     Emit JSON array")
         print("  -v, --version")
         return
     }
@@ -31,7 +42,9 @@ fn main() {
     }
 
     let as_json = arg_has("-j") || arg_has("--json")
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     let filter_tag = str_upper(arg_val("--tag", ""))
+    let filter_glob = arg_val("--glob", "")
     let pos = args_pos()
     var dir = "."
     if len(pos) > 0 { dir = pos[0] }
@@ -40,7 +53,10 @@ fn main() {
         os_exit(1)
     }
 
-    let files = fs_find_files(dir) |> sort_str
+    var files = fs_find_files(dir) |> sort_str
+    if str_len(filter_glob) > 0 {
+        files = glob_filter(filter_glob, files)
+    }
     var items: [str] = []
     var count: i64 = 0
     for f in files {
@@ -60,7 +76,8 @@ fn main() {
                 if as_json {
                     push(items, "{\"tag\":" + json_quote(m) + ",\"file\":" + json_quote(f) + ",\"line\":" + i64_to_str(ln) + ",\"text\":" + json_quote(text) + "}")
                 } else {
-                    print(f"[{m}] {f}:{ln}  {text}")
+                    let badge = color_opt(use_col, _tag_color(m), "[" + m + "]")
+                    print(badge + f" {f}:{ln}  {text}")
                 }
                 count = count + 1
             }
