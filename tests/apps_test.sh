@@ -210,8 +210,25 @@ try:
     print(f"[PASS] apps/notes_api (5k soak {dt:.2f}s, {5000/dt:.0f} req/s, RSS {rss_warm}->{rss_end}KB, delta={delta_kb}KB)")
     assert delta_kb < 2048, f"RSS leak: +{delta_kb}KB"
 
+    # Mixed write/read/delete SQLite WAL cycle (200 cycles)
+    for k in range(200):
+        st, _ = req(port, "POST", "/notes", {"title": f"t-{k}", "body": f"b-{k}"}, token=tok_alice)
+        assert st == 201, f"mixed POST failed at {k}: {st}"
+        st, body = req(port, "GET", "/notes", token=tok_alice)
+        rows = json.loads(body)
+        assert st == 200 and len(rows) == 1 and rows[0]["title"] == f"t-{k}", rows
+        st, _ = req(port, "DELETE", f"/notes/{rows[0]['id']}", token=tok_alice)
+        assert st == 200, f"mixed DELETE failed at {k}: {st}"
+
     proc.send_signal(signal.SIGTERM)
     assert proc.wait(timeout=5) == 0
+    # Verify WAL database integrity cleanly after SIGTERM
+    import sqlite3
+    con = sqlite3.connect(DB_PATH)
+    ic = con.execute("PRAGMA integrity_check;").fetchone()[0]
+    con.close()
+    assert ic == "ok", f"SQLite integrity_check failed: {ic}"
+    print("[PASS] apps/notes_api (200 mixed POST/GET/DELETE + SQLite integrity_check=ok)")
 finally:
     if proc.poll() is None:
         proc.kill()
