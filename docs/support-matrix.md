@@ -1,4 +1,4 @@
-# Wang (`.wg`) Support Matrix (`v0.1.116`)
+# Wang (`.wg`) Support Matrix (`v0.1.127`)
 
 Evidence-backed matrix per backend target and capability. Every **pass** cell links to an executable check (local suite or GitHub Actions CI run). **unported** means the backend fails closed with a named error (`fail_msg`), never silent miscompilation.
 
@@ -7,17 +7,21 @@ Evidence-backed matrix per backend target and capability. Every **pass** cell li
 > - `wang_ir` (`tools/wang_ir.wg`): zero-`cc` Linear IR compiler (`82/82` IR parity; native fixed-point **`868,352 B / 0 diffs`**).
 > - Pure-Wang stdlib (`std/`, **25 modules**): `base64`, `cookie`, `csv`, `datetime`, `diff`, `dns`, `dotenv`, `hmac`, `http`, `http_server` (incl. query parser, HTML/redirect/204 & MIME helpers), `http_tls`, `json` (full UTF-8 + surrogate pairs via `chr()`), `jwt`, `kv`, `log`, `markdown`, `path`, `rate_limit`, `regex`, `semver`, `sha256`, `template`, `toml`, `url`, `uuid`.
 > - Selective opt-in bindings (`wangc` only — zero bloat when unused): SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, `SSL_VERIFY_PEER` + SNI + hostname check).
-> - Tooling (`tools/`): `wang_pkg.wg` (`wangc pkg`, zero-shell pure-Wang SHA-256 `wang.lock`), `wang_lsp.wg` (`wangc lsp`, stdio JSON-RPC 2.0).
+> - Tooling (`tools/`): `wang_pkg.wg` v2 (`std/toml` + `std/semver` + `remove`/`update`/`tree`/`check` + SHA-256 `wang.lock`, `98 KB`), `wang_lsp.wg` v2 (12 LSP methods, live `didChange` diagnostics, `signatureHelp`, `references`, `rename`, `formatting`, `workspace/symbol`, `130 KB`), `wang_fmt.wg` (idempotent 4-space formatter + `--diff`, `50 KB`), `wang_test.wg` (`*_test.wg` runner w/ `--filter`/`--skip`/`--json`, `50 KB`).
+> - Dogfooding apps (`apps/`): `tap_lint.wg` (homebrew-tap / krwg-tap validator & `--bump` diff preview, `82 KB`), `wang_site.wg` (static docs/blog generator w/ frontmatter, XSS-safe, `sitemap.xml`, `82 KB`), `notes_api.wg` (SQLite3 + JWT HS256 + `rate_limit` + `kqueue`/`epoll`, `115 KB`).
 
-## Verified Apples-to-Apples Backend Benchmarks (Apple Silicon, `v0.1.95–v0.1.115`)
+## Verified Apples-to-Apples Backend Benchmarks (Apple Silicon, `v0.1.95–v0.1.126`)
 
-| Workload | C (`clang -O3`) | **Wang (`wangc`)** | **Wang (`wang_ir` zero-`cc`)** | Node.js `v26` | Python `3.15` |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **HTTP `/health` (500 req, `Connection: close`)** | `7,562 RPS` (`0.114 ms`) | **`6,869 RPS`** (`0.120 ms`) | **`7,018 RPS`** (`0.117 ms`, `32 KB`) | `5,768 RPS` (`0.173 ms`) | `5,730 RPS` (`0.173 ms`) |
-| **HTTP 20-client keep-alive (`poll(2)` batch)** | `11,061 RPS` (`1.172 ms`) | **`10,815 RPS`** (`1.182 ms`, `66 KB`) | **`9,309 RPS`** (`1.256 ms`, `p95 3.59 ms`) | `16,024 RPS` (`0.836 ms`) | `12,516 RPS` (`1.206 ms`) |
-| **HTTP 20-client keep-alive (`kqueue`/`epoll`)** | `10,790 RPS` (`1.190 ms`) | **`10,551 RPS`** (`1.160 ms`, `66 KB`) | — | `16,118 RPS` (`0.879 ms`) | — |
-| **JWT HS256 (200× sign+verify)** | — | **`3.0 ms`** (pure Wang!) | `~30 ms` (in-proc) | `3.33 ms` (OpenSSL) | **`0.97 ms`** (OpenSSL) |
-| **SQLite3 (1k tx inserts + count)** | — | **`1 ms`** | — | — | `2.30 ms` |
+| Workload | C (`clang -O3`) | Rust `1.98.1` (`-O3`) | **Wang (`wangc`)** | **Wang (`wang_ir` zero-`cc`)** | Node.js `v26` | Python `3.15` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **200M serial XOR×mul chain** *(median-of-5)* | `251.08 ms` (`33 KB`) | `251.46 ms` (`490 KB`) | **`251.00 ms`** (`50 KB`) | **`251.00 ms`** (`16 KB`) | — | — |
+| **200M throughput `i*31 ^ (i>>3)`** *(SIMD)* | **`91.60 ms`** (`33 KB`) | `95.53 ms` (`490 KB`) | **`95 ms`** (`50 KB`) | `165 ms` (`16 KB`, scalar) | — | — |
+| **`fib(38)` recursive** *(no CTFE/auto-memo)* | **`156.21 ms`** (`33 KB`) | `158.97 ms` (`490 KB`) | `158 ms` (`50 KB`) | `178 ms` (`16 KB`, `--no-opt`) | — | — |
+| **HTTP `/health` (500 req, `Connection: close`)** | `7,562 RPS` (`0.114 ms`) | — | **`6,869 RPS`** (`0.120 ms`) | **`7,018 RPS`** (`0.117 ms`, `32 KB`) | `5,768 RPS` (`0.173 ms`) | `5,730 RPS` (`0.173 ms`) |
+| **HTTP 20-client keep-alive (`poll(2)` batch)** | `11,061 RPS` (`1.172 ms`) | — | **`10,815 RPS`** (`1.182 ms`, `66 KB`) | **`9,309 RPS`** (`1.256 ms`, `p95 3.59 ms`) | `16,024 RPS` (`0.836 ms`) | `12,516 RPS` (`1.206 ms`) |
+| **HTTP 20-client keep-alive (`kqueue`/`epoll`)** | `10,790 RPS` (`1.190 ms`) | — | **`10,551 RPS`** (`1.160 ms`, `66 KB`) | — | `16,118 RPS` (`0.879 ms`) | — |
+| **JWT HS256 (200× sign+verify)** | — | — | **`3.0 ms`** (pure Wang!) | `~30 ms` (in-proc) | `3.33 ms` (OpenSSL) | **`0.97 ms`** (OpenSSL) |
+| **SQLite3 (1k tx inserts + count)** | — | — | **`1 ms`** | — | — | `2.30 ms` |
 
 ## Target Summary (`40` portable `examples/*.wg` + `2` `wangc` multi-fd servers, excluding `math_mod.wg`)
 
@@ -25,10 +29,10 @@ Evidence-backed matrix per backend target and capability. Every **pass** cell li
 | :--- | :--- | :---: | :--- |
 | **`macos-arm64`** | Raw Mach-O (zero-`cc`) | **`40/40`** | Local Apple Silicon (`82/82` IR parity, `TCP_NODELAY` + `listen(512)`, `wapi_fullstack` `48 KB`, zero-`cc` UDP DNS `16 KB`) |
 | **`c`** | ISO C99 (`cc -O2`) | **`40/40`** | Full POSIX/C99 runtime incl. `chr()`, `fs_append`, `net_poll_fd`, `net_udp_query_hex` (live UDP DNS PASS) |
-| **`linux-x86_64`** | Raw ELF64 (zero-`cc`) | **`40/40`** | GitHub Actions `ubuntu-latest` (run `5286412`: **PASS**, `TCP_NODELAY` + `listen(512)`, `wapi_fullstack` `88 KB`, SSE2 `7.60×`) |
-| **`linux-arm64`** | Raw ELF64 (zero-`cc`) | **`40/40`** | GitHub Actions `ubuntu-24.04-arm` (run `5286412`: **PASS**, `ppoll`, `wapi_fullstack` `42 KB`, zero-`cc` UDP DNS `15 KB`) |
-| **`windows-x86_64`** | Raw PE32+ `.exe` (zero-`cc`) | **`40/40`** | GitHub Actions `windows-latest` (run `5286412`: **PASS**, 11-import `ws2_32.dll`, `listen(512)`, live `WSAPoll`) |
-| **`windows-arm64`** | Raw PE32+ `0xAA64` (zero-`cc`) | **`40/40`** | GitHub Actions `windows-11-arm` (run `5286412`: **PASS**, 11-import `ws2_32.dll`, `listen(512)`, live `WSAPoll`) |
+| **`linux-x86_64`** | Raw ELF64 (zero-`cc`) | **`40/40`** | GitHub Actions `ubuntu-latest` (`v0.1.117–118`: **PASS**, live zero-`cc` UDP DNS `15 KB`, `TCP_NODELAY` + `listen(512)`, `wapi_fullstack` `88 KB`, SSE2 `7.60×`) |
+| **`linux-arm64`** | Raw ELF64 (zero-`cc`) | **`40/40`** | GitHub Actions `ubuntu-24.04-arm` (`v0.1.117–118`: **PASS**, `ppoll`, `wapi_fullstack` `42 KB`, zero-`cc` UDP DNS `15 KB`) |
+| **`windows-x86_64`** | Raw PE32+ `.exe` (zero-`cc`) | **`40/40`** | GitHub Actions `windows-latest` (`v0.1.118`: **PASS**, 11-import `ws2_32.dll`, `listen(512)`, live `WSAPoll` + live UDP DNS `19 KB`) |
+| **`windows-arm64`** | Raw PE32+ `0xAA64` (zero-`cc`) | **`40/40`** | GitHub Actions `windows-11-arm` (`v0.1.118`: **PASS**, 11-import `ws2_32.dll`, `listen(512)`, live `WSAPoll` + live UDP DNS `18 KB`) |
 | **`wasm`** | Raw `.wasm` (3/6/12 host imports) | **`22/40`** | Zero-syscall stdlib incl. `cookie`, `rate_limit`, `diff`, `uuid`, `semver`, `template`, `log`, `markdown`, `dns`, `jwt` |
 | **`wasi`** | Raw `.wasm` (`wasi_snapshot_preview1`) | **`22/40`** | `web_sec` `9.3 KB`, `diff` `8.6 KB`, `template_log` `12 KB`, `markdown` `12 KB`, `uuid_semver` `12.2 KB`, `dns` `9.8 KB` |
 | **`--jit`** | In-memory `MAP_JIT` | — | Apple Silicon macOS (`tests/ir_test.sh`) |
