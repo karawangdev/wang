@@ -6693,7 +6693,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.183 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.187 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
@@ -6927,7 +6927,7 @@ int main(int argc, char **argv) {
             return 0;
         }
             if ((!wg_str_eq(wg_v_formatted, wg_v_orig))) {
-            bool wg_v__ok=wgs_fs_write(wg_v_src_p,wg_v_formatted);
+            bool wg_v__ok=wgs_fs_atomic_write(wg_v_src_p,wg_v_formatted);
             wg_print_str(wg_str_cat(WG_S("Formatted: "), wg_v_src_p));
         }
         return 0;

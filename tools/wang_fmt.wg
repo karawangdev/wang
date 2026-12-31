@@ -149,7 +149,7 @@ fn main() -> i64 {
             if mode_diff {
                 print(diff_unified(orig, fmtd, "a/" + fp, "b/" + fp))
             } else if mode_write {
-                let _w = fs_write(fp, fmtd)
+                let _w = fs_atomic_write(fp, fmtd)
                 print("formatted: " + fp)
             } else if mode_check {
                 print("needs fmt: " + fp)

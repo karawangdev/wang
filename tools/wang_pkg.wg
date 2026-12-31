@@ -128,7 +128,7 @@ fn _pkg_write_lock(dir: str, lock: i64) -> bool {
         }
         i = i + 1
     }
-    return fs_write(dir + "/wang.lock", out)
+    return fs_atomic_write(dir + "/wang.lock", out)
 }
 
 fn _pkg_copy_dir(src: str, dst: str) -> bool {
@@ -170,12 +170,12 @@ fn _pkg_resolve_git(spec: str, name: str) -> str {
 fn _pkg_ensure_toml(dir: str) -> void {
     let tp = dir + "/wang.toml"
     if !fs_exists(tp) {
-        let _w = fs_write(tp, "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"src/main.wg\"\n\n[dependencies]\n")
+        let _w = fs_atomic_write(tp, "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"src/main.wg\"\n\n[dependencies]\n")
         return
     }
     let raw = fs_read(tp)
     if !str_contains(raw, "[dependencies]") {
-        let _a = fs_write(tp, raw + "\n[dependencies]\n")
+        let _a = fs_atomic_write(tp, raw + "\n[dependencies]\n")
     }
 }
 
@@ -258,7 +258,7 @@ fn cmd_add(dir: str, name: str, spec: str, req: str) -> i64 {
     let tp = dir + "/wang.toml"
     let raw = fs_read(tp)
     if !str_contains(raw, "\n" + name + " =") {
-        let _w = fs_write(tp, raw + entry + "\n")
+        let _w = fs_atomic_write(tp, raw + entry + "\n")
     }
     let ver = _pkg_dep_version(src_dir)
     let lock = _pkg_read_lock(dir)
@@ -296,7 +296,7 @@ fn cmd_remove(dir: str, name: str) -> i64 {
         push(kept, lines[i])
         i = i + 1
     }
-    let _w = fs_write(tp, str_join(kept, "\n") + "\n")
+    let _w = fs_atomic_write(tp, str_join(kept, "\n") + "\n")
     let old_lock = _pkg_read_lock(dir)
     let lock = map_new()
     let lkeys = map_keys(old_lock)

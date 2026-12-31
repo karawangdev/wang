@@ -146,6 +146,9 @@ try:
     wait_up(port)
     st, body = req(port, "GET", "/health")
     assert st == 200 and '"parameterized"' in body, (st, body)
+    st, mbody = req(port, "GET", "/metrics")
+    mj = json.loads(mbody)
+    assert st == 200 and mj["requests_total"] >= 2 and "uptime_human" in mj and "arena_used_bytes" in mj, mj
     st, _ = req(port, "GET", "/notes")
     assert st == 401
     def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()

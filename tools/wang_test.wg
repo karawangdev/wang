@@ -5,6 +5,8 @@
 // Usage:
 //   wang_test [dir] [--filter <substr>] [--skip <a,b>] [--json]
 
+import "../std/color.wg"
+
 fn _wt_in_csv(csv: str, name: str) -> bool {
     if str_len(csv) == 0 { return false }
     let parts = str_split(csv, ",")
@@ -34,6 +36,7 @@ fn main() -> i64 {
     let filter = arg_val("--filter", "")
     let skip_csv = arg_val("--skip", "")
     let as_json = arg_has("--json")
+    let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     let wc = _wt_find_wangc()
 
     let found = sort_str(fs_find_files(dir))
@@ -82,12 +85,12 @@ fn main() -> i64 {
         if ok {
             passed = passed + 1
             if !as_json {
-                print("PASS  " + bn + " (" + i64_to_str(dt) + " ms)")
+                print(color_opt(use_col, color_green_code(), "PASS ") + " " + bn + " (" + i64_to_str(dt) + " ms)")
             }
         } else {
             failed = failed + 1
             if !as_json {
-                print("FAIL  " + bn + " (exit=" + i64_to_str(code) + ", " + i64_to_str(dt) + " ms)")
+                print(color_opt(use_col, color_red_code(), "FAIL ") + " " + bn + " (exit=" + i64_to_str(code) + ", " + i64_to_str(dt) + " ms)")
                 if fs_exists(errp) {
                     let e = str_trim(fs_read(errp))
                     if str_len(e) > 0 { eprint("      " + e) }

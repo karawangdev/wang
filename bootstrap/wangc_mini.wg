@@ -5536,7 +5536,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.183 (pure-Wang self-hosted)")
+        print("wangc 0.1.187 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
@@ -5756,7 +5756,7 @@ fn main() {
             return
         }
         if formatted != orig {
-            let _ok = fs_write(src_p, formatted)
+            let _ok = fs_atomic_write(src_p, formatted)
             print("Formatted: " + src_p)
         }
         return

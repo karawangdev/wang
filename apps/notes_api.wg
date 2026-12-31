@@ -9,6 +9,7 @@
 //
 // Endpoints:
 //   GET    /health           -> 200 status JSON
+//   GET    /metrics          -> 200 runtime metrics JSON (uptime, requests, 4xx/5xx, arena)
 //   POST   /auth/token       -> 200 {"token":"..."}  (body: {"user":"alice"}, 1h exp)
 //   GET    /notes            -> 200 SQLite JSON rows (Bearer JWT required)
 //   POST   /notes            -> 201 created          (Bearer JWT, {"title":"...","body":"..."})
@@ -20,6 +21,7 @@ import "../std/jwt.wg"
 import "../std/rand.wg"
 import "../std/rate_limit.wg"
 import "../std/log.wg"
+import "../std/duration.wg"
 
 fn _na_authed_user(req: str, secret: str, now_sec: i64) -> str {
     let tok = http_bearer_token(req)
@@ -31,7 +33,7 @@ fn _na_authed_user(req: str, secret: str, now_sec: i64) -> str {
     return json_as_str(doc, json_path(doc, "sub"))
 }
 
-fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool) -> bool {
+fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool, stats: i64) -> bool {
     let req = http_read_request(cfd)
     if str_len(req) == 0 { return false }
     let method = http_req_method(req)
@@ -40,6 +42,7 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool) -> bool {
     let keep = !http_req_wants_close(req)
     let now = time_ms()
     let now_sec = now / 1000
+    buf_set(stats, 1, buf_get(stats, 1) + 1)
     var status: i64 = 404
     var resp_body = "{\"error\":\"not found\"}"
 
@@ -49,6 +52,10 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool) -> bool {
     } else if method == "GET" && path == "/health" {
         status = 200
         resp_body = "{\"ok\":true,\"db\":\"sqlite3\",\"loop\":\"kqueue/epoll\",\"sql\":\"parameterized\"}"
+    } else if method == "GET" && path == "/metrics" {
+        let up_ms = now - buf_get(stats, 0)
+        status = 200
+        resp_body = "{\"uptime_ms\":" + i64_to_str(up_ms) + ",\"uptime_human\":" + json_quote(dur_human_ms(up_ms)) + ",\"requests_total\":" + i64_to_str(buf_get(stats, 1)) + ",\"errors_4xx\":" + i64_to_str(buf_get(stats, 2)) + ",\"errors_5xx\":" + i64_to_str(buf_get(stats, 3)) + ",\"arena_used_bytes\":" + i64_to_str(arena_used()) + "}"
     } else if method == "POST" && path == "/auth/token" {
         let doc = json_parse(body)
         var user = ""
@@ -118,6 +125,11 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool) -> bool {
         }
     }
 
+    if status >= 400 && status < 500 {
+        buf_set(stats, 2, buf_get(stats, 2) + 1)
+    } else if status >= 500 {
+        buf_set(stats, 3, buf_get(stats, 3) + 1)
+    }
     let sent = http_resp_keepalive_send(cfd, status, "application/json", resp_body, keep)
     if do_log {
         print(log_format_json_kv(1, method + " " + path, "status", i64_to_str(status), now))
@@ -171,6 +183,11 @@ fn main() -> i64 {
     os_install_stop_handler()
     let _ea = net_ev_add(ev, sfd)
     let ready = buf_new()
+    let stats = buf_new()
+    buf_push(stats, time_ms())
+    buf_push(stats, 0)
+    buf_push(stats, 0)
+    buf_push(stats, 0)
     while !os_should_stop() {
         let nr = net_ev_wait(ev, ready, 128, 50)
         if nr <= 0 { continue }
@@ -188,7 +205,7 @@ fn main() -> i64 {
                 }
             } else {
                 let m = arena_mark()
-                let keep = _na_handle(fd, db, rl, secret, do_log)
+                let keep = _na_handle(fd, db, rl, secret, do_log, stats)
                 arena_reset(m)
                 if !keep {
                     let _ed = net_ev_del(ev, fd)

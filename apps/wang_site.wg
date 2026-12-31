@@ -142,7 +142,7 @@ fn main() -> i64 {
         }
         map_set_str(ctx, "content", meta + md_to_html(bodies[pi]))
         let html = tpl_render(layout, ctx)
-        let _w = fs_write(path_join2(out_dir, slugs[pi] + ".html"), html)
+        let _w = fs_atomic_write(path_join2(out_dir, slugs[pi] + ".html"), html)
         pi = pi + 1
     }
 
@@ -163,7 +163,7 @@ fn main() -> i64 {
     map_set_str(ictx, "desc", site_title + " documentation index")
     map_set_str(ictx, "nav", nav)
     map_set_str(ictx, "content", cards)
-    let _wi = fs_write(path_join2(out_dir, "index.html"), tpl_render(layout, ictx))
+    let _wi = fs_atomic_write(path_join2(out_dir, "index.html"), tpl_render(layout, ictx))
 
     if str_len(base_url) > 0 {
         var b = base_url
@@ -176,7 +176,7 @@ fn main() -> i64 {
             si = si + 1
         }
         sm = sm + "</urlset>\n"
-        let _ws = fs_write(path_join2(out_dir, "sitemap.xml"), sm)
+        let _ws = fs_atomic_write(path_join2(out_dir, "sitemap.xml"), sm)
     }
 
     let dt = time_ms() - t0
