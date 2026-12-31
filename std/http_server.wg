@@ -103,19 +103,22 @@ fn http_req_body(raw: str) -> str {
 }
 
 fn http_read_request(client_fd: i64) -> str {
-    // Cap request size at 1 MiB to guard against unbounded reads.
+    // Cap header at 16 KiB and total request at 1 MiB to guard against unbounded reads.
+    let max_hdr: i64 = 16384
     let max_total: i64 = 1048576
     var raw = ""
     var expected: i64 = -1
     var hdr_done: bool = false
     var iters: i64 = 0
-    while iters < 64 {
+    while iters < 260 {
         let chunk = net_tcp_recv(client_fd, 4096)
         if str_len(chunk) == 0 { break }
         raw = raw + chunk
         if str_len(raw) > max_total { return "" }
         if !hdr_done {
             let he = _hs_hdr_end(raw)
+            if he < 0 && str_len(raw) > max_hdr { return "" }
+            if he > max_hdr { return "" }
             if he >= 0 {
                 hdr_done = true
                 let sl = _hs_sep_len(raw)

@@ -37,8 +37,9 @@ fn main() -> i64 {
     let ready = buf_new()
     let close_idxs = buf_new()
     buf_push(fds, sfd)
+    os_install_stop_handler()
     var nfds: i64 = 1
-    while true {
+    while !os_should_stop() {
         let nr = net_poll_batch(fds, nfds, ready, 50)
         if nr <= 0 { continue }
         var nclose: i64 = 0
@@ -62,7 +63,10 @@ fn main() -> i64 {
                 }
             } else if idx > 0 && idx < nfds {
                 let cfd = buf_get(fds, idx)
-                if !_bs_handle(cfd) {
+                let m = arena_mark()
+                let keep = _bs_handle(cfd)
+                arena_reset(m)
+                if !keep {
                     if nclose < buf_len(close_idxs) {
                         buf_set(close_idxs, nclose, idx)
                     } else {

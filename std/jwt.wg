@@ -63,3 +63,17 @@ fn jwt_verify_hs256(token: str, secret: str) -> str {
     if !hmac_const_eq(s_b64, expected_b64) { return "" }
     return base64_url_decode(p_b64)
 }
+
+// Verifies HS256 signature AND checks optional numeric "exp" claim against now_sec (unix seconds).
+// Returns "" if invalid, tampered, or expired (now_sec >= exp).
+fn jwt_verify_hs256_at(token: str, secret: str, now_sec: i64) -> str {
+    let payload = jwt_verify_hs256(token, secret)
+    if str_len(payload) == 0 { return "" }
+    let exp_s = str_trim(json_get(payload, "exp"))
+    if str_len(exp_s) > 0 {
+        if !str_is_i64(exp_s) { return "" }
+        let exp = str_to_i64(exp_s)
+        if now_sec >= exp { return "" }
+    }
+    return payload
+}

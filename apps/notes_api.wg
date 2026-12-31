@@ -1,13 +1,15 @@
-// apps/notes_api.wg — Pure-Wang micro API service.
-// Combines SQLite3 + JWT HS256 (std/jwt.wg) + fixed-window rate limiting (std/rate_limit.wg)
-// + O(ready) kqueue/epoll event loop (net_ev_*) + structured JSON logs (std/log.wg).
+// apps/notes_api.wg — Production-hardened pure-Wang micro API service.
+// Combines parameterized SQLite3 + HS256 JWT (exp + constant-time verify)
+// + per-request arena reset + SIGINT/SIGTERM graceful shutdown
+// + fixed-window rate limiting + O(ready) kqueue/epoll event loop + structured JSON logs.
 //
 // Usage:
-//   notes_api [port] [db_path] [rate_limit_per_min]
+//   NOTES_JWT_SECRET=<32+ byte secret> notes_api [port] [db_path] [rate_limit_per_min] [--log]
+//   notes_api --dev [port] [db_path] [rate_limit_per_min]   # ephemeral CSPRNG secret for local dev
 //
 // Endpoints:
 //   GET    /health           -> 200 status JSON
-//   POST   /auth/token       -> 200 {"token":"..."}  (body: {"user":"alice"})
+//   POST   /auth/token       -> 200 {"token":"..."}  (body: {"user":"alice"}, 1h exp)
 //   GET    /notes            -> 200 SQLite JSON rows (Bearer JWT required)
 //   POST   /notes            -> 201 created          (Bearer JWT, {"title":"...","body":"..."})
 //   DELETE /notes/:id        -> 200 deleted          (Bearer JWT required)
@@ -15,24 +17,21 @@
 import "../std/http_server.wg"
 import "../std/json.wg"
 import "../std/jwt.wg"
+import "../std/rand.wg"
 import "../std/rate_limit.wg"
 import "../std/log.wg"
 
-fn _na_sql_esc(s: str) -> str {
-    return str_replace(s, "'", "''")
-}
-
-fn _na_authed_user(req: str, secret: str) -> str {
+fn _na_authed_user(req: str, secret: str, now_sec: i64) -> str {
     let tok = http_bearer_token(req)
     if str_len(tok) == 0 { return "" }
-    let payload = jwt_verify_hs256(tok, secret)
+    let payload = jwt_verify_hs256_at(tok, secret, now_sec)
     if str_len(payload) == 0 { return "" }
     let doc = json_parse(payload)
     if !json_ok(doc) { return "" }
     return json_as_str(doc, json_path(doc, "sub"))
 }
 
-fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
+fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str, do_log: bool) -> bool {
     let req = http_read_request(cfd)
     if str_len(req) == 0 { return false }
     let method = http_req_method(req)
@@ -40,6 +39,7 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
     let body = http_req_body(req)
     let keep = !http_req_wants_close(req)
     let now = time_ms()
+    let now_sec = now / 1000
     var status: i64 = 404
     var resp_body = "{\"error\":\"not found\"}"
 
@@ -48,7 +48,7 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
         resp_body = "{\"error\":\"rate limit exceeded\"}"
     } else if method == "GET" && path == "/health" {
         status = 200
-        resp_body = "{\"ok\":true,\"db\":\"sqlite3\",\"loop\":\"kqueue/epoll\"}"
+        resp_body = "{\"ok\":true,\"db\":\"sqlite3\",\"loop\":\"kqueue/epoll\",\"sql\":\"parameterized\"}"
     } else if method == "POST" && path == "/auth/token" {
         let doc = json_parse(body)
         var user = ""
@@ -57,22 +57,24 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
             status = 400
             resp_body = "{\"error\":\"missing user\"}"
         } else {
-            let tok = jwt_sign_hs256("{\"sub\":" + json_quote(user) + "}", secret)
+            let exp_sec = now_sec + 3600
+            let claims = "{\"sub\":" + json_quote(user) + ",\"exp\":" + i64_to_str(exp_sec) + "}"
+            let tok = jwt_sign_hs256(claims, secret)
             status = 200
-            resp_body = "{\"token\":" + json_quote(tok) + "}"
+            resp_body = "{\"token\":" + json_quote(tok) + ",\"exp\":" + i64_to_str(exp_sec) + "}"
         }
     } else if method == "GET" && path == "/notes" {
-        let user = _na_authed_user(req, secret)
+        let user = _na_authed_user(req, secret, now_sec)
         if str_len(user) == 0 {
             status = 401
             resp_body = "{\"error\":\"unauthorized\"}"
         } else {
-            let rows = sqlite_query_json(db, "SELECT id, owner, title, body FROM notes WHERE owner = '" + _na_sql_esc(user) + "' ORDER BY id;")
+            let rows = sqlite_query_params_json(db, "SELECT id, owner, title, body FROM notes WHERE owner = ? ORDER BY id;", [user])
             status = 200
             if str_len(rows) == 0 { resp_body = "[]" } else { resp_body = rows }
         }
     } else if method == "POST" && path == "/notes" {
-        let user = _na_authed_user(req, secret)
+        let user = _na_authed_user(req, secret, now_sec)
         if str_len(user) == 0 {
             status = 401
             resp_body = "{\"error\":\"unauthorized\"}"
@@ -88,8 +90,8 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
                 status = 400
                 resp_body = "{\"error\":\"missing title\"}"
             } else {
-                let sql = "INSERT INTO notes (owner, title, body) VALUES ('" + _na_sql_esc(user) + "', '" + _na_sql_esc(title) + "', '" + _na_sql_esc(nbody) + "');"
-                if sqlite_exec(db, sql) == 0 {
+                let rc = sqlite_exec_params(db, "INSERT INTO notes (owner, title, body) VALUES (?, ?, ?);", [user, title, nbody])
+                if rc == 0 {
                     status = 201
                     resp_body = "{\"ok\":true}"
                 } else {
@@ -99,32 +101,33 @@ fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
             }
         }
     } else if method == "DELETE" && http_route_match("/notes/:id", path) {
-        let user = _na_authed_user(req, secret)
+        let user = _na_authed_user(req, secret, now_sec)
         if str_len(user) == 0 {
             status = 401
             resp_body = "{\"error\":\"unauthorized\"}"
         } else {
-            let nid = str_to_i64(http_route_param("/notes/:id", path, "id"))
-            if nid <= 0 {
+            let nid_s = http_route_param("/notes/:id", path, "id")
+            if !str_is_i64(nid_s) || str_to_i64(nid_s) <= 0 {
                 status = 400
                 resp_body = "{\"error\":\"invalid id\"}"
             } else {
-                let sql = "DELETE FROM notes WHERE id = " + i64_to_str(nid) + " AND owner = '" + _na_sql_esc(user) + "';"
-                let _d = sqlite_exec(db, sql)
+                let _d = sqlite_exec_params(db, "DELETE FROM notes WHERE id = ? AND owner = ?;", [nid_s, user])
                 status = 200
-                resp_body = "{\"deleted\":" + i64_to_str(nid) + "}"
+                resp_body = "{\"deleted\":" + i64_to_str(str_to_i64(nid_s)) + "}"
             }
         }
     }
 
     let sent = http_resp_keepalive_send(cfd, status, "application/json", resp_body, keep)
-    if arg_has("--log") {
+    if do_log {
         print(log_format_json_kv(1, method + " " + path, "status", i64_to_str(status), now))
     }
     return keep && sent >= 0
 }
 
 fn main() -> i64 {
+    let dev_mode = arg_has("--dev")
+    let do_log = arg_has("--log")
     let pos = args_pos()
     var port: i64 = 8080
     var db_path = ":memory:"
@@ -133,13 +136,22 @@ fn main() -> i64 {
     if len(pos) >= 2 { db_path = pos[1] }
     if len(pos) >= 3 { rl_max = str_to_i64(pos[2]) }
     var secret = env_get("NOTES_JWT_SECRET")
-    if str_len(secret) == 0 { secret = "dev-wang-secret-change-me" }
+    if str_len(secret) < 32 {
+        if dev_mode {
+            secret = rand_hex(32)
+            eprint("notes_api: --dev mode using ephemeral CSPRNG JWT secret")
+        } else {
+            eprint("notes_api: NOTES_JWT_SECRET must be set (>= 32 chars), or pass --dev for local testing")
+            return 1
+        }
+    }
 
     let db = sqlite_open(db_path)
     if db == 0 {
         eprint("notes_api: failed to open sqlite db: " + db_path)
         return 1
     }
+    let _wal = sqlite_exec(db, "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")
     let _ct = sqlite_exec(db, "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL);")
     let rl = rl_new(rl_max, 60000)
 
@@ -156,9 +168,10 @@ fn main() -> i64 {
         let _c = sqlite_close(db)
         return 1
     }
+    os_install_stop_handler()
     let _ea = net_ev_add(ev, sfd)
     let ready = buf_new()
-    while true {
+    while !os_should_stop() {
         let nr = net_ev_wait(ev, ready, 128, 50)
         if nr <= 0 { continue }
         var ri: i64 = 0
@@ -174,7 +187,10 @@ fn main() -> i64 {
                     ar = net_poll_fd(sfd, 0)
                 }
             } else {
-                if !_na_handle(fd, db, rl, secret) {
+                let m = arena_mark()
+                let keep = _na_handle(fd, db, rl, secret, do_log)
+                arena_reset(m)
+                if !keep {
                     let _ed = net_ev_del(ev, fd)
                     let _cl = net_tcp_close(fd)
                 }

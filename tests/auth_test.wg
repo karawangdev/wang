@@ -52,6 +52,16 @@ fn main() -> i64 {
     let none_tok = base64_url_encode("{\"alg\":\"none\",\"typ\":\"JWT\"}") + "." + base64_url_encode(payload) + ".abc"
     f = f + chk("jwt reject alg=none", jwt_verify_hs256(none_tok, secret) == "")
 
+    // JWT exp validation (jwt_verify_hs256_at)
+    let exp_payload = "{\"sub\":\"alice\",\"exp\":1000}"
+    let exp_tok = jwt_sign_hs256(exp_payload, secret)
+    f = f + chk("jwt exp valid", jwt_verify_hs256_at(exp_tok, secret, 999) == exp_payload)
+    f = f + chk("jwt exp exact boundary", jwt_verify_hs256_at(exp_tok, secret, 1000) == "")
+    f = f + chk("jwt exp expired", jwt_verify_hs256_at(exp_tok, secret, 1500) == "")
+    let bad_exp_tok = jwt_sign_hs256("{\"sub\":\"alice\",\"exp\":\"nope\"}", secret)
+    f = f + chk("jwt exp non-int rejected", jwt_verify_hs256_at(bad_exp_tok, secret, 500) == "")
+    f = f + chk("jwt no exp allowed", jwt_verify_hs256_at(tok, secret, 999999999) == payload)
+
     if f == 0 {
         print("AUTH_TEST_ALL_PASS")
     }

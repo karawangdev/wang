@@ -36,9 +36,10 @@ fn main() -> i64 {
         print("error: event loop unsupported on this OS")
         return 1
     }
+    os_install_stop_handler()
     let _ea = net_ev_add(ev, sfd)
     let ready = buf_new()
-    while true {
+    while !os_should_stop() {
         let nr = net_ev_wait(ev, ready, 128, 50)
         if nr <= 0 { continue }
         var ri: i64 = 0
@@ -54,7 +55,10 @@ fn main() -> i64 {
                     ar = net_poll_fd(sfd, 0)
                 }
             } else {
-                if !_ev_handle(fd) {
+                let m = arena_mark()
+                let keep = _ev_handle(fd)
+                arena_reset(m)
+                if !keep {
                     let _ed = net_ev_del(ev, fd)
                     let _cl = net_tcp_close(fd)
                 }

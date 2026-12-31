@@ -14,6 +14,12 @@ fn main() -> i64 {
     f = f + chk("insert 2", sqlite_exec(db, "INSERT INTO users (name, score) VALUES ('bob', 80);") == 0)
     let j = sqlite_query_json(db, "SELECT id, name, score FROM users ORDER BY id;")
     f = f + chk("query json", j == "[{\"id\":1,\"name\":\"alice\",\"score\":95},{\"id\":2,\"name\":\"bob\",\"score\":80}]")
+    // Parameterized queries (SQLi-safe)
+    f = f + chk("exec params", sqlite_exec_params(db, "INSERT INTO users (name, score) VALUES (?, ?);", ["eve' OR '1'='1", "42"]) == 0)
+    let pj = sqlite_query_params_json(db, "SELECT name, score FROM users WHERE name = ?;", ["eve' OR '1'='1"])
+    f = f + chk("query params exact", pj == "[{\"name\":\"eve' OR '1'='1\",\"score\":42}]")
+    let sqli = sqlite_query_params_json(db, "SELECT name FROM users WHERE name = ?;", ["' OR 1=1 --"])
+    f = f + chk("query params sqli empty", sqli == "[]")
     f = f + chk("bad sql fails", sqlite_exec(db, "SELECT * FROM nope;") < 0)
     f = f + chk("close ok", sqlite_close(db) == 0)
     if f == 0 {
