@@ -1291,10 +1291,14 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
     if name == "buf_set" || name == "sbuf_set" { return "__rt_vec_set" }
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
-    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" || name == "bytes_fill" || name == "bytes_copy" || name == "bytes_find" || name == "bytes_eq" || name == "bytes_u16_le" || name == "bytes_set_u16_le" || name == "bytes_u32_le" || name == "bytes_set_u32_le" || name == "bytes_u32_be" || name == "bytes_set_u32_be" || name == "bytes_u64_le" || name == "bytes_set_u64_le" || name == "bytes_from_str" || name == "bytes_to_str" || name == "rand_bytes" {
+    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" || name == "bytes_fill" || name == "bytes_copy" || name == "bytes_find" || name == "bytes_eq" || name == "bytes_u16_le" || name == "bytes_set_u16_le" || name == "bytes_u16_be" || name == "bytes_set_u16_be" || name == "bytes_u32_le" || name == "bytes_set_u32_le" || name == "bytes_u32_be" || name == "bytes_set_u32_be" || name == "bytes_u64_le" || name == "bytes_set_u64_le" || name == "bytes_u64_be" || name == "bytes_set_u64_be" || name == "bytes_from_str" || name == "bytes_to_str" || name == "rand_bytes" {
         let _t_by = ir_arg_val("--target", "macos-arm64")
         if _t_by == "macos-arm64" || _t_by == "linux-arm64" || _t_by == "c" {
             if name == "rand_bytes" { return "__rt_rand_bytes" }
+            if name == "bytes_u16_be" { return "__rt_bytes_u16_be" }
+            if name == "bytes_set_u16_be" { return "__rt_bytes_set_u16_be" }
+            if name == "bytes_u64_be" { return "__rt_bytes_u64_be" }
+            if name == "bytes_set_u64_be" { return "__rt_bytes_set_u64_be" }
             if name == "bytes_new" { return "__rt_bytes_new" }
             if name == "bytes_get" { return "__rt_bytes_get" }
             if name == "bytes_set" { return "__rt_bytes_set" }
@@ -12439,6 +12443,103 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, bsu16_neg, arm_tbnz_63(1, bsu16_epc - bsu16_neg))
     ac_patch(st, bsu16_oob, arm_b_cond(12, bsu16_epc - bsu16_oob))
     let _bsu16_r = ac_emit(st, arm_ret())
+
+    // __rt_bytes_u16_be(b: x0, off: x1) -> u16: x0
+    ac_reg_fn(st, "__rt_bytes_u16_be")
+    let bu16b_nil = ac_emit(st, arm_cbz(0, 0))
+    let bu16b_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bu16b_0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bu16b_1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bu16b_2 = ac_emit(st, arm_add_imm(10, 1, 2))
+    let _bu16b_3 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bu16b_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bu16b_4 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bu16b_5 = ac_emit(st, arm_ldrb_imm(0, 11, 0))
+    let _bu16b_6 = ac_emit(st, arm_lsl_imm(0, 0, 8))
+    let _bu16b_7 = ac_emit(st, arm_ldrb_imm(12, 11, 1))
+    let _bu16b_8 = ac_emit(st, arm_orr_reg(0, 0, 12))
+    let _bu16b_r = ac_emit(st, arm_ret())
+    let bu16b_epc = ac_pc(st)
+    ac_patch(st, bu16b_nil, arm_cbz(0, bu16b_epc - bu16b_nil))
+    ac_patch(st, bu16b_neg, arm_tbnz_63(1, bu16b_epc - bu16b_neg))
+    ac_patch(st, bu16b_oob, arm_b_cond(12, bu16b_epc - bu16b_oob))
+    let _bu16b_z = ac_emit(st, arm_movz(0, 0))
+    let _bu16b_zr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_set_u16_be(b: x0, off: x1, v: x2) -> void
+    ac_reg_fn(st, "__rt_bytes_set_u16_be")
+    let bsu16b_nil = ac_emit(st, arm_cbz(0, 0))
+    let bsu16b_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bsu16b_0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bsu16b_1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bsu16b_2 = ac_emit(st, arm_add_imm(10, 1, 2))
+    let _bsu16b_3 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bsu16b_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bsu16b_4 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bsu16b_5 = ac_emit(st, arm_movz(12, 1))
+    let _bsu16b_6 = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let _bsu16b_7 = ac_emit(st, arm_lsr_imm(2, 2, 8))
+    let _bsu16b_8 = ac_emit(st, arm_movz(12, 0))
+    let _bsu16b_9 = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let bsu16b_epc = ac_pc(st)
+    ac_patch(st, bsu16b_nil, arm_cbz(0, bsu16b_epc - bsu16b_nil))
+    ac_patch(st, bsu16b_neg, arm_tbnz_63(1, bsu16b_epc - bsu16b_neg))
+    ac_patch(st, bsu16b_oob, arm_b_cond(12, bsu16b_epc - bsu16b_oob))
+    let _bsu16b_r = ac_emit(st, arm_ret())
+
+    // __rt_bytes_u64_be(b: x0, off: x1) -> u64: x0
+    ac_reg_fn(st, "__rt_bytes_u64_be")
+    let bu64b_nil = ac_emit(st, arm_cbz(0, 0))
+    let bu64b_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bu64b_0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bu64b_1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bu64b_2 = ac_emit(st, arm_add_imm(10, 1, 8))
+    let _bu64b_3 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bu64b_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bu64b_4 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bu64b_5 = ac_emit(st, arm_movz(0, 0))
+    let _bu64b_6 = ac_emit(st, arm_movz(12, 0))
+    let bu64b_lp = ac_pc(st)
+    let _bu64b_7 = ac_emit(st, arm_cmp_imm(12, 8))
+    let bu64b_dn = ac_emit(st, arm_b_cond(10, 0))
+    let _bu64b_8 = ac_emit(st, arm_lsl_imm(0, 0, 8))
+    let _bu64b_9 = ac_emit(st, arm_ldrb_idx(13, 11, 12))
+    let _bu64b_a = ac_emit(st, arm_orr_reg(0, 0, 13))
+    let _bu64b_b = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _bu64b_c = ac_emit(st, arm_b(bu64b_lp - ac_pc(st)))
+    ac_patch(st, bu64b_dn, arm_b_cond(10, ac_pc(st) - bu64b_dn))
+    let _bu64b_r = ac_emit(st, arm_ret())
+    let bu64b_epc = ac_pc(st)
+    ac_patch(st, bu64b_nil, arm_cbz(0, bu64b_epc - bu64b_nil))
+    ac_patch(st, bu64b_neg, arm_tbnz_63(1, bu64b_epc - bu64b_neg))
+    ac_patch(st, bu64b_oob, arm_b_cond(12, bu64b_epc - bu64b_oob))
+    let _bu64b_z = ac_emit(st, arm_movz(0, 0))
+    let _bu64b_zr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_set_u64_be(b: x0, off: x1, v: x2) -> void
+    ac_reg_fn(st, "__rt_bytes_set_u64_be")
+    let bsu64b_nil = ac_emit(st, arm_cbz(0, 0))
+    let bsu64b_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bsu64b_0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bsu64b_1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bsu64b_2 = ac_emit(st, arm_add_imm(10, 1, 8))
+    let _bsu64b_3 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bsu64b_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bsu64b_4 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bsu64b_5 = ac_emit(st, arm_movz(12, 7))
+    let bsu64b_lp = ac_pc(st)
+    let _bsu64b_6 = ac_emit(st, arm_cmp_reg(12, 31))
+    let bsu64b_dn = ac_emit(st, arm_b_cond(11, 0))
+    let _bsu64b_7 = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let _bsu64b_8 = ac_emit(st, arm_lsr_imm(2, 2, 8))
+    let _bsu64b_9 = ac_emit(st, arm_sub_imm(12, 12, 1))
+    let _bsu64b_a = ac_emit(st, arm_b(bsu64b_lp - ac_pc(st)))
+    let bsu64b_epc = ac_pc(st)
+    ac_patch(st, bsu64b_dn, arm_b_cond(11, bsu64b_epc - bsu64b_dn))
+    ac_patch(st, bsu64b_nil, arm_cbz(0, bsu64b_epc - bsu64b_nil))
+    ac_patch(st, bsu64b_neg, arm_tbnz_63(1, bsu64b_epc - bsu64b_neg))
+    ac_patch(st, bsu64b_oob, arm_b_cond(12, bsu64b_epc - bsu64b_oob))
+    let _bsu64b_r = ac_emit(st, arm_ret())
 
     // __rt_bytes_u32_be(b: x0, off: x1) -> u32: x0
     ac_reg_fn(st, "__rt_bytes_u32_be")
@@ -25794,12 +25895,16 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return 1LL; if (!a || !b) return 0LL; if (n > wg_fn___rt_bytes_len(a) || n > wg_fn___rt_bytes_len(b)) return 0LL; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0 ? 1LL : 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_u16_le(long long b, long long off) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; uint16_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 2); return (long long)v; }\n"
         out = out + "static long long wg_fn___rt_bytes_set_u16_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; uint16_t x = (uint16_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 2); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u16_be(long long b, long long off) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 8) | (long long)p[1]; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u16_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; return 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_u32_le(long long b, long long off) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }\n"
         out = out + "static long long wg_fn___rt_bytes_set_u32_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); return 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_u32_be(long long b, long long off) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 24) | ((long long)p[1] << 16) | ((long long)p[2] << 8) | (long long)p[3]; }\n"
         out = out + "static long long wg_fn___rt_bytes_set_u32_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; return 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_u64_le(long long b, long long off) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }\n"
         out = out + "static long long wg_fn___rt_bytes_set_u64_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u64_be(long long b, long long off) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return (long long)(((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) | ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | (uint64_t)p[7]); }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u64_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; uint64_t x = (uint64_t)v; p[0] = (unsigned char)(x >> 56); p[1] = (unsigned char)(x >> 48); p[2] = (unsigned char)(x >> 40); p[3] = (unsigned char)(x >> 32); p[4] = (unsigned char)(x >> 24); p[5] = (unsigned char)(x >> 16); p[6] = (unsigned char)(x >> 8); p[7] = (unsigned char)x; return 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_from_str(long long s) { const char *p = s ? (const char *)s : \"\"; size_t l = strlen(p); long long b = wg_fn___rt_bytes_new((long long)l); if (l > 0) memcpy((unsigned char *)(uintptr_t)b, p, l); return b; }\n"
         out = out + "static long long wg_fn___rt_bytes_to_str(long long b, long long n) { if (!b || n <= 0) return (long long)\"\"; long long cap = wg_fn___rt_bytes_len(b); if (n > cap) n = cap; char *o = (char *)malloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (long long)o; }\n"
         out = out + "static long long wg_fn___rt_rand_bytes(long long n) { if (n < 0) n = 0; if (n > 1048576) n = 1048576; long long b = wg_fn___rt_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }\n"

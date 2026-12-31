@@ -3,8 +3,8 @@
 // u32_le/set_u32_le, u64_le/set_u64_le, from_str, to_str.
 
 fn main() {
-    let b = bytes_new(32)
-    assert(bytes_len(b) == 32, "bytes_len")
+    let b = bytes_new(48)
+    assert(bytes_len(b) == 48, "bytes_len")
     bytes_fill(b, 65, 8)
     assert(bytes_get(b, 0) == 65, "fill[0]")
     assert(bytes_get(b, 7) == 65, "fill[7]")
@@ -42,11 +42,22 @@ fn main() {
     bytes_set_u64_le(b, 19, 123456789012345)
     assert(bytes_u64_le(b, 19) == 123456789012345, "u64_le roundtrip")
 
+    bytes_set_u16_be(b, 33, 51966)
+    assert(bytes_u16_be(b, 33) == 51966, "u16_be roundtrip")
+    assert(bytes_get(b, 33) == 202, "u16_be byte0")
+    assert(bytes_get(b, 34) == 254, "u16_be byte1")
+
+    bytes_set_u64_be(b, 37, 123456789012345)
+    assert(bytes_u64_be(b, 37) == 123456789012345, "u64_be roundtrip")
+    assert(bytes_get(b, 37) == 0, "u64_be byte0")
+    assert(bytes_get(b, 44) == 121, "u64_be byte7")
+
     // Out-of-bounds safety
     assert(bytes_get(b, -1) == 0, "oob neg get")
     assert(bytes_get(b, 999) == 0, "oob hi get")
-    assert(bytes_u32_le(b, 30) == 0, "oob u32")
-    assert(bytes_u64_le(b, 28) == 0, "oob u64")
+    assert(bytes_u32_le(b, 46) == 0, "oob u32")
+    assert(bytes_u64_le(b, 44) == 0, "oob u64")
+    assert(bytes_u64_be(b, 44) == 0, "oob u64_be")
 
     // String conversions and equality
     let c = bytes_from_str("wang-bytes")

@@ -43,12 +43,16 @@ WG_INLINE long long wg_bytes_find(long long b, long long byte, long long start) 
 WG_INLINE bool wg_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return true; if (!a || !b) return false; if (n > wg_bytes_len(a) || n > wg_bytes_len(b)) return false; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0; }
 WG_INLINE long long wg_bytes_u16_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 2 > n) return 0; uint16_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 2); return (long long)v; }
 WG_INLINE void wg_bytes_set_u16_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 2 > n) return; uint16_t x = (uint16_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 2); }
+WG_INLINE long long wg_bytes_u16_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 2 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 8) | (long long)p[1]; }
+WG_INLINE void wg_bytes_set_u16_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 2 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
 WG_INLINE long long wg_bytes_u32_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }
 WG_INLINE void wg_bytes_set_u32_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); }
 WG_INLINE long long wg_bytes_u32_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 24) | ((long long)p[1] << 16) | ((long long)p[2] << 8) | (long long)p[3]; }
 WG_INLINE void wg_bytes_set_u32_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
 WG_INLINE long long wg_bytes_u64_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }
 WG_INLINE void wg_bytes_set_u64_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); }
+WG_INLINE long long wg_bytes_u64_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return (long long)(((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) | ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | (uint64_t)p[7]); }
+WG_INLINE void wg_bytes_set_u64_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; uint64_t x = (uint64_t)v; p[0] = (unsigned char)(x >> 56); p[1] = (unsigned char)(x >> 48); p[2] = (unsigned char)(x >> 40); p[3] = (unsigned char)(x >> 32); p[4] = (unsigned char)(x >> 24); p[5] = (unsigned char)(x >> 16); p[6] = (unsigned char)(x >> 8); p[7] = (unsigned char)x; }
 WG_INLINE long long wg_bytes_from_str(WgStr s) { long long b = wg_bytes_new(s.len); if (s.ptr && s.len > 0) memcpy((unsigned char *)(uintptr_t)b, s.ptr, (size_t)s.len); return b; }
 WG_INLINE WgStr wg_bytes_to_str(long long b, long long n) { if (WG_UNLIKELY(!b || n <= 0)) return WG_EMPTY; long long cap = wg_bytes_len(b); if (n > cap) n = cap; char *o = (char *)wg_alloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\0'; return (WgStr){ o, n }; }
 static WgStr wgs_chr(long long b) { char *s = (char *)wg_alloc(2); s[0] = (char)(b & 0xFF); s[1] = '\0'; return (WgStr){ s, 1 }; }
@@ -926,6 +930,10 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
     }
         if (wg_str_eq(wg_v_name, WG_S("bytes_set_u16_le"))) {return WG_S("wg_bytes_set_u16_le");
     }
+        if (wg_str_eq(wg_v_name, WG_S("bytes_u16_be"))) {return WG_S("wg_bytes_u16_be");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("bytes_set_u16_be"))) {return WG_S("wg_bytes_set_u16_be");
+    }
         if (wg_str_eq(wg_v_name, WG_S("bytes_u32_le"))) {return WG_S("wg_bytes_u32_le");
     }
         if (wg_str_eq(wg_v_name, WG_S("bytes_set_u32_le"))) {return WG_S("wg_bytes_set_u32_le");
@@ -937,6 +945,10 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("bytes_u64_le"))) {return WG_S("wg_bytes_u64_le");
     }
         if (wg_str_eq(wg_v_name, WG_S("bytes_set_u64_le"))) {return WG_S("wg_bytes_set_u64_le");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("bytes_u64_be"))) {return WG_S("wg_bytes_u64_be");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("bytes_set_u64_be"))) {return WG_S("wg_bytes_set_u64_be");
     }
         if (wg_str_eq(wg_v_name, WG_S("bytes_from_str"))) {return WG_S("wg_bytes_from_str");
     }
@@ -5121,12 +5133,16 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wg_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return true; if (!a || !b) return false; if (n > wg_bytes_len(a) || n > wg_bytes_len(b)) return false; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u16_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 2 > n) return 0; uint16_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 2); return (long long)v; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u16_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 2 > n) return; uint16_t x = (uint16_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 2); }"));
+    wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u16_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 2 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 8) | (long long)p[1]; }"));
+    wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u16_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 2 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u32_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u32_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u32_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 24) | ((long long)p[1] << 16) | ((long long)p[2] << 8) | (long long)p[3]; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u32_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u64_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u64_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); }"));
+    wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_u64_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return (long long)(((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) | ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | (uint64_t)p[7]); }"));
+    wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_bytes_set_u64_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; uint64_t x = (uint64_t)v; p[0] = (unsigned char)(x >> 56); p[1] = (unsigned char)(x >> 48); p[2] = (unsigned char)(x >> 40); p[3] = (unsigned char)(x >> 32); p[4] = (unsigned char)(x >> 24); p[5] = (unsigned char)(x >> 16); p[6] = (unsigned char)(x >> 8); p[7] = (unsigned char)x; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_bytes_from_str(WgStr s) { long long b = wg_bytes_new(s.len); if (s.ptr && s.len > 0) memcpy((unsigned char *)(uintptr_t)b, s.ptr, (size_t)s.len); return b; }"));
     wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wg_bytes_to_str(long long b, long long n) { if (WG_UNLIKELY(!b || n <= 0)) return WG_EMPTY; long long cap = wg_bytes_len(b); if (n > cap) n = cap; char *o = (char *)wg_alloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (WgStr){ o, n }; }"));
     wg_vec_str_push(&wg_v_out,WG_S("static WgStr wgs_chr(long long b) { char *s = (char *)wg_alloc(2); s[0] = (char)(b & 0xFF); s[1] = '\\0'; return (WgStr){ s, 1 }; }"));
@@ -6352,7 +6368,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.148 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.149 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
