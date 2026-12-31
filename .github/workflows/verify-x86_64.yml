@@ -942,7 +942,46 @@ jobs:
               if proc.poll() is None: proc.kill()
           PYEOF
           echo "PASS linux-x86_64 http_server"
-          echo "linux-x86_64 ELF64 parity suite: 45/45 PASS"
+
+          cat <<EOF > /tmp/x64tests/udp_dns.wg
+          import "$(pwd)/std/dns.wg"
+          fn main() -> i64 {
+              let port = str_to_i64(arg(1))
+              let q = dns_build_query_hex("example.com", 4660)
+              let resp = net_udp_query_hex("127.0.0.1", port, q, 2000)
+              if str_len(resp) == 0 {
+                  print("EMPTY")
+                  return 1
+              }
+              let ip = dns_parse_a_hex(resp)
+              print(ip)
+              if ip == "93.184.216.34" { return 0 }
+              return 2
+          }
+          EOF
+          /tmp/wang_ir /tmp/x64tests/udp_dns.wg --target=linux-x86_64 -o /tmp/x64tests/udp_dns_elf >/dev/null
+          chmod +x /tmp/x64tests/udp_dns_elf
+          python3 - <<'PYEOF'
+          import socket, subprocess, threading
+          srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          srv.bind(("127.0.0.1", 0))
+          srv.settimeout(5)
+          port = srv.getsockname()[1]
+          def respond():
+              data, addr = srv.recvfrom(2048)
+              # Mirror txid, flags=0x8180, qd=1, an=1, keep question, append A=93.184.216.34
+              resp = data[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + data[12:]
+              resp += b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([93, 184, 216, 34])
+              srv.sendto(resp, addr)
+          t = threading.Thread(target=respond, daemon=True)
+          t.start()
+          proc = subprocess.run(["/tmp/x64tests/udp_dns_elf", str(port)], capture_output=True, text=True, timeout=5)
+          t.join(timeout=2)
+          srv.close()
+          assert proc.returncode == 0 and proc.stdout.strip() == "93.184.216.34", (proc.returncode, proc.stdout, proc.stderr)
+          PYEOF
+          echo "PASS linux-x86_64 zero-cc UDP DNS"
+          echo "linux-x86_64 ELF64 parity suite: 46/46 PASS"
 
       - name: Emit win-x86_64 PE32+ parity binaries
         run: |
