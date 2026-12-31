@@ -6319,7 +6319,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.143 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.144 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
@@ -6449,10 +6449,12 @@ int main(int argc, char **argv) {
         }
             if (wg_v_runs<1LL) {wg_v_runs=1LL;
         }
-        WgStr wg_v_bbin=WG_S("/tmp/wang_bench_bin");
+        WgStr wg_v_bbin=wgs_fs_temp_path(WG_S("wang_bench"));
         long long wg_v_t_b0=wg_time_ms();
-        WgStr wg_v__bc=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wangc build --cache --strip "), wgs_shell_quote(wg_v_bsrc)), WG_S(" -o ")), wgs_shell_quote(wg_v_bbin)));
+        WgStr wg_v_self_bin=wgs_arg(0LL);
+        WgStr wg_v__bc=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wgs_shell_quote(wg_v_self_bin), WG_S(" build --cache --strip ")), wgs_shell_quote(wg_v_bsrc)), WG_S(" -o ")), wgs_shell_quote(wg_v_bbin)));
             if (wg_proc_last_code()!=0LL) {
+            bool wg_v__rmf=wgs_fs_remove(wg_v_bbin);
             wg_eprint(WG_S("wangc bench: build failed"));
             wg_exit(1LL);
         }

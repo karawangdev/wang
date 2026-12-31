@@ -5282,7 +5282,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.143 (pure-Wang self-hosted)")
+        print("wangc 0.1.144 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
@@ -5401,10 +5401,12 @@ fn main() {
         var runs = str_to_i64(arg_val("--runs", "5"))
         if warm < 0 { warm = 0 }
         if runs < 1 { runs = 1 }
-        let bbin = "/tmp/wang_bench_bin"
+        let bbin = fs_temp_path("wang_bench")
         let t_b0 = time_ms()
-        let _bc = proc_run("wangc build --cache --strip " + shell_quote(bsrc) + " -o " + shell_quote(bbin))
+        let self_bin = arg(0)
+        let _bc = proc_run(shell_quote(self_bin) + " build --cache --strip " + shell_quote(bsrc) + " -o " + shell_quote(bbin))
         if proc_last_code() != 0 {
+            let _rmf = fs_remove(bbin)
             eprint("wangc bench: build failed")
             os_exit(1)
         }
