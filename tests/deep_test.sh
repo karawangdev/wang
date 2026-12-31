@@ -106,4 +106,13 @@ EOF
 "$WANGC" test examples/v16_test.wg | grep -q "Passed 4/4"
 "$WANGC" test examples/v17_test.wg | grep -q "Passed 3/3"
 
+# 11. Polymorphic print(i64|f64|bool|str) showcase demos
+"$WANGC" build --strip examples/typed_demo.wg -o "$TMPD/typed_demo"
+"$TMPD/typed_demo" | grep -q "17.5"
+"$TMPD/typed_demo" | grep -q "^true$"
+"$WANGC" build --strip examples/v08_demo.wg -o "$TMPD/v08_demo"
+"$TMPD/v08_demo" | grep -q "^95$"
+"$WANGC" build --strip examples/v09_demo.wg -o "$TMPD/v09_demo"
+"$TMPD/v09_demo" | grep -q "^status=OK$"
+
 echo "DEEP_SUITE_ALL_PASS"
