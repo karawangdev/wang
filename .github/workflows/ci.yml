@@ -32,20 +32,20 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y gcc
+        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
 
       - name: Build pure-Wang compiler from seed.c and verify fixed point
-        run: make && make verify-selfhost && make test-stdlib && make test-deep && make test-std-all && make test-lsp && make test-tools
+        run: make && make verify-selfhost && make test-stdlib && make test-deep && make test-std-all && make test-lsp && make test-tools && make test-apps
 
       - name: Setup Node.js for WASM parity tests (macOS)
         if: runner.os == 'macOS'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Verify Wang Linear IR ARM64 & WASM parity suites (macOS)
         if: runner.os == 'macOS'
@@ -62,13 +62,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install gcc
         run: sudo apt-get update && sudo apt-get install -y gcc
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Build wangc & wang_ir and verify core WASM parity
         run: |
           set -euo pipefail

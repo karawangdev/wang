@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install gcc
         run: sudo apt-get update && sudo apt-get install -y gcc
@@ -1053,7 +1053,7 @@ jobs:
           /tmp/wang_ir tests/sha256_test.wg --target=windows-x86_64 -o /tmp/pe_out/sha256_test.exe >/dev/null
 
       - name: Upload PE32+ test binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: win-x86_64-pe
           path: /tmp/pe_out/*.exe
@@ -1198,7 +1198,7 @@ jobs:
           /tmp/wang_ir tests/sha256_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/sha256_test.exe >/dev/null
 
       - name: Upload Windows ARM64 PE32+ test binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: win-arm64-pe
           path: /tmp/pe_arm64_out/*.exe
@@ -1209,7 +1209,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Download PE32+ test binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: win-x86_64-pe
           path: pe_out
@@ -1422,7 +1422,7 @@ jobs:
     runs-on: windows-11-arm
     steps:
       - name: Download Windows ARM64 PE32+ test binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: win-arm64-pe
           path: pe_arm64_out
@@ -1601,7 +1601,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install gcc
         run: sudo apt-get update && sudo apt-get install -y gcc
