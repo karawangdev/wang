@@ -2,17 +2,26 @@
 
 Wang uses **slow pre-1.0 SemVer** (`0.1.PATCH` on `main` only):
 
-- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (`v0.1.47 → v0.1.48`).
-- Version strings are kept strictly synchronized across `bootstrap/wangc_mini.wg`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `CHANGELOG.md`, `llms.txt`, and `SKILL.md`.
-- Every release must pass:
+- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (current: **`v0.1.182`**).
+- Version strings are synchronized across `bootstrap/wangc_mini.wg`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `CHANGELOG.md`, `llms.txt`, and `SKILL.md`.
+- Every release is gated by:
   - `make bootstrap` (`s1 == s2`)
   - `make verify-selfhost` (`seed.c == s2.c == s3.c`, fuzz, zero-`cc` ARM64 Mach-O)
   - `make test-stdlib` (`26/26`)
-  - `tests/ir_test.sh` (`74/74` parity across IR/ARM64/WASM/C99/ELF64/PE32+)
-  - `make verify-native-selfhost` (`wang_ir` self-hosting fixed point, 0 diffs)
-  - GitHub Actions `Verify x86_64 Runtime` (`ubuntu-latest`, `windows-latest`, `windows-11-arm`) when backends change.
+  - `make test-deep` (`DEEP_SUITE_ALL_PASS`)
+  - `make test-std-all` (`36/36` offline suites across `38` `std/` modules)
+  - `make test-lsp` (`278` completions, 12 LSP methods)
+  - `make test-tools` (`wang_fmt`, `wang_pkg`, `wang_test`)
+  - `make test-apps` (`tap_lint`, `wang_site` XSS/sitemap, `sqlite_test` parameterized SQLi, `notes_api` security + `5,000`-req RSS soak + `SIGTERM`)
+  - `tests/arm64_test.sh` (`36/36`) & `tests/ir_test.sh` (`85/85` parity)
+  - `make verify-native-selfhost` (`wang_ir` zero-`cc` fixed point, `0` differing bytes before `LC_CODE_SIGNATURE`)
+  - GitHub Actions `CI` (`ubuntu-latest`, `macos-latest`, `Fast WASM Parity Smoke` with `25/25` zero-syscall `std/` modules) & `Release` (`darwin-arm64`, `linux-x86_64` tarballs + `SHA256SUMS`).
 
 ## Scope & Non-Goals
-Wang intentionally focuses on **fast CLI tools, automation scripts, and tiny single-binary utilities** (`16–34 KB` stripped binaries, sub-second self-compile). It does **not** aim to ship a heavyweight runtime with bundled TLS/HTTP servers, embedded SQLite, async schedulers, or GPU tensor frameworks.
+Wang targets **daily personal production use** for:
+1. Single-binary **CLI & automation tools** (`~33–82 KB` stripped `wangc`, or `~16 KB` zero-`cc` native binaries via `wang_ir`).
+2. **Micro API services** running behind a reverse proxy (**Caddy / Nginx / Cloudflare Tunnel**) using `std/http_server.wg`, parameterized SQLite3 (`sqlite_*_params*`), HS256 JWT (`jwt_verify_hs256_at`), per-request `arena_mark()`/`arena_reset()`, and graceful `SIGINT`/`SIGTERM` shutdown.
 
-See [`docs/support-matrix.md`](support-matrix.md) for verified per-target capabilities.
+**Intentional non-goals:** Wang does **not** ship a built-in HTTPS/TLS *server* terminator, multi-threaded actor/async runtime, or GPU/ML framework. For production HTTPS, terminate TLS in front of the Wang binary via Caddy, Nginx, or Cloudflare Tunnel. Outbound HTTPS *client* requests (`std/http_tls.wg`) use OpenSSL with `SSL_VERIFY_PEER` + SNI + hostname verification.
+
+See [`docs/support-matrix.md`](support-matrix.md) and [`docs/production.md`](production.md) for verified capabilities and deployment recipes.
