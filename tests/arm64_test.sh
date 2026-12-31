@@ -638,4 +638,14 @@ EXP_RT="1|0|-9223372036854775807|9223372036854775807|[zero_copy_tail]|[456789]|"
 test "$RTOUT" = "$EXP_RT" || fail "radix_test got: $RTOUT want: $EXP_RT"
 ok
 
+# v0.1.148: 3-backend parity lock on zero-cc ARM64 (bytes_v2/v3, jparse*/jpath, OS CSPRNG rand_bytes + uuid_v4, std/math.wg)
+for suite in "bytes_v2_test:BYTES_V2_TEST_ALL_PASS" "jparse_test:JPARSE_TEST_ALL_PASS" "rand_test:RAND_TEST_ALL_PASS" "math_test:MATH_TEST_ALL_PASS"; do
+    sname="${suite%%:*}"
+    sexp="${suite##*:}"
+    "$WANG_ARM64" "tests/${sname}.wg" -o "$TMPD/${sname}" >/dev/null
+    codesign --force --sign - "$TMPD/${sname}" >/dev/null 2>&1 || true
+    "$TMPD/${sname}" | grep -q "^${sexp}$" || fail "${sname} ARM64 failed"
+    ok
+done
+
 echo "ARM64 zero-cc backend tests: $PASS/$PASS PASS"
