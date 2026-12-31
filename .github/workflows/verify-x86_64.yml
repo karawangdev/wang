@@ -1046,6 +1046,7 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/sse2_sr.wg --target=windows-x86_64 -o /tmp/pe_out/sse2_sr.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_test.exe >/dev/null
           /tmp/wang_ir tests/http_server_test.wg --target=windows-x86_64 -o /tmp/pe_out/http_server_test.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/udp_dns.wg --target=windows-x86_64 -o /tmp/pe_out/udp_dns.exe >/dev/null
           /tmp/wang_ir tests/poll_test.wg --target=windows-x86_64 -o /tmp/pe_out/poll_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-x86_64 -o /tmp/pe_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-x86_64 -o /tmp/pe_out/csv_test.exe >/dev/null
@@ -1190,6 +1191,7 @@ jobs:
           /tmp/wang_ir /tmp/x64tests/wa64_proc.wg --target=windows-arm64 -o /tmp/pe_arm64_out/wa64_proc.exe >/dev/null
           /tmp/wang_ir tests/http_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_test.exe >/dev/null
           /tmp/wang_ir tests/http_server_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/http_server_test.exe >/dev/null
+          /tmp/wang_ir /tmp/x64tests/udp_dns.wg --target=windows-arm64 -o /tmp/pe_arm64_out/udp_dns.exe >/dev/null
           /tmp/wang_ir tests/poll_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/poll_test.exe >/dev/null
           /tmp/wang_ir tests/codec_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/codec_test.exe >/dev/null
           /tmp/wang_ir tests/csv_test.wg --target=windows-arm64 -o /tmp/pe_arm64_out/csv_test.exe >/dev/null
@@ -1393,6 +1395,25 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($po -join "") -notmatch "POLL_TEST_ALL_PASS") { throw "win-x64 poll_test.exe failed: $po" }
           Write-Host "PASS windows-x86_64 WSAPoll"
           $pass++
+          python - .\pe_out\udp_dns.exe @'
+          import socket, subprocess, sys, threading
+          exe = sys.argv[1]
+          srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          srv.bind(("127.0.0.1", 0)); srv.settimeout(5)
+          port = srv.getsockname()[1]
+          def respond():
+              data, addr = srv.recvfrom(2048)
+              resp = data[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + data[12:]
+              resp += b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([93, 184, 216, 34])
+              srv.sendto(resp, addr)
+          t = threading.Thread(target=respond, daemon=True); t.start()
+          proc = subprocess.run([exe, str(port)], capture_output=True, text=True, timeout=5)
+          t.join(timeout=2); srv.close()
+          assert proc.returncode == 0 and proc.stdout.strip() == "93.184.216.34", (proc.returncode, proc.stdout, proc.stderr)
+          '@
+          if ($LASTEXITCODE -ne 0) { throw "win-x64 udp_dns.exe failed" }
+          Write-Host "PASS windows-x86_64 ws2_32 UDP DNS"
+          $pass++
           Write-Host "windows-x86_64 PE32+ parity suite: $pass/$pass PASS"
 
   windows-arm64:
@@ -1552,6 +1573,25 @@ jobs:
           $po = & .\pe_arm64_out\poll_test.exe 19842
           if ($LASTEXITCODE -ne 0 -or ($po -join "") -notmatch "POLL_TEST_ALL_PASS") { throw "win-arm64 poll_test.exe failed: $po" }
           Write-Host "PASS windows-arm64 WSAPoll"
+          $pass++
+          python - .\pe_arm64_out\udp_dns.exe @'
+          import socket, subprocess, sys, threading
+          exe = sys.argv[1]
+          srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          srv.bind(("127.0.0.1", 0)); srv.settimeout(5)
+          port = srv.getsockname()[1]
+          def respond():
+              data, addr = srv.recvfrom(2048)
+              resp = data[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + data[12:]
+              resp += b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([93, 184, 216, 34])
+              srv.sendto(resp, addr)
+          t = threading.Thread(target=respond, daemon=True); t.start()
+          proc = subprocess.run([exe, str(port)], capture_output=True, text=True, timeout=5)
+          t.join(timeout=2); srv.close()
+          assert proc.returncode == 0 and proc.stdout.strip() == "93.184.216.34", (proc.returncode, proc.stdout, proc.stderr)
+          '@
+          if ($LASTEXITCODE -ne 0) { throw "win-arm64 udp_dns.exe failed" }
+          Write-Host "PASS windows-arm64 ws2_32 UDP DNS"
           $pass++
           Write-Host "windows-arm64 PE32+ parity suite: $pass/$pass PASS"
 
