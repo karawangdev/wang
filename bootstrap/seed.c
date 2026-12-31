@@ -3348,6 +3348,39 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                     wg_v_rty=wg_v_tk_text.data[wg_v_p];
                     wg_v_p=wg_v_p+1LL;
                 }
+                }else if ((!wg_str_eq(wg_v_fname, WG_S("main")))&&!wg_str_starts_with(wg_v_fname,WG_S("test_"))&&wg_v_p<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p], WG_S("{"))) {
+                long long wg_v_rsc=wg_v_p+1LL;
+                long long wg_v_rbd=1LL;
+                bool wg_v_has_ret=false;
+                    while (wg_v_rsc<wg_v_nt&&wg_v_rbd>0LL) {
+                    WgStr wg_v_rtk_=wg_v_tk_text.data[wg_v_rsc];
+                        if (wg_str_eq(wg_v_rtk_, WG_S("{"))) {wg_v_rbd=wg_v_rbd+1LL;
+                    }
+                        else if (wg_str_eq(wg_v_rtk_, WG_S("}"))) {wg_v_rbd=wg_v_rbd-1LL;
+                    }
+                        else if (wg_str_eq(wg_v_rtk_, WG_S("return"))&&wg_v_rsc+1LL<wg_v_nt) {
+                        wg_v_has_ret=true;
+                        long long wg_v_rk_=wg_v_tk_kind.data[wg_v_rsc+1LL];
+                        WgStr wg_v_rt_=wg_v_tk_text.data[wg_v_rsc+1LL];
+                            if (wg_v_rk_==17LL||wg_v_rk_==23LL) {wg_v_rty=WG_S("str");break;
+                        }
+                            if (wg_v_rk_==15LL&&wg_v_rsc+2LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_rsc+2LL], WG_S("("))) {
+                                if (wg_fn_is_str_builtin(wg_v_rt_)) {wg_v_rty=WG_S("str");break;
+                            }
+                                if (wg_fn_is_arr_str_builtin(wg_v_rt_)) {wg_v_rty=WG_S("[str]");wg_v_u_vec_str=true;break;
+                            }
+                                if (wg_fn_is_arr_i64_builtin(wg_v_rt_)) {wg_v_rty=WG_S("[i64]");wg_v_u_vec_i64=true;break;
+                            }
+                                if (wg_fn_is_bool_builtin(wg_v_rt_)) {wg_v_rty=WG_S("bool");break;
+                            }
+                        }
+                            if (wg_v_rk_==13LL||wg_v_rk_==14LL) {wg_v_rty=WG_S("bool");break;
+                        }
+                    }
+                    wg_v_rsc=wg_v_rsc+1LL;
+                }
+                    if (!wg_v_has_ret) {wg_v_rty=WG_S("void");
+                }
             }
             wg_vec_str_push(&wg_v_fn_names,wg_v_fname);
             wg_vec_str_push(&wg_v_fn_rets,wg_v_rty);
@@ -3580,6 +3613,8 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 wg_v_rty=wg_v_tk_text.data[wg_v_p];
                 wg_v_p=wg_v_p+1LL;
             }
+            }else  {
+            wg_v_rty=wg_fn_lookup_str_map(wg_v_fn_names,wg_v_fn_rets,wg_v_fname,wg_v_rty);
         }
         wg_v_p=wg_v_p+1LL;
             if (wg_str_eq(wg_v_fname, WG_S("main"))) {
@@ -6504,7 +6539,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.161 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.162 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

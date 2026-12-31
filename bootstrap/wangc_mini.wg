@@ -2469,6 +2469,30 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     rty = tk_text[p]
                     p = p + 1
                 }
+            } else if fname != "main" && !str_starts_with(fname, "test_") && p < nt && tk_text[p] == "{" {
+                var rsc: i64 = p + 1
+                var rbd: i64 = 1
+                var has_ret = false
+                while rsc < nt && rbd > 0 {
+                    let rtk_ = tk_text[rsc]
+                    if rtk_ == "{" { rbd = rbd + 1 }
+                    else if rtk_ == "}" { rbd = rbd - 1 }
+                    else if rtk_ == "return" && rsc + 1 < nt {
+                        has_ret = true
+                        let rk_ = tk_kind[rsc + 1]
+                        let rt_ = tk_text[rsc + 1]
+                        if rk_ == 17 || rk_ == 23 { rty = "str"; break }
+                        if rk_ == 15 && rsc + 2 < nt && tk_text[rsc + 2] == "(" {
+                            if is_str_builtin(rt_) { rty = "str"; break }
+                            if is_arr_str_builtin(rt_) { rty = "[str]"; u_vec_str = true; break }
+                            if is_arr_i64_builtin(rt_) { rty = "[i64]"; u_vec_i64 = true; break }
+                            if is_bool_builtin(rt_) { rty = "bool"; break }
+                        }
+                        if rk_ == 13 || rk_ == 14 { rty = "bool"; break }
+                    }
+                    rsc = rsc + 1
+                }
+                if !has_ret { rty = "void" }
             }
             push(fn_names, fname)
             push(fn_rets, rty)
@@ -2681,6 +2705,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 rty = tk_text[p]
                 p = p + 1
             }
+        } else {
+            rty = lookup_str_map(fn_names, fn_rets, fname, rty)
         }
         p = p + 1
 
@@ -5419,7 +5445,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.161 (pure-Wang self-hosted)")
+        print("wangc 0.1.162 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

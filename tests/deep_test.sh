@@ -49,4 +49,26 @@ echo "$BENCH_JSON" | grep -q '"binary_bytes":'
 "$WANGC" build --strip examples/wjq.wg -o "$TMPD/wjq"
 test "$(echo '{"a":{"b":"ok"}}' | "$TMPD/wjq" a.b)" = "ok"
 
+# 6. json_quote RFC-8259 control-char escaping
+cat <<'EOF' > "$TMPD/jq_ctrl.wg"
+fn main() {
+    let q = json_quote("a\x01b\x1fc")
+    assert(q == "\"a\\u0001b\\u001fc\"", "json_quote ctrl escape")
+    print("JQ_CTRL_OK")
+}
+EOF
+"$WANGC" run "$TMPD/jq_ctrl.wg" | grep -q "JQ_CTRL_OK"
+
+# 7. Omitted return-type inference (str, [str], bool)
+cat <<'EOF' > "$TMPD/ret_inf.wg"
+fn greet(n: str) { return "hi " + n }
+fn is_ok() { return true }
+fn main() {
+    assert(greet("Wang") == "hi Wang", "inferred str return")
+    assert(is_ok(), "inferred bool return")
+    print("RET_INF_OK")
+}
+EOF
+"$WANGC" run "$TMPD/ret_inf.wg" | grep -q "RET_INF_OK"
+
 echo "DEEP_SUITE_ALL_PASS"
