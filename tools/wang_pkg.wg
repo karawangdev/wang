@@ -482,6 +482,102 @@ fn _pkg_print_tree(dir: str, prefix: str, depth: i64) -> void {
     }
 }
 
+fn _pkg_silo_dir() -> str {
+    let ov = env_get("WANG_SILO_DIR")
+    if str_len(ov) > 0 { return ov }
+    let home = env_get("HOME")
+    if str_len(home) == 0 { return "" }
+    return home + "/.cache/wang/silo"
+}
+
+fn _pkg_silo_url() -> str {
+    let ov = env_get("WANG_SILO_URL")
+    if str_len(ov) > 0 { return ov }
+    return "https://github.com/karawangdev/silo.git"
+}
+
+fn _pkg_silo_manifest(name: str) -> str {
+    let sd = _pkg_silo_dir()
+    if str_len(sd) == 0 { return "" }
+    return sd + "/packages/" + name + ".toml"
+}
+
+fn cmd_sync() -> i64 {
+    let sd = _pkg_silo_dir()
+    if str_len(sd) == 0 {
+        eprint("wang_pkg: HOME or WANG_SILO_DIR not set")
+        return 1
+    }
+    let url = _pkg_silo_url()
+    if fs_exists(sd + "/.git") {
+        let _pl = proc_run("git -C " + shell_quote(sd) + " pull --ff-only >/dev/null 2>&1")
+        if proc_last_code() != 0 {
+            eprint("wang_pkg: failed to update Silo index at " + sd)
+            return 1
+        }
+        print("Synced Silo index: " + sd)
+        return 0
+    }
+    let _mk = proc_run("mkdir -p " + shell_quote(path_dir(sd)))
+    let _cl = proc_run("git clone --depth 1 " + shell_quote(url) + " " + shell_quote(sd) + " >/dev/null 2>&1")
+    if proc_last_code() != 0 {
+        eprint("wang_pkg: failed to clone Silo index from " + url)
+        return 1
+    }
+    print("Cloned Silo index: " + url + " -> " + sd)
+    return 0
+}
+
+fn cmd_search(query: str) -> i64 {
+    let sd = _pkg_silo_dir()
+    let pdir = sd + "/packages"
+    if str_len(sd) == 0 || !fs_exists(pdir) {
+        eprint("wang_pkg: Silo index not found (run 'wang_pkg sync' first)")
+        return 1
+    }
+    let ql = str_lower(query)
+    let all = sort_str(fs_find_files(pdir))
+    var hits: i64 = 0
+    var i: i64 = 0
+    while i < len(all) {
+        let fp = all[i]
+        if str_ends_with(fp, ".toml") {
+            let doc = toml_parse(fs_read(fp))
+            let nm = toml_get_str(doc, "package.name", "")
+            let ver = toml_get_str(doc, "package.version", "")
+            let cat = toml_get_str(doc, "package.category", "")
+            let desc = toml_get_str(doc, "package.desc", "")
+            if str_len(ql) == 0 || str_contains(str_lower(nm), ql) || str_contains(str_lower(cat), ql) || str_contains(str_lower(desc), ql) {
+                print(nm + "@" + ver + "  [" + cat + "]  " + desc)
+                hits = hits + 1
+            }
+        }
+        i = i + 1
+    }
+    if hits == 0 {
+        print("(no Silo packages matching '" + query + "')")
+    }
+    return 0
+}
+
+fn cmd_info(name: str) -> i64 {
+    let mp = _pkg_silo_manifest(name)
+    if str_len(mp) == 0 || !fs_exists(mp) {
+        eprint("wang_pkg: package '" + name + "' not found in Silo (try 'wang_pkg sync')")
+        return 1
+    }
+    let doc = toml_parse(fs_read(mp))
+    print("name:     " + toml_get_str(doc, "package.name", name))
+    print("version:  " + toml_get_str(doc, "package.version", ""))
+    print("tag:      " + toml_get_str(doc, "package.tag", ""))
+    print("category: " + toml_get_str(doc, "package.category", ""))
+    print("license:  " + toml_get_str(doc, "package.license", ""))
+    print("author:   " + toml_get_str(doc, "package.author", ""))
+    print("repo:     " + toml_get_str(doc, "package.repo", ""))
+    print("desc:     " + toml_get_str(doc, "package.desc", ""))
+    return 0
+}
+
 fn cmd_tree(dir: str) -> i64 {
     let tp = dir + "/wang.toml"
     if !fs_exists(tp) {
@@ -499,23 +595,53 @@ fn cmd_tree(dir: str) -> i64 {
 fn main() -> i64 {
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_pkg <init|add|remove|install|update|verify|list|tree|check> ...")
+        eprint("usage: wang_pkg <init|sync|search|info|add|remove|install|update|verify|list|tree|check> ...")
         return 1
     }
     let sub = pos[0]
+    if sub == "sync" {
+        return cmd_sync()
+    }
+    if sub == "search" {
+        var q = ""
+        if len(pos) >= 2 { q = pos[1] }
+        return cmd_search(q)
+    }
+    if sub == "info" {
+        if len(pos) < 2 {
+            eprint("usage: wang_pkg info <name>")
+            return 1
+        }
+        return cmd_info(pos[1])
+    }
     if sub == "init" {
         var d = "."
         if len(pos) >= 2 { d = pos[1] }
         return cmd_init(d)
     }
     if sub == "add" {
-        if len(pos) < 3 {
-            eprint("usage: wang_pkg add <name> <path|git_url#tag> [dir] [--req <range>]")
+        if len(pos) < 2 {
+            eprint("usage: wang_pkg add <silo_name | name <path|git_url#tag>> [dir] [--req <range>]")
             return 1
+        }
+        let req = arg_val("--req", "")
+        if len(pos) == 2 {
+            let mp = _pkg_silo_manifest(pos[1])
+            if str_len(mp) == 0 || !fs_exists(mp) {
+                eprint("wang_pkg: '" + pos[1] + "' not found in Silo (run 'wang_pkg sync' or pass <path|git_url#tag>)")
+                return 1
+            }
+            let sdoc = toml_parse(fs_read(mp))
+            let repo = toml_get_str(sdoc, "package.repo", "")
+            let tag = toml_get_str(sdoc, "package.tag", "")
+            if str_len(repo) == 0 || str_len(tag) == 0 {
+                eprint("wang_pkg: invalid Silo manifest for '" + pos[1] + "'")
+                return 1
+            }
+            return cmd_add(".", pos[1], repo + "#" + tag, req)
         }
         var d = "."
         if len(pos) >= 4 { d = pos[3] }
-        let req = arg_val("--req", "")
         return cmd_add(d, pos[1], pos[2], req)
     }
     if sub == "remove" {
