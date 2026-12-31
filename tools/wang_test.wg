@@ -1,0 +1,110 @@
+// tools/wang_test.wg — Pure-Wang test runner for *_test.wg suites.
+// Compiles and executes each test via wangc, measures per-test duration (ms),
+// supports --filter <substr>, --skip <a,b>, --json, and non-zero exit on failure.
+//
+// Usage:
+//   wang_test [dir] [--filter <substr>] [--skip <a,b>] [--json]
+
+fn _wt_in_csv(csv: str, name: str) -> bool {
+    if str_len(csv) == 0 { return false }
+    let parts = str_split(csv, ",")
+    var i: i64 = 0
+    while i < len(parts) {
+        if str_trim(parts[i]) == name { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn _wt_find_wangc() -> str {
+    if fs_exists("./wangc") { return "./wangc" }
+    let home = env_get("HOME")
+    if str_len(home) > 0 && fs_exists(home + "/.local/bin/wangc") { return home + "/.local/bin/wangc" }
+    return "wangc"
+}
+
+fn main() -> i64 {
+    let pos = args_pos()
+    var dir = "tests"
+    if len(pos) >= 1 { dir = pos[0] }
+    if !fs_exists(dir) {
+        eprint("wang_test: directory not found: " + dir)
+        return 1
+    }
+    let filter = arg_val("--filter", "")
+    let skip_csv = arg_val("--skip", "")
+    let as_json = arg_has("--json")
+    let wc = _wt_find_wangc()
+
+    let found = sort_str(fs_find_files(dir))
+    var tests: [str] = []
+    var i: i64 = 0
+    while i < len(found) {
+        let p = found[i]
+        if str_ends_with(p, "_test.wg") {
+            let bn = path_base(p)
+            if (str_len(filter) == 0 || str_contains(bn, filter)) && !_wt_in_csv(skip_csv, bn) {
+                push(tests, p)
+            }
+        }
+        i = i + 1
+    }
+
+    if len(tests) == 0 {
+        eprint("wang_test: no matching *_test.wg files in " + dir)
+        return 1
+    }
+
+    var passed: i64 = 0
+    var failed: i64 = 0
+    let t_all = time_ms()
+    var j_items: [str] = []
+
+    var ti: i64 = 0
+    while ti < len(tests) {
+        let fp = tests[ti]
+        let bn = path_base(fp)
+        let bin = "/tmp/.wg_test_bin"
+        let t0 = time_ms()
+        let cmd = shell_quote(wc) + " build --strip " + shell_quote(fp) + " -o " + shell_quote(bin) + " >/tmp/.wg_test_err 2>&1 && " + shell_quote(bin) + " >/tmp/.wg_test_out 2>&1"
+        let _rc = proc_run(cmd)
+        let code = proc_last_code()
+        let dt = time_ms() - t0
+        let _rm = fs_remove(bin)
+        let ok = (code == 0)
+        if ok {
+            passed = passed + 1
+            if !as_json {
+                print("PASS  " + bn + " (" + i64_to_str(dt) + " ms)")
+            }
+        } else {
+            failed = failed + 1
+            if !as_json {
+                print("FAIL  " + bn + " (exit=" + i64_to_str(code) + ", " + i64_to_str(dt) + " ms)")
+                if fs_exists("/tmp/.wg_test_err") {
+                    let e = str_trim(fs_read("/tmp/.wg_test_err"))
+                    if str_len(e) > 0 { eprint("      " + e) }
+                }
+            }
+        }
+        if as_json {
+            var ok_s = "false"
+            if ok { ok_s = "true" }
+            push(j_items, "{\"name\":" + json_quote(bn) + ",\"ok\":" + ok_s + ",\"code\":" + i64_to_str(code) + ",\"ms\":" + i64_to_str(dt) + "}")
+        }
+        ti = ti + 1
+    }
+
+    let _rm1 = fs_remove("/tmp/.wg_test_err")
+    let _rm2 = fs_remove("/tmp/.wg_test_out")
+    let total_ms = time_ms() - t_all
+
+    if as_json {
+        print("{\"passed\":" + i64_to_str(passed) + ",\"failed\":" + i64_to_str(failed) + ",\"total\":" + i64_to_str(len(tests)) + ",\"ms\":" + i64_to_str(total_ms) + ",\"results\":[" + str_join(j_items, ",") + "]}")
+    } else {
+        print("---")
+        print("Result: " + i64_to_str(passed) + " passed, " + i64_to_str(failed) + " failed (" + i64_to_str(total_ms) + " ms)")
+    }
+    if failed > 0 { return 1 }
+    return 0
+}
