@@ -238,6 +238,7 @@ static bool wg_fs_write(const char *p, const char *s) { FILE *f = fopen(p, "wb")
 static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, "wb"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }
 static bool wg_fs_remove(const char *p) { return remove(p) == 0; }
 static const char *wg_fs_temp_path(const char *prefix) { char clean[33]; size_t n = 0; if (prefix) { for (size_t i = 0; prefix[i] && n < 32; i++) { unsigned char c = (unsigned char)prefix[i]; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean[n++] = (char)c; } } if (n == 0) { memcpy(clean, "wang", 4); n = 4; } clean[n] = '\0'; char tmpl[96]; snprintf(tmpl, sizeof(tmpl), "/tmp/%s_XXXXXX", clean); int fd = mkstemp(tmpl); if (fd < 0) return ""; close(fd); size_t tl = strlen(tmpl); char *o = (char *)wg_alloc(tl + 1); memcpy(o, tmpl, tl + 1); return o; }
+static long long wg_rand_bytes(long long n) { if (WG_UNLIKELY(n < 0)) n = 0; if (WG_UNLIKELY(n > 1048576)) n = 1048576; long long b = wg_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open("/dev/urandom", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }
 WG_INLINE bool wgs_fs_exists(WgStr p) { return wg_fs_exists(wg_cstr(p)); }
 WG_INLINE WgVecI64 wgs_fs_read_bytes(WgStr p) { return wg_fs_read_bytes(wg_cstr(p)); }
 WG_INLINE bool wgs_fs_cat(WgStr p) { return wg_fs_cat(wg_cstr(p)); }
@@ -940,6 +941,8 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("bytes_from_str"))) {return WG_S("wg_bytes_from_str");
     }
         if (wg_str_eq(wg_v_name, WG_S("bytes_to_str"))) {return WG_S("wg_bytes_to_str");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("rand_bytes"))) {return WG_S("wg_rand_bytes");
     }
         if (wg_str_eq(wg_v_name, WG_S("jparse"))) {return WG_S("wg_jparse");
     }
@@ -3923,7 +3926,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         }
                             if (wg_str_eq(wg_v_dt, WG_S("print_num"))) {wg_v_u_print_i64=true;
                         }
-                            if (wg_str_eq(wg_v_dt, WG_S("fs_remove"))||wg_str_eq(wg_v_dt, WG_S("fs_write"))||wg_str_eq(wg_v_dt, WG_S("fs_exists"))||wg_str_eq(wg_v_dt, WG_S("fs_read"))||wg_str_eq(wg_v_dt, WG_S("fs_temp_path"))) {wg_v_u_fs=true;
+                            if (wg_str_eq(wg_v_dt, WG_S("fs_remove"))||wg_str_eq(wg_v_dt, WG_S("fs_write"))||wg_str_eq(wg_v_dt, WG_S("fs_exists"))||wg_str_eq(wg_v_dt, WG_S("fs_read"))||wg_str_eq(wg_v_dt, WG_S("fs_temp_path"))||wg_str_eq(wg_v_dt, WG_S("rand_bytes"))) {wg_v_u_fs=true;
                         }
                         wg_vec_str_push(&wg_v_dbuf,wg_fn_c_fn_name(wg_v_dt));
                         }else if (wg_v_dk==15LL) {
@@ -4369,7 +4372,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("json_quote"))||wg_str_eq(wg_v_ct, WG_S("json_escape"))||wg_str_eq(wg_v_ct, WG_S("json_get"))||wg_str_eq(wg_v_ct, WG_S("json_get_path"))) {wg_v_u_json=true;
                             }
-                                if (wg_str_eq(wg_v_ct, WG_S("fs_exists"))||wg_str_eq(wg_v_ct, WG_S("fs_read"))||wg_str_eq(wg_v_ct, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_write"))||wg_str_eq(wg_v_ct, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_remove"))||wg_str_eq(wg_v_ct, WG_S("fs_temp_path"))||wg_str_eq(wg_v_ct, WG_S("fs_cat"))||wg_str_eq(wg_v_ct, WG_S("fs_copy"))||wg_str_eq(wg_v_ct, WG_S("fs_tail"))||wg_str_eq(wg_v_ct, WG_S("read_all_stdin"))||wg_str_eq(wg_v_ct, WG_S("input"))||wg_str_eq(wg_v_ct, WG_S("input_chat"))||wg_str_eq(wg_v_ct, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                                if (wg_str_eq(wg_v_ct, WG_S("fs_exists"))||wg_str_eq(wg_v_ct, WG_S("fs_read"))||wg_str_eq(wg_v_ct, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_write"))||wg_str_eq(wg_v_ct, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_remove"))||wg_str_eq(wg_v_ct, WG_S("fs_temp_path"))||wg_str_eq(wg_v_ct, WG_S("rand_bytes"))||wg_str_eq(wg_v_ct, WG_S("fs_cat"))||wg_str_eq(wg_v_ct, WG_S("fs_copy"))||wg_str_eq(wg_v_ct, WG_S("fs_tail"))||wg_str_eq(wg_v_ct, WG_S("read_all_stdin"))||wg_str_eq(wg_v_ct, WG_S("input"))||wg_str_eq(wg_v_ct, WG_S("input_chat"))||wg_str_eq(wg_v_ct, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("args_count"))||wg_str_eq(wg_v_ct, WG_S("arg"))||wg_str_eq(wg_v_ct, WG_S("arg_has"))||wg_str_eq(wg_v_ct, WG_S("arg_val"))||wg_str_eq(wg_v_ct, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                             }
@@ -4620,7 +4623,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("json_quote"))||wg_str_eq(wg_v_tt, WG_S("json_escape"))||wg_str_eq(wg_v_tt, WG_S("json_get"))||wg_str_eq(wg_v_tt, WG_S("json_get_path"))) {wg_v_u_json=true;
                 }
-                    if (wg_str_eq(wg_v_tt, WG_S("fs_exists"))||wg_str_eq(wg_v_tt, WG_S("fs_read"))||wg_str_eq(wg_v_tt, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_write"))||wg_str_eq(wg_v_tt, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_remove"))||wg_str_eq(wg_v_tt, WG_S("fs_temp_path"))||wg_str_eq(wg_v_tt, WG_S("fs_cat"))||wg_str_eq(wg_v_tt, WG_S("fs_copy"))||wg_str_eq(wg_v_tt, WG_S("fs_tail"))||wg_str_eq(wg_v_tt, WG_S("read_all_stdin"))||wg_str_eq(wg_v_tt, WG_S("input"))||wg_str_eq(wg_v_tt, WG_S("input_chat"))||wg_str_eq(wg_v_tt, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_tt, WG_S("fs_exists"))||wg_str_eq(wg_v_tt, WG_S("fs_read"))||wg_str_eq(wg_v_tt, WG_S("fs_read_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_write"))||wg_str_eq(wg_v_tt, WG_S("fs_write_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_remove"))||wg_str_eq(wg_v_tt, WG_S("fs_temp_path"))||wg_str_eq(wg_v_tt, WG_S("rand_bytes"))||wg_str_eq(wg_v_tt, WG_S("fs_cat"))||wg_str_eq(wg_v_tt, WG_S("fs_copy"))||wg_str_eq(wg_v_tt, WG_S("fs_tail"))||wg_str_eq(wg_v_tt, WG_S("read_all_stdin"))||wg_str_eq(wg_v_tt, WG_S("input"))||wg_str_eq(wg_v_tt, WG_S("input_chat"))||wg_str_eq(wg_v_tt, WG_S("read_key"))) {wg_v_u_fs=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("args_count"))||wg_str_eq(wg_v_tt, WG_S("arg"))||wg_str_eq(wg_v_tt, WG_S("arg_has"))||wg_str_eq(wg_v_tt, WG_S("arg_val"))||wg_str_eq(wg_v_tt, WG_S("args_pos"))) {wg_v_u_args=true;wg_v_u_vec_str=true;
                 }
@@ -5316,6 +5319,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, \"wb\"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static bool wg_fs_remove(const char *p) { return remove(p) == 0; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_fs_temp_path(const char *prefix) { char clean[33]; size_t n = 0; if (prefix) { for (size_t i = 0; prefix[i] && n < 32; i++) { unsigned char c = (unsigned char)prefix[i]; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean[n++] = (char)c; } } if (n == 0) { memcpy(clean, \"wang\", 4); n = 4; } clean[n] = '\\0'; char tmpl[96]; snprintf(tmpl, sizeof(tmpl), \"/tmp/%s_XXXXXX\", clean); int fd = mkstemp(tmpl); if (fd < 0) return \"\"; close(fd); size_t tl = strlen(tmpl); char *o = (char *)wg_alloc(tl + 1); memcpy(o, tmpl, tl + 1); return o; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_rand_bytes(long long n) { if (WG_UNLIKELY(n < 0)) n = 0; if (WG_UNLIKELY(n > 1048576)) n = 1048576; long long b = wg_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_exists(WgStr p) { return wg_fs_exists(wg_cstr(p)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecI64 wgs_fs_read_bytes(WgStr p) { return wg_fs_read_bytes(wg_cstr(p)); }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE bool wgs_fs_cat(WgStr p) { return wg_fs_cat(wg_cstr(p)); }"));
@@ -6084,7 +6088,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
 }
 
 static long long wg_fn_eff_bit_for(WgStr wg_v_nm) {
-        if (wg_str_starts_with(wg_v_nm,WG_S("fs_"))||wg_str_eq(wg_v_nm, WG_S("jparse_file"))||wg_str_starts_with(wg_v_nm,WG_S("wgrep_"))) {return 1LL;
+        if (wg_str_starts_with(wg_v_nm,WG_S("fs_"))||wg_str_starts_with(wg_v_nm,WG_S("rand_"))||wg_str_eq(wg_v_nm, WG_S("jparse_file"))||wg_str_starts_with(wg_v_nm,WG_S("wgrep_"))) {return 1LL;
     }
         if (wg_str_starts_with(wg_v_nm,WG_S("net_tls_"))) {return 4LL;
     }
@@ -6319,7 +6323,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.145 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.146 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

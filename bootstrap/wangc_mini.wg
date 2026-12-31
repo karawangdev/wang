@@ -323,6 +323,7 @@ fn c_builtin_name(name: str) -> str {
     if name == "bytes_set_u64_le" { return "wg_bytes_set_u64_le" }
     if name == "bytes_from_str" { return "wg_bytes_from_str" }
     if name == "bytes_to_str" { return "wg_bytes_to_str" }
+    if name == "rand_bytes" { return "wg_rand_bytes" }
     if name == "jparse" { return "wg_jparse" }
     if name == "jparse_file" { return "wg_jparse_file" }
     if name == "jpath" { return "wg_jpath" }
@@ -3013,7 +3014,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     if dk == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
                         if dt == "print" { u_print_str = true }
                         if dt == "print_num" { u_print_i64 = true }
-                        if dt == "fs_remove" || dt == "fs_write" || dt == "fs_exists" || dt == "fs_read" || dt == "fs_temp_path" { u_fs = true }
+                        if dt == "fs_remove" || dt == "fs_write" || dt == "fs_exists" || dt == "fs_read" || dt == "fs_temp_path" || dt == "rand_bytes" { u_fs = true }
                         push(dbuf, c_fn_name(dt))
                     } else if dk == 15 {
                         push(dbuf, "wg_v_" + dt)
@@ -3427,7 +3428,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ct == "str_join" { u_str_join = true; u_vec_str = true }
                             if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "str_slice" || ct == "i64_to_str" || ct == "f64_to_str" || ct == "str_to_f64" { u_str_ops = true }
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" || ct == "json_get_path" { u_json = true }
-                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_temp_path" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
+                            if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_temp_path" || ct == "rand_bytes" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
                             if ct == "net_poll_batch" || ct == "net_ev_create" || ct == "net_ev_add" || ct == "net_ev_del" || ct == "net_ev_wait" { u_proc = true; u_map = true }
                             if ct == "proc_run" || ct == "proc_capture" || ct == "proc_system" || ct == "shell_quote" || ct == "http_get" || ct == "http_post" || ct == "http_post_spin" || ct == "net_tcp_connect" || ct == "net_tcp_listen" || ct == "net_tcp_accept" || ct == "net_tcp_set_timeout" || ct == "net_poll_fd" || ct == "net_udp_query_hex" || ct == "net_tcp_send" || ct == "net_tcp_recv" || ct == "net_tcp_close" || ct == "stdin_read_line" || ct == "stdin_read_n" || ct == "stdout_write_raw" || ct == "sleep_ms" || ct == "poll_ctrl_c" || ct == "http_download" || ct == "proc_last_code" { u_proc = true }
@@ -3640,7 +3641,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "str_join" { u_str_join = true; u_vec_str = true }
                 if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "str_slice" || tt == "i64_to_str" || tt == "f64_to_str" || tt == "str_to_f64" { u_str_ops = true }
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" || tt == "json_get_path" { u_json = true }
-                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_temp_path" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
+                if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_temp_path" || tt == "rand_bytes" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
                 if tt == "net_poll_batch" || tt == "net_ev_create" || tt == "net_ev_add" || tt == "net_ev_del" || tt == "net_ev_wait" { u_proc = true; u_map = true }
                 if tt == "proc_run" || tt == "proc_capture" || tt == "proc_system" || tt == "shell_quote" || tt == "http_get" || tt == "http_post" || tt == "http_post_spin" || tt == "net_tcp_connect" || tt == "net_tcp_listen" || tt == "net_tcp_accept" || tt == "net_tcp_set_timeout" || tt == "net_poll_fd" || tt == "net_udp_query_hex" || tt == "net_tcp_send" || tt == "net_tcp_recv" || tt == "net_tcp_close" || tt == "stdin_read_line" || tt == "stdin_read_n" || tt == "stdout_write_raw" || tt == "sleep_ms" || tt == "poll_ctrl_c" || tt == "http_download" || tt == "proc_last_code" { u_proc = true }
@@ -4309,6 +4310,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static bool wg_fs_write_bytes(const char *p, WgVecI64 v) { FILE *f = fopen(p, \"wb\"); if (!f) return false; unsigned char *b = (unsigned char *)malloc((size_t)(v.len > 0 ? v.len : 1)); for (long long i = 0; i < v.len; i++) b[i] = (unsigned char)(v.data[i] & 0xFF); bool ok = v.len == 0 || fwrite(b, 1, (size_t)v.len, f) == (size_t)v.len; free(b); fclose(f); return ok; }")
         push(out, "static bool wg_fs_remove(const char *p) { return remove(p) == 0; }")
         push(out, "static const char *wg_fs_temp_path(const char *prefix) { char clean[33]; size_t n = 0; if (prefix) { for (size_t i = 0; prefix[i] && n < 32; i++) { unsigned char c = (unsigned char)prefix[i]; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean[n++] = (char)c; } } if (n == 0) { memcpy(clean, \"wang\", 4); n = 4; } clean[n] = '\\0'; char tmpl[96]; snprintf(tmpl, sizeof(tmpl), \"/tmp/%s_XXXXXX\", clean); int fd = mkstemp(tmpl); if (fd < 0) return \"\"; close(fd); size_t tl = strlen(tmpl); char *o = (char *)wg_alloc(tl + 1); memcpy(o, tmpl, tl + 1); return o; }")
+        push(out, "static long long wg_rand_bytes(long long n) { if (WG_UNLIKELY(n < 0)) n = 0; if (WG_UNLIKELY(n > 1048576)) n = 1048576; long long b = wg_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }")
         push(out, "WG_INLINE bool wgs_fs_exists(WgStr p) { return wg_fs_exists(wg_cstr(p)); }")
         push(out, "WG_INLINE WgVecI64 wgs_fs_read_bytes(WgStr p) { return wg_fs_read_bytes(wg_cstr(p)); }")
         push(out, "WG_INLINE bool wgs_fs_cat(WgStr p) { return wg_fs_cat(wg_cstr(p)); }")
@@ -5070,7 +5072,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
 }
 
 fn eff_bit_for(nm: str) -> i64 {
-    if str_starts_with(nm, "fs_") || nm == "jparse_file" || str_starts_with(nm, "wgrep_") { return 1 }
+    if str_starts_with(nm, "fs_") || str_starts_with(nm, "rand_") || nm == "jparse_file" || str_starts_with(nm, "wgrep_") { return 1 }
     if str_starts_with(nm, "net_tls_") { return 4 }
     if str_starts_with(nm, "net_tcp_") || str_starts_with(nm, "net_udp_") || str_starts_with(nm, "net_poll_") || str_starts_with(nm, "net_ev_") || str_starts_with(nm, "http_") { return 2 }
     if str_starts_with(nm, "proc_") || str_starts_with(nm, "pty_") || nm == "sleep_ms" { return 8 }
@@ -5282,7 +5284,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.145 (pure-Wang self-hosted)")
+        print("wangc 0.1.146 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

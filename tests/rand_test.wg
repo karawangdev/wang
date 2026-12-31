@@ -1,0 +1,74 @@
+// tests/rand_test.wg — Regression test for OS CSPRNG rand_bytes, std/rand.wg, and uuid_v4().
+
+import "../std/rand.wg"
+import "../std/uuid.wg"
+
+fn _rt_is_hex(c: i64) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+}
+
+fn main() -> i64 {
+    // Raw OS CSPRNG bytes
+    let b1 = rand_bytes(32)
+    let b2 = rand_bytes(32)
+    assert(bytes_len(b1) == 32, "rand_bytes len 32")
+    assert(bytes_len(b2) == 32, "rand_bytes len 32 #2")
+    assert(!bytes_eq(b1, b2, 32), "rand_bytes non-equal")
+    assert(bytes_len(rand_bytes(0)) == 0, "rand_bytes 0")
+    assert(bytes_len(rand_bytes(-5)) == 0, "rand_bytes neg")
+
+    // rand_u64 & rand_range
+    let u1 = rand_u64()
+    let u2 = rand_u64()
+    assert(u1 >= 0 && u2 >= 0, "rand_u64 non-neg")
+    assert(u1 != u2, "rand_u64 unique")
+    var i: i64 = 0
+    while i < 50 {
+        let rv = rand_range(10, 20)
+        assert(rv >= 10 && rv < 20, "rand_range bounds")
+        i = i + 1
+    }
+    assert(rand_range(7, 7) == 7, "rand_range degenerate")
+
+    // rand_hex
+    let hx = rand_hex(16)
+    assert(str_len(hx) == 32, "rand_hex len 32")
+    var hi: i64 = 0
+    while hi < str_len(hx) {
+        assert(_rt_is_hex(str_byte(hx, hi)), "rand_hex char")
+        hi = hi + 1
+    }
+    assert(rand_hex(16) != hx, "rand_hex unique")
+
+    // rand_token (URL-safe unpadded base64)
+    let tk = rand_token(24)
+    assert(str_len(tk) == 32, "rand_token len 32")
+    assert(rand_token(24) != tk, "rand_token unique")
+    assert(str_len(rand_token(1)) == 2, "rand_token 1 byte")
+    assert(str_len(rand_token(2)) == 3, "rand_token 2 bytes")
+
+    // Deterministic xorshift64* PRNG
+    let r1 = rng_new(12345)
+    let r2 = rng_new(12345)
+    let r3 = rng_new(99999)
+    let x1 = rng_next(r1)
+    let x2 = rng_next(r2)
+    let x3 = rng_next(r3)
+    assert(x1 == x2, "rng deterministic")
+    assert(x1 != x3, "rng seed differs")
+    let rr = rng_range(r1, 100, 110)
+    assert(rr >= 100 && rr < 110, "rng_range bounds")
+
+    // CSPRNG uuid_v4()
+    let id1 = uuid_v4()
+    let id2 = uuid_v4()
+    assert(uuid_is_valid(id1), "uuid_v4 valid")
+    assert(uuid_is_valid(id2), "uuid_v4 #2 valid")
+    assert(str_sub(id1, 14, 15) == "4", "uuid_v4 version nibble 4")
+    let vch = str_sub(id1, 19, 20)
+    assert(vch == "8" || vch == "9" || vch == "a" || vch == "b", "uuid_v4 variant nibble")
+    assert(id1 != id2, "uuid_v4 unique")
+
+    print("RAND_TEST_ALL_PASS")
+    return 0
+}

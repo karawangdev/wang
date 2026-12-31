@@ -48,6 +48,18 @@ fn uuid_v4_seeded(seed: i64) -> str {
     return uuid_v4_from_bytes(b)
 }
 
+// Cryptographically random RFC 4122 UUID v4 backed by OS CSPRNG (rand_bytes(16)).
+fn uuid_v4() -> str {
+    let rb = rand_bytes(16)
+    let b = buf_new()
+    var i: i64 = 0
+    while i < 16 {
+        buf_push(b, bytes_get(rb, i))
+        i = i + 1
+    }
+    return uuid_v4_from_bytes(b)
+}
+
 fn uuid_is_valid(u: str) -> bool {
     if str_len(u) != 36 { return false }
     var i: i64 = 0

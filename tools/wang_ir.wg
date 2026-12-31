@@ -1291,9 +1291,10 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
     if name == "buf_set" || name == "sbuf_set" { return "__rt_vec_set" }
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
-    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" || name == "bytes_fill" || name == "bytes_copy" || name == "bytes_find" || name == "bytes_eq" || name == "bytes_u16_le" || name == "bytes_set_u16_le" || name == "bytes_u32_le" || name == "bytes_set_u32_le" || name == "bytes_u32_be" || name == "bytes_set_u32_be" || name == "bytes_u64_le" || name == "bytes_set_u64_le" || name == "bytes_from_str" || name == "bytes_to_str" {
+    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" || name == "bytes_fill" || name == "bytes_copy" || name == "bytes_find" || name == "bytes_eq" || name == "bytes_u16_le" || name == "bytes_set_u16_le" || name == "bytes_u32_le" || name == "bytes_set_u32_le" || name == "bytes_u32_be" || name == "bytes_set_u32_be" || name == "bytes_u64_le" || name == "bytes_set_u64_le" || name == "bytes_from_str" || name == "bytes_to_str" || name == "rand_bytes" {
         let _t_by = ir_arg_val("--target", "macos-arm64")
         if _t_by == "macos-arm64" || _t_by == "linux-arm64" || _t_by == "c" {
+            if name == "rand_bytes" { return "__rt_rand_bytes" }
             if name == "bytes_new" { return "__rt_bytes_new" }
             if name == "bytes_get" { return "__rt_bytes_get" }
             if name == "bytes_set" { return "__rt_bytes_set" }
@@ -12567,6 +12568,72 @@ fn emit_runtime_routines(st: i64) -> void {
     let _bte2 = ac_emit(st, arm_add_sp(16))
     let _bte3 = ac_emit(st, arm_ldp_fp_lr_post())
     let _bte4 = ac_emit(st, arm_ret())
+
+    // __rt_rand_bytes(n: x0) -> ptr: x0 (OS CSPRNG via /dev/urandom)
+    ac_reg_fn(st, "__rt_rand_bytes")
+    let _rb0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _rb1 = ac_emit(st, arm_sub_sp(48))
+    let _rb_cmp0 = ac_emit(st, arm_cmp_reg(0, 31))
+    let rb_pos = ac_emit(st, arm_b_cond(12, 0))
+    let _rb_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, rb_pos, arm_b_cond(12, ac_pc(st) - rb_pos))
+    let _rb_mx0 = ac_emit(st, arm_movz_hw(9, 16, 1))
+    let _rb_mx1 = ac_emit(st, arm_cmp_reg(0, 9))
+    let rb_okn = ac_emit(st, arm_b_cond(13, 0))
+    let _rb_mx2 = ac_emit(st, arm_mov_reg(0, 9))
+    ac_patch(st, rb_okn, arm_b_cond(13, ac_pc(st) - rb_okn))
+    let _rb_sn = ac_emit(st, arm_str_slot(0, 31, 2))
+    let bl_rbn = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_rbn, "__rt_bytes_new", 0)
+    let _rb_sb = ac_emit(st, arm_str_slot(0, 31, 3))
+    let _rb_nz = ac_emit(st, arm_ldr_slot(9, 31, 2))
+    let rb_zero = ac_emit(st, arm_cbz(9, 0))
+    let _rb_p0 = ac_emit(st, arm_movz(9, 25647))
+    let _rb_p1 = ac_emit(st, arm_movk_hw(9, 30309, 1))
+    let _rb_p2 = ac_emit(st, arm_movk_hw(9, 29999, 2))
+    let _rb_p3 = ac_emit(st, arm_movk_hw(9, 24946, 3))
+    let _rb_s0 = ac_emit(st, arm_str_slot(9, 31, 0))
+    let _rb_p4 = ac_emit(st, arm_movz(9, 25710))
+    let _rb_p5 = ac_emit(st, arm_movk_hw(9, 28015, 1))
+    let _rb_s1 = ac_emit(st, arm_str_slot(9, 31, 1))
+    let _rb_o0 = ac_emit(st, arm_add_imm(0, 31, 0))
+    let _rb_o1 = ac_emit(st, arm_movz(1, 0))
+    let _rb_o2 = ac_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _rb_oc = ac_emit(st, arm_cmp_reg(0, 31))
+    let rb_bad = ac_emit(st, arm_b_cond(11, 0))
+    let _rb_sfd = ac_emit(st, arm_str_slot(0, 31, 4))
+    let _rb_soff = ac_emit(st, arm_str_slot(31, 31, 5))
+    let rb_lp = ac_pc(st)
+    let _rb_l0 = ac_emit(st, arm_ldr_slot(9, 31, 5))
+    let _rb_l1 = ac_emit(st, arm_ldr_slot(10, 31, 2))
+    let _rb_l2 = ac_emit(st, arm_sub_reg(2, 10, 9))
+    let _rb_l3 = ac_emit(st, arm_cmp_reg(2, 31))
+    let rb_dn = ac_emit(st, arm_b_cond(13, 0))
+    let _rb_l4 = ac_emit(st, arm_ldr_slot(11, 31, 3))
+    let _rb_l5 = ac_emit(st, arm_add_reg(1, 11, 9))
+    let _rb_l6 = ac_emit(st, arm_ldr_slot(0, 31, 4))
+    let _rb_l7 = ac_emit(st, arm_movz(sys_reg, sys_read))
+    let _rb_l8 = ac_emit(st, svc_insn)
+    let _rb_l9 = ac_emit(st, arm_cmp_reg(0, 31))
+    let rb_eof = ac_emit(st, arm_b_cond(13, 0))
+    let _rb_la = ac_emit(st, arm_ldr_slot(9, 31, 5))
+    let _rb_lb = ac_emit(st, arm_add_reg(9, 9, 0))
+    let _rb_lc = ac_emit(st, arm_str_slot(9, 31, 5))
+    let _rb_ld = ac_emit(st, arm_b(rb_lp - ac_pc(st)))
+    let rb_cl = ac_pc(st)
+    ac_patch(st, rb_dn, arm_b_cond(13, rb_cl - rb_dn))
+    ac_patch(st, rb_eof, arm_b_cond(13, rb_cl - rb_eof))
+    let _rb_c0 = ac_emit(st, arm_ldr_slot(0, 31, 4))
+    let _rb_c1 = ac_emit(st, arm_movz(sys_reg, sys_close))
+    let _rb_c2 = ac_emit(st, svc_insn)
+    let rb_epc = ac_pc(st)
+    ac_patch(st, rb_zero, arm_cbz(9, rb_epc - rb_zero))
+    ac_patch(st, rb_bad, arm_b_cond(11, rb_epc - rb_bad))
+    let _rb_r0 = ac_emit(st, arm_ldr_slot(0, 31, 3))
+    let _rb_r1 = ac_emit(st, arm_add_sp(48))
+    let _rb_r2 = ac_emit(st, arm_ldp_fp_lr_post())
+    let _rb_r3 = ac_emit(st, arm_ret())
 
     // __rt_vec_push(hdr: x0, val: x1) -> void (doubles cap in bump arena when full)
     ac_reg_fn(st, "__rt_vec_push")
@@ -25735,6 +25802,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_bytes_set_u64_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); return 0LL; }\n"
         out = out + "static long long wg_fn___rt_bytes_from_str(long long s) { const char *p = s ? (const char *)s : \"\"; size_t l = strlen(p); long long b = wg_fn___rt_bytes_new((long long)l); if (l > 0) memcpy((unsigned char *)(uintptr_t)b, p, l); return b; }\n"
         out = out + "static long long wg_fn___rt_bytes_to_str(long long b, long long n) { if (!b || n <= 0) return (long long)\"\"; long long cap = wg_fn___rt_bytes_len(b); if (n > cap) n = cap; char *o = (char *)malloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_rand_bytes(long long n) { if (n < 0) n = 0; if (n > 1048576) n = 1048576; long long b = wg_fn___rt_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }\n"
         var use_c_jdoc: i64 = 0
         let jfc = map_get_i64(ir, "fn_cnt")
         var jfi: i64 = 0

@@ -1,0 +1,97 @@
+// std/rand.wg — OS CSPRNG helpers (rand_bytes-backed) & deterministic xorshift64* PRNG.
+// CSPRNG functions require rand_bytes(n) (/dev/urandom on macOS/Linux, all 3 native backends).
+
+fn _rd_hex(n: i64) -> str {
+    let t = "0123456789abcdef"
+    let v = n & 15
+    return str_sub(t, v, v + 1)
+}
+
+// Cryptographically random non-negative 63-bit integer from OS CSPRNG.
+fn rand_u64() -> i64 {
+    let b = rand_bytes(8)
+    let v = bytes_u64_le(b, 0)
+    return v & 9223372036854775807
+}
+
+// Uniform CSPRNG integer in [lo, hi) using rejection sampling (avoids modulo bias).
+fn rand_range(lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo }
+    let span = hi - lo
+    let max_val = 9223372036854775807
+    let lim = max_val - (max_val % span)
+    while true {
+        let v = rand_u64()
+        if v < lim {
+            return lo + (v % span)
+        }
+    }
+    return lo
+}
+
+// Cryptographically random lowercase hex string of length 2 * nbytes.
+fn rand_hex(nbytes: i64) -> str {
+    if nbytes <= 0 { return "" }
+    let b = rand_bytes(nbytes)
+    var out = ""
+    var i: i64 = 0
+    while i < nbytes {
+        let x = bytes_get(b, i)
+        out = out + _rd_hex((x >> 4) & 15) + _rd_hex(x & 15)
+        i = i + 1
+    }
+    return out
+}
+
+// Cryptographically random URL-safe unpadded Base64 token from nbytes of OS entropy.
+fn rand_token(nbytes: i64) -> str {
+    if nbytes <= 0 { return "" }
+    let alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    let b = rand_bytes(nbytes)
+    var out = ""
+    var i: i64 = 0
+    while i < nbytes {
+        let a = bytes_get(b, i)
+        var c1: i64 = 0
+        var c2: i64 = 0
+        let has1 = i + 1 < nbytes
+        let has2 = i + 2 < nbytes
+        if has1 { c1 = bytes_get(b, i + 1) }
+        if has2 { c2 = bytes_get(b, i + 2) }
+        let triple = (a << 16) | (c1 << 8) | c2
+        let p0 = (triple >> 18) & 63
+        let p1 = (triple >> 12) & 63
+        let p2 = (triple >> 6) & 63
+        let p3 = triple & 63
+        out = out + str_sub(alpha, p0, p0 + 1)
+        out = out + str_sub(alpha, p1, p1 + 1)
+        if has1 { out = out + str_sub(alpha, p2, p2 + 1) }
+        if has2 { out = out + str_sub(alpha, p3, p3 + 1) }
+        i = i + 3
+    }
+    return out
+}
+
+// Deterministic xorshift64* PRNG (for repeatable simulations, fuzzing, tests).
+fn rng_new(seed: i64) -> i64 {
+    let b = buf_new()
+    var s = seed
+    if s == 0 { s = 987654321012345 }
+    buf_push(b, s)
+    return b
+}
+
+fn rng_next(r: i64) -> i64 {
+    var s = buf_get(r, 0)
+    s = s ^ (s >> 12)
+    s = s ^ (s << 25)
+    s = s ^ (s >> 27)
+    buf_set(r, 0, s)
+    return (s * 2685821657736338717) & 9223372036854775807
+}
+
+fn rng_range(r: i64, lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo }
+    let span = hi - lo
+    return lo + (rng_next(r) % span)
+}
