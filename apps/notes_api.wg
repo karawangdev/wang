@@ -1,0 +1,189 @@
+// apps/notes_api.wg — Pure-Wang micro API service.
+// Combines SQLite3 + JWT HS256 (std/jwt.wg) + fixed-window rate limiting (std/rate_limit.wg)
+// + O(ready) kqueue/epoll event loop (net_ev_*) + structured JSON logs (std/log.wg).
+//
+// Usage:
+//   notes_api [port] [db_path] [rate_limit_per_min]
+//
+// Endpoints:
+//   GET    /health           -> 200 status JSON
+//   POST   /auth/token       -> 200 {"token":"..."}  (body: {"user":"alice"})
+//   GET    /notes            -> 200 SQLite JSON rows (Bearer JWT required)
+//   POST   /notes            -> 201 created          (Bearer JWT, {"title":"...","body":"..."})
+//   DELETE /notes/:id        -> 200 deleted          (Bearer JWT required)
+
+import "../std/http_server.wg"
+import "../std/json.wg"
+import "../std/jwt.wg"
+import "../std/rate_limit.wg"
+import "../std/log.wg"
+
+fn _na_sql_esc(s: str) -> str {
+    return str_replace(s, "'", "''")
+}
+
+fn _na_authed_user(req: str, secret: str) -> str {
+    let tok = http_bearer_token(req)
+    if str_len(tok) == 0 { return "" }
+    let payload = jwt_verify_hs256(tok, secret)
+    if str_len(payload) == 0 { return "" }
+    let doc = json_parse(payload)
+    if !json_ok(doc) { return "" }
+    return json_as_str(doc, json_path(doc, "sub"))
+}
+
+fn _na_handle(cfd: i64, db: i64, rl: i64, secret: str) -> bool {
+    let req = http_read_request(cfd)
+    if str_len(req) == 0 { return false }
+    let method = http_req_method(req)
+    let path = http_req_path(req)
+    let body = http_req_body(req)
+    let keep = !http_req_wants_close(req)
+    let now = time_ms()
+    var status: i64 = 404
+    var resp_body = "{\"error\":\"not found\"}"
+
+    if !rl_allow(rl, method + ":" + path, now) {
+        status = 429
+        resp_body = "{\"error\":\"rate limit exceeded\"}"
+    } else if method == "GET" && path == "/health" {
+        status = 200
+        resp_body = "{\"ok\":true,\"db\":\"sqlite3\",\"loop\":\"kqueue/epoll\"}"
+    } else if method == "POST" && path == "/auth/token" {
+        let doc = json_parse(body)
+        var user = ""
+        if json_ok(doc) { user = json_as_str(doc, json_path(doc, "user")) }
+        if str_len(user) == 0 {
+            status = 400
+            resp_body = "{\"error\":\"missing user\"}"
+        } else {
+            let tok = jwt_sign_hs256("{\"sub\":" + json_quote(user) + "}", secret)
+            status = 200
+            resp_body = "{\"token\":" + json_quote(tok) + "}"
+        }
+    } else if method == "GET" && path == "/notes" {
+        let user = _na_authed_user(req, secret)
+        if str_len(user) == 0 {
+            status = 401
+            resp_body = "{\"error\":\"unauthorized\"}"
+        } else {
+            let rows = sqlite_query_json(db, "SELECT id, owner, title, body FROM notes WHERE owner = '" + _na_sql_esc(user) + "' ORDER BY id;")
+            status = 200
+            if str_len(rows) == 0 { resp_body = "[]" } else { resp_body = rows }
+        }
+    } else if method == "POST" && path == "/notes" {
+        let user = _na_authed_user(req, secret)
+        if str_len(user) == 0 {
+            status = 401
+            resp_body = "{\"error\":\"unauthorized\"}"
+        } else {
+            let doc = json_parse(body)
+            var title = ""
+            var nbody = ""
+            if json_ok(doc) {
+                title = json_as_str(doc, json_path(doc, "title"))
+                nbody = json_as_str(doc, json_path(doc, "body"))
+            }
+            if str_len(title) == 0 {
+                status = 400
+                resp_body = "{\"error\":\"missing title\"}"
+            } else {
+                let sql = "INSERT INTO notes (owner, title, body) VALUES ('" + _na_sql_esc(user) + "', '" + _na_sql_esc(title) + "', '" + _na_sql_esc(nbody) + "');"
+                if sqlite_exec(db, sql) == 0 {
+                    status = 201
+                    resp_body = "{\"ok\":true}"
+                } else {
+                    status = 500
+                    resp_body = "{\"error\":\"db insert failed\"}"
+                }
+            }
+        }
+    } else if method == "DELETE" && http_route_match("/notes/:id", path) {
+        let user = _na_authed_user(req, secret)
+        if str_len(user) == 0 {
+            status = 401
+            resp_body = "{\"error\":\"unauthorized\"}"
+        } else {
+            let nid = str_to_i64(http_route_param("/notes/:id", path, "id"))
+            if nid <= 0 {
+                status = 400
+                resp_body = "{\"error\":\"invalid id\"}"
+            } else {
+                let sql = "DELETE FROM notes WHERE id = " + i64_to_str(nid) + " AND owner = '" + _na_sql_esc(user) + "';"
+                let _d = sqlite_exec(db, sql)
+                status = 200
+                resp_body = "{\"deleted\":" + i64_to_str(nid) + "}"
+            }
+        }
+    }
+
+    let sent = http_resp_keepalive_send(cfd, status, "application/json", resp_body, keep)
+    if arg_has("--log") {
+        print(log_format_json_kv(1, method + " " + path, "status", i64_to_str(status), now))
+    }
+    return keep && sent >= 0
+}
+
+fn main() -> i64 {
+    let pos = args_pos()
+    var port: i64 = 8080
+    var db_path = ":memory:"
+    var rl_max: i64 = 120
+    if len(pos) >= 1 { port = str_to_i64(pos[0]) }
+    if len(pos) >= 2 { db_path = pos[1] }
+    if len(pos) >= 3 { rl_max = str_to_i64(pos[2]) }
+    var secret = env_get("NOTES_JWT_SECRET")
+    if str_len(secret) == 0 { secret = "dev-wang-secret-change-me" }
+
+    let db = sqlite_open(db_path)
+    if db == 0 {
+        eprint("notes_api: failed to open sqlite db: " + db_path)
+        return 1
+    }
+    let _ct = sqlite_exec(db, "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL);")
+    let rl = rl_new(rl_max, 60000)
+
+    let sfd = net_tcp_listen("127.0.0.1", port)
+    if sfd < 0 {
+        eprint("notes_api: failed to bind 127.0.0.1:" + i64_to_str(port))
+        let _c = sqlite_close(db)
+        return 1
+    }
+    let ev = net_ev_create()
+    if ev < 0 {
+        eprint("notes_api: event loop unsupported on this OS")
+        let _sc = net_tcp_close(sfd)
+        let _c = sqlite_close(db)
+        return 1
+    }
+    let _ea = net_ev_add(ev, sfd)
+    let ready = buf_new()
+    while true {
+        let nr = net_ev_wait(ev, ready, 128, 50)
+        if nr <= 0 { continue }
+        var ri: i64 = 0
+        while ri < nr {
+            let fd = buf_get(ready, ri)
+            if fd == sfd {
+                var ar = net_poll_fd(sfd, 0)
+                while ar == 1 {
+                    let cfd = net_tcp_accept(sfd)
+                    if cfd < 0 { break }
+                    let _to = net_tcp_set_timeout(cfd, 5000)
+                    let _ca = net_ev_add(ev, cfd)
+                    ar = net_poll_fd(sfd, 0)
+                }
+            } else {
+                if !_na_handle(fd, db, rl, secret) {
+                    let _ed = net_ev_del(ev, fd)
+                    let _cl = net_tcp_close(fd)
+                }
+            }
+            ri = ri + 1
+        }
+    }
+    let _sc = net_tcp_close(sfd)
+    let _ec = net_tcp_close(ev)
+    let _dc = sqlite_close(db)
+    return 0
+}
