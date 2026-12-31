@@ -3722,16 +3722,54 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     continue
                 }
                 if tt == "len" {
-                    p = p + 2
-                    let an = tk_text[p]
-                    let at = lookup_str_map(sym_names, sym_tys, an, "i64")
-                    if at == "str" {
-                        push(buf, "wg_str_len(wg_v_" + an + ")")
-                    } else {
-                        push(buf, "wg_v_" + an + ".len")
+                    if p + 3 < nt && tk_text[p + 3] == ")" {
+                        p = p + 2
+                        let an = tk_text[p]
+                        let at = lookup_str_map(sym_names, sym_tys, an, "i64")
+                        if at == "str" {
+                            push(buf, "wg_str_len(wg_v_" + an + ")")
+                        } else {
+                            push(buf, "wg_v_" + an + ".len")
+                        }
+                        push(buf_ty, "n")
+                        p = p + 2
+                        need_semi = true
+                        continue
                     }
-                    push(buf_ty, "n")
                     p = p + 2
+                    let l_first = tk_text[p]
+                    let l_is_str = (p + 1 < nt && tk_text[p + 1] == "(" && (is_str_builtin(l_first) || lookup_str_map(fn_names, fn_rets, l_first, "") == "str"))
+                    var lbuf: [str] = []
+                    var lpd: i64 = 1
+                    while p < nt && lpd > 0 {
+                        let lk = tk_kind[p]
+                        let lt = tk_text[p]
+                        if lt == "(" { lpd = lpd + 1 }
+                        else if lt == ")" { lpd = lpd - 1; if lpd == 0 { p = p + 1; break } }
+                        if lk == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                            if lt == "map_keys" { u_map = true; u_vec_str = true }
+                            if lt == "str_split" || lt == "str_replace" || lt == "str_upper" || lt == "str_lower" || lt == "str_repeat" { u_str_extra = true; u_vec_str = true }
+                            if lt == "str_sub" { u_str_sub = true }
+                            if lt == "str_trim" || lt == "str_slice" || lt == "i64_to_str" || lt == "f64_to_str" { u_str_ops = true }
+                            if lt == "str_join" { u_str_join = true; u_vec_str = true }
+                            if lt == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
+                            if lt == "fs_find_files" || lt == "sort_str" || lt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if lt == "args_pos" { u_args = true; u_vec_str = true }
+                            push(lbuf, c_fn_name(lt))
+                        } else if lk == 15 {
+                            push(lbuf, "wg_v_" + lt)
+                        } else if lk == 16 {
+                            push(lbuf, c_num_lit(lt))
+                        } else if lk == 17 {
+                            push(lbuf, "WG_S(" + lt + ")")
+                        } else {
+                            push(lbuf, lt)
+                        }
+                        p = p + 1
+                    }
+                    if l_is_str { push(buf, "wg_str_len(" + str_join(lbuf, "") + ")") }
+                    else { push(buf, "(" + str_join(lbuf, "") + ").len") }
+                    push(buf_ty, "n")
                     need_semi = true
                     continue
                 }
@@ -5345,7 +5383,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.156 (pure-Wang self-hosted)")
+        print("wangc 0.1.157 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
