@@ -131,6 +131,36 @@ fn _lsp_builtin_sig(name: str) -> str {
     if name == "proc_capture" { return "fn proc_capture(cmd: str) -> str" }
     if name == "shell_quote" { return "fn shell_quote(s: str) -> str" }
     if name == "json_quote" { return "fn json_quote(s: str) -> str" }
+    // Binary buffer kit (bytes_* v2)
+    if name == "bytes_new" { return "fn bytes_new(n: i64) -> i64" }
+    if name == "bytes_len" { return "fn bytes_len(b: i64) -> i64" }
+    if name == "bytes_get" { return "fn bytes_get(b: i64, idx: i64) -> i64" }
+    if name == "bytes_set" { return "fn bytes_set(b: i64, idx: i64, val: i64) -> void" }
+    if name == "bytes_fill" { return "fn bytes_fill(b: i64, val: i64, n: i64) -> void" }
+    if name == "bytes_copy" { return "fn bytes_copy(dst: i64, doff: i64, src: i64, soff: i64, n: i64) -> void" }
+    if name == "bytes_find" { return "fn bytes_find(b: i64, byte: i64, start: i64) -> i64" }
+    if name == "bytes_eq" { return "fn bytes_eq(a: i64, b: i64, n: i64) -> bool" }
+    if name == "bytes_u32_le" { return "fn bytes_u32_le(b: i64, off: i64) -> i64" }
+    if name == "bytes_set_u32_le" { return "fn bytes_set_u32_le(b: i64, off: i64, val: i64) -> void" }
+    if name == "bytes_u64_le" { return "fn bytes_u64_le(b: i64, off: i64) -> i64" }
+    if name == "bytes_set_u64_le" { return "fn bytes_set_u64_le(b: i64, off: i64, val: i64) -> void" }
+    if name == "bytes_from_str" { return "fn bytes_from_str(s: str) -> i64" }
+    if name == "bytes_to_str" { return "fn bytes_to_str(b: i64, n: i64) -> str" }
+    // Native flat-tape RFC-8259 JSON runtime (jparse*)
+    if name == "jparse" { return "fn jparse(src: str) -> i64" }
+    if name == "jparse_file" { return "fn jparse_file(path: str) -> i64" }
+    if name == "jok" { return "fn jok(doc: i64) -> bool" }
+    if name == "jerr" { return "fn jerr(doc: i64) -> str" }
+    if name == "jroot" { return "fn jroot(doc: i64) -> i64" }
+    if name == "jkind" { return "fn jkind(doc: i64, id: i64) -> i64" }
+    if name == "jlen" { return "fn jlen(doc: i64, id: i64) -> i64" }
+    if name == "jat" { return "fn jat(doc: i64, id: i64, idx: i64) -> i64" }
+    if name == "jget" { return "fn jget(doc: i64, id: i64, key: str) -> i64" }
+    if name == "jkey" { return "fn jkey(doc: i64, id: i64, idx: i64) -> str" }
+    if name == "ji64" { return "fn ji64(doc: i64, id: i64) -> i64" }
+    if name == "jbool" { return "fn jbool(doc: i64, id: i64) -> bool" }
+    if name == "jstr" { return "fn jstr(doc: i64, id: i64) -> str" }
+    if name == "jpath" { return "fn jpath(doc: i64, path: str) -> i64" }
     // Networking & event loop
     if name == "net_tcp_connect" { return "fn net_tcp_connect(host: str, port: i64) -> i64" }
     if name == "net_tcp_listen" { return "fn net_tcp_listen(host: str, port: i64) -> i64" }
@@ -149,6 +179,7 @@ fn _lsp_builtin_sig(name: str) -> str {
     if name == "json_parse" { return "fn json_parse(src: str) -> i64  // std/json.wg" }
     if name == "json_stringify" { return "fn json_stringify(doc: i64, id: i64) -> str  // std/json.wg" }
     if name == "json_path" { return "fn json_path(doc: i64, path: str) -> i64  // std/json.wg" }
+    if name == "json_sum_field_i64" { return "fn json_sum_field_i64(src: str, key: str) -> i64  // std/json.wg" }
     if name == "regex_match" { return "fn regex_match(pat: str, text: str) -> bool  // std/regex.wg" }
     if name == "regex_find" { return "fn regex_find(pat: str, text: str) -> str  // std/regex.wg" }
     if name == "regex_replace" { return "fn regex_replace(pat: str, text: str, repl: str) -> str  // std/regex.wg" }
@@ -232,6 +263,130 @@ fn _lsp_decl_sig_in_text(text: str, sym: str) -> str {
     return str_trim(lines[lno])
 }
 
+fn _lsp_eff_bit(nm: str) -> i64 {
+    if str_starts_with(nm, "fs_") || nm == "jparse_file" || str_starts_with(nm, "wgrep_") { return 1 }
+    if str_starts_with(nm, "net_tls_") { return 4 }
+    if str_starts_with(nm, "net_tcp_") || str_starts_with(nm, "net_udp_") || str_starts_with(nm, "net_poll_") || str_starts_with(nm, "net_ev_") || str_starts_with(nm, "http_") { return 2 }
+    if str_starts_with(nm, "proc_") || str_starts_with(nm, "pty_") || nm == "sleep_ms" { return 8 }
+    if nm == "env_get" || nm == "args_count" || nm == "arg" || nm == "arg_has" || nm == "arg_val" || nm == "args_pos" { return 16 }
+    if str_starts_with(nm, "sqlite_") { return 32 }
+    if nm == "print" || nm == "print_num" || nm == "eprint" || nm == "input" || nm == "input_chat" || nm == "read_key" || nm == "read_all_stdin" || str_starts_with(nm, "stdin_") || str_starts_with(nm, "stdout_") { return 64 }
+    if str_starts_with(nm, "time_") { return 128 }
+    return 0
+}
+
+fn _lsp_eff_str(mask: i64) -> str {
+    var parts: [str] = []
+    if (mask & 1) != 0 { push(parts, "Fs") }
+    if (mask & 2) != 0 { push(parts, "Net") }
+    if (mask & 4) != 0 { push(parts, "Tls") }
+    if (mask & 8) != 0 { push(parts, "Proc") }
+    if (mask & 16) != 0 { push(parts, "Env") }
+    if (mask & 32) != 0 { push(parts, "Sqlite") }
+    if (mask & 64) != 0 { push(parts, "Stdio") }
+    if (mask & 128) != 0 { push(parts, "Time") }
+    if len(parts) == 0 { return "pure" }
+    return str_join(parts, ", ")
+}
+
+fn _lsp_fn_effects(text: str, target: str) -> str {
+    if str_len(target) == 0 { return "" }
+    let tb = _lsp_eff_bit(target)
+    if tb != 0 { return _lsp_eff_str(tb) }
+    var fns: [str] = []
+    var fbits: [i64] = []
+    var c_from: [i64] = []
+    var c_to: [str] = []
+    let n = str_len(text)
+    var i: i64 = 0
+    var cur_fn: i64 = -1
+    var depth: i64 = 0
+    var in_str = false
+    while i < n {
+        let c = str_byte(text, i)
+        if in_str {
+            if c == 92 { i = i + 2; continue }
+            if c == 34 { in_str = false }
+            i = i + 1
+            continue
+        }
+        if c == 34 { in_str = true; i = i + 1; continue }
+        if c == 47 && i + 1 < n && str_byte(text, i + 1) == 47 {
+            while i < n && str_byte(text, i) != 10 { i = i + 1 }
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+            i = i + 1
+            continue
+        }
+        if c == 125 {
+            depth = depth - 1
+            if depth <= 0 { depth = 0; cur_fn = -1 }
+            i = i + 1
+            continue
+        }
+        if _lsp_is_ident(c) {
+            let s = i
+            while i < n && _lsp_is_ident(str_byte(text, i)) { i = i + 1 }
+            let w = str_sub(text, s, i)
+            var j = i
+            while j < n && (str_byte(text, j) == 32 || str_byte(text, j) == 9) { j = j + 1 }
+            if depth == 0 && w == "fn" {
+                let ns = j
+                while j < n && _lsp_is_ident(str_byte(text, j)) { j = j + 1 }
+                if j > ns {
+                    let fnm = str_sub(text, ns, j)
+                    cur_fn = len(fns)
+                    push(fns, fnm)
+                    push(fbits, 0)
+                    i = j
+                    continue
+                }
+            } else if cur_fn >= 0 && j < n && str_byte(text, j) == 40 {
+                let b = _lsp_eff_bit(w)
+                if b != 0 {
+                    fbits[cur_fn] = fbits[cur_fn] | b
+                } else if w != "if" && w != "while" && w != "for" && w != "match" && w != "return" {
+                    push(c_from, cur_fn)
+                    push(c_to, w)
+                }
+            }
+            continue
+        }
+        i = i + 1
+    }
+    var tidx: i64 = -1
+    var k: i64 = 0
+    while k < len(fns) {
+        if fns[k] == target { tidx = k; break }
+        k = k + 1
+    }
+    if tidx < 0 { return "" }
+    var changed = true
+    var guard: i64 = 0
+    while changed && guard < 32 {
+        changed = false
+        guard = guard + 1
+        var ci: i64 = 0
+        while ci < len(c_from) {
+            let si = c_from[ci]
+            let tn = c_to[ci]
+            var ti: i64 = 0
+            while ti < len(fns) {
+                if fns[ti] == tn {
+                    let nb = fbits[si] | fbits[ti]
+                    if nb != fbits[si] { fbits[si] = nb; changed = true }
+                    break
+                }
+                ti = ti + 1
+            }
+            ci = ci + 1
+        }
+    }
+    return _lsp_eff_str(fbits[tidx])
+}
+
 fn _lsp_lookup_sig(uri: str, text: str, word: str) -> str {
     if str_len(word) == 0 { return "" }
     var sig = _lsp_builtin_sig(word)
@@ -299,7 +454,7 @@ fn _lsp_symbols_json(text: str) -> str {
 }
 
 fn _lsp_completions_json(uri: str, text: str) -> str {
-    let builtins = ["fn", "let", "var", "if", "else", "while", "for", "return", "struct", "enum", "impl", "match", "defer", "import", "print", "eprint", "print_num", "assert", "len", "push", "str_len", "str_sub", "str_byte", "str_split", "str_join", "str_trim", "str_lower", "str_upper", "str_index_of", "str_contains", "str_starts_with", "str_ends_with", "str_replace", "i64_to_str", "str_to_i64", "chr", "map_new", "map_get_str", "map_set_str", "map_get_i64", "map_set_i64", "map_has", "map_del", "map_keys", "buf_new", "fs_read", "fs_write", "fs_append", "fs_exists", "fs_remove", "fs_size", "fs_find_files", "time_ms", "env_get", "proc_run", "proc_capture", "shell_quote", "json_quote", "json_parse", "json_stringify", "json_path", "regex_match", "regex_find", "regex_replace", "sha256_hex", "hmac_sha256_hex", "jwt_sign_hs256", "jwt_verify_hs256", "net_tcp_connect", "net_tcp_listen", "net_tcp_accept", "net_tcp_send", "net_tcp_recv", "net_tcp_close", "net_poll_fd", "net_poll_batch", "net_udp_query_hex", "net_ev_create", "net_ev_add", "net_ev_del", "net_ev_wait", "http_client_get", "http_client_post", "http_query_get", "http_mime_type", "toml_parse", "toml_get_str", "toml_get_i64", "toml_get_bool", "semver_cmp", "semver_satisfies", "md_to_html", "tpl_render", "tpl_escape_html", "log_format_json", "log_format_cli", "rl_new", "rl_allow", "path_clean", "path_join2", "path_dirname", "path_basename", "path_extname", "dns_build_query_hex", "dns_parse_a_hex"]
+    let builtins = ["fn", "let", "var", "if", "else", "while", "for", "return", "struct", "enum", "impl", "match", "defer", "import", "print", "eprint", "print_num", "assert", "len", "push", "str_len", "str_sub", "str_byte", "str_split", "str_join", "str_trim", "str_lower", "str_upper", "str_index_of", "str_contains", "str_starts_with", "str_ends_with", "str_replace", "i64_to_str", "str_to_i64", "chr", "map_new", "map_get_str", "map_set_str", "map_get_i64", "map_set_i64", "map_has", "map_del", "map_keys", "buf_new", "bytes_new", "bytes_len", "bytes_get", "bytes_set", "bytes_fill", "bytes_copy", "bytes_find", "bytes_eq", "bytes_u32_le", "bytes_set_u32_le", "bytes_u64_le", "bytes_set_u64_le", "bytes_from_str", "bytes_to_str", "jparse", "jparse_file", "jok", "jerr", "jroot", "jkind", "jlen", "jat", "jget", "jkey", "ji64", "jbool", "jstr", "jpath", "fs_read", "fs_write", "fs_append", "fs_exists", "fs_remove", "fs_size", "fs_find_files", "time_ms", "env_get", "proc_run", "proc_capture", "shell_quote", "json_quote", "json_parse", "json_stringify", "json_path", "json_sum_field_i64", "regex_match", "regex_find", "regex_replace", "sha256_hex", "hmac_sha256_hex", "jwt_sign_hs256", "jwt_verify_hs256", "net_tcp_connect", "net_tcp_listen", "net_tcp_accept", "net_tcp_send", "net_tcp_recv", "net_tcp_close", "net_poll_fd", "net_poll_batch", "net_udp_query_hex", "net_ev_create", "net_ev_add", "net_ev_del", "net_ev_wait", "http_client_get", "http_client_post", "http_query_get", "http_mime_type", "toml_parse", "toml_get_str", "toml_get_i64", "toml_get_bool", "semver_cmp", "semver_satisfies", "md_to_html", "tpl_render", "tpl_escape_html", "log_format_json", "log_format_cli", "rl_new", "rl_allow", "path_clean", "path_join2", "path_dirname", "path_basename", "path_extname", "dns_build_query_hex", "dns_parse_a_hex"]
     let seen = map_new()
     var items: [str] = []
     var i: i64 = 0
@@ -623,7 +778,11 @@ fn main() -> i64 {
             let word = _lsp_word_at(text, line, col)
             let sig = _lsp_lookup_sig(uri, text, word)
             if str_len(sig) > 0 {
-                let md = "```wang\n" + sig + "\n```"
+                let eff = _lsp_fn_effects(text, word)
+                var md = "```wang\n" + sig + "\n```"
+                if str_len(eff) > 0 {
+                    md = md + "\n\n**effects:** `" + eff + "`"
+                }
                 _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":" + json_quote(md) + "}}}")
             } else {
                 _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
