@@ -39,7 +39,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc
 
       - name: Build pure-Wang compiler from seed.c and verify fixed point
-        run: make && make verify-selfhost && make test-stdlib && make test-deep
+        run: make && make verify-selfhost && make test-stdlib && make test-deep && make test-std-all
 
       - name: Setup Node.js for WASM parity tests (macOS)
         if: runner.os == 'macOS'
