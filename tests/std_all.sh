@@ -33,6 +33,8 @@ run_one config_test "CONFIG_TEST_ALL_PASS"
 run_one csv_test "CSV_TEST_ALL_PASS"
 run_one diff_test "DIFF_TEST_ALL_PASS"
 run_one dns_test "DNS_TEST_ALL_PASS"
+run_one duration_test "DURATION_TEST_ALL_PASS"
+run_one glob_test "GLOB_TEST_ALL_PASS"
 run_one heap_test "HEAP_TEST_ALL_PASS"
 run_one hex_test "HEX_TEST_ALL_PASS"
 run_one ini_test "INI_TEST_ALL_PASS"
@@ -94,4 +96,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (36/36 offline suites)"
+echo "STD_ALL_PASS (38/38 offline suites)"

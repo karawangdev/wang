@@ -1,0 +1,101 @@
+// std/duration.wg — Pure-Wang zero-syscall duration parser & formatter (all 8 targets incl. WASM/WASI).
+// Units: 'ms', 's', 'm', 'h', 'd'. Compound strings supported (e.g. "1h30m5s", "2d4h", "250ms").
+
+fn _dur_is_ws(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+// Parses a duration string into milliseconds. Returns -1 on invalid input.
+fn dur_parse_ms(s: str) -> i64 {
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n && _dur_is_ws(str_byte(s, i)) { i = i + 1 }
+    if i == n { return -1 }
+    if s == "0" { return 0 }
+    var total: i64 = 0
+    var parts: i64 = 0
+    while i < n {
+        while i < n && _dur_is_ws(str_byte(s, i)) { i = i + 1 }
+        if i == n { break }
+        let d0 = i
+        var val: i64 = 0
+        while i < n {
+            let c = str_byte(s, i)
+            if c < 48 || c > 57 { break }
+            val = val * 10 + (c - 48)
+            i = i + 1
+        }
+        if i == d0 { return -1 }
+        let u0 = i
+        while i < n {
+            let c = str_byte(s, i)
+            if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                i = i + 1
+            } else {
+                break
+            }
+        }
+        if i == u0 { return -1 }
+        let unit = str_lower(str_sub(s, u0, i))
+        var mult: i64 = 0
+        if unit == "ms" {
+            mult = 1
+        } else if unit == "s" {
+            mult = 1000
+        } else if unit == "m" {
+            mult = 60000
+        } else if unit == "h" {
+            mult = 3600000
+        } else if unit == "d" {
+            mult = 86400000
+        } else {
+            return -1
+        }
+        total = total + val * mult
+        parts = parts + 1
+    }
+    if parts == 0 { return -1 }
+    return total
+}
+
+// Formats milliseconds canonically (e.g. 5405000 -> "1h30m5s", 250 -> "250ms").
+fn dur_format_ms(ms: i64) -> str {
+    if ms <= 0 { return "0ms" }
+    var rem = ms
+    let d = rem / 86400000
+    rem = rem % 86400000
+    let h = rem / 3600000
+    rem = rem % 3600000
+    let m = rem / 60000
+    rem = rem % 60000
+    let s = rem / 1000
+    let r = rem % 1000
+    var parts: [str] = []
+    if d > 0 { push(parts, i64_to_str(d) + "d") }
+    if h > 0 { push(parts, i64_to_str(h) + "h") }
+    if m > 0 { push(parts, i64_to_str(m) + "m") }
+    if s > 0 { push(parts, i64_to_str(s) + "s") }
+    if r > 0 { push(parts, i64_to_str(r) + "ms") }
+    return str_join(parts, "")
+}
+
+// Human-friendly compact duration (at most 2 largest non-zero units, e.g. "1h 30m").
+fn dur_human_ms(ms: i64) -> str {
+    if ms <= 0 { return "0ms" }
+    var rem = ms
+    let d = rem / 86400000
+    rem = rem % 86400000
+    let h = rem / 3600000
+    rem = rem % 3600000
+    let m = rem / 60000
+    rem = rem % 60000
+    let s = rem / 1000
+    let r = rem % 1000
+    var parts: [str] = []
+    if d > 0 { push(parts, i64_to_str(d) + "d") }
+    if h > 0 && len(parts) < 2 { push(parts, i64_to_str(h) + "h") }
+    if m > 0 && len(parts) < 2 { push(parts, i64_to_str(m) + "m") }
+    if s > 0 && len(parts) < 2 { push(parts, i64_to_str(s) + "s") }
+    if r > 0 && len(parts) < 2 { push(parts, i64_to_str(r) + "ms") }
+    return str_join(parts, " ")
+}

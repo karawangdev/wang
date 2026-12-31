@@ -1,0 +1,31 @@
+import "../std/duration.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("parse ms", dur_parse_ms("250ms") == 250)
+    f = f + chk("parse s", dur_parse_ms("5s") == 5000)
+    f = f + chk("parse m", dur_parse_ms("2m") == 120000)
+    f = f + chk("parse h", dur_parse_ms("1h") == 3600000)
+    f = f + chk("parse d", dur_parse_ms("2d") == 172800000)
+    f = f + chk("parse compound", dur_parse_ms("1h30m5s500ms") == 5405500)
+    f = f + chk("parse spaced", dur_parse_ms("1h 15m") == 4500000)
+    f = f + chk("parse zero", dur_parse_ms("0") == 0)
+    f = f + chk("parse bad empty", dur_parse_ms("") == -1)
+    f = f + chk("parse bad unit", dur_parse_ms("10x") == -1)
+    f = f + chk("parse bad no unit", dur_parse_ms("42") == -1)
+    f = f + chk("fmt 0", dur_format_ms(0) == "0ms")
+    f = f + chk("fmt compound", dur_format_ms(5405500) == "1h30m5s500ms")
+    f = f + chk("fmt day", dur_format_ms(90061000) == "1d1h1m1s")
+    f = f + chk("human top2", dur_human_ms(5405500) == "1h 30m")
+    f = f + chk("human small", dur_human_ms(250) == "250ms")
+    if f == 0 {
+        print("DURATION_TEST_ALL_PASS")
+    }
+    return f
+}

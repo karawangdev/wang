@@ -1,0 +1,33 @@
+import "../std/glob.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("exact", glob_match("foo.wg", "foo.wg"))
+    f = f + chk("exact miss", !glob_match("foo.wg", "bar.wg"))
+    f = f + chk("star", glob_match("*.wg", "main.wg"))
+    f = f + chk("star no slash", !glob_match("*.wg", "src/main.wg"))
+    f = f + chk("globstar deep", glob_match("src/**/*.wg", "src/a/b/c.wg"))
+    f = f + chk("globstar zero", glob_match("src/**/*.wg", "src/main.wg"))
+    f = f + chk("globstar miss", !glob_match("src/**/*.wg", "lib/main.wg"))
+    f = f + chk("qmark", glob_match("a?c", "abc"))
+    f = f + chk("qmark no slash", !glob_match("a?c", "a/c"))
+    f = f + chk("class range", glob_match("v[0-9].wg", "v7.wg"))
+    f = f + chk("class range miss", !glob_match("v[0-9].wg", "va.wg"))
+    f = f + chk("class neg", glob_match("[!a-c].wg", "z.wg"))
+    f = f + chk("class neg miss", !glob_match("[!a-c].wg", "b.wg"))
+    f = f + chk("class list", glob_match("file_[xy].txt", "file_y.txt"))
+    let items = ["a.wg", "b.rs", "src/c.wg", "src/sub/d.wg"]
+    let matched = glob_filter("**/*.wg", items)
+    f = f + chk("filter count", len(matched) == 3)
+    f = f + chk("filter first", matched[0] == "a.wg")
+    if f == 0 {
+        print("GLOB_TEST_ALL_PASS")
+    }
+    return f
+}

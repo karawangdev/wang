@@ -1,0 +1,114 @@
+// std/glob.wg — Pure-Wang zero-syscall glob matcher (all 8 targets incl. WASM/WASI).
+// Supports: '*' (non-'/'), '**' (any chars incl. '/'), '?' (single non-'/'),
+// character classes '[abc]', ranges '[a-z]', and negation '[!a-z]' or '[^a-z]'.
+
+fn _glob_class(pat: str, pi: i64, ch: i64) -> i64 {
+    // Returns next pattern index after ']' if matched, or -1 if not matched.
+    // Returns -2 if unclosed '[' (treat '[' literally).
+    let pn = str_len(pat)
+    var i = pi + 1
+    if i >= pn { return -2 }
+    var neg = false
+    let first = str_byte(pat, i)
+    if first == 33 || first == 94 {
+        neg = true
+        i = i + 1
+    }
+    var matched = false
+    var saw_any = false
+    while i < pn {
+        let c = str_byte(pat, i)
+        if c == 93 && saw_any {
+            if neg {
+                if !matched { return i + 1 }
+                return -1
+            }
+            if matched { return i + 1 }
+            return -1
+        }
+        saw_any = true
+        if i + 2 < pn && str_byte(pat, i + 1) == 45 && str_byte(pat, i + 2) != 93 {
+            let hi = str_byte(pat, i + 2)
+            if ch >= c && ch <= hi { matched = true }
+            i = i + 3
+        } else {
+            if ch == c { matched = true }
+            i = i + 1
+        }
+    }
+    return -2
+}
+
+fn _glob_rec(pat: str, pi: i64, text: str, ti: i64, steps: i64) -> bool {
+    if steps > 4096 { return false }
+    let pn = str_len(pat)
+    let tn = str_len(text)
+    if pi == pn { return ti == tn }
+    let pc = str_byte(pat, pi)
+
+    // '**' matches across '/'
+    if pc == 42 && pi + 1 < pn && str_byte(pat, pi + 1) == 42 {
+        var np = pi + 2
+        while np < pn && str_byte(pat, np) == 42 { np = np + 1 }
+        // Optional '/' after '**' allows 'a/**/b' to match 'a/b'
+        if np < pn && str_byte(pat, np) == 47 {
+            if _glob_rec(pat, np + 1, text, ti, steps + 1) { return true }
+        }
+        if _glob_rec(pat, np, text, ti, steps + 1) { return true }
+        var k = ti
+        while k < tn {
+            k = k + 1
+            if _glob_rec(pat, np, text, k, steps + k - ti + 1) { return true }
+        }
+        return false
+    }
+
+    // '*' matches zero or more non-'/' characters
+    if pc == 42 {
+        if _glob_rec(pat, pi + 1, text, ti, steps + 1) { return true }
+        var k = ti
+        while k < tn && str_byte(text, k) != 47 {
+            k = k + 1
+            if _glob_rec(pat, pi + 1, text, k, steps + k - ti + 1) { return true }
+        }
+        return false
+    }
+
+    if ti == tn { return false }
+    let tc = str_byte(text, ti)
+
+    // '?' matches any single non-'/' character
+    if pc == 63 {
+        if tc == 47 { return false }
+        return _glob_rec(pat, pi + 1, text, ti + 1, steps + 1)
+    }
+
+    // '[...]' character class
+    if pc == 91 {
+        let nx = _glob_class(pat, pi, tc)
+        if nx >= 0 {
+            return _glob_rec(pat, nx, text, ti + 1, steps + 1)
+        }
+        if nx == -1 { return false }
+        // nx == -2: unclosed '[', fall through to literal
+    }
+
+    if pc == tc {
+        return _glob_rec(pat, pi + 1, text, ti + 1, steps + 1)
+    }
+    return false
+}
+
+fn glob_match(pat: str, text: str) -> bool {
+    return _glob_rec(pat, 0, text, 0, 0)
+}
+
+fn glob_filter(pat: str, items: [str]) -> [str] {
+    var out: [str] = []
+    var i: i64 = 0
+    while i < len(items) {
+        if glob_match(pat, items[i]) { push(out, items[i]) }
+        i = i + 1
+    }
+    return out
+}
