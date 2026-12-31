@@ -1,0 +1,32 @@
+// tests/heap_test.wg — Verification suite for std/heap.wg (all targets incl. WASM/WASI)
+import "../std/heap.wg"
+
+fn main() {
+    let h = heap_new()
+    assert(heap_is_empty(h), "empty init")
+    assert(heap_len(h) == 0, "empty len")
+    assert(heap_peek(h) == 0, "empty peek")
+    assert(heap_pop(h) == 0, "empty pop")
+
+    heap_push(h, 40)
+    heap_push(h, -5)
+    heap_push(h, 12)
+    heap_push(h, 3)
+    heap_push(h, 99)
+    heap_push(h, 3)
+    heap_push(h, 0)
+    assert(heap_len(h) == 7, "len 7")
+    assert(!heap_is_empty(h), "not empty")
+    assert(heap_peek(h) == -5, "peek min")
+
+    assert(heap_pop(h) == -5, "pop -5")
+    assert(heap_pop(h) == 0, "pop 0")
+    assert(heap_pop(h) == 3, "pop 3a")
+    assert(heap_pop(h) == 3, "pop 3b")
+    assert(heap_pop(h) == 12, "pop 12")
+    assert(heap_pop(h) == 40, "pop 40")
+    assert(heap_pop(h) == 99, "pop 99")
+    assert(heap_is_empty(h), "drained")
+
+    print("HEAP_TEST_ALL_PASS")
+}

@@ -639,7 +639,7 @@ test "$RTOUT" = "$EXP_RT" || fail "radix_test got: $RTOUT want: $EXP_RT"
 ok
 
 # v0.1.148: 3-backend parity lock on zero-cc ARM64 (bytes_v2/v3, jparse*/jpath, OS CSPRNG rand_bytes + uuid_v4, std/math.wg)
-for suite in "bytes_v2_test:BYTES_V2_TEST_ALL_PASS" "jparse_test:JPARSE_TEST_ALL_PASS" "rand_test:RAND_TEST_ALL_PASS" "math_test:MATH_TEST_ALL_PASS" "str_test:STR_TEST_ALL_PASS" "table_test:TABLE_TEST_ALL_PASS" "stats_test:STATS_TEST_ALL_PASS" "set_test:SET_TEST_ALL_PASS" "hex_test:HEX_TEST_ALL_PASS"; do
+for suite in "bytes_v2_test:BYTES_V2_TEST_ALL_PASS" "jparse_test:JPARSE_TEST_ALL_PASS" "rand_test:RAND_TEST_ALL_PASS" "math_test:MATH_TEST_ALL_PASS" "str_test:STR_TEST_ALL_PASS" "table_test:TABLE_TEST_ALL_PASS" "stats_test:STATS_TEST_ALL_PASS" "set_test:SET_TEST_ALL_PASS" "hex_test:HEX_TEST_ALL_PASS" "heap_test:HEAP_TEST_ALL_PASS"; do
     sname="${suite%%:*}"
     sexp="${suite##*:}"
     "$WANG_ARM64" "tests/${sname}.wg" -o "$TMPD/${sname}" >/dev/null

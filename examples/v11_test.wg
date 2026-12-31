@@ -27,6 +27,6 @@ fn test_json_helpers() {
 
 fn test_time_and_proc() {
     assert(time_ms() > 0, "time_ms should be positive")
-    let out = proc_run("echo wang_ok")
-    assert(out == "wang_ok", "proc_run mismatch")
+    let out = str_trim(proc_capture("echo wang_ok"))
+    assert(out == "wang_ok", "proc_capture mismatch")
 }
