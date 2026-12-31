@@ -1,0 +1,75 @@
+// std/color.wg — Pure-Wang zero-syscall ANSI color & styling helpers.
+// Safe across all 8 targets (including WASM/WASI).
+//
+// Usage with host TTY / NO_COLOR detection:
+//   let on = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
+//   print(color_opt(on, color_green_code(), "PASS"))
+
+fn color_esc() -> str {
+    return chr(27)
+}
+
+fn color_reset() -> str {
+    return chr(27) + "[0m"
+}
+
+fn color_bold_code() -> str { return "1" }
+fn color_dim_code() -> str { return "2" }
+fn color_red_code() -> str { return "31" }
+fn color_green_code() -> str { return "32" }
+fn color_yellow_code() -> str { return "33" }
+fn color_blue_code() -> str { return "34" }
+fn color_magenta_code() -> str { return "35" }
+fn color_cyan_code() -> str { return "36" }
+fn color_gray_code() -> str { return "90" }
+
+// Respects NO_COLOR (https://no-color.org): any non-empty value disables color.
+fn color_enabled(is_tty: bool, no_color_env: str) -> bool {
+    return is_tty && str_len(no_color_env) == 0
+}
+
+fn color_wrap(code: str, s: str) -> str {
+    if str_len(code) == 0 || str_len(s) == 0 { return s }
+    return chr(27) + "[" + code + "m" + s + chr(27) + "[0m"
+}
+
+fn color_opt(enabled: bool, code: str, s: str) -> str {
+    if !enabled { return s }
+    return color_wrap(code, s)
+}
+
+fn color_bold(s: str) -> str { return color_wrap("1", s) }
+fn color_dim(s: str) -> str { return color_wrap("2", s) }
+fn color_red(s: str) -> str { return color_wrap("31", s) }
+fn color_green(s: str) -> str { return color_wrap("32", s) }
+fn color_yellow(s: str) -> str { return color_wrap("33", s) }
+fn color_blue(s: str) -> str { return color_wrap("34", s) }
+fn color_magenta(s: str) -> str { return color_wrap("35", s) }
+fn color_cyan(s: str) -> str { return color_wrap("36", s) }
+fn color_gray(s: str) -> str { return color_wrap("90", s) }
+
+// Pure-Wang CSI ANSI escape stripper (works on all targets including WASM/WASI).
+fn color_strip(s: str) -> str {
+    let n = str_len(s)
+    var out: [str] = []
+    var i: i64 = 0
+    while i < n {
+        let b = str_byte(s, i)
+        if b == 27 && i + 1 < n && str_byte(s, i + 1) == 91 {
+            i = i + 2
+            while i < n {
+                let c = str_byte(s, i)
+                i = i + 1
+                if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { break }
+            }
+        } else {
+            let start = i
+            while i < n {
+                if str_byte(s, i) == 27 && i + 1 < n && str_byte(s, i + 1) == 91 { break }
+                i = i + 1
+            }
+            push(out, str_sub(s, start, i))
+        }
+    }
+    return str_join(out, "")
+}

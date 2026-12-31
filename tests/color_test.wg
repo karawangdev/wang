@@ -1,0 +1,29 @@
+import "../std/color.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    f = f + chk("enabled tty", color_enabled(true, ""))
+    f = f + chk("disabled no_color", !color_enabled(true, "1"))
+    f = f + chk("disabled non_tty", !color_enabled(false, ""))
+
+    let g = color_green("PASS")
+    f = f + chk("green prefix", str_starts_with(g, color_esc() + "[32m"))
+    f = f + chk("green suffix", str_ends_with(g, color_reset()))
+    f = f + chk("strip green", color_strip(g) == "PASS")
+    f = f + chk("opt off", color_opt(false, color_red_code(), "ERR") == "ERR")
+    f = f + chk("opt on", color_opt(true, color_red_code(), "ERR") == color_red("ERR"))
+    f = f + chk("wrap empty", color_wrap("31", "") == "")
+    f = f + chk("strip multi", color_strip(color_bold("a") + "-" + color_cyan("b") + "-" + color_yellow("c")) == "a-b-c")
+    f = f + chk("strip plain", color_strip("hello") == "hello")
+    f = f + chk("dim/blue/mag/gray", color_strip(color_dim("1") + color_blue("2") + color_magenta("3") + color_gray("4")) == "1234")
+    if f == 0 {
+        print("COLOR_TEST_ALL_PASS")
+    }
+    return f
+}

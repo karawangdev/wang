@@ -2285,6 +2285,9 @@ static void wg_fn_report_cc_failure(WgStr wg_v_src_p, WgStr wg_v_tmp_c, WgStr wg
         wg_eprint(wg_str_cat(WG_S("wangc: build failed for "), wg_v_src_p));
         }else  {
         wg_eprint(wg_str_cat(WG_S("wangc: build error: "), wg_v_msg));
+            if (wg_str_contains(wg_v_msg,WG_S("exit"))&&(wg_str_contains(wg_v_msg,WG_S("undeclared"))||wg_str_contains(wg_v_msg,WG_S("implicit"))||wg_str_contains(wg_v_msg,WG_S("too few")))) {
+            wg_eprint(WG_S("hint: Wang uses os_exit(code) instead of exit(code)"));
+        }
     }
     wg_exit(1LL);
 }
@@ -6237,16 +6240,17 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         }
         wg_vec_str_push(&wg_v_out,WG_S("}"));
         WgStr wg_v_test_c=wg_str_cat(wg_str_join(wg_v_out,WG_S("\n")), WG_S("\n"));
-        WgStr wg_v_tmp_tc=WG_S("/tmp/wang_mini_test.c");
-        WgStr wg_v_tmp_tb=WG_S("/tmp/wang_mini_test.bin");
+        WgStr wg_v_tmp_tc=wg_str_cat(wgs_fs_temp_path(WG_S("wang_test")), WG_S(".c"));
+        WgStr wg_v_tmp_tb=wgs_fs_temp_path(WG_S("wang_test_bin"));
         bool wg_v__okt=wgs_fs_write(wg_v_tmp_tc,wg_v_test_c);
-        WgStr wg_v__ot1=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wg_v_tmp_tc), WG_S(" -o ")), wg_v_tmp_tb));
+        WgStr wg_v__ot1=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wgs_shell_quote(wg_v_tmp_tc)), WG_S(" -o ")), wgs_shell_quote(wg_v_tmp_tb)));
             if (wg_proc_last_code()!=0LL) {
             bool wg_v__rmt1=wgs_fs_remove(wg_v_tmp_tc);
+            bool wg_v__rmt1b=wgs_fs_remove(wg_v_tmp_tb);
             wg_eprint(WG_S("wangc_mini: C compiler failed"));
             wg_exit(1LL);
         }
-        WgStr wg_v__ot2=wgs_proc_run(wg_v_tmp_tb);
+        WgStr wg_v__ot2=wgs_proc_run(wgs_shell_quote(wg_v_tmp_tb));
         long long wg_v_rct=wg_proc_last_code();
         bool wg_v__rmt2=wgs_fs_remove(wg_v_tmp_tc);
         bool wg_v__rmt3=wgs_fs_remove(wg_v_tmp_tb);
@@ -6293,16 +6297,17 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         }
         wg_vec_str_push(&wg_v_out,WG_S("}"));
         WgStr wg_v_fz_c=wg_str_cat(wg_str_join(wg_v_out,WG_S("\n")), WG_S("\n"));
-        WgStr wg_v_tmp_fc=WG_S("/tmp/wang_mini_fuzz.c");
-        WgStr wg_v_tmp_fb=WG_S("/tmp/wang_mini_fuzz.bin");
+        WgStr wg_v_tmp_fc=wg_str_cat(wgs_fs_temp_path(WG_S("wang_fuzz")), WG_S(".c"));
+        WgStr wg_v_tmp_fb=wgs_fs_temp_path(WG_S("wang_fuzz_bin"));
         bool wg_v__okf=wgs_fs_write(wg_v_tmp_fc,wg_v_fz_c);
-        WgStr wg_v__of1=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wg_v_tmp_fc), WG_S(" -o ")), wg_v_tmp_fb));
+        WgStr wg_v__of1=wgs_proc_run(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wgs_shell_quote(wg_v_tmp_fc)), WG_S(" -o ")), wgs_shell_quote(wg_v_tmp_fb)));
             if (wg_proc_last_code()!=0LL) {
             bool wg_v__rmf1=wgs_fs_remove(wg_v_tmp_fc);
+            bool wg_v__rmf1b=wgs_fs_remove(wg_v_tmp_fb);
             wg_eprint(WG_S("wangc: C compiler failed"));
             wg_exit(1LL);
         }
-        WgStr wg_v__of2=wgs_proc_run(wg_v_tmp_fb);
+        WgStr wg_v__of2=wgs_proc_run(wgs_shell_quote(wg_v_tmp_fb));
         long long wg_v_rcf=wg_proc_last_code();
         bool wg_v__rmf2=wgs_fs_remove(wg_v_tmp_fc);
         bool wg_v__rmf3=wgs_fs_remove(wg_v_tmp_fb);
@@ -6320,7 +6325,9 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         return;
     }
         if (wg_str_eq(wg_v_cmd, WG_S("build"))) {
-        WgStr wg_v_tmp_c=WG_S("/tmp/wang_mini_build.c");
+        WgStr wg_v_tmp_base=wgs_fs_temp_path(WG_S("wang_bld"));
+        WgStr wg_v_tmp_c=wg_str_cat(wg_v_tmp_base, WG_S(".c"));
+        bool wg_v__rm_base=wgs_fs_remove(wg_v_tmp_base);
         bool wg_v__ok=wgs_fs_write(wg_v_tmp_c,wg_v_c_code);
         WgStr wg_v_bin=WG_S("a.out");
             if ((!wg_str_eq(wg_v_out_p, WG_S("")))) {wg_v_bin=wg_v_out_p;
@@ -6334,8 +6341,8 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 wg_v_cc_flags=WG_S("-O3 -march=native -flto");
             }
         }
-        WgStr wg_v_err_log=WG_S("/tmp/wang_cc_err.log");
-        WgStr wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc "), wg_v_cc_flags), WG_S(" ")), wg_v_tmp_c), WG_S(" -o ")), wg_v_bin), WG_S(" 2>")), wg_v_err_log);
+        WgStr wg_v_err_log=wgs_fs_temp_path(WG_S("wang_cc_err"));
+        WgStr wg_v_cc_cmd=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc "), wg_v_cc_flags), WG_S(" ")), wgs_shell_quote(wg_v_tmp_c)), WG_S(" -o ")), wgs_shell_quote(wg_v_bin)), WG_S(" 2>")), wgs_shell_quote(wg_v_err_log));
             if (wg_v_u_sqlite) {
             wg_vec_str_push(&wg_v_out,WG_S("#include <sqlite3.h>"));
             wg_vec_str_push(&wg_v_out,WG_S("static long long wg_sqlite_open(const char *p) { if (!p || !*p) return 0; sqlite3 *db = NULL; if (sqlite3_open(p, &db) != SQLITE_OK) { if (db) sqlite3_close(db); return 0; } return (long long)(uintptr_t)db; }"));
@@ -6470,10 +6477,12 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         WgStr wg_v_use_bin=wg_v_cache_bin;
             if (!wgs_fs_exists(wg_v_cache_bin)) {
             WgStr wg_v__mkc=wgs_proc_run(wg_str_cat(WG_S("mkdir -p "), wg_v_cache_dir));
-            WgStr wg_v_tmp_c=WG_S("/tmp/wang_mini_run.c");
+            WgStr wg_v_tmp_base=wgs_fs_temp_path(WG_S("wang_run"));
+            WgStr wg_v_tmp_c=wg_str_cat(wg_v_tmp_base, WG_S(".c"));
+            bool wg_v__rm_base=wgs_fs_remove(wg_v_tmp_base);
             bool wg_v__ok=wgs_fs_write(wg_v_tmp_c,wg_v_c_code);
-            WgStr wg_v_err_log=WG_S("/tmp/wang_cc_err.log");
-            WgStr wg_v_rcc=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wg_v_tmp_c), WG_S(" -o ")), wg_v_cache_bin), WG_S(" 2>")), wg_v_err_log);
+            WgStr wg_v_err_log=wgs_fs_temp_path(WG_S("wang_cc_err"));
+            WgStr wg_v_rcc=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("cc -O3 "), wgs_shell_quote(wg_v_tmp_c)), WG_S(" -o ")), wgs_shell_quote(wg_v_cache_bin)), WG_S(" 2>")), wgs_shell_quote(wg_v_err_log));
                 if (wg_v_u_sqlite) {
                 wg_vec_str_push(&wg_v_out,WG_S("#include <sqlite3.h>"));
                 wg_vec_str_push(&wg_v_out,WG_S("static long long wg_sqlite_open(const char *p) { if (!p || !*p) return 0; sqlite3 *db = NULL; if (sqlite3_open(p, &db) != SQLITE_OK) { if (db) sqlite3_close(db); return 0; } return (long long)(uintptr_t)db; }"));
@@ -6789,10 +6798,12 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
         wg_print_str(WG_S("W0103: Unterminated block comment\nEvery '/*' must be closed with a matching '*/'."));
         }else if (wg_str_eq(wg_v_code, WG_S("W0201"))) {
         wg_print_str(WG_S("W0201: Syntax error in declaration\nCheck braces, colons, and parameter lists in struct, enum, impl, or fn declarations."));
+        }else if (wg_str_eq(wg_v_code, WG_S("W0302"))) {
+        wg_print_str(WG_S("W0302: Undefined function or builtin\nVerify the function name and imports. Note: to exit a process, Wang uses os_exit(code) instead of exit(code)."));
         }else if (wg_str_eq(wg_v_code, WG_S("W0303"))) {
         wg_print_str(WG_S("W0303: Duplicate function declaration\nTwo functions in the same compilation unit share the same name. Rename one or move it into an impl block."));
         }else  {
-        wg_eprint(wg_str_cat(wg_str_cat(WG_S("wangc explain: unknown diagnostic code '"), wg_v_code), WG_S("' (known: W0001, W0101, W0102, W0103, W0201, W0303)")));
+        wg_eprint(wg_str_cat(wg_str_cat(WG_S("wangc explain: unknown diagnostic code '"), wg_v_code), WG_S("' (known: W0001, W0101, W0102, W0103, W0201, W0302, W0303)")));
         wg_exit(1LL);
     }
 }
@@ -6800,7 +6811,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.180 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.182 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
@@ -6871,8 +6882,11 @@ int main(int argc, char **argv) {
     }
         if (wg_str_eq(wg_v_src_p, WG_S("pkg"))) {
         WgStr wg_v_tool=WG_S("");
+        WgStr wg_v_self_dir=wgs_path_dir(wgs_arg(0LL));
         WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
-            if (wgs_fs_exists(WG_S("./tools/wang_pkg"))) {
+            if ((!wg_str_eq(wg_v_self_dir, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_self_dir, WG_S("/wang_pkg")))) {
+            wg_v_tool=wg_str_cat(wg_v_self_dir, WG_S("/wang_pkg"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_pkg"))) {
             wg_v_tool=WG_S("./tools/wang_pkg");
             }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_pkg")))) {
             wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_pkg"));
@@ -6891,10 +6905,38 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+        if (wg_str_eq(wg_v_src_p, WG_S("ir"))) {
+        WgStr wg_v_tool=WG_S("");
+        WgStr wg_v_self_dir=wgs_path_dir(wgs_arg(0LL));
+        WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
+            if ((!wg_str_eq(wg_v_self_dir, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_self_dir, WG_S("/wang_ir")))) {
+            wg_v_tool=wg_str_cat(wg_v_self_dir, WG_S("/wang_ir"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_ir"))) {
+            wg_v_tool=WG_S("./tools/wang_ir");
+            }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir")))) {
+            wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_ir"));
+            }else  {
+            wg_eprint(WG_S("wangc: ir requires wang_ir (run: make install-ir)"));
+            wg_exit(1LL);
+        }
+        WgStr wg_v_cmdline=wgs_shell_quote(wg_v_tool);
+        long long wg_v_ii=2LL;
+            while (wg_v_ii<wg_args_count()) {
+            wg_v_cmdline=wg_str_cat(wg_str_cat(wg_v_cmdline, WG_S(" ")), wgs_shell_quote(wgs_arg(wg_v_ii)));
+            wg_v_ii=wg_v_ii+1LL;
+        }
+        long long wg_v__io=wgs_proc_system(wg_v_cmdline);
+            if (wg_proc_last_code()!=0LL) {wg_exit(1LL);
+        }
+        return 0;
+    }
         if (wg_str_eq(wg_v_src_p, WG_S("lsp"))) {
         WgStr wg_v_tool=WG_S("");
+        WgStr wg_v_self_dir=wgs_path_dir(wgs_arg(0LL));
         WgStr wg_v_home=wgs_env_get(WG_S("HOME"));
-            if (wgs_fs_exists(WG_S("./tools/wang_lsp"))) {
+            if ((!wg_str_eq(wg_v_self_dir, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_self_dir, WG_S("/wang_lsp")))) {
+            wg_v_tool=wg_str_cat(wg_v_self_dir, WG_S("/wang_lsp"));
+            }else if (wgs_fs_exists(WG_S("./tools/wang_lsp"))) {
             wg_v_tool=WG_S("./tools/wang_lsp");
             }else if ((!wg_str_eq(wg_v_home, WG_S("")))&&wgs_fs_exists(wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_lsp")))) {
             wg_v_tool=wg_str_cat(wg_v_home, WG_S("/.local/bin/wang_lsp"));

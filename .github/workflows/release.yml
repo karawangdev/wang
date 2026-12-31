@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build tarball (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+          - os: ubuntu-latest
+            target: linux-x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
+
+      - name: Build Wang toolchain
+        run: |
+          set -euo pipefail
+          make wangc
+          mkdir -p "dist/wang-${{ matrix.target }}/bin"
+          cp wangc "dist/wang-${{ matrix.target }}/bin/wangc"
+          for tool in wang_ir wang_lsp wang_fmt wang_pkg wang_test; do
+            ./wangc build --strip "tools/${tool}.wg" -o "dist/wang-${{ matrix.target }}/bin/${tool}"
+          done
+          if command -v codesign >/dev/null 2>&1; then
+            for b in "dist/wang-${{ matrix.target }}/bin/"*; do
+              codesign --force --sign - "$b" >/dev/null 2>&1 || true
+            done
+          fi
+          cp -r std "dist/wang-${{ matrix.target }}/std"
+          cp LICENSE README.md "dist/wang-${{ matrix.target }}/"
+          VER="${GITHUB_REF_NAME:-dev}"
+          TAR="wang-${VER}-${{ matrix.target }}.tar.gz"
+          tar -C dist -czf "$TAR" "wang-${{ matrix.target }}"
+          ls -lh "$TAR"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: wang-${{ matrix.target }}
+          path: wang-*.tar.gz
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download tarballs
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum wang-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" wang-*.tar.gz SHA256SUMS --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" wang-*.tar.gz SHA256SUMS \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

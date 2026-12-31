@@ -27,6 +27,7 @@ run_one arena_test "ARENA_SCOPE_100K_FLAT_PASS"
 run_one auth_test "AUTH_TEST_ALL_PASS"
 run_one bit_test "BIT_TEST_ALL_PASS"
 run_one bytes_v2_test "BYTES_V2_TEST_ALL_PASS"
+run_one color_test "COLOR_TEST_ALL_PASS"
 run_one codec_test "CODEC_TEST_ALL_PASS"
 run_one config_test "CONFIG_TEST_ALL_PASS"
 run_one csv_test "CSV_TEST_ALL_PASS"
@@ -93,4 +94,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (35/35 offline suites)"
+echo "STD_ALL_PASS (36/36 offline suites)"

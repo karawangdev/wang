@@ -144,6 +144,8 @@ jobs:
           test "$(run_wasm /tmp/sort.wasm | tr '\n' ',')" = "SORT_TEST_ALL_PASS," || { echo "FAIL wasm sort_test" >&2; exit 1; }
           /tmp/wang_ir tests/queue_test.wg --target=wasm -o /tmp/queue.wasm >/dev/null
           test "$(run_wasm /tmp/queue.wasm | tr '\n' ',')" = "QUEUE_TEST_ALL_PASS," || { echo "FAIL wasm queue_test" >&2; exit 1; }
+          /tmp/wang_ir tests/color_test.wg --target=wasm -o /tmp/color.wasm >/dev/null
+          test "$(run_wasm /tmp/color.wasm | tr '\n' ',')" = "COLOR_TEST_ALL_PASS," || { echo "FAIL wasm color_test" >&2; exit 1; }
           cat <<'EOF' > /tmp/jp_wasm.wg
           fn main() -> i64 {
               let d = jparse("{\"a\":1,\"a\":9,\"arr\":[{\"k\":\"ok\",\"n\":-42}]}")
