@@ -210,6 +210,8 @@ fn c_builtin_name(name: str) -> str {
     if name == "pow_i64" { return "wg_pow_i64" }
     if name == "f64_to_str" { return "wgs_f64_to_str" }
     if name == "str_to_f64" { return "wgs_str_to_f64" }
+    if name == "i64_to_f64" { return "wg_i64_to_f64" }
+    if name == "f64_to_i64" { return "wg_f64_to_i64" }
     if name == "json_quote" { return "wgs_json_quote" }
     if name == "json_escape" { return "wgs_json_escape" }
     if name == "json_get" { return "wgs_json_get" }
@@ -738,7 +740,7 @@ fn c_fn_name(name: str) -> str {
 }
 
 fn is_safe_loop_builtin(nm: str) -> bool {
-    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "chr" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_is_f64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
+    return nm == "len" || nm == "str_len" || nm == "str_byte" || nm == "chr" || nm == "str_eq" || nm == "str_contains" || nm == "str_starts_with" || nm == "str_ends_with" || nm == "str_index_of" || nm == "str_is_i64" || nm == "str_is_f64" || nm == "str_cat" || nm == "str_sub" || nm == "str_slice" || nm == "str_trim" || nm == "str_split" || nm == "str_replace" || nm == "str_upper" || nm == "str_lower" || nm == "str_repeat" || nm == "i64_to_str" || nm == "f64_to_str" || nm == "i64_to_f64" || nm == "f64_to_i64" || nm == "print" || nm == "print_num" || nm == "eprint" || nm == "assert"
 }
 
 fn is_alloc_str_builtin(nm: str) -> bool {
@@ -2997,6 +2999,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             vty = "[str]"
                         } else if is_arr_i64_builtin(nt_) {
                             vty = "[i64]"
+                        } else if nt_ == "str_to_f64" || nt_ == "i64_to_f64" {
+                            vty = "f64"
+                        } else if nt_ == "f64_to_i64" {
+                            vty = "i64"
                         } else if nt_ == "pop" && p + 3 < nt {
                             let pop_arr_ty = lookup_str_map(sym_names, sym_tys, tk_text[p + 3], "[i64]")
                             if pop_arr_ty == "[str]" { vty = "str" }
@@ -3542,7 +3548,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if cb != "" {
                             if ct == "str_sub" { u_str_sub = true }
                             if ct == "str_join" { u_str_join = true; u_vec_str = true }
-                            if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "str_slice" || ct == "i64_to_str" || ct == "f64_to_str" || ct == "str_to_f64" { u_str_ops = true }
+                            if ct == "str_contains" || ct == "str_starts_with" || ct == "str_ends_with" || ct == "str_trim" || ct == "str_slice" || ct == "i64_to_str" || ct == "f64_to_str" || ct == "str_to_f64" || ct == "i64_to_f64" || ct == "f64_to_i64" { u_str_ops = true }
                             if ct == "json_quote" || ct == "json_escape" || ct == "json_get" || ct == "json_get_path" { u_json = true }
                             if ct == "fs_exists" || ct == "fs_read" || ct == "fs_read_bytes" || ct == "fs_write" || ct == "fs_write_bytes" || ct == "fs_remove" || ct == "fs_temp_path" || ct == "rand_bytes" || ct == "fs_cat" || ct == "fs_copy" || ct == "fs_tail" || ct == "read_all_stdin" || ct == "input" || ct == "input_chat" || ct == "read_key" { u_fs = true; u_vec_i64 = true }
                             if ct == "args_count" || ct == "arg" || ct == "arg_has" || ct == "arg_val" || ct == "args_pos" { u_args = true; u_vec_str = true }
@@ -3841,7 +3847,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             let pc = tk_text[p + 2]
                             var pcty = "str"
                             if pc == "len" || pc == "str_len" || pc == "str_byte" || pc == "str_index_of" || pc == "str_to_i64" || pc == "time_ms" || pc == "map_get_i64" || pc == "map_len" || pc == "fs_size" || pc == "fs_count_lines" { pcty = "i64" }
-                            else if pc == "str_to_f64" { pcty = "f64" }
+                            else if pc == "str_to_f64" || pc == "i64_to_f64" { pcty = "f64" }
+                            else if pc == "f64_to_i64" { pcty = "i64" }
                             else if is_bool_builtin(pc) { pcty = "bool" }
                             else if is_str_builtin(pc) { pcty = "str" }
                             else { pcty = lookup_str_map(fn_names, fn_rets, pc, "str") }
@@ -3855,7 +3862,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if tt == "assert" { u_assert = true }
                 if tt == "str_sub" { u_str_sub = true }
                 if tt == "str_join" { u_str_join = true; u_vec_str = true }
-                if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "str_slice" || tt == "i64_to_str" || tt == "f64_to_str" || tt == "str_to_f64" { u_str_ops = true }
+                if tt == "str_contains" || tt == "str_starts_with" || tt == "str_ends_with" || tt == "str_trim" || tt == "str_slice" || tt == "i64_to_str" || tt == "f64_to_str" || tt == "str_to_f64" || tt == "i64_to_f64" || tt == "f64_to_i64" { u_str_ops = true }
                 if tt == "json_quote" || tt == "json_escape" || tt == "json_get" || tt == "json_get_path" { u_json = true }
                 if tt == "fs_exists" || tt == "fs_read" || tt == "fs_read_bytes" || tt == "fs_write" || tt == "fs_write_bytes" || tt == "fs_remove" || tt == "fs_temp_path" || tt == "rand_bytes" || tt == "fs_cat" || tt == "fs_copy" || tt == "fs_tail" || tt == "read_all_stdin" || tt == "input" || tt == "input_chat" || tt == "read_key" { u_fs = true; u_vec_i64 = true }
                 if tt == "args_count" || tt == "arg" || tt == "arg_has" || tt == "arg_val" || tt == "args_pos" { u_args = true; u_vec_str = true }
@@ -4056,7 +4063,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             }
                             if at == "str_sub" { u_str_sub = true }
                             if at == "str_join" { u_str_join = true; u_vec_str = true }
-                            if at == "str_contains" || at == "str_starts_with" || at == "str_ends_with" || at == "str_trim" || at == "str_slice" || at == "i64_to_str" || at == "f64_to_str" || at == "str_to_f64" { u_str_ops = true }
+                            if at == "str_contains" || at == "str_starts_with" || at == "str_ends_with" || at == "str_trim" || at == "str_slice" || at == "i64_to_str" || at == "f64_to_str" || at == "str_to_f64" || at == "i64_to_f64" || at == "f64_to_i64" { u_str_ops = true }
                             if at == "str_replace" || at == "str_upper" || at == "str_lower" || at == "str_index_of" || at == "str_repeat" || at == "str_to_i64" || at == "str_is_i64" || at == "str_is_f64" || at == "str_split" { u_str_extra = true; u_vec_str = true }
                             if str_starts_with(at, "fs_") || at == "rand_bytes" { u_fs = true; u_vec_i64 = true }
                             push(abuf, c_fn_name(at))
@@ -4459,6 +4466,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static double wg_str_to_f64(const char *s) { return s ? strtod(s, NULL) : 0.0; }")
         push(out, "WG_INLINE WgStr wgs_f64_to_str(double v) { return wg_from_cstr(wg_f64_to_str(v)); }")
         push(out, "WG_INLINE double wgs_str_to_f64(WgStr s) { return wg_str_to_f64(wg_cstr(s)); }")
+        push(out, "WG_INLINE double wg_i64_to_f64(long long v) { return (double)v; }")
+        push(out, "WG_INLINE long long wg_f64_to_i64(double v) { return (long long)v; }")
     }
     if u_json {
         push(out, "static const char *wg_json_escape(const char *s) { if (!s) return \"\"; static const char *hx = \"0123456789abcdef\"; size_t l = strlen(s); char *o = (char *)wg_alloc(l * 6 + 2), *q = o; for (size_t i = 0; i < l; i++) { unsigned char c = (unsigned char)s[i]; if (c == '\"') { *q++ = '\\\\'; *q++ = '\"'; } else if (c == '\\\\') { *q++ = '\\\\'; *q++ = '\\\\'; } else if (c == '\\n') { *q++ = '\\\\'; *q++ = 'n'; } else if (c == '\\r') { *q++ = '\\\\'; *q++ = 'r'; } else if (c == '\\t') { *q++ = '\\\\'; *q++ = 't'; } else if (c < 0x20) { *q++ = '\\\\'; *q++ = 'u'; *q++ = '0'; *q++ = '0'; *q++ = hx[c >> 4]; *q++ = hx[c & 15]; } else { *q++ = (char)c; } } *q = '\\0'; return o; }")
@@ -5612,7 +5621,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.171 (pure-Wang self-hosted)")
+        print("wangc 0.1.173 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

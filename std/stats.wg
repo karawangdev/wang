@@ -44,19 +44,7 @@ fn stats_sum_f64(xs: [f64]) -> f64 {
 }
 
 fn _stats_i64_to_f64(n: i64) -> f64 {
-    if n == 0 { return 0.0 }
-    var neg = false
-    var k = n
-    if k < 0 { neg = true; k = 0 - k }
-    var acc: f64 = 0.0
-    var bit: f64 = 1.0
-    while k > 0 {
-        if (k % 2) != 0 { acc = acc + bit }
-        bit = bit + bit
-        k = k / 2
-    }
-    if neg { return 0.0 - acc }
-    return acc
+    return i64_to_f64(n)
 }
 
 fn stats_mean_f64(xs: [f64]) -> f64 {

@@ -32,5 +32,12 @@ fn main() {
     assert(stats_mean_f64(empty_f) == 0.0, "empty mean")
     assert(stats_stddev_f64(empty_f) == 0.0, "empty stddev")
 
+    assert(i64_to_f64(0) == 0.0, "i2f 0")
+    assert(i64_to_f64(42) == 42.0, "i2f 42")
+    assert(i64_to_f64(-15) == -15.0, "i2f -15")
+    assert(f64_to_i64(0.0) == 0, "f2i 0")
+    assert(f64_to_i64(3.9) == 3, "f2i 3.9")
+    assert(f64_to_i64(-7.8) == -7, "f2i -7.8")
+
     print("STATS_TEST_ALL_PASS")
 }
