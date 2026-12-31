@@ -7944,6 +7944,242 @@ fn neon_try_shift_reduce(st: i64, ir: i64, f: i64, ra: i64, lbl_refs: i64, k: i6
     ac_patch(st, pc_lim_skip, arm_b_cond(13, pc_skip_t - pc_lim_skip))
     ac_patch(st, pc_nskip, arm_b_cond(10, pc_skip_t - pc_nskip))
 }
+
+fn arm_lsr_imm(rd: i64, rn: i64, k: i64) -> i64 {
+    return 3544251392 + k * 65536 + rn * 32 + rd
+}
+fn arm_tst_imm3(rn: i64) -> i64 {
+    // ands xzr, rn, #3 (N=1, immr=0, imms=1)
+    return 4064281631 + rn * 32
+}
+fn arm_emit_comb_reg(st: i64, comb_op: str, rd: i64, rn: i64, rm: i64) -> void {
+    if comb_op == "ADD" { let _c = ac_emit(st, arm_add_reg(rd, rn, rm)) }
+    else if comb_op == "SUB" { let _c = ac_emit(st, arm_sub_reg(rd, rn, rm)) }
+    else if comb_op == "BXOR" { let _c = ac_emit(st, arm_eor_reg(rd, rn, rm)) }
+    else if comb_op == "BOR" { let _c = ac_emit(st, arm_orr_reg(rd, rn, rm)) }
+    else { let _c = ac_emit(st, arm_and_reg(rd, rn, rm)) }
+}
+fn arm_emit_acc_reg(st: i64, acc_op: str, rd: i64, rn: i64, rm: i64) -> void {
+    if acc_op == "BXOR" { let _a = ac_emit(st, arm_eor_reg(rd, rn, rm)) }
+    else { let _a = ac_emit(st, arm_add_reg(rd, rn, rm)) }
+}
+
+// Match one unrolled iteration of: t1 = iv * C; t2 = iv >> k (or / 2^k); t3 = t1 <comb> t2; acc = acc <aop> t3; iv = iv + 1
+// Returns next instruction index (> pos), or -1. Stores detected (c_val, sh_k, comb_op, acc_op, acc_n) in out_map when out_map >= 0.
+fn arm_match_msr_iter(f: i64, ra: i64, pos: i64, icnt: i64, iv_n: i64, out_map: i64) -> i64 {
+    var ip = pos
+    while ip < icnt && f_op(f, ip) == "CONST_I64" && ra_has_c(ra, f_d(f, ip)) == 1 {
+        ip = ip + 1
+    }
+    if ip + 4 >= icnt { return -1 }
+    if f_op(f, ip) != "MUL" { return -1 }
+    let t1 = f_d(f, ip)
+    let ma = f_a(f, ip)
+    let mb = f_b(f, ip)
+    var c_val: i64 = -1
+    if ma == iv_n && ra_has_c(ra, mb) == 1 { c_val = ra_cval(ra, mb) }
+    else if mb == iv_n && ra_has_c(ra, ma) == 1 { c_val = ra_cval(ra, ma) }
+    else { return -1 }
+    if c_val <= 0 { return -1 }
+    ip = ip + 1
+    while ip < icnt && f_op(f, ip) == "CONST_I64" && ra_has_c(ra, f_d(f, ip)) == 1 {
+        ip = ip + 1
+    }
+    if ip + 3 >= icnt { return -1 }
+    let sop = f_op(f, ip)
+    if sop != "SHR" && sop != "DIV" { return -1 }
+    let t2 = f_d(f, ip)
+    if f_a(f, ip) != iv_n { return -1 }
+    let sb = f_b(f, ip)
+    if ra_has_c(ra, sb) != 1 { return -1 }
+    var sh_k: i64 = -1
+    if sop == "DIV" { sh_k = pow2_exp(ra_cval(ra, sb)) }
+    else { sh_k = ra_cval(ra, sb) }
+    if sh_k < 2 || sh_k > 62 { return -1 }
+    ip = ip + 1
+    let comb_op = f_op(f, ip)
+    if comb_op != "BXOR" && comb_op != "ADD" && comb_op != "SUB" && comb_op != "BOR" && comb_op != "BAND" { return -1 }
+    let t3 = f_d(f, ip)
+    let ca = f_a(f, ip)
+    let cb = f_b(f, ip)
+    if comb_op == "SUB" {
+        if !(ca == t1 && cb == t2) { return -1 }
+    } else {
+        if !((ca == t1 && cb == t2) || (ca == t2 && cb == t1)) { return -1 }
+    }
+    ip = ip + 1
+    let acc_op = f_op(f, ip)
+    if acc_op != "ADD" && acc_op != "BXOR" { return -1 }
+    let acc_n = f_d(f, ip)
+    let aa = f_a(f, ip)
+    let ab = f_b(f, ip)
+    if acc_n == iv_n || t1 == iv_n || t2 == iv_n || t3 == iv_n || t1 == acc_n || t2 == acc_n || t3 == acc_n { return -1 }
+    if !((aa == acc_n && ab == t3) || (ab == acc_n && aa == t3)) { return -1 }
+    ip = ip + 1
+    while ip < icnt && f_op(f, ip) == "CONST_I64" && ra_has_c(ra, f_d(f, ip)) == 1 {
+        ip = ip + 1
+    }
+    if ip >= icnt || f_op(f, ip) != "ADD" { return -1 }
+    if f_d(f, ip) != iv_n || f_a(f, ip) != iv_n { return -1 }
+    let ib = f_b(f, ip)
+    if ra_has_c(ra, ib) != 1 || ra_cval(ra, ib) != 1 { return -1 }
+    if out_map >= 0 {
+        let idx_m = map_get_i64(out_map, "init")
+        if idx_m == 0 {
+            map_set_i64(out_map, "init", 1)
+            map_set_i64(out_map, "c_val", c_val)
+            map_set_i64(out_map, "sh_k", sh_k)
+            map_set_str(out_map, "comb_op", comb_op)
+            map_set_str(out_map, "acc_op", acc_op)
+            map_set_i64(out_map, "acc_n", acc_n)
+            map_set_i64(out_map, "acc_0", acc_n)
+        } else {
+            if map_get_i64(out_map, "c_val") != c_val || map_get_i64(out_map, "sh_k") != sh_k { return -1 }
+            if map_get_str(out_map, "comb_op") != comb_op || map_get_str(out_map, "acc_op") != acc_op { return -1 }
+            map_set_i64(out_map, "acc_" + i64_to_str(idx_m), acc_n)
+            map_set_i64(out_map, "init", idx_m + 1)
+        }
+    }
+    return ip + 1
+}
+
+// 4-lane scaled-IV + shared-shift ARM64 pre-loop for:
+//   while iv < lim { acc <aop>= (iv * C) <comb> (iv >> k); iv += 1 }
+// Eliminates MUL via running iv_c += 4*C and shares lsr across 4 aligned lanes (k >= 2, iv % 4 == 0).
+fn arm64_try_mul_shift_reduce(st: i64, ir: i64, f: i64, ra: i64, lbl_refs: i64, k: i64, d: i64) -> void {
+    if map_get_or(ir, "skip_neon", 0) != 0 { return }
+    if map_get_or(lbl_refs, i64_to_str(d), 0) != 1 { return }
+    let icnt = map_get_i64(f, "icnt")
+    if k + 8 >= icnt { return }
+    if f_op(f, k + 1) != "CMP_LT" || f_op(f, k + 2) != "JMP_Z" { return }
+    let iv_n = f_a(f, k + 1)
+    let lim_n = f_b(f, k + 1)
+    let l_exit_n = f_b(f, k + 2)
+    if f_a(f, k + 2) != f_d(f, k + 1) { return }
+    let info = map_new()
+    map_set_i64(info, "init", 0)
+    var cur = arm_match_msr_iter(f, ra, k + 3, icnt, iv_n, info)
+    if cur < 0 { return }
+    var niters: i64 = 1
+    while niters < 4 && cur + 2 < icnt && f_op(f, cur) != "JMP" {
+        let nxt = arm_match_msr_iter(f, ra, cur, icnt, iv_n, info)
+        if nxt < 0 { return }
+        cur = nxt
+        niters = niters + 1
+    }
+    if niters != 1 && niters != 4 { return }
+    if cur + 1 >= icnt { return }
+    if f_op(f, cur) != "JMP" || f_d(f, cur) != d { return }
+    if f_op(f, cur + 1) != "LABEL" || f_d(f, cur + 1) != l_exit_n { return }
+    let acc_n = map_get_i64(info, "acc_n")
+    if acc_n == lim_n || iv_n == lim_n { return }
+    let acc_op = map_get_str(info, "acc_op")
+    // Verify multi-accumulator unrolled lanes (acc_1..acc_3) are distinct or equal to acc_0,
+    // and if distinct, that they are merged into acc_0 right at l_exit_n (safe for pre-loop!).
+    if niters == 4 {
+        let a1 = map_get_i64(info, "acc_1")
+        let a2 = map_get_i64(info, "acc_2")
+        let a3 = map_get_i64(info, "acc_3")
+        if a1 != acc_n || a2 != acc_n || a3 != acc_n {
+            if a1 == acc_n || a2 == acc_n || a3 == acc_n || a1 == a2 || a1 == a3 || a2 == a3 { return }
+            if cur + 4 >= icnt { return }
+            if f_op(f, cur + 2) != acc_op || f_d(f, cur + 2) != acc_n || f_a(f, cur + 2) != acc_n || f_b(f, cur + 2) != a1 { return }
+            if f_op(f, cur + 3) != acc_op || f_d(f, cur + 3) != acc_n || f_a(f, cur + 3) != acc_n || f_b(f, cur + 3) != a2 { return }
+            if f_op(f, cur + 4) != acc_op || f_d(f, cur + 4) != acc_n || f_a(f, cur + 4) != acc_n || f_b(f, cur + 4) != a3 { return }
+        }
+    }
+    let c_val = map_get_i64(info, "c_val")
+    let sh_k = map_get_i64(info, "sh_k")
+    let comb_op = map_get_str(info, "comb_op")
+    // Load iv -> x9, lim -> x10
+    let iv_r0 = ra_load(st, ra, iv_n, 9)
+    if iv_r0 != 9 { let _m0 = ac_emit(st, arm_mov_reg(9, iv_r0)) }
+    if ra_has_c(ra, lim_n) == 1 {
+        ac_imm64(st, 10, ra_cval(ra, lim_n))
+    } else {
+        let lim_r0 = ra_load(st, ra, lim_n, 10)
+        if lim_r0 != 10 { let _m1 = ac_emit(st, arm_mov_reg(10, lim_r0)) }
+    }
+    // Guards: iv >= 0, (iv & 3) == 0, lim > 4, iv < lim - 3
+    let pc_neg = ac_emit(st, arm_tbnz_63(9, 0))
+    let _gt = ac_emit(st, arm_tst_imm3(9))
+    let pc_al = ac_emit(st, arm_b_cond(1, 0))
+    let _gl = ac_emit(st, arm_cmp_imm(10, 4))
+    let pc_lm = ac_emit(st, arm_b_cond(13, 0))
+    let _gs = ac_emit(st, arm_sub_imm(10, 10, 3))
+    let _gc = ac_emit(st, arm_cmp_reg(9, 10))
+    let pc_sk = ac_emit(st, arm_b_cond(10, 0))
+    // Save caller-saved scratch regs x3..x7 & x12..x17 (64B aligned frame)
+    let _sp0 = ac_emit(st, arm_sub_sp(96))
+    let _sv0 = ac_emit(st, arm_str_slot(3, 31, 0))
+    let _sv1 = ac_emit(st, arm_str_slot(4, 31, 1))
+    let _sv2 = ac_emit(st, arm_str_slot(5, 31, 2))
+    let _sv3 = ac_emit(st, arm_str_slot(6, 31, 3))
+    let _sv4 = ac_emit(st, arm_str_slot(7, 31, 4))
+    let _sv5 = ac_emit(st, arm_str_slot(12, 31, 5))
+    let _sv6 = ac_emit(st, arm_str_slot(13, 31, 6))
+    let _sv7 = ac_emit(st, arm_str_slot(14, 31, 7))
+    // Keep x15..x17 too? Only 64B allocated -> sub 96! Wait: use 80B (10 slots) cleanly:
+    // Actually x3..x6, x7, x12, x13, x14, x15, x16, x17 = 11 regs -> let's use sub_sp(96)!
+    let _sv8 = ac_emit(st, arm_str_slot(15, 31, 8))
+    let _sv9 = ac_emit(st, arm_str_slot(16, 31, 9))
+    let _sva = ac_emit(st, arm_str_slot(17, 31, 10))
+    // Init: x11 = C, x12 = iv * C, x7 = 4 * C, x14..x17 = 0
+    ac_imm64(st, 11, c_val)
+    let _ic = ac_emit(st, arm_mul_reg(12, 9, 11))
+    let _st = ac_emit(st, arm_lsl_imm(7, 11, 2))
+    let _z0 = ac_emit(st, arm_movz(14, 0))
+    let _z1 = ac_emit(st, arm_movz(15, 0))
+    let _z2 = ac_emit(st, arm_movz(16, 0))
+    let _z3 = ac_emit(st, arm_movz(17, 0))
+    let pc_lp = ac_pc(st)
+    let _sh = ac_emit(st, arm_lsr_imm(13, 9, sh_k))
+    let _l1 = ac_emit(st, arm_add_reg(4, 12, 11))
+    let _l2 = ac_emit(st, arm_add_reg(5, 4, 11))
+    let _l3 = ac_emit(st, arm_add_reg(6, 5, 11))
+    arm_emit_comb_reg(st, comb_op, 3, 12, 13)
+    arm_emit_comb_reg(st, comb_op, 4, 4, 13)
+    arm_emit_comb_reg(st, comb_op, 5, 5, 13)
+    arm_emit_comb_reg(st, comb_op, 6, 6, 13)
+    arm_emit_acc_reg(st, acc_op, 14, 14, 3)
+    arm_emit_acc_reg(st, acc_op, 15, 15, 4)
+    arm_emit_acc_reg(st, acc_op, 16, 16, 5)
+    arm_emit_acc_reg(st, acc_op, 17, 17, 6)
+    let _nc = ac_emit(st, arm_add_reg(12, 12, 7))
+    let _ni = ac_emit(st, arm_add_imm(9, 9, 4))
+    let _cp = ac_emit(st, arm_cmp_reg(9, 10))
+    let pc_bk = ac_pc(st)
+    let _br = ac_emit(st, arm_b_cond(11, pc_lp - pc_bk))
+    // Combine x14..x17 -> x11 (not in saved set!)
+    arm_emit_acc_reg(st, acc_op, 14, 14, 15)
+    arm_emit_acc_reg(st, acc_op, 16, 16, 17)
+    arm_emit_acc_reg(st, acc_op, 11, 14, 16)
+    // Restore x3..x7 & x12..x17
+    let _rs0 = ac_emit(st, arm_ldr_slot(3, 31, 0))
+    let _rs1 = ac_emit(st, arm_ldr_slot(4, 31, 1))
+    let _rs2 = ac_emit(st, arm_ldr_slot(5, 31, 2))
+    let _rs3 = ac_emit(st, arm_ldr_slot(6, 31, 3))
+    let _rs4 = ac_emit(st, arm_ldr_slot(7, 31, 4))
+    let _rs5 = ac_emit(st, arm_ldr_slot(12, 31, 5))
+    let _rs6 = ac_emit(st, arm_ldr_slot(13, 31, 6))
+    let _rs7 = ac_emit(st, arm_ldr_slot(14, 31, 7))
+    let _rs8 = ac_emit(st, arm_ldr_slot(15, 31, 8))
+    let _rs9 = ac_emit(st, arm_ldr_slot(16, 31, 9))
+    let _rsa = ac_emit(st, arm_ldr_slot(17, 31, 10))
+    let _sp1 = ac_emit(st, arm_add_sp(96))
+    // Update acc & iv
+    let acc_r = ra_load(st, ra, acc_n, 10)
+    arm_emit_acc_reg(st, acc_op, acc_r, acc_r, 11)
+    ra_store_if_spill(st, ra, acc_n, acc_r)
+    let iv_dst = ra_dst_reg(ra, iv_n, 10)
+    if iv_dst != 9 { let _mv = ac_emit(st, arm_mov_reg(iv_dst, 9)) }
+    ra_store_if_spill(st, ra, iv_n, iv_dst)
+    let pc_done = ac_pc(st)
+    ac_patch(st, pc_neg, arm_tbnz_63(9, pc_done - pc_neg))
+    ac_patch(st, pc_al, arm_b_cond(1, pc_done - pc_al))
+    ac_patch(st, pc_lm, arm_b_cond(13, pc_done - pc_lm))
+    ac_patch(st, pc_sk, arm_b_cond(10, pc_done - pc_sk))
+}
 fn arm_csel(rd: i64, rn: i64, rm: i64, cond: i64) -> i64 {
     return 2592079872 + rm * 65536 + cond * 4096 + rn * 32 + rd
 }
@@ -13393,6 +13629,7 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                     }
                 }
                 neon_try_shift_reduce(st, ir, f, ra, lbl_refs, k, d)
+                arm64_try_mul_shift_reduce(st, ir, f, ra, lbl_refs, k, d)
                 map_set_i64(lpc, i64_to_str(d), ac_pc(st))
             } else if op == "CONST_I64" {
                 // Skip materializing constants that are folded into imm12/inline loads
@@ -13713,6 +13950,31 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                             if pk >= 1 && pk <= 63 {
                                 let _e = ac_emit(st, arm_lsl_imm(dr, ar, pk))
                                 sr_done = 1
+                            } else if cv > 2 {
+                                // Preserve MUL+ADD/SUB -> MADD/MSUB single-instruction fusion when eligible!
+                                var can_fuse_ma: i64 = 0
+                                if k + 1 < icnt && ra_end(ra, d) == k + 1 {
+                                    let fop_m = sbuf_get(_fop, k + 1)
+                                    let fna_m = buf_get(_fa, k + 1)
+                                    let fnb_m = buf_get(_fb, k + 1)
+                                    if (fop_m == "ADD" && (fna_m == d || fnb_m == d) && fna_m != fnb_m) || (fop_m == "SUB" && fnb_m == d && fna_m != d) {
+                                        can_fuse_ma = 1
+                                    }
+                                }
+                                if can_fuse_ma == 0 {
+                                    let pk_p = pow2_exp(cv - 1)
+                                    if pk_p >= 1 && pk_p <= 62 {
+                                        let _e = ac_emit(st, arm_add_lsl_imm(dr, ar, ar, pk_p))
+                                        sr_done = 1
+                                    } else {
+                                        let pk_m = pow2_exp(cv + 1)
+                                        if pk_m >= 2 && pk_m <= 62 {
+                                            let _e1 = ac_emit(st, arm_lsl_imm(10, ar, pk_m))
+                                            let _e2 = ac_emit(st, arm_sub_reg(dr, 10, ar))
+                                            sr_done = 1
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

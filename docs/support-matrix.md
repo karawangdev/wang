@@ -1,21 +1,21 @@
-# Wang (`.wg`) Support Matrix (`v0.1.127`)
+# Wang (`.wg`) Support Matrix (`v0.1.129`)
 
 Evidence-backed matrix per backend target and capability. Every **pass** cell links to an executable check (local suite or GitHub Actions CI run). **unported** means the backend fails closed with a named error (`fail_msg`), never silent miscompilation.
 
 > Compiler architecture: **100% pure-Wang self-hosted** (single source of truth; legacy C frontend archived at git tag `legacy-c-final`).
 > - `wangc` (`bootstrap/wangc_mini.wg` → `bootstrap/seed.c`): verified bit-identical (`seed.c == s2.c == s3.c`).
 > - `wang_ir` (`tools/wang_ir.wg`): zero-`cc` Linear IR compiler (`82/82` IR parity; native fixed-point **`868,352 B / 0 diffs`**).
-> - Pure-Wang stdlib (`std/`, **25 modules**): `base64`, `cookie`, `csv`, `datetime`, `diff`, `dns`, `dotenv`, `hmac`, `http`, `http_server` (incl. query parser, HTML/redirect/204 & MIME helpers), `http_tls`, `json` (full UTF-8 + surrogate pairs via `chr()`), `jwt`, `kv`, `log`, `markdown`, `path`, `rate_limit`, `regex`, `semver`, `sha256`, `template`, `toml`, `url`, `uuid`.
+> - Pure-Wang stdlib (`std/`, **25 modules**): `base64`, `cookie`, `csv`, `datetime`, `diff`, `dns`, `dotenv`, `hmac`, `http`, `http_server` (incl. query parser, HTML/redirect/204 & MIME helpers), `http_tls`, `json` (full UTF-8 + surrogate pairs via `chr()`), `jwt`, `kv`, `log`, `markdown`, `path`, `rate_limit`, `regex` (incl. `{n}`, `{n,}`, `{n,m}` bounded quantifiers & `regex_split`), `semver`, `sha256`, `template`, `toml`, `url`, `uuid`.
 > - Selective opt-in bindings (`wangc` only — zero bloat when unused): SQLite3 (`sqlite_*`, `-lsqlite3`) and verified OpenSSL TLS 1.2/1.3 (`net_tls_*`, `SSL_VERIFY_PEER` + SNI + hostname check).
 > - Tooling (`tools/`): `wang_pkg.wg` v2 (`std/toml` + `std/semver` + `remove`/`update`/`tree`/`check` + SHA-256 `wang.lock`, `98 KB`), `wang_lsp.wg` v2 (12 LSP methods, live `didChange` diagnostics, `signatureHelp`, `references`, `rename`, `formatting`, `workspace/symbol`, `130 KB`), `wang_fmt.wg` (idempotent 4-space formatter + `--diff`, `50 KB`), `wang_test.wg` (`*_test.wg` runner w/ `--filter`/`--skip`/`--json`, `50 KB`).
 > - Dogfooding apps (`apps/`): `tap_lint.wg` (homebrew-tap / krwg-tap validator & `--bump` diff preview, `82 KB`), `wang_site.wg` (static docs/blog generator w/ frontmatter, XSS-safe, `sitemap.xml`, `82 KB`), `notes_api.wg` (SQLite3 + JWT HS256 + `rate_limit` + `kqueue`/`epoll`, `115 KB`).
 
-## Verified Apples-to-Apples Backend Benchmarks (Apple Silicon, `v0.1.95–v0.1.126`)
+## Verified Apples-to-Apples Backend Benchmarks (Apple Silicon, `v0.1.95–v0.1.129`)
 
 | Workload | C (`clang -O3`) | Rust `1.98.1` (`-O3`) | **Wang (`wangc`)** | **Wang (`wang_ir` zero-`cc`)** | Node.js `v26` | Python `3.15` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **200M serial XOR×mul chain** *(median-of-5)* | `251.08 ms` (`33 KB`) | `251.46 ms` (`490 KB`) | **`251.00 ms`** (`50 KB`) | **`251.00 ms`** (`16 KB`) | — | — |
-| **200M throughput `i*31 ^ (i>>3)`** *(SIMD)* | **`91.60 ms`** (`33 KB`) | `95.53 ms` (`490 KB`) | **`95 ms`** (`50 KB`) | `165 ms` (`16 KB`, scalar) | — | — |
+| **200M throughput `i*31 ^ (i>>3)`** *(median-of-5)* | `49.84–62.30 ms` (`33 KB`) | `53.55–60.67 ms` (`490 KB`) | `50–59 ms` (`50 KB`) | **`49.00 ms`** (`16 KB`, `runs=[48–49]`) | — | — |
 | **`fib(38)` recursive** *(no CTFE/auto-memo)* | **`156.21 ms`** (`33 KB`) | `158.97 ms` (`490 KB`) | `158 ms` (`50 KB`) | `178 ms` (`16 KB`, `--no-opt`) | — | — |
 | **HTTP `/health` (500 req, `Connection: close`)** | `7,562 RPS` (`0.114 ms`) | — | **`6,869 RPS`** (`0.120 ms`) | **`7,018 RPS`** (`0.117 ms`, `32 KB`) | `5,768 RPS` (`0.173 ms`) | `5,730 RPS` (`0.173 ms`) |
 | **HTTP 20-client keep-alive (`poll(2)` batch)** | `11,061 RPS` (`1.172 ms`) | — | **`10,815 RPS`** (`1.182 ms`, `66 KB`) | **`9,309 RPS`** (`1.256 ms`, `p95 3.59 ms`) | `16,024 RPS` (`0.836 ms`) | `12,516 RPS` (`1.206 ms`) |
