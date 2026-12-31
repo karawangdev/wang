@@ -3122,6 +3122,30 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
         }
+        if (is_wasm_t || is_x64_t) && !str_contains(cur, "fn bytes_new(") && str_contains(cur, "bytes_") {
+            extra = extra + "\nfn bytes_new(n: i64) -> i64 { let b = buf_new(); var m = n; if m < 0 { m = 0 }; var i: i64 = 0; while i < m { buf_push(b, 0); i = i + 1 }; return b }\n"
+            extra = extra + "fn bytes_len(b: i64) -> i64 { return buf_len(b) }\n"
+            extra = extra + "fn bytes_get(b: i64, idx: i64) -> i64 { if idx < 0 || idx >= buf_len(b) { return 0 }; return buf_get(b, idx) & 255 }\n"
+            extra = extra + "fn bytes_set(b: i64, idx: i64, v: i64) -> void { if idx < 0 || idx >= buf_len(b) { return }; buf_set(b, idx, v & 255) }\n"
+            extra = extra + "fn bytes_fill(b: i64, v: i64, n: i64) -> void { var m = n; if m < 0 { return }; let cap = buf_len(b); if m > cap { m = cap }; let x = v & 255; var i: i64 = 0; while i < m { buf_set(b, i, x); i = i + 1 } }\n"
+            extra = extra + "fn bytes_copy(dst: i64, doff: i64, src: i64, soff: i64, n: i64) -> void { if n <= 0 || doff < 0 || soff < 0 { return }; let dc = buf_len(dst); let sc = buf_len(src); if doff >= dc || soff >= sc { return }; var cnt = n; if doff + cnt > dc { cnt = dc - doff }; if soff + cnt > sc { cnt = sc - soff }; if dst == src && doff > soff && doff < soff + cnt { var i = cnt - 1; while i >= 0 { buf_set(dst, doff + i, buf_get(src, soff + i)); i = i - 1 } } else { var i: i64 = 0; while i < cnt { buf_set(dst, doff + i, buf_get(src, soff + i)); i = i + 1 } } }\n"
+            extra = extra + "fn bytes_find(b: i64, byte: i64, start: i64) -> i64 { if start < 0 { return -1 }; let cap = buf_len(b); let want = byte & 255; var i = start; while i < cap { if (buf_get(b, i) & 255) == want { return i }; i = i + 1 }; return -1 }\n"
+            extra = extra + "fn bytes_eq(a: i64, b: i64, n: i64) -> bool { if n <= 0 { return true }; if n > buf_len(a) || n > buf_len(b) { return false }; var i: i64 = 0; while i < n { if (buf_get(a, i) & 255) != (buf_get(b, i) & 255) { return false }; i = i + 1 }; return true }\n"
+            extra = extra + "fn bytes_u16_le(b: i64, off: i64) -> i64 { if off < 0 || off + 2 > buf_len(b) { return 0 }; return (buf_get(b, off) & 255) | ((buf_get(b, off + 1) & 255) << 8) }\n"
+            extra = extra + "fn bytes_set_u16_le(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 2 > buf_len(b) { return }; buf_set(b, off, v & 255); buf_set(b, off + 1, (v >> 8) & 255) }\n"
+            extra = extra + "fn bytes_u16_be(b: i64, off: i64) -> i64 { if off < 0 || off + 2 > buf_len(b) { return 0 }; return ((buf_get(b, off) & 255) << 8) | (buf_get(b, off + 1) & 255) }\n"
+            extra = extra + "fn bytes_set_u16_be(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 2 > buf_len(b) { return }; buf_set(b, off, (v >> 8) & 255); buf_set(b, off + 1, v & 255) }\n"
+            extra = extra + "fn bytes_u32_le(b: i64, off: i64) -> i64 { if off < 0 || off + 4 > buf_len(b) { return 0 }; var r: i64 = 0; var i: i64 = 0; while i < 4 { r = r | ((buf_get(b, off + i) & 255) << (i * 8)); i = i + 1 }; return r }\n"
+            extra = extra + "fn bytes_set_u32_le(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 4 > buf_len(b) { return }; var i: i64 = 0; while i < 4 { buf_set(b, off + i, (v >> (i * 8)) & 255); i = i + 1 } }\n"
+            extra = extra + "fn bytes_u32_be(b: i64, off: i64) -> i64 { if off < 0 || off + 4 > buf_len(b) { return 0 }; var r: i64 = 0; var i: i64 = 0; while i < 4 { r = (r << 8) | (buf_get(b, off + i) & 255); i = i + 1 }; return r }\n"
+            extra = extra + "fn bytes_set_u32_be(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 4 > buf_len(b) { return }; var i: i64 = 0; while i < 4 { buf_set(b, off + 3 - i, (v >> (i * 8)) & 255); i = i + 1 } }\n"
+            extra = extra + "fn bytes_u64_le(b: i64, off: i64) -> i64 { if off < 0 || off + 8 > buf_len(b) { return 0 }; var r: i64 = 0; var i: i64 = 0; while i < 8 { r = r | ((buf_get(b, off + i) & 255) << (i * 8)); i = i + 1 }; return r }\n"
+            extra = extra + "fn bytes_set_u64_le(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 8 > buf_len(b) { return }; var i: i64 = 0; while i < 8 { buf_set(b, off + i, (v >> (i * 8)) & 255); i = i + 1 } }\n"
+            extra = extra + "fn bytes_u64_be(b: i64, off: i64) -> i64 { if off < 0 || off + 8 > buf_len(b) { return 0 }; var r: i64 = 0; var i: i64 = 0; while i < 8 { r = (r << 8) | (buf_get(b, off + i) & 255); i = i + 1 }; return r }\n"
+            extra = extra + "fn bytes_set_u64_be(b: i64, off: i64, v: i64) -> void { if off < 0 || off + 8 > buf_len(b) { return }; var i: i64 = 0; while i < 8 { buf_set(b, off + 7 - i, (v >> (i * 8)) & 255); i = i + 1 } }\n"
+            extra = extra + "fn bytes_from_str(s: str) -> i64 { let n = str_len(s); let b = buf_new(); var i: i64 = 0; while i < n { buf_push(b, str_byte(s, i) & 255); i = i + 1 }; return b }\n"
+            extra = extra + "fn bytes_to_str(b: i64, n: i64) -> str { var m = n; if m <= 0 { return \"\" }; let cap = buf_len(b); if m > cap { m = cap }; var out = \"\"; var i: i64 = 0; while i < m { out = out + chr(buf_get(b, i) & 255); i = i + 1 }; return out }\n"
+        }
         if is_wasm_t && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
             extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
         }
