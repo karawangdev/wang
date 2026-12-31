@@ -1,0 +1,51 @@
+// std/retry.wg — Pure-Wang zero-syscall retry & backoff calculators (all 8 targets incl. WASM/WASI).
+
+fn retry_should(attempt: i64, max_attempts: i64) -> bool {
+    return attempt >= 0 && attempt < max_attempts
+}
+
+fn retry_fixed_ms(attempt: i64, delay_ms: i64) -> i64 {
+    if attempt < 0 || delay_ms <= 0 { return 0 }
+    return delay_ms
+}
+
+fn retry_linear_ms(attempt: i64, step_ms: i64, max_ms: i64) -> i64 {
+    if attempt < 0 || step_ms <= 0 || max_ms <= 0 { return 0 }
+    let n = attempt + 1
+    if n > max_ms / step_ms { return max_ms }
+    let d = n * step_ms
+    if d > max_ms { return max_ms }
+    return d
+}
+
+// Overflow-safe capped exponential backoff: min(base_ms * 2^attempt, max_ms).
+fn retry_exp_ms(attempt: i64, base_ms: i64, max_ms: i64) -> i64 {
+    if base_ms <= 0 || max_ms <= 0 { return 0 }
+    if base_ms >= max_ms { return max_ms }
+    if attempt <= 0 { return base_ms }
+    var d = base_ms
+    var i: i64 = 0
+    while i < attempt {
+        if d > max_ms / 2 { return max_ms }
+        d = d * 2
+        i = i + 1
+    }
+    if d > max_ms { return max_ms }
+    return d
+}
+
+// Deterministic symmetric jitter within [delay - delay*pct/100, delay + delay*pct/100].
+fn retry_jitter_ms(delay_ms: i64, seed: i64, pct: i64) -> i64 {
+    if delay_ms <= 0 { return 0 }
+    if pct <= 0 { return delay_ms }
+    var p = pct
+    if p > 100 { p = 100 }
+    let span = (delay_ms * p) / 100
+    if span <= 0 { return delay_ms }
+    var h = seed
+    if h < 0 { h = 0 - h }
+    let off = (h % (span * 2 + 1)) - span
+    let out = delay_ms + off
+    if out < 0 { return 0 }
+    return out
+}

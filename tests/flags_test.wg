@@ -1,0 +1,34 @@
+import "../std/flags.wg"
+
+fn chk(name: str, ok: bool) -> i64 {
+    if ok { return 0 }
+    print("FAIL: " + name)
+    return 1
+}
+
+fn main() -> i64 {
+    var f: i64 = 0
+    let argv = ["-vn", "--port=8080", "--host", "127.0.0.1", "-o", "out.bin", "--debug", "in.wg", "--", "--not-a-flag", "-x"]
+    let p = flags_parse_spec(argv, ["host", "o"])
+    f = f + chk("short v", flags_has(p, "v"))
+    f = f + chk("short n", flags_has(p, "n"))
+    f = f + chk("short o val", flags_get(p, "o", "") == "out.bin")
+    f = f + chk("short miss", !flags_has(p, "x"))
+    f = f + chk("eq val", flags_get(p, "port", "") == "8080")
+    f = f + chk("eq i64", flags_get_i64(p, "port", 0) == 8080)
+    f = f + chk("space val", flags_get(p, "host", "") == "127.0.0.1")
+    f = f + chk("bool long", flags_has(p, "debug") && flags_get(p, "debug", "") == "true")
+    f = f + chk("fallback str", flags_get(p, "missing", "def") == "def")
+    f = f + chk("fallback i64", flags_get_i64(p, "debug", 42) == 42)
+    let pos = flags_pos(p)
+    f = f + chk("pos count", flags_pos_count(p) == 3 && len(pos) == 3)
+    f = f + chk("pos 0", pos[0] == "in.wg")
+    f = f + chk("pos 1 after --", pos[1] == "--not-a-flag")
+    f = f + chk("pos 2 after --", pos[2] == "-x")
+    let p2 = flags_parse(["--eq=12", "--flag", "pos1"])
+    f = f + chk("simple parse", flags_get_i64(p2, "eq", 0) == 12 && flags_has(p2, "flag") && flags_pos_count(p2) == 1)
+    if f == 0 {
+        print("FLAGS_TEST_ALL_PASS")
+    }
+    return f
+}

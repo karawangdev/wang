@@ -1,0 +1,115 @@
+// std/flags.wg — Pure-Wang zero-syscall CLI flag parser (all 8 targets incl. WASM/WASI).
+// Supports: -v, -abc (short clusters), --flag, --key=val, -- (end of flags),
+// and positional args. Use flags_parse_spec(argv, value_flags) when "--key val" should
+// consume the next token as a value without risking greedy boolean swallowing.
+
+fn _fl_has_str(arr: [str], key: str) -> bool {
+    var i: i64 = 0
+    while i < len(arr) {
+        if arr[i] == key { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fn flags_parse_spec(argv: [str], value_flags: [str]) -> i64 {
+    let m = map_new()
+    let pos_id = sbuf_new()
+    map_set_i64(m, "__pos__", pos_id)
+    var after_sep = false
+    var i: i64 = 0
+    let n = len(argv)
+    while i < n {
+        let a = argv[i]
+        if after_sep {
+            sbuf_push(pos_id, a)
+            i = i + 1
+            continue
+        }
+        if a == "--" {
+            after_sep = true
+            i = i + 1
+            continue
+        }
+        if str_starts_with(a, "--") && str_len(a) > 2 {
+            let body = str_sub(a, 2, str_len(a))
+            let eq = str_index_of(body, "=")
+            if eq >= 0 {
+                let k = str_sub(body, 0, eq)
+                let v = str_sub(body, eq + 1, str_len(body))
+                map_set_i64(m, "f:" + k, 1)
+                map_set_str(m, "v:" + k, v)
+            } else {
+                map_set_i64(m, "f:" + body, 1)
+                if _fl_has_str(value_flags, body) && i + 1 < n {
+                    map_set_str(m, "v:" + body, argv[i + 1])
+                    i = i + 1
+                } else {
+                    map_set_str(m, "v:" + body, "true")
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if str_starts_with(a, "-") && str_len(a) > 1 {
+            let body = str_sub(a, 1, str_len(a))
+            if str_len(body) == 1 && _fl_has_str(value_flags, body) && i + 1 < n {
+                map_set_i64(m, "f:" + body, 1)
+                map_set_str(m, "v:" + body, argv[i + 1])
+                i = i + 2
+                continue
+            }
+            var j: i64 = 0
+            let bl = str_len(body)
+            while j < bl {
+                let ch = str_sub(body, j, j + 1)
+                map_set_i64(m, "f:" + ch, 1)
+                map_set_str(m, "v:" + ch, "true")
+                j = j + 1
+            }
+            i = i + 1
+            continue
+        }
+        sbuf_push(pos_id, a)
+        i = i + 1
+    }
+    return m
+}
+
+fn flags_parse(argv: [str]) -> i64 {
+    let empty: [str] = []
+    return flags_parse_spec(argv, empty)
+}
+
+fn flags_has(p: i64, name: str) -> bool {
+    return map_get_i64(p, "f:" + name) == 1
+}
+
+fn flags_get(p: i64, name: str, fallback: str) -> str {
+    if !map_has(p, "v:" + name) { return fallback }
+    return map_get_str(p, "v:" + name)
+}
+
+fn flags_get_i64(p: i64, name: str, fallback: i64) -> i64 {
+    if !map_has(p, "v:" + name) { return fallback }
+    let s = str_trim(map_get_str(p, "v:" + name))
+    if !str_is_i64(s) { return fallback }
+    return str_to_i64(s)
+}
+
+fn flags_pos(p: i64) -> [str] {
+    let pos_id = map_get_i64(p, "__pos__")
+    let n = sbuf_len(pos_id)
+    var out: [str] = []
+    var i: i64 = 0
+    while i < n {
+        push(out, sbuf_get(pos_id, i))
+        i = i + 1
+    }
+    return out
+}
+
+fn flags_pos_count(p: i64) -> i64 {
+    let pos_id = map_get_i64(p, "__pos__")
+    return sbuf_len(pos_id)
+}
