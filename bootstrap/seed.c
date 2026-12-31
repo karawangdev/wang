@@ -3771,7 +3771,36 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                     }
                         if (wg_v_nk==13LL||wg_v_nk==14LL) {wg_v_vty=WG_S("bool");
                     }
-                        if (wg_v_nk==16LL) {wg_v_vty=WG_S("i64");
+                        if (wg_v_nk==16LL) {
+                            if (wg_str_contains(wg_v_nt_,WG_S("."))) {wg_v_vty=WG_S("f64");
+                        }
+                            else  {wg_v_vty=WG_S("i64");
+                        }
+                    }
+                        if (wg_str_eq(wg_v_nt_, WG_S("("))||wg_str_eq(wg_v_nt_, WG_S("-"))) {
+                        long long wg_v_sc_f=wg_v_p+1LL;
+                        bool wg_v_saw_f64=false;
+                        bool wg_v_saw_cmp=false;
+                        long long wg_v_f_pd=0LL;
+                            while (wg_v_sc_f<wg_v_nt&&wg_v_tk_line.data[wg_v_sc_f]==wg_v_tl&&(!wg_str_eq(wg_v_tk_text.data[wg_v_sc_f], WG_S(";")))) {
+                            long long wg_v_fk_s=wg_v_tk_kind.data[wg_v_sc_f];
+                            WgStr wg_v_ft_s=wg_v_tk_text.data[wg_v_sc_f];
+                                if (wg_str_eq(wg_v_ft_s, WG_S("("))) {wg_v_f_pd=wg_v_f_pd+1LL;
+                            }
+                                else if (wg_str_eq(wg_v_ft_s, WG_S(")"))) {wg_v_f_pd=wg_v_f_pd-1LL;
+                            }
+                                if (wg_v_f_pd==0LL&&(wg_str_eq(wg_v_ft_s, WG_S("=="))||wg_str_eq(wg_v_ft_s, WG_S("!="))||wg_str_eq(wg_v_ft_s, WG_S("<"))||wg_str_eq(wg_v_ft_s, WG_S(">"))||wg_str_eq(wg_v_ft_s, WG_S("<="))||wg_str_eq(wg_v_ft_s, WG_S(">="))||wg_str_eq(wg_v_ft_s, WG_S("&&"))||wg_str_eq(wg_v_ft_s, WG_S("||")))) {wg_v_saw_cmp=true;
+                            }
+                                if (wg_v_fk_s==16LL&&wg_str_contains(wg_v_ft_s,WG_S("."))) {wg_v_saw_f64=true;
+                            }
+                                else if (wg_v_fk_s==15LL&&wg_v_f_pd<=1LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("f64"))) {wg_v_saw_f64=true;
+                            }
+                            wg_v_sc_f=wg_v_sc_f+1LL;
+                        }
+                            if (wg_v_saw_cmp) {wg_v_vty=WG_S("bool");
+                        }
+                            else if (wg_v_saw_f64) {wg_v_vty=WG_S("f64");
+                        }
                     }
                         if (wg_str_eq(wg_v_nt_, WG_S("["))) {
                         wg_v_vty=WG_S("[str]");
@@ -6323,7 +6352,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.146 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.147 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

@@ -38,6 +38,7 @@ run_one json_test "JSON_TEST_ALL_PASS"
 run_one json_utf8_test "JSON_UTF8_TEST_ALL_PASS"
 run_one kv_test "KV_TEST_ALL_PASS"
 run_one markdown_test "MARKDOWN_TEST_ALL_PASS"
+run_one math_test "MATH_TEST_ALL_PASS"
 run_one poll_test "POLL_TEST_ALL_PASS"
 run_one rand_test "RAND_TEST_ALL_PASS"
 run_one regex_test "REGEX_TEST_ALL_PASS"
@@ -82,4 +83,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (24/24 offline suites)"
+echo "STD_ALL_PASS (25/25 offline suites)"

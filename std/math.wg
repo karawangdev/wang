@@ -1,0 +1,191 @@
+// std/math.wg — Pure-Wang integer & IEEE-754 f64 math helpers (zero OS syscalls).
+// Portable across all 8 targets including macOS/Linux/Windows/WASM/WASI.
+
+fn math_pi() -> f64 { return 3.141592653589793 }
+fn math_tau() -> f64 { return 6.283185307179586 }
+fn math_e() -> f64 { return 2.718281828459045 }
+
+// --- Integer helpers ---
+fn abs_i64(x: i64) -> i64 {
+    if x < 0 { return 0 - x }
+    return x
+}
+
+fn min_i64(a: i64, b: i64) -> i64 {
+    if a < b { return a }
+    return b
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { return a }
+    return b
+}
+
+fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+fn gcd_i64(a: i64, b: i64) -> i64 {
+    var x = abs_i64(a)
+    var y = abs_i64(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+fn lcm_i64(a: i64, b: i64) -> i64 {
+    if a == 0 || b == 0 { return 0 }
+    return abs_i64(a / gcd_i64(a, b) * b)
+}
+
+fn isqrt_i64(n: i64) -> i64 {
+    if n <= 0 { return 0 }
+    var x = n
+    var y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    return x
+}
+
+// --- Floating-point helpers (pure Wang, no libm dependency) ---
+fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x }
+    return x
+}
+
+fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { return a }
+    return b
+}
+
+fn max_f64(a: f64, b: f64) -> f64 {
+    if a > b { return a }
+    return b
+}
+
+fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+fn sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    var g = x
+    if g > 1.0 { g = g * 0.5 }
+    else { g = 1.0 }
+    var i: i64 = 0
+    while i < 64 {
+        let ng = 0.5 * (g + x / g)
+        if abs_f64(ng - g) <= 0.000000000000001 * max_f64(1.0, abs_f64(ng)) { return ng }
+        g = ng
+        i = i + 1
+    }
+    return g
+}
+
+fn pow_f64_i64(base: f64, exp: i64) -> f64 {
+    var e = exp
+    var b = base
+    var neg = false
+    if e < 0 {
+        neg = true
+        e = 0 - e
+    }
+    var r: f64 = 1.0
+    while e > 0 {
+        if (e & 1) == 1 { r = r * b }
+        b = b * b
+        e = e >> 1
+    }
+    if neg { return 1.0 / r }
+    return r
+}
+
+fn _m_reduce_angle(x: f64) -> f64 {
+    let tau = math_tau()
+    let pi = math_pi()
+    var v = x
+    while v > pi { v = v - tau }
+    while v < 0.0 - pi { v = v + tau }
+    return v
+}
+
+// Taylor series on [-pi, pi] (15 terms -> full IEEE-754 double precision)
+fn sin_f64(x: f64) -> f64 {
+    let v = _m_reduce_angle(x)
+    let v2 = v * v
+    var term = v
+    var sum = v
+    var n: i64 = 1
+    var k: f64 = 2.0
+    while n <= 15 {
+        term = (0.0 - term) * v2 / (k * (k + 1.0))
+        sum = sum + term
+        k = k + 2.0
+        n = n + 1
+    }
+    return sum
+}
+
+fn cos_f64(x: f64) -> f64 {
+    return sin_f64(x + math_pi() * 0.5)
+}
+
+fn exp_f64(x: f64) -> f64 {
+    // Argument reduction by halving: exp(x) = exp(x / 2^k)^(2^k)
+    var v = x
+    var neg = false
+    if v < 0.0 { neg = true; v = 0.0 - v }
+    var k: i64 = 0
+    while v > 0.5 && k < 20 {
+        v = v * 0.5
+        k = k + 1
+    }
+    var term: f64 = 1.0
+    var sum: f64 = 1.0
+    var n: f64 = 1.0
+    var i: i64 = 0
+    while i < 24 {
+        term = term * v / n
+        sum = sum + term
+        n = n + 1.0
+        i = i + 1
+    }
+    while k > 0 {
+        sum = sum * sum
+        k = k - 1
+    }
+    if neg { return 1.0 / sum }
+    return sum
+}
+
+fn ln_f64(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    var v = x
+    var k: f64 = 0.0
+    let e = math_e()
+    while v > 1.5 { v = v / e; k = k + 1.0 }
+    while v < 0.5 { v = v * e; k = k - 1.0 }
+    // atanh series: ln(v) = 2 * sum_{n=0} y^(2n+1)/(2n+1), y = (v-1)/(v+1)
+    let y = (v - 1.0) / (v + 1.0)
+    let y2 = y * y
+    var term = y
+    var sum = y
+    var den: f64 = 3.0
+    var i: i64 = 0
+    while i < 32 {
+        term = term * y2
+        sum = sum + term / den
+        den = den + 2.0
+        i = i + 1
+    }
+    return k + 2.0 * sum
+}

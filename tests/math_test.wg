@@ -1,0 +1,45 @@
+// tests/math_test.wg — Regression test for pure-Wang std/math.wg (i64 & IEEE-754 f64).
+
+import "../std/math.wg"
+
+fn near(a: f64, b: f64, eps: f64) -> bool {
+    return abs_f64(a - b) <= eps
+}
+
+fn main() -> i64 {
+    assert(abs_i64(-42) == 42, "abs_i64 neg")
+    assert(abs_i64(7) == 7, "abs_i64 pos")
+    assert(min_i64(3, 9) == 3, "min_i64")
+    assert(max_i64(3, 9) == 9, "max_i64")
+    assert(clamp_i64(-5, 0, 10) == 0, "clamp_i64 lo")
+    assert(clamp_i64(15, 0, 10) == 10, "clamp_i64 hi")
+    assert(clamp_i64(4, 0, 10) == 4, "clamp_i64 mid")
+    assert(gcd_i64(48, 18) == 6, "gcd_i64")
+    assert(lcm_i64(12, 18) == 36, "lcm_i64")
+    assert(lcm_i64(0, 5) == 0, "lcm_i64 zero")
+    assert(isqrt_i64(81) == 9, "isqrt 81")
+    assert(isqrt_i64(80) == 8, "isqrt 80")
+    assert(isqrt_i64(0) == 0, "isqrt 0")
+
+    assert(near(abs_f64(-3.5), 3.5, 0.000001), "abs_f64")
+    assert(near(min_f64(1.2, 2.3), 1.2, 0.000001), "min_f64")
+    assert(near(max_f64(1.2, 2.3), 2.3, 0.000001), "max_f64")
+    assert(near(clamp_f64(9.5, 0.0, 5.0), 5.0, 0.000001), "clamp_f64")
+    assert(near(sqrt_f64(2.0), 1.414213562373095, 0.000000000001), "sqrt 2")
+    assert(near(sqrt_f64(9.0), 3.0, 0.000000000001), "sqrt 9")
+    assert(near(pow_f64_i64(2.0, 10), 1024.0, 0.000001), "pow 2^10")
+    assert(near(pow_f64_i64(2.0, -2), 0.25, 0.000001), "pow 2^-2")
+    assert(near(sin_f64(0.0), 0.0, 0.0000000001), "sin 0")
+    assert(near(sin_f64(math_pi() * 0.5), 1.0, 0.0000000001), "sin pi/2")
+    assert(near(cos_f64(0.0), 1.0, 0.0000000001), "cos 0")
+    assert(near(cos_f64(math_pi()), -1.0, 0.0000000001), "cos pi")
+    assert(near(exp_f64(0.0), 1.0, 0.0000000001), "exp 0")
+    assert(near(exp_f64(1.0), math_e(), 0.0000000001), "exp 1")
+    assert(near(exp_f64(-1.0), 1.0 / math_e(), 0.0000000001), "exp -1")
+    assert(near(ln_f64(1.0), 0.0, 0.0000000001), "ln 1")
+    assert(near(ln_f64(math_e()), 1.0, 0.0000000001), "ln e")
+    assert(near(ln_f64(exp_f64(3.25)), 3.25, 0.000000001), "ln(exp(3.25))")
+
+    print("MATH_TEST_ALL_PASS")
+    return 0
+}

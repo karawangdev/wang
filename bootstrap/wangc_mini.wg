@@ -2874,7 +2874,28 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     let nt_ = tk_text[p + 1]
                     if nk == 17 || nk == 23 { vty = "str" }
                     if nk == 13 || nk == 14 { vty = "bool" }
-                    if nk == 16 { vty = "i64" }
+                    if nk == 16 {
+                        if str_contains(nt_, ".") { vty = "f64" }
+                        else { vty = "i64" }
+                    }
+                    if nt_ == "(" || nt_ == "-" {
+                        var sc_f: i64 = p + 1
+                        var saw_f64 = false
+                        var saw_cmp = false
+                        var f_pd: i64 = 0
+                        while sc_f < nt && tk_line[sc_f] == tl && tk_text[sc_f] != ";" {
+                            let fk_s = tk_kind[sc_f]
+                            let ft_s = tk_text[sc_f]
+                            if ft_s == "(" { f_pd = f_pd + 1 }
+                            else if ft_s == ")" { f_pd = f_pd - 1 }
+                            if f_pd == 0 && (ft_s == "==" || ft_s == "!=" || ft_s == "<" || ft_s == ">" || ft_s == "<=" || ft_s == ">=" || ft_s == "&&" || ft_s == "||") { saw_cmp = true }
+                            if fk_s == 16 && str_contains(ft_s, ".") { saw_f64 = true }
+                            else if fk_s == 15 && f_pd <= 1 && lookup_str_map(sym_names, sym_tys, ft_s, "") == "f64" { saw_f64 = true }
+                            sc_f = sc_f + 1
+                        }
+                        if saw_cmp { vty = "bool" }
+                        else if saw_f64 { vty = "f64" }
+                    }
                     if nt_ == "[" {
                         vty = "[str]"
                         if p + 2 < nt && tk_text[p + 2] != "]" {
@@ -5284,7 +5305,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.146 (pure-Wang self-hosted)")
+        print("wangc 0.1.147 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
