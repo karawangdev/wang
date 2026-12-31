@@ -8,6 +8,7 @@
 import "../std/regex.wg"
 import "../std/semver.wg"
 import "../std/diff.wg"
+import "../std/color.wg"
 
 fn _tl_extract_quoted(src: str, key: str) -> str {
     let lines = str_split(src, "\n")
@@ -81,12 +82,15 @@ fn _tl_check_file(fp: str, as_json: bool) -> i64 {
         if len(errs) == 0 { ok_s = "true" }
         print("{\"formula\":" + json_quote(bn) + ",\"version\":" + json_quote(ver) + ",\"ok\":" + ok_s + ",\"errors\":[" + str_join(je, ",") + "]}")
     } else {
+        let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
         var vstr = ""
         if str_len(ver) > 0 { vstr = "@" + ver }
         if len(errs) == 0 {
-            print("OK    " + bn + vstr + " (sha256:" + str_sub(sha, 0, 12) + "...)")
+            let tag = color_opt(use_col, color_green_code(), "OK   ")
+            print(tag + " " + bn + vstr + " (sha256:" + str_sub(sha, 0, 12) + "...)")
         } else {
-            print("FAIL  " + bn + vstr + ": " + str_join(errs, "; "))
+            let tag = color_opt(use_col, color_red_code(), "FAIL ")
+            print(tag + " " + bn + vstr + ": " + str_join(errs, "; "))
         }
     }
     if len(errs) > 0 { return 1 }
