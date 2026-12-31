@@ -34,16 +34,7 @@ fn _tl_extract_ver(url: str) -> str {
 }
 
 fn _tl_is_sha256(s: str) -> bool {
-    if str_len(s) != 64 { return false }
-    var i: i64 = 0
-    while i < 64 {
-        let c = str_byte(s, i)
-        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
-            return false
-        }
-        i = i + 1
-    }
-    return true
+    return str_len(s) == 64 && regex_match("^[0-9a-f]{64}$", s)
 }
 
 fn _tl_check_file(fp: str, as_json: bool) -> i64 {

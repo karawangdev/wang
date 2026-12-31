@@ -4,7 +4,7 @@
 // Supported syntax:
 //   literals, escapes (\. \* \+ \? \( \) \| \[ \] \\ \^ \$ \n \t \r)
 //   wildcards/classes: . [abc] [a-z] [^abc] \d \D \w \W \s \S
-//   quantifiers: * + ?
+//   quantifiers: * + ? {n} {n,} {n,m}
 //   grouping & alternation: ( ... ) |
 //   anchors: ^ $
 //
@@ -218,32 +218,172 @@ fn _rx_parse_atom(re: i64, pat: str, n: i64) -> bool {
     return true
 }
 
+fn _rx_wrap_opt(re: i64, s: i64, e: i64) -> void {
+    let end_s = _rx_new_state(re, 5, 0, -1, -1)
+    let sp = _rx_new_state(re, 4, 0, s, end_s)
+    _rx_set_o1(re, e, end_s)
+    _rx_set_frag(re, sp, end_s)
+}
+
+fn _rx_wrap_star(re: i64, s: i64, e: i64) -> void {
+    let end_s = _rx_new_state(re, 5, 0, -1, -1)
+    let sp = _rx_new_state(re, 4, 0, s, end_s)
+    _rx_set_o1(re, e, sp)
+    _rx_set_frag(re, sp, end_s)
+}
+
+fn _rx_wrap_plus(re: i64, s: i64, e: i64) -> void {
+    let end_s = _rx_new_state(re, 5, 0, -1, -1)
+    let sp = _rx_new_state(re, 4, 0, s, end_s)
+    _rx_set_o1(re, e, sp)
+    _rx_set_frag(re, s, end_s)
+}
+
+// Parses {n}, {n,}, or {n,m} starting at re["p"] == '{'.
+// Returns true if a valid bounded quantifier was consumed (bounds in rxq_min/rxq_max, rxq_end).
+fn _rx_parse_brace(re: i64, pat: str, n: i64) -> bool {
+    var p = map_get_i64(re, "p")
+    if p >= n || str_byte(pat, p) != 123 { return false }
+    p = p + 1
+    var lo: i64 = 0
+    var d1: i64 = 0
+    while p < n && _rx_digit(str_byte(pat, p)) {
+        lo = lo * 10 + (str_byte(pat, p) - 48)
+        d1 = d1 + 1
+        p = p + 1
+    }
+    if d1 == 0 || lo > 256 { return false }
+    if p < n && str_byte(pat, p) == 125 {
+        map_set_i64(re, "rxq_min", lo)
+        map_set_i64(re, "rxq_max", lo)
+        map_set_i64(re, "rxq_end", p + 1)
+        return true
+    }
+    if p >= n || str_byte(pat, p) != 44 { return false }
+    p = p + 1
+    if p < n && str_byte(pat, p) == 125 {
+        map_set_i64(re, "rxq_min", lo)
+        map_set_i64(re, "rxq_max", -1)
+        map_set_i64(re, "rxq_end", p + 1)
+        return true
+    }
+    var hi: i64 = 0
+    var d2: i64 = 0
+    while p < n && _rx_digit(str_byte(pat, p)) {
+        hi = hi * 10 + (str_byte(pat, p) - 48)
+        d2 = d2 + 1
+        p = p + 1
+    }
+    if d2 == 0 || p >= n || str_byte(pat, p) != 125 { return false }
+    if hi < lo || hi > 256 {
+        _rx_fail(re, "invalid quantifier range")
+        return false
+    }
+    map_set_i64(re, "rxq_min", lo)
+    map_set_i64(re, "rxq_max", hi)
+    map_set_i64(re, "rxq_end", p + 1)
+    return true
+}
+
 fn _rx_parse_rep(re: i64, pat: str, n: i64) -> bool {
+    let atom_start = map_get_i64(re, "p")
     if !_rx_parse_atom(re, pat, n) { return false }
+    let atom_end = map_get_i64(re, "p")
     var s = map_get_i64(re, "fs")
     var e = map_get_i64(re, "fe")
     while map_get_i64(re, "p") < n {
         let q = str_byte(pat, map_get_i64(re, "p"))
         if q == 42 {
             map_set_i64(re, "p", map_get_i64(re, "p") + 1)
-            let end_s = _rx_new_state(re, 5, 0, -1, -1)
-            let sp = _rx_new_state(re, 4, 0, s, end_s)
-            _rx_set_o1(re, e, sp)
-            s = sp
-            e = end_s
+            _rx_wrap_star(re, s, e)
+            s = map_get_i64(re, "fs")
+            e = map_get_i64(re, "fe")
         } else if q == 43 {
             map_set_i64(re, "p", map_get_i64(re, "p") + 1)
-            let end_s = _rx_new_state(re, 5, 0, -1, -1)
-            let sp = _rx_new_state(re, 4, 0, s, end_s)
-            _rx_set_o1(re, e, sp)
-            e = end_s
+            _rx_wrap_plus(re, s, e)
+            s = map_get_i64(re, "fs")
+            e = map_get_i64(re, "fe")
         } else if q == 63 {
             map_set_i64(re, "p", map_get_i64(re, "p") + 1)
-            let end_s = _rx_new_state(re, 5, 0, -1, -1)
-            let sp = _rx_new_state(re, 4, 0, s, end_s)
-            _rx_set_o1(re, e, end_s)
-            s = sp
-            e = end_s
+            _rx_wrap_opt(re, s, e)
+            s = map_get_i64(re, "fs")
+            e = map_get_i64(re, "fe")
+        } else if q == 123 {
+            if !_rx_parse_brace(re, pat, n) {
+                if !regex_ok(re) { return false }
+                break
+            }
+            let min_r = map_get_i64(re, "rxq_min")
+            let max_r = map_get_i64(re, "rxq_max")
+            let after_q = map_get_i64(re, "rxq_end")
+            if max_r == 0 {
+                let eps = _rx_new_state(re, 5, 0, -1, -1)
+                s = eps
+                e = eps
+            } else if max_r < 0 {
+                // {min_r,}
+                if min_r == 0 {
+                    _rx_wrap_star(re, s, e)
+                    s = map_get_i64(re, "fs")
+                    e = map_get_i64(re, "fe")
+                } else {
+                    var ri: i64 = 1
+                    while ri < min_r {
+                        map_set_i64(re, "p", atom_start)
+                        if !_rx_parse_atom(re, pat, atom_end) { return false }
+                        let cs = map_get_i64(re, "fs")
+                        let ce = map_get_i64(re, "fe")
+                        if ri == min_r - 1 {
+                            _rx_wrap_plus(re, cs, ce)
+                            _rx_set_o1(re, e, map_get_i64(re, "fs"))
+                            e = map_get_i64(re, "fe")
+                        } else {
+                            _rx_set_o1(re, e, cs)
+                            e = ce
+                        }
+                        ri = ri + 1
+                    }
+                    if min_r == 1 {
+                        _rx_wrap_plus(re, s, e)
+                        s = map_get_i64(re, "fs")
+                        e = map_get_i64(re, "fe")
+                    }
+                }
+            } else if min_r == 0 {
+                // {0,max_r}: wrap first atom as optional, chain max_r - 1 optional copies
+                _rx_wrap_opt(re, s, e)
+                s = map_get_i64(re, "fs")
+                e = map_get_i64(re, "fe")
+                var ri: i64 = 1
+                while ri < max_r {
+                    map_set_i64(re, "p", atom_start)
+                    if !_rx_parse_atom(re, pat, atom_end) { return false }
+                    _rx_wrap_opt(re, map_get_i64(re, "fs"), map_get_i64(re, "fe"))
+                    _rx_set_o1(re, e, map_get_i64(re, "fs"))
+                    e = map_get_i64(re, "fe")
+                    ri = ri + 1
+                }
+            } else {
+                // {min_r,max_r} with min_r >= 1
+                var ri: i64 = 1
+                while ri < min_r {
+                    map_set_i64(re, "p", atom_start)
+                    if !_rx_parse_atom(re, pat, atom_end) { return false }
+                    _rx_set_o1(re, e, map_get_i64(re, "fs"))
+                    e = map_get_i64(re, "fe")
+                    ri = ri + 1
+                }
+                var oi: i64 = min_r
+                while oi < max_r {
+                    map_set_i64(re, "p", atom_start)
+                    if !_rx_parse_atom(re, pat, atom_end) { return false }
+                    _rx_wrap_opt(re, map_get_i64(re, "fs"), map_get_i64(re, "fe"))
+                    _rx_set_o1(re, e, map_get_i64(re, "fs"))
+                    e = map_get_i64(re, "fe")
+                    oi = oi + 1
+                }
+            }
+            map_set_i64(re, "p", after_q)
         } else {
             break
         }
@@ -527,4 +667,32 @@ fn regex_replace(pat: str, text: str, repl: str) -> str {
         }
     }
     return out
+}
+
+fn regex_split(pat: str, text: str) -> [str] {
+    var parts: [str] = []
+    let re = regex_compile(pat)
+    if !regex_ok(re) {
+        push(parts, text)
+        return parts
+    }
+    let tlen = str_len(text)
+    var last: i64 = 0
+    var pos: i64 = 0
+    while pos <= tlen {
+        let e = _rx_match_from(re, text, pos, tlen)
+        if e >= 0 {
+            if e == pos {
+                pos = pos + 1
+            } else {
+                push(parts, str_sub(text, last, pos))
+                last = e
+                pos = e
+            }
+        } else {
+            pos = pos + 1
+        }
+    }
+    push(parts, str_sub(text, last, tlen))
+    return parts
 }

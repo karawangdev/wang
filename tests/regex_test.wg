@@ -44,6 +44,19 @@ fn main() -> i64 {
     f = f + chk("redos match", regex_full_match(pat_evil, txt_evil))
     f = f + chk("redos miss", !regex_full_match(pat_evil, "aaaaaaaaaaaaaaaaaaaaaaaa"))
 
+    // Bounded quantifiers {n}, {n,}, {n,m} & regex_split
+    f = f + chk("brace exact", regex_full_match("a{3}", "aaa") && !regex_full_match("a{3}", "aa") && !regex_full_match("a{3}", "aaaa"))
+    f = f + chk("brace min", regex_full_match("a{2,}", "aa") && regex_full_match("a{2,}", "aaaaa") && !regex_full_match("a{2,}", "a"))
+    f = f + chk("brace range", regex_full_match("a{2,4}", "aa") && regex_full_match("a{2,4}", "aaaa") && !regex_full_match("a{2,4}", "a") && !regex_full_match("a{2,4}", "aaaaa"))
+    f = f + chk("brace zero", regex_full_match("ab{0,2}c", "ac") && regex_full_match("ab{0,2}c", "abc") && regex_full_match("ab{0,2}c", "abbc") && !regex_full_match("ab{0,2}c", "abbbc"))
+    f = f + chk("brace sha256", regex_full_match("[0-9a-f]{64}", "45aad07d9825d9dd98e3a6d3a93bfb89e3b81a65cb6613493a0ac645c68c91fa") && !regex_full_match("[0-9a-f]{64}", "45aad07d"))
+    f = f + chk("brace group", regex_full_match("(ab|cd){2,3}", "abcdab") && !regex_full_match("(ab|cd){2,3}", "ab"))
+    f = f + chk("brace literal", regex_full_match("a\\{2\\}", "a{2}") && regex_full_match("a{foo}", "a{foo}"))
+    let bad5 = regex_compile("a{5,2}")
+    f = f + chk("bad brace", !regex_ok(bad5))
+    let sp = regex_split("[,;\\s]+", "one, two;three   four")
+    f = f + chk("split", len(sp) == 4 && sp[0] == "one" && sp[1] == "two" && sp[2] == "three" && sp[3] == "four")
+
     // Invalid patterns fail cleanly
     let bad1 = regex_compile("(abc")
     let bad2 = regex_compile("[abc")
