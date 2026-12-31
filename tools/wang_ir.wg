@@ -5347,18 +5347,29 @@ fn opt_arena_reset_fn(f: i64) -> void {
     let np = map_get_i64(f, "nparams")
     if np > nr { nr = np }
     var first_def: [i64] = []
+    var def_alloc: [i64] = []
     var pi: i64 = 0
     while pi < nr {
         if pi < np { push(first_def, -1) } else { push(first_def, -2) }
+        push(def_alloc, 0)
         pi = pi + 1
     }
     var i: i64 = 0
     while i < icnt {
-        if opt_writes_d(ops[i]) {
+        let dop = ops[i]
+        if opt_writes_d(dop) {
             let d = ds[i]
-            while d >= len(first_def) { push(first_def, -2) }
+            while d >= len(first_def) { push(first_def, -2); push(def_alloc, 0) }
             if first_def[d] == -2 {
                 first_def[d] = i
+            }
+            if dop == "STR_CAT" || dop == "CONST_STR" || (dop == "CALL" && is_alloc_reset_rt(f_s(f, i))) {
+                def_alloc[d] = 1
+            } else if dop == "COPY" {
+                let ca0 = f_a(f, i)
+                if ca0 >= 0 && ca0 < len(def_alloc) && def_alloc[ca0] == 1 {
+                    def_alloc[d] = 1
+                }
             }
         }
         i = i + 1
@@ -5406,12 +5417,16 @@ fn opt_arena_reset_fn(f: i64) -> void {
                 }
             } else if sop == "COPY" {
                 let cd = ds[s]
+                let ca = f_a(f, s)
                 var fd = s
                 if cd >= 0 && cd < fdl && first_def[cd] != -2 { fd = first_def[cd] }
                 if fd < hdr {
                     let cdk = i64_to_str(cd)
-                    // Outer variable assigned inside loop: only safe if scalar i64 (not str/arr)
-                    if map_get_or(f, "rstr_" + cdk, 0) == 1 || map_get_or(f, "rarr_" + cdk, 0) > 0 {
+                    // Outer variable assigned inside loop: only safe if scalar i64 (not str/arr or loop-allocated)
+                    var is_ptr = map_get_or(f, "rstr_" + cdk, 0) == 1 || map_get_or(f, "rarr_" + cdk, 0) > 0
+                    if cd >= 0 && cd < fdl && def_alloc[cd] == 1 { is_ptr = true }
+                    if ca >= 0 && ca < fdl && def_alloc[ca] == 1 { is_ptr = true }
+                    if is_ptr {
                         safe = 0
                         break
                     }

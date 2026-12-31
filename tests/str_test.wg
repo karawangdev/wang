@@ -1,0 +1,47 @@
+// tests/str_test.wg — Verification suite for std/str.wg (zero-syscall, all targets)
+import "../std/str.wg"
+
+fn main() {
+    assert(str_is_blank(""), "blank empty")
+    assert(str_is_blank(" \t\r\n "), "blank ws")
+    assert(!str_is_blank(" a "), "not blank")
+
+    assert(str_is_digit("0123456789"), "digit ok")
+    assert(!str_is_digit(""), "digit empty")
+    assert(!str_is_digit("12a"), "digit bad")
+
+    assert(str_is_alpha("WangDev"), "alpha ok")
+    assert(!str_is_alpha("Wang1"), "alpha bad")
+
+    assert(str_is_hex("deadBEEF09"), "hex ok")
+    assert(!str_is_hex("0x10"), "hex bad")
+
+    assert(str_strip_prefix("v0.1.169", "v") == "0.1.169", "strip prefix")
+    assert(str_strip_prefix("0.1.169", "v") == "0.1.169", "strip prefix miss")
+    assert(str_strip_suffix("main.wg", ".wg") == "main", "strip suffix")
+    assert(str_strip_suffix("main.rs", ".wg") == "main.rs", "strip suffix miss")
+
+    assert(str_pad_left("42", 5, "0") == "00042", "pad left")
+    assert(str_pad_left("123456", 4, "0") == "123456", "pad left wide")
+    assert(str_pad_right("hi", 5, ".") == "hi...", "pad right")
+    assert(str_pad_right("hi", 5, "ab") == "hiaba", "pad right multi")
+
+    assert(str_truncate("karawangdev", 8, "...") == "karaw...", "trunc")
+    assert(str_truncate("wang", 8, "...") == "wang", "trunc short")
+    assert(str_truncate("abcdef", 2, "...") == "..", "trunc tiny")
+
+    assert(str_count("abababa", "aba") == 2, "count non-overlap")
+    assert(str_count("hello", "") == 0, "count empty")
+    assert(str_reverse("wang") == "gnaw", "reverse")
+    assert(str_reverse("") == "", "reverse empty")
+
+    let ls = str_lines("a\r\nb\nc\n")
+    assert(len(ls) == 3, "lines len")
+    assert(ls[0] == "a" && ls[1] == "b" && ls[2] == "c", "lines vals")
+
+    let ws = str_words("  halo\t\tdunia\n  wang  ")
+    assert(len(ws) == 3, "words len")
+    assert(ws[0] == "halo" && ws[1] == "dunia" && ws[2] == "wang", "words vals")
+
+    print("STR_TEST_ALL_PASS")
+}

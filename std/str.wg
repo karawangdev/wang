@@ -1,0 +1,163 @@
+// std/str.wg — Pure-Wang zero-syscall string ergonomics (all 8 targets incl. WASM/WASI).
+
+fn _ws_byte(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn str_is_blank(s: str) -> bool {
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        if !_ws_byte(str_byte(s, i)) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn str_is_digit(s: str) -> bool {
+    let n = str_len(s)
+    if n == 0 { return false }
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c < 48 || c > 57 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn str_is_alpha(s: str) -> bool {
+    let n = str_len(s)
+    if n == 0 { return false }
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !ok { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn str_is_hex(s: str) -> bool {
+    let n = str_len(s)
+    if n == 0 { return false }
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+        if !ok { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn str_strip_prefix(s: str, pfx: str) -> str {
+    let pl = str_len(pfx)
+    if pl == 0 || !str_starts_with(s, pfx) { return s }
+    return str_sub(s, pl, str_len(s))
+}
+
+fn str_strip_suffix(s: str, sfx: str) -> str {
+    let sl = str_len(sfx)
+    if sl == 0 || !str_ends_with(s, sfx) { return s }
+    return str_sub(s, 0, str_len(s) - sl)
+}
+
+fn str_pad_left(s: str, width: i64, pad: str) -> str {
+    let sl = str_len(s)
+    if sl >= width || str_len(pad) == 0 { return s }
+    let need = width - sl
+    var p = ""
+    while str_len(p) < need {
+        p = p + pad
+    }
+    if str_len(p) > need { p = str_sub(p, 0, need) }
+    return p + s
+}
+
+fn str_pad_right(s: str, width: i64, pad: str) -> str {
+    let sl = str_len(s)
+    if sl >= width || str_len(pad) == 0 { return s }
+    let need = width - sl
+    var p = ""
+    while str_len(p) < need {
+        p = p + pad
+    }
+    if str_len(p) > need { p = str_sub(p, 0, need) }
+    return s + p
+}
+
+fn str_truncate(s: str, max_len: i64, ellipsis: str) -> str {
+    let sl = str_len(s)
+    if max_len <= 0 { return "" }
+    if sl <= max_len { return s }
+    let el = str_len(ellipsis)
+    if el >= max_len { return str_sub(ellipsis, 0, max_len) }
+    return str_sub(s, 0, max_len - el) + ellipsis
+}
+
+fn str_count(s: str, needle: str) -> i64 {
+    let nl = str_len(needle)
+    let sl = str_len(s)
+    if nl == 0 || nl > sl { return 0 }
+    var cnt: i64 = 0
+    var i: i64 = 0
+    while i + nl <= sl {
+        if str_sub(s, i, i + nl) == needle {
+            cnt = cnt + 1
+            i = i + nl
+        } else {
+            i = i + 1
+        }
+    }
+    return cnt
+}
+
+fn str_reverse(s: str) -> str {
+    let n = str_len(s)
+    var out = ""
+    var i = n - 1
+    while i >= 0 {
+        out = out + str_sub(s, i, i + 1)
+        i = i - 1
+    }
+    return out
+}
+
+fn str_lines(s: str) -> [str] {
+    var out: [str] = []
+    let n = str_len(s)
+    if n == 0 { return out }
+    var st: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        if str_byte(s, i) == 10 {
+            var en = i
+            if en > st && str_byte(s, en - 1) == 13 { en = en - 1 }
+            push(out, str_sub(s, st, en))
+            st = i + 1
+        }
+        i = i + 1
+    }
+    if st < n {
+        var en = n
+        if en > st && str_byte(s, en - 1) == 13 { en = en - 1 }
+        push(out, str_sub(s, st, en))
+    }
+    return out
+}
+
+fn str_words(s: str) -> [str] {
+    var out: [str] = []
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        while i < n && _ws_byte(str_byte(s, i)) { i = i + 1 }
+        if i >= n { break }
+        let st = i
+        while i < n && !_ws_byte(str_byte(s, i)) { i = i + 1 }
+        push(out, str_sub(s, st, i))
+    }
+    return out
+}

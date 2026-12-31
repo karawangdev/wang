@@ -43,6 +43,7 @@ run_one poll_test "POLL_TEST_ALL_PASS"
 run_one rand_test "RAND_TEST_ALL_PASS"
 run_one regex_test "REGEX_TEST_ALL_PASS"
 run_one sha256_test "SHA256_TEST_ALL_PASS"
+run_one str_test "STR_TEST_ALL_PASS"
 run_one template_log_test "TEMPLATE_LOG_TEST_ALL_PASS"
 run_one util_test "UTIL_TEST_ALL_PASS"
 run_one uuid_semver_test "UUID_SEMVER_TEST_ALL_PASS"
@@ -83,4 +84,4 @@ finally:
 PYEOF
 echo "[PASS] http_test"
 
-echo "STD_ALL_PASS (25/25 offline suites)"
+echo "STD_ALL_PASS (26/26 offline suites)"
