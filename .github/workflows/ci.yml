@@ -128,6 +128,8 @@ jobs:
           test "$(run_wasm /tmp/str.wasm | tr '\n' ',')" = "STR_TEST_ALL_PASS," || { echo "FAIL wasm str_test" >&2; exit 1; }
           /tmp/wang_ir tests/table_test.wg --target=wasm -o /tmp/table.wasm >/dev/null
           test "$(run_wasm /tmp/table.wasm | tr '\n' ',')" = "TABLE_TEST_ALL_PASS," || { echo "FAIL wasm table_test" >&2; exit 1; }
+          /tmp/wang_ir tests/stats_test.wg --target=wasm -o /tmp/stats.wasm >/dev/null
+          test "$(run_wasm /tmp/stats.wasm | tr '\n' ',')" = "STATS_TEST_ALL_PASS," || { echo "FAIL wasm stats_test" >&2; exit 1; }
           cat <<'EOF' > /tmp/jp_wasm.wg
           fn main() -> i64 {
               let d = jparse("{\"a\":1,\"a\":9,\"arr\":[{\"k\":\"ok\",\"n\":-42}]}")

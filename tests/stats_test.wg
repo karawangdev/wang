@@ -1,0 +1,36 @@
+// tests/stats_test.wg — Verification suite for std/stats.wg (all targets)
+import "../std/stats.wg"
+
+fn _approx(a: f64, b: f64, eps: f64) -> bool {
+    return abs_f64(a - b) <= eps
+}
+
+fn main() {
+    let xs = [40, 10, 50, 20, 30]
+    assert(stats_sum_i64(xs) == 150, "sum i64")
+    assert(stats_min_i64(xs) == 10, "min i64")
+    assert(stats_max_i64(xs) == 50, "max i64")
+    assert(stats_percentile_i64(xs, 0) == 10, "p0")
+    assert(stats_percentile_i64(xs, 50) == 30, "p50")
+    assert(stats_percentile_i64(xs, 100) == 50, "p100")
+    // Verify input array was not mutated
+    assert(xs[0] == 40 && xs[1] == 10, "no mutate")
+
+    var empty_i: [i64] = []
+    assert(stats_sum_i64(empty_i) == 0, "empty sum")
+    assert(stats_min_i64(empty_i) == 0, "empty min")
+    assert(stats_max_i64(empty_i) == 0, "empty max")
+    assert(stats_percentile_i64(empty_i, 50) == 0, "empty pct")
+
+    var fs: [f64] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    assert(_approx(stats_sum_f64(fs), 40.0, 0.0001), "sum f64")
+    assert(_approx(stats_mean_f64(fs), 5.0, 0.0001), "mean f64")
+    assert(_approx(stats_variance_f64(fs), 4.0, 0.0001), "var f64")
+    assert(_approx(stats_stddev_f64(fs), 2.0, 0.0001), "stddev f64")
+
+    var empty_f: [f64] = []
+    assert(stats_mean_f64(empty_f) == 0.0, "empty mean")
+    assert(stats_stddev_f64(empty_f) == 0.0, "empty stddev")
+
+    print("STATS_TEST_ALL_PASS")
+}

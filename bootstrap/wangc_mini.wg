@@ -112,6 +112,7 @@ fn c_ty(t: str) -> str {
     if t == "bool" { return "bool" }
     if t == "void" || t == "" { return "void" }
     if t == "[i64]" || t == "[bool]" { return "WgVecI64" }
+    if t == "[f64]" { return "WgVecF64" }
     if t == "[str]" { return "WgVecStr" }
     if str_starts_with(t, "fn:") {
         let ar_s = str_sub(t, 3, str_len(t))
@@ -2116,6 +2117,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var outline_items: [str] = []
 
     var u_vec_i64 = false
+    var u_vec_f64 = false
     var u_vec_str = false
     var u_str_cat = false
     var u_str_sub = false
@@ -2209,6 +2211,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     p = p + 1
                 }
                 if fty == "[i64]" { u_vec_i64 = true }
+                if fty == "[f64]" { u_vec_f64 = true }
                 if fty == "[str]" { u_vec_str = true }
                 push(cflds, c_ty(fty) + " " + fn_ + ";")
                 push(oflds, fn_ + ": " + fty)
@@ -2435,6 +2438,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                 }
                 if pt == "[i64]" { u_vec_i64 = true }
+                if pt == "[f64]" { u_vec_f64 = true }
                 if pt == "[str]" { u_vec_str = true }
                 push(cparams, c_param_decl(pt, pn))
                 push(oparams, pn + ": " + pt)
@@ -2995,7 +2999,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             vty = "[i64]"
                         } else if nt_ == "pop" && p + 3 < nt {
                             let pop_arr_ty = lookup_str_map(sym_names, sym_tys, tk_text[p + 3], "[i64]")
-                            if pop_arr_ty == "[str]" { vty = "str" } else { vty = "i64" }
+                            if pop_arr_ty == "[str]" { vty = "str" }
+                            else if pop_arr_ty == "[f64]" { vty = "f64" }
+                            else { vty = "i64" }
                         } else {
                             vty = lookup_str_map(fn_names, fn_rets, nt_, "i64")
                         }
@@ -3094,6 +3100,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     }
                 }
                 if vty == "[i64]" || vty == "[bool]" { u_vec_i64 = true }
+                if vty == "[f64]" { u_vec_f64 = true }
                 if vty == "[str]" { u_vec_str = true }
                 push(sym_names, vn)
                 push(sym_tys, vty)
@@ -3662,7 +3669,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
 
             // Non-empty array literal [e1, e2, ...] in let/var declaration
-            if tt == "[" && p > 0 && tk_text[p - 1] == "=" && stmt_is_decl && stmt_lhs != "" && (stmt_ty == "[i64]" || stmt_ty == "[bool]" || stmt_ty == "[str]") {
+            if tt == "[" && p > 0 && tk_text[p - 1] == "=" && stmt_is_decl && stmt_lhs != "" && (stmt_ty == "[i64]" || stmt_ty == "[bool]" || stmt_ty == "[f64]" || stmt_ty == "[str]") {
                 let arr_lhs = stmt_lhs
                 let arr_ty_l = stmt_ty
                 stmt_is_decl = false
@@ -3670,6 +3677,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 stmt_ty = ""
                 var push_fn = "wg_vec_i64_push"
                 if arr_ty_l == "[str]" { push_fn = "wg_vec_str_push"; u_vec_str = true }
+                else if arr_ty_l == "[f64]" { push_fn = "wg_vec_f64_push"; u_vec_f64 = true }
                 else { u_vec_i64 = true }
                 push(buf, "{0}")
                 push(buf_ty, "n")
@@ -3874,6 +3882,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     if arr_ty == "[str]" {
                         u_vec_str = true
                         push(buf, "wg_vec_str_push(&wg_v_" + arr_name)
+                    } else if arr_ty == "[f64]" {
+                        u_vec_f64 = true
+                        push(buf, "wg_vec_f64_push(&wg_v_" + arr_name)
                     } else if arr_ty == "[i64]" || arr_ty == "[bool]" {
                         u_vec_i64 = true
                         push(buf, "wg_vec_i64_push(&wg_v_" + arr_name)
@@ -3897,6 +3908,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         u_vec_str = true
                         push(buf, "wg_vec_str_pop(&wg_v_" + pa_n + ")")
                         push(buf_ty, "s")
+                    } else if pa_ty == "[f64]" {
+                        u_vec_f64 = true
+                        push(buf, "wg_vec_f64_pop(&wg_v_" + pa_n + ")")
+                        push(buf_ty, "n")
                     } else {
                         u_vec_i64 = true
                         push(buf, "wg_vec_i64_pop(&wg_v_" + pa_n + ")")
@@ -4406,6 +4421,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecI64 wg_vec_i64_slice(WgVecI64 v, long long s, long long e) { WgVecI64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_i64_push(&o, v.data[i]); return o; }")
         push(out, "WG_INLINE long long wg_vec_i64_pop(WgVecI64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0; }")
+    }
+    if u_vec_f64 {
+        push(out, "typedef struct { double *data; long long len; long long cap; } WgVecF64;")
+        push(out, "WG_INLINE void wg_vec_f64_push(WgVecF64 *v, double x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; double *nd = (double *)wg_alloc((size_t)nc * sizeof(double)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(double)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
+        push(out, "WG_INLINE WgVecF64 wg_vec_f64_slice(WgVecF64 v, long long s, long long e) { WgVecF64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_f64_push(&o, v.data[i]); return o; }")
+        push(out, "WG_INLINE double wg_vec_f64_pop(WgVecF64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0.0; }")
     }
     if u_vec_str {
         push(out, "typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;")
@@ -5591,7 +5612,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.168 (pure-Wang self-hosted)")
+        print("wangc 0.1.171 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

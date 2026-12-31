@@ -1,0 +1,117 @@
+// std/stats.wg — Pure-Wang zero-syscall descriptive statistics (reuses std/math.wg).
+import "./math.wg"
+
+fn stats_sum_i64(xs: [i64]) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < len(xs) {
+        acc = acc + xs[i]
+        i = i + 1
+    }
+    return acc
+}
+
+fn stats_min_i64(xs: [i64]) -> i64 {
+    if len(xs) == 0 { return 0 }
+    var m = xs[0]
+    var i: i64 = 1
+    while i < len(xs) {
+        if xs[i] < m { m = xs[i] }
+        i = i + 1
+    }
+    return m
+}
+
+fn stats_max_i64(xs: [i64]) -> i64 {
+    if len(xs) == 0 { return 0 }
+    var m = xs[0]
+    var i: i64 = 1
+    while i < len(xs) {
+        if xs[i] > m { m = xs[i] }
+        i = i + 1
+    }
+    return m
+}
+
+fn stats_sum_f64(xs: [f64]) -> f64 {
+    var acc: f64 = 0.0
+    var i: i64 = 0
+    while i < len(xs) {
+        acc = acc + xs[i]
+        i = i + 1
+    }
+    return acc
+}
+
+fn _stats_i64_to_f64(n: i64) -> f64 {
+    if n == 0 { return 0.0 }
+    var neg = false
+    var k = n
+    if k < 0 { neg = true; k = 0 - k }
+    var acc: f64 = 0.0
+    var bit: f64 = 1.0
+    while k > 0 {
+        if (k % 2) != 0 { acc = acc + bit }
+        bit = bit + bit
+        k = k / 2
+    }
+    if neg { return 0.0 - acc }
+    return acc
+}
+
+fn stats_mean_f64(xs: [f64]) -> f64 {
+    let n = len(xs)
+    if n == 0 { return 0.0 }
+    return stats_sum_f64(xs) / _stats_i64_to_f64(n)
+}
+
+fn stats_variance_f64(xs: [f64]) -> f64 {
+    let n = len(xs)
+    if n == 0 { return 0.0 }
+    let mu = stats_mean_f64(xs)
+    var acc: f64 = 0.0
+    var i: i64 = 0
+    while i < n {
+        let d = xs[i] - mu
+        acc = acc + d * d
+        i = i + 1
+    }
+    return acc / _stats_i64_to_f64(n)
+}
+
+fn stats_stddev_f64(xs: [f64]) -> f64 {
+    return sqrt_f64(stats_variance_f64(xs))
+}
+
+fn _stats_copy_sort_i64(xs: [i64]) -> [i64] {
+    var out: [i64] = []
+    var i: i64 = 0
+    while i < len(xs) {
+        push(out, xs[i])
+        i = i + 1
+    }
+    var a: i64 = 1
+    while a < len(out) {
+        let key = out[a]
+        var b = a - 1
+        while b >= 0 && out[b] > key {
+            out[b + 1] = out[b]
+            b = b - 1
+        }
+        out[b + 1] = key
+        a = a + 1
+    }
+    return out
+}
+
+// Nearest-rank percentile p in [0, 100] without mutating input.
+fn stats_percentile_i64(xs: [i64], p: i64) -> i64 {
+    let n = len(xs)
+    if n == 0 { return 0 }
+    let sorted = _stats_copy_sort_i64(xs)
+    var pp = p
+    if pp <= 0 { return sorted[0] }
+    if pp >= 100 { return sorted[n - 1] }
+    let idx = ((pp * (n - 1)) + 50) / 100
+    return sorted[idx]
+}
