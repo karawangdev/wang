@@ -4008,6 +4008,10 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
 
     if cmd == "check" {
+        if arg_has("--effects") {
+            run_effects_report(tk_kind, tk_text, nt, src_p, json_mode)
+            return
+        }
         if json_mode {
             print("{\"ok\":true,\"file\":" + json_quote(src_p) + ",\"errors\":[]}")
         }
@@ -5002,6 +5006,124 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     }
 }
 
+fn eff_bit_for(nm: str) -> i64 {
+    if str_starts_with(nm, "fs_") || nm == "jparse_file" || str_starts_with(nm, "wgrep_") { return 1 }
+    if str_starts_with(nm, "net_tls_") { return 4 }
+    if str_starts_with(nm, "net_tcp_") || str_starts_with(nm, "net_udp_") || str_starts_with(nm, "net_poll_") || str_starts_with(nm, "net_ev_") || str_starts_with(nm, "http_") { return 2 }
+    if str_starts_with(nm, "proc_") || str_starts_with(nm, "pty_") || nm == "sleep_ms" { return 8 }
+    if nm == "env_get" || nm == "args_count" || nm == "arg" || nm == "arg_has" || nm == "arg_val" || nm == "args_pos" { return 16 }
+    if str_starts_with(nm, "sqlite_") { return 32 }
+    if nm == "print" || nm == "print_num" || nm == "eprint" || nm == "input" || nm == "input_chat" || nm == "read_key" || nm == "read_all_stdin" || str_starts_with(nm, "stdin_") || str_starts_with(nm, "stdout_") { return 64 }
+    if str_starts_with(nm, "time_") { return 128 }
+    return 0
+}
+
+fn eff_list_str(mask: i64, json_arr: bool) -> str {
+    var parts: [str] = []
+    if (mask & 1) != 0 { push(parts, "Fs") }
+    if (mask & 2) != 0 { push(parts, "Net") }
+    if (mask & 4) != 0 { push(parts, "Tls") }
+    if (mask & 8) != 0 { push(parts, "Proc") }
+    if (mask & 16) != 0 { push(parts, "Env") }
+    if (mask & 32) != 0 { push(parts, "Sqlite") }
+    if (mask & 64) != 0 { push(parts, "Stdio") }
+    if (mask & 128) != 0 { push(parts, "Time") }
+    if json_arr {
+        var jp: [str] = []
+        var i: i64 = 0
+        while i < len(parts) {
+            push(jp, json_quote(parts[i]))
+            i = i + 1
+        }
+        return "[" + str_join(jp, ",") + "]"
+    }
+    if len(parts) == 0 { return "pure" }
+    return str_join(parts, ",")
+}
+
+fn run_effects_report(tk_kind: [i64], tk_text: [str], nt: i64, src_p: str, json_mode: bool) -> void {
+    var fns: [str] = []
+    var fbits: [i64] = []
+    var c_from: [i64] = []
+    var c_to: [str] = []
+    var p: i64 = 0
+    while p < nt {
+        if tk_kind[p] == 1 && tk_text[p] == "fn" && p + 1 < nt && tk_kind[p + 1] == 15 {
+            let fnm = tk_text[p + 1]
+            var q = p + 2
+            while q < nt && tk_text[q] != "{" && tk_text[q] != ";" { q = q + 1 }
+            if q < nt && tk_text[q] == "{" {
+                let fi = len(fns)
+                push(fns, fnm)
+                var mask: i64 = 0
+                var depth: i64 = 1
+                var r = q + 1
+                while r < nt && depth > 0 {
+                    let tx = tk_text[r]
+                    if tx == "{" { depth = depth + 1 }
+                    else if tx == "}" { depth = depth - 1 }
+                    else if tk_kind[r] == 15 && r + 1 < nt && tk_text[r + 1] == "(" {
+                        let b = eff_bit_for(tx)
+                        if b != 0 {
+                            mask = mask | b
+                        } else if tx != "if" && tx != "while" && tx != "for" && tx != "match" && tx != "return" {
+                            push(c_from, fi)
+                            push(c_to, tx)
+                        }
+                    }
+                    r = r + 1
+                }
+                push(fbits, mask)
+                p = r
+                continue
+            }
+        }
+        p = p + 1
+    }
+    // Fixed-point transitive propagation across user-function call graph
+    var changed = true
+    var guard: i64 = 0
+    while changed && guard < 64 {
+        changed = false
+        guard = guard + 1
+        var ci: i64 = 0
+        while ci < len(c_from) {
+            let src_i = c_from[ci]
+            let tgt_nm = c_to[ci]
+            var ti: i64 = 0
+            while ti < len(fns) {
+                if fns[ti] == tgt_nm {
+                    let nb = fbits[src_i] | fbits[ti]
+                    if nb != fbits[src_i] {
+                        fbits[src_i] = nb
+                        changed = true
+                    }
+                    break
+                }
+                ti = ti + 1
+            }
+            ci = ci + 1
+        }
+    }
+    if json_mode {
+        var rows: [str] = []
+        var fi: i64 = 0
+        while fi < len(fns) {
+            var is_pure = "false"
+            if fbits[fi] == 0 { is_pure = "true" }
+            push(rows, "{\"name\":" + json_quote(fns[fi]) + ",\"pure\":" + is_pure + ",\"effects\":" + eff_list_str(fbits[fi], true) + "}")
+            fi = fi + 1
+        }
+        print("{\"ok\":true,\"file\":" + json_quote(src_p) + ",\"functions\":[" + str_join(rows, ",") + "]}")
+    } else {
+        var fi: i64 = 0
+        while fi < len(fns) {
+            print(fns[fi] + "\t" + eff_list_str(fbits[fi], false))
+            fi = fi + 1
+        }
+    }
+}
+
 fn fmt_source(src: str) -> str {
     var out: [str] = []
     let n = str_len(src)
@@ -5078,7 +5200,7 @@ fn fmt_source(src: str) -> str {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.133 (pure-Wang self-hosted)")
+        print("wangc 0.1.134 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
