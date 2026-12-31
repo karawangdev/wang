@@ -1,15 +1,22 @@
-// tools/wang_pkg.wg — Minimal offline-first package & dependency manager for Wang (.wg).
-// Supports wang.toml [dependencies] (local path deps + pinned git URL#tag deps) and
-// fail-closed SHA-256 wang.lock verification. Compatible with krwg-tap.
+// tools/wang_pkg.wg — Pure-Wang offline-first package & dependency manager v2.
+// Reuses std/sha256.wg, std/toml.wg, and std/semver.wg.
+// Supports wang.toml [package] & [dependencies] (local path + pinned git URL#tag + optional version range),
+// fail-closed SHA-256 wang.lock verification, transitive dependency tree, update, and remove.
 //
 // Usage:
 //   wang_pkg init [dir]
-//   wang_pkg add <name> <path | git_url#tag>
+//   wang_pkg add <name> <path|git_url#tag> [dir] [--req <range>]
+//   wang_pkg remove <name> [dir]
 //   wang_pkg install [dir]
+//   wang_pkg update <name> [dir]
 //   wang_pkg verify [dir]
 //   wang_pkg list [dir]
+//   wang_pkg tree [dir]
+//   wang_pkg check <version> <range>
 
 import "../std/sha256.wg"
+import "../std/toml.wg"
+import "../std/semver.wg"
 
 fn _pkg_sha256_dir(dir: str) -> str {
     let all = fs_find_files(dir)
@@ -41,15 +48,6 @@ fn _pkg_sha256_dir(dir: str) -> str {
     return sha256_hex(acc)
 }
 
-fn _pkg_trim_quotes(s: str) -> str {
-    let t = str_trim(s)
-    let n = str_len(t)
-    if n >= 2 && str_byte(t, 0) == 34 && str_byte(t, n - 1) == 34 {
-        return str_sub(t, 1, n - 1)
-    }
-    return t
-}
-
 fn _pkg_parse_field(rhs: str, field: str) -> str {
     let key = field + " ="
     var pos = str_index_of(rhs, key)
@@ -68,6 +66,27 @@ fn _pkg_parse_field(rhs: str, field: str) -> str {
     return str_sub(rest, 1, i)
 }
 
+fn _pkg_dep_version(src_dir: str) -> str {
+    let tp = src_dir + "/wang.toml"
+    if !fs_exists(tp) { return "" }
+    let doc = toml_parse(fs_read(tp))
+    return toml_get_str(doc, "package.version", "")
+}
+
+fn _pkg_check_req(name: str, src_dir: str, req: str) -> bool {
+    if str_len(req) == 0 { return true }
+    let ver = _pkg_dep_version(src_dir)
+    if str_len(ver) == 0 {
+        eprint("wang_pkg: dep '" + name + "' requires version " + req + " but has no [package] version in wang.toml")
+        return false
+    }
+    if !semver_satisfies(ver, req) {
+        eprint("wang_pkg: SEMVER MISMATCH for '" + name + "': version " + ver + " does not satisfy " + req)
+        return false
+    }
+    return true
+}
+
 fn _pkg_read_lock(dir: str) -> i64 {
     let lp = dir + "/wang.lock"
     let m = map_new()
@@ -81,6 +100,9 @@ fn _pkg_read_lock(dir: str) -> i64 {
         if len(parts) >= 3 {
             map_set_str(m, "h:" + parts[0], parts[1])
             map_set_str(m, "s:" + parts[0], parts[2])
+            if len(parts) >= 4 {
+                map_set_str(m, "v:" + parts[0], parts[3])
+            }
         }
         i = i + 1
     }
@@ -97,7 +119,12 @@ fn _pkg_write_lock(dir: str, lock: i64) -> bool {
             let name = str_sub(k, 2, str_len(k))
             let h = map_get_str(lock, "h:" + name)
             let s = map_get_str(lock, "s:" + name)
-            out = out + name + "\t" + h + "\t" + s + "\n"
+            let v = map_get_str(lock, "v:" + name)
+            if str_len(v) > 0 {
+                out = out + name + "\t" + h + "\t" + s + "\t" + v + "\n"
+            } else {
+                out = out + name + "\t" + h + "\t" + s + "\n"
+            }
         }
         i = i + 1
     }
@@ -143,7 +170,7 @@ fn _pkg_resolve_git(spec: str, name: str) -> str {
 fn _pkg_ensure_toml(dir: str) -> void {
     let tp = dir + "/wang.toml"
     if !fs_exists(tp) {
-        let _w = fs_write(tp, "[package]\nname = \"app\"\nentry = \"src/main.wg\"\n\n[dependencies]\n")
+        let _w = fs_write(tp, "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"src/main.wg\"\n\n[dependencies]\n")
         return
     }
     let raw = fs_read(tp)
@@ -152,65 +179,11 @@ fn _pkg_ensure_toml(dir: str) -> void {
     }
 }
 
-fn cmd_init(dir: str) -> i64 {
-    let _mk = proc_run("mkdir -p " + shell_quote(dir + "/.wang/deps"))
-    _pkg_ensure_toml(dir)
-    if !fs_exists(dir + "/wang.lock") {
-        let lock = map_new()
-        let _w = _pkg_write_lock(dir, lock)
-    }
-    print("Initialized wang.toml & wang.lock in " + dir)
-    return 0
-}
-
-fn cmd_add(dir: str, name: str, spec: str) -> i64 {
-    _pkg_ensure_toml(dir)
-    var src_dir = spec
-    var entry = ""
-    if str_starts_with(spec, "http://") || str_starts_with(spec, "https://") || str_starts_with(spec, "git@") {
-        src_dir = _pkg_resolve_git(spec, name)
-        if str_len(src_dir) == 0 { return 1 }
-        entry = name + " = { git = \"" + spec + "\" }"
-    } else {
-        if !fs_exists(src_dir) {
-            eprint("wang_pkg: dependency path not found: " + src_dir)
-            return 1
-        }
-        entry = name + " = { path = \"" + spec + "\" }"
-    }
-    let hash = _pkg_sha256_dir(src_dir)
-    if str_len(hash) != 64 {
-        eprint("wang_pkg: failed to hash dependency: " + src_dir)
-        return 1
-    }
-    let dst = dir + "/.wang/deps/" + name
-    if !_pkg_copy_dir(src_dir, dst) {
-        eprint("wang_pkg: failed to install " + name)
-        return 1
-    }
-    let tp = dir + "/wang.toml"
-    let raw = fs_read(tp)
-    if !str_contains(raw, "\n" + name + " =") {
-        let _w = fs_write(tp, raw + entry + "\n")
-    }
-    let lock = _pkg_read_lock(dir)
-    map_set_str(lock, "h:" + name, hash)
-    map_set_str(lock, "s:" + name, spec)
-    let _wl = _pkg_write_lock(dir, lock)
-    print("Added " + name + " (sha256:" + str_sub(hash, 0, 12) + "...) -> .wang/deps/" + name)
-    return 0
-}
-
-fn cmd_install(dir: str) -> i64 {
-    let tp = dir + "/wang.toml"
-    if !fs_exists(tp) {
-        eprint("wang_pkg: wang.toml not found in " + dir)
-        return 1
-    }
-    let lock = _pkg_read_lock(dir)
+fn _pkg_parse_deps(tp: str) -> [str] {
+    var out: [str] = []
+    if !fs_exists(tp) { return out }
     let lines = fs_read_lines(tp)
     var in_deps = false
-    var installed: i64 = 0
     var i: i64 = 0
     while i < len(lines) {
         let ln = str_trim(lines[i])
@@ -227,43 +200,207 @@ fn cmd_install(dir: str) -> i64 {
                 let rhs = str_trim(str_sub(ln, eq + 1, str_len(ln)))
                 let lp = _pkg_parse_field(rhs, "path")
                 let gp = _pkg_parse_field(rhs, "git")
-                var src_dir = ""
-                var spec = ""
+                let req = _pkg_parse_field(rhs, "version")
                 if str_len(lp) > 0 {
-                    src_dir = lp
-                    spec = lp
+                    push(out, name + "\tpath\t" + lp + "\t" + req)
                 } else if str_len(gp) > 0 {
-                    src_dir = _pkg_resolve_git(gp, name)
-                    spec = gp
+                    push(out, name + "\tgit\t" + gp + "\t" + req)
                 }
-                if str_len(src_dir) == 0 || !fs_exists(src_dir) {
-                    eprint("wang_pkg: missing dependency '" + name + "' (" + spec + ")")
-                    return 1
-                }
-                let hash = _pkg_sha256_dir(src_dir)
-                if map_has(lock, "h:" + name) {
-                    let want = map_get_str(lock, "h:" + name)
-                    if hash != want {
-                        eprint("wang_pkg: SHA-256 MISMATCH for '" + name + "' (expected " + want + ", got " + hash + ")")
-                        return 1
-                    }
-                } else {
-                    map_set_str(lock, "h:" + name, hash)
-                    map_set_str(lock, "s:" + name, spec)
-                }
-                let dst = dir + "/.wang/deps/" + name
-                if !_pkg_copy_dir(src_dir, dst) {
-                    eprint("wang_pkg: copy failed for " + name)
-                    return 1
-                }
-                installed = installed + 1
             }
         }
         i = i + 1
     }
-    let _wl = _pkg_write_lock(dir, lock)
-    print("Installed " + i64_to_str(installed) + " package(s) cleanly (SHA-256 verified)")
+    return out
+}
+
+fn cmd_init(dir: str) -> i64 {
+    let _mk = proc_run("mkdir -p " + shell_quote(dir + "/.wang/deps"))
+    _pkg_ensure_toml(dir)
+    if !fs_exists(dir + "/wang.lock") {
+        let lock = map_new()
+        let _w = _pkg_write_lock(dir, lock)
+    }
+    print("Initialized wang.toml & wang.lock in " + dir)
     return 0
+}
+
+fn cmd_add(dir: str, name: str, spec: str, req: str) -> i64 {
+    _pkg_ensure_toml(dir)
+    var src_dir = spec
+    var entry = ""
+    if str_starts_with(spec, "http://") || str_starts_with(spec, "https://") || str_starts_with(spec, "git@") {
+        src_dir = _pkg_resolve_git(spec, name)
+        if str_len(src_dir) == 0 { return 1 }
+        entry = name + " = { git = \"" + spec + "\""
+    } else {
+        if !fs_exists(src_dir) {
+            eprint("wang_pkg: dependency path not found: " + src_dir)
+            return 1
+        }
+        entry = name + " = { path = \"" + spec + "\""
+    }
+    if !_pkg_check_req(name, src_dir, req) { return 1 }
+    if str_len(req) > 0 {
+        entry = entry + ", version = \"" + req + "\" }"
+    } else {
+        entry = entry + " }"
+    }
+    let hash = _pkg_sha256_dir(src_dir)
+    if str_len(hash) != 64 {
+        eprint("wang_pkg: failed to hash dependency: " + src_dir)
+        return 1
+    }
+    let dst = dir + "/.wang/deps/" + name
+    if !_pkg_copy_dir(src_dir, dst) {
+        eprint("wang_pkg: failed to install " + name)
+        return 1
+    }
+    let tp = dir + "/wang.toml"
+    let raw = fs_read(tp)
+    if !str_contains(raw, "\n" + name + " =") {
+        let _w = fs_write(tp, raw + entry + "\n")
+    }
+    let ver = _pkg_dep_version(src_dir)
+    let lock = _pkg_read_lock(dir)
+    map_set_str(lock, "h:" + name, hash)
+    map_set_str(lock, "s:" + name, spec)
+    if str_len(ver) > 0 { map_set_str(lock, "v:" + name, ver) }
+    let _wl = _pkg_write_lock(dir, lock)
+    var vtag = ""
+    if str_len(ver) > 0 { vtag = "@" + ver }
+    print("Added " + name + vtag + " (sha256:" + str_sub(hash, 0, 12) + "...) -> .wang/deps/" + name)
+    return 0
+}
+
+fn cmd_remove(dir: str, name: str) -> i64 {
+    let tp = dir + "/wang.toml"
+    if !fs_exists(tp) {
+        eprint("wang_pkg: wang.toml not found in " + dir)
+        return 1
+    }
+    let lines = fs_read_lines(tp)
+    var kept: [str] = []
+    var in_deps = false
+    var removed = false
+    var i: i64 = 0
+    while i < len(lines) {
+        let ln = str_trim(lines[i])
+        if str_byte(ln, 0) == 91 {
+            in_deps = (ln == "[dependencies]")
+        }
+        if in_deps && (str_starts_with(ln, name + " =") || str_starts_with(ln, name + "=")) {
+            removed = true
+            i = i + 1
+            continue
+        }
+        push(kept, lines[i])
+        i = i + 1
+    }
+    let _w = fs_write(tp, str_join(kept, "\n") + "\n")
+    let old_lock = _pkg_read_lock(dir)
+    let lock = map_new()
+    let lkeys = map_keys(old_lock)
+    var li: i64 = 0
+    while li < len(lkeys) {
+        let lk = lkeys[li]
+        if lk != "h:" + name && lk != "s:" + name && lk != "v:" + name {
+            map_set_str(lock, lk, map_get_str(old_lock, lk))
+        }
+        li = li + 1
+    }
+    let _wl = _pkg_write_lock(dir, lock)
+    let _rm = proc_run("rm -rf " + shell_quote(dir + "/.wang/deps/" + name))
+    if !removed {
+        eprint("wang_pkg: dependency '" + name + "' not found in wang.toml")
+        return 1
+    }
+    print("Removed " + name)
+    return 0
+}
+
+fn cmd_install(dir: str) -> i64 {
+    let tp = dir + "/wang.toml"
+    if !fs_exists(tp) {
+        eprint("wang_pkg: wang.toml not found in " + dir)
+        return 1
+    }
+    let lock = _pkg_read_lock(dir)
+    let deps = _pkg_parse_deps(tp)
+    var installed: i64 = 0
+    var i: i64 = 0
+    while i < len(deps) {
+        let parts = str_split(deps[i], "\t")
+        let name = parts[0]
+        let kind = parts[1]
+        let spec = parts[2]
+        var req = ""
+        if len(parts) >= 4 { req = parts[3] }
+        var src_dir = spec
+        if kind == "git" {
+            src_dir = _pkg_resolve_git(spec, name)
+        }
+        if str_len(src_dir) == 0 || !fs_exists(src_dir) {
+            eprint("wang_pkg: missing dependency '" + name + "' (" + spec + ")")
+            return 1
+        }
+        if !_pkg_check_req(name, src_dir, req) { return 1 }
+        let hash = _pkg_sha256_dir(src_dir)
+        if map_has(lock, "h:" + name) {
+            let want = map_get_str(lock, "h:" + name)
+            if hash != want {
+                eprint("wang_pkg: SHA-256 MISMATCH for '" + name + "' (expected " + want + ", got " + hash + ")")
+                return 1
+            }
+        } else {
+            map_set_str(lock, "h:" + name, hash)
+            map_set_str(lock, "s:" + name, spec)
+        }
+        let ver = _pkg_dep_version(src_dir)
+        if str_len(ver) > 0 { map_set_str(lock, "v:" + name, ver) }
+        let dst = dir + "/.wang/deps/" + name
+        if !_pkg_copy_dir(src_dir, dst) {
+            eprint("wang_pkg: copy failed for " + name)
+            return 1
+        }
+        installed = installed + 1
+        i = i + 1
+    }
+    let _wl = _pkg_write_lock(dir, lock)
+    print("Installed " + i64_to_str(installed) + " package(s) cleanly (SHA-256 + SemVer verified)")
+    return 0
+}
+
+fn cmd_update(dir: str, name: str) -> i64 {
+    let deps = _pkg_parse_deps(dir + "/wang.toml")
+    var i: i64 = 0
+    while i < len(deps) {
+        let parts = str_split(deps[i], "\t")
+        if parts[0] == name {
+            var src_dir = parts[2]
+            if parts[1] == "git" { src_dir = _pkg_resolve_git(parts[2], name) }
+            var req = ""
+            if len(parts) >= 4 { req = parts[3] }
+            if str_len(src_dir) == 0 || !fs_exists(src_dir) {
+                eprint("wang_pkg: missing source for '" + name + "'")
+                return 1
+            }
+            if !_pkg_check_req(name, src_dir, req) { return 1 }
+            let hash = _pkg_sha256_dir(src_dir)
+            let ver = _pkg_dep_version(src_dir)
+            let dst = dir + "/.wang/deps/" + name
+            if !_pkg_copy_dir(src_dir, dst) { return 1 }
+            let lock = _pkg_read_lock(dir)
+            map_set_str(lock, "h:" + name, hash)
+            map_set_str(lock, "s:" + name, parts[2])
+            if str_len(ver) > 0 { map_set_str(lock, "v:" + name, ver) }
+            let _wl = _pkg_write_lock(dir, lock)
+            print("Updated " + name + " -> sha256:" + str_sub(hash, 0, 12) + "...")
+            return 0
+        }
+        i = i + 1
+    }
+    eprint("wang_pkg: dependency '" + name + "' not found in wang.toml")
+    return 1
 }
 
 fn cmd_verify(dir: str) -> i64 {
@@ -305,21 +442,64 @@ fn cmd_list(dir: str) -> i64 {
             let name = str_sub(k, 2, str_len(k))
             let h = map_get_str(lock, "h:" + name)
             let s = map_get_str(lock, "s:" + name)
-            print(name + "  sha256:" + str_sub(h, 0, 12) + "  (" + s + ")")
+            let v = map_get_str(lock, "v:" + name)
+            var vtag = ""
+            if str_len(v) > 0 { vtag = "@" + v }
+            print(name + vtag + "  sha256:" + str_sub(h, 0, 12) + "  (" + s + ")")
             cnt = cnt + 1
         }
         i = i + 1
     }
-    if cnt == 0 {
-        print("(no locked dependencies)")
+    if cnt == 0 { print("(no locked dependencies)") }
+    return 0
+}
+
+fn _pkg_print_tree(dir: str, prefix: str, depth: i64) -> void {
+    if depth > 4 { return }
+    let deps = _pkg_parse_deps(dir + "/wang.toml")
+    var i: i64 = 0
+    while i < len(deps) {
+        let parts = str_split(deps[i], "\t")
+        let name = parts[0]
+        var req = ""
+        if len(parts) >= 4 && str_len(parts[3]) > 0 { req = " (" + parts[3] + ")" }
+        let installed_dir = dir + "/.wang/deps/" + name
+        var ver = _pkg_dep_version(installed_dir)
+        if str_len(ver) == 0 && parts[1] == "path" { ver = _pkg_dep_version(parts[2]) }
+        var vtag = ""
+        if str_len(ver) > 0 { vtag = "@" + ver }
+        var branch = "|-- "
+        var next_pfx = prefix + "|   "
+        if i == len(deps) - 1 {
+            branch = "`-- "
+            next_pfx = prefix + "    "
+        }
+        print(prefix + branch + name + vtag + req)
+        if fs_exists(installed_dir + "/wang.toml") {
+            _pkg_print_tree(installed_dir, next_pfx, depth + 1)
+        }
+        i = i + 1
     }
+}
+
+fn cmd_tree(dir: str) -> i64 {
+    let tp = dir + "/wang.toml"
+    if !fs_exists(tp) {
+        eprint("wang_pkg: wang.toml not found in " + dir)
+        return 1
+    }
+    let doc = toml_parse(fs_read(tp))
+    let nm = toml_get_str(doc, "package.name", "app")
+    let ver = toml_get_str(doc, "package.version", "0.0.0")
+    print(nm + "@" + ver)
+    _pkg_print_tree(dir, "", 0)
     return 0
 }
 
 fn main() -> i64 {
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_pkg <init|add|install|verify|list> ...")
+        eprint("usage: wang_pkg <init|add|remove|install|update|verify|list|tree|check> ...")
         return 1
     }
     let sub = pos[0]
@@ -330,17 +510,36 @@ fn main() -> i64 {
     }
     if sub == "add" {
         if len(pos) < 3 {
-            eprint("usage: wang_pkg add <name> <path|git_url#tag> [dir]")
+            eprint("usage: wang_pkg add <name> <path|git_url#tag> [dir] [--req <range>]")
             return 1
         }
         var d = "."
         if len(pos) >= 4 { d = pos[3] }
-        return cmd_add(d, pos[1], pos[2])
+        let req = arg_val("--req", "")
+        return cmd_add(d, pos[1], pos[2], req)
+    }
+    if sub == "remove" {
+        if len(pos) < 2 {
+            eprint("usage: wang_pkg remove <name> [dir]")
+            return 1
+        }
+        var d = "."
+        if len(pos) >= 3 { d = pos[2] }
+        return cmd_remove(d, pos[1])
     }
     if sub == "install" {
         var d = "."
         if len(pos) >= 2 { d = pos[1] }
         return cmd_install(d)
+    }
+    if sub == "update" {
+        if len(pos) < 2 {
+            eprint("usage: wang_pkg update <name> [dir]")
+            return 1
+        }
+        var d = "."
+        if len(pos) >= 3 { d = pos[2] }
+        return cmd_update(d, pos[1])
     }
     if sub == "verify" {
         var d = "."
@@ -351,6 +550,23 @@ fn main() -> i64 {
         var d = "."
         if len(pos) >= 2 { d = pos[1] }
         return cmd_list(d)
+    }
+    if sub == "tree" {
+        var d = "."
+        if len(pos) >= 2 { d = pos[1] }
+        return cmd_tree(d)
+    }
+    if sub == "check" {
+        if len(pos) < 3 {
+            eprint("usage: wang_pkg check <version> <range>")
+            return 1
+        }
+        if semver_satisfies(pos[1], pos[2]) {
+            print("OK: " + pos[1] + " satisfies " + pos[2])
+            return 0
+        }
+        eprint("MISMATCH: " + pos[1] + " does not satisfy " + pos[2])
+        return 1
     }
     eprint("wang_pkg: unknown command: " + sub)
     return 1
