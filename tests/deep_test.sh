@@ -115,4 +115,12 @@ EOF
 "$WANGC" build --strip examples/v09_demo.wg -o "$TMPD/v09_demo"
 "$TMPD/v09_demo" | grep -q "^status=OK$"
 
+# 12. wcsv pure-Wang CLI (std/csv + std/table + std/str + std/stats)
+printf 'name,score\nWang,100\nKara,90\nNusa,80\nSilo,90\n' > "$TMPD/s.csv"
+"$WANGC" build --strip examples/wcsv.wg -o "$TMPD/wcsv"
+"$TMPD/wcsv" table "$TMPD/s.csv" | grep -q '^+------+-------+$'
+"$TMPD/wcsv" table "$TMPD/s.csv" --md | grep -q '^|------|--'
+"$TMPD/wcsv" stats "$TMPD/s.csv" 1 | grep -q '^mean=90$'
+"$TMPD/wcsv" stats "$TMPD/s.csv" 1 | grep -q '^p50=90$'
+
 echo "DEEP_SUITE_ALL_PASS"

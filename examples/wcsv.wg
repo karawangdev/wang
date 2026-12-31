@@ -1,32 +1,94 @@
-// wcsv - Pure Wang v1.1 CSV & word/category aggregator using Hash Map + JSON output
-fn main() {
-    let t0 = time_ms()
-    let data = "kopi,15000\nteh,8000\nkopi,20000\nroti,12000\nteh,10000"
-    let rows = str_split(data, "\n")
-    let totals = map_new()
-    var keys: [str] = []
+// examples/wcsv.wg — Pure-Wang CSV table viewer & numeric column stats CLI.
+// Reuses std/csv.wg, std/table.wg, std/str.wg, and std/stats.wg.
+//
+// Usage:
+//   wcsv table <file.csv> [--md]
+//   wcsv stats <file.csv> <col_index>
 
-    for row in rows {
-        let cols = str_split(row, ",")
-        if len(cols) < 2 {
-            continue
+import "../std/csv.wg"
+import "../std/table.wg"
+import "../std/stats.wg"
+
+fn _csv_to_tsv(doc: i64, start_r: i64, nrows: i64) -> str {
+    var out_rows: [str] = []
+    var r = start_r
+    while r < nrows {
+        let ncols = csv_cols(doc, r)
+        var cells: [str] = []
+        var c: i64 = 0
+        while c < ncols {
+            push(cells, csv_cell(doc, r, c))
+            c = c + 1
         }
-        let item = str_trim(cols[0])
-        let price = str_to_i64(str_trim(cols[1]))
-        if !map_has(totals, item) {
-            push(keys, item)
-            map_set_i64(totals, item, price)
+        push(out_rows, str_join(cells, "\t"))
+        r = r + 1
+    }
+    return str_join(out_rows, "\n")
+}
+
+fn main() -> i64 {
+    let as_md = arg_has("--md")
+    let pos = args_pos()
+    if len(pos) < 2 {
+        eprint("usage: wcsv table <file.csv> [--md] | wcsv stats <file.csv> <col_index>")
+        return 1
+    }
+    let cmd = pos[0]
+    let path = pos[1]
+    if !fs_exists(path) {
+        eprint("wcsv: file not found: " + path)
+        return 1
+    }
+    let raw = fs_read(path)
+    let doc = csv_parse(raw)
+    let nrows = csv_rows(doc)
+    if nrows == 0 {
+        eprint("wcsv: empty csv")
+        return 1
+    }
+    if cmd == "table" {
+        let hdr = _csv_to_tsv(doc, 0, 1)
+        let body = _csv_to_tsv(doc, 1, nrows)
+        if as_md {
+            print(table_markdown(hdr, body))
         } else {
-            let prev = map_get_i64(totals, item)
-            map_set_i64(totals, item, prev + price)
+            print(table_ascii(hdr, body))
         }
+        return 0
     }
-
-    print("items=" + i64_to_str(map_len(totals)))
-    for k in keys {
-        let v = map_get_i64(totals, k)
-        print("{\"" + json_escape(k) + "\":" + i64_to_str(v) + "}")
+    if cmd == "stats" {
+        if len(pos) < 3 || !str_is_i64(pos[2]) {
+            eprint("usage: wcsv stats <file.csv> <col_index>")
+            return 1
+        }
+        let col = str_to_i64(pos[2])
+        var ints: [i64] = []
+        var flts: [f64] = []
+        var r: i64 = 1
+        while r < nrows {
+            let cell = str_trim(csv_cell(doc, r, col))
+            if str_is_i64(cell) {
+                let iv = str_to_i64(cell)
+                push(ints, iv)
+                push(flts, _stats_i64_to_f64(iv))
+            }
+            r = r + 1
+        }
+        if len(ints) == 0 {
+            eprint("wcsv: no numeric values in column " + i64_to_str(col))
+            return 1
+        }
+        let mu = stats_mean_f64(flts)
+        let sd = stats_stddev_f64(flts)
+        print("count=" + i64_to_str(len(ints)))
+        print("min=" + i64_to_str(stats_min_i64(ints)))
+        print("p50=" + i64_to_str(stats_percentile_i64(ints, 50)))
+        print("p95=" + i64_to_str(stats_percentile_i64(ints, 95)))
+        print("max=" + i64_to_str(stats_max_i64(ints)))
+        print("mean=" + f64_to_str(mu))
+        print("stddev=" + f64_to_str(sd))
+        return 0
     }
-    let dt = time_ms() - t0
-    print("elapsed_ms=" + i64_to_str(dt))
+    eprint("wcsv: unknown command: " + cmd)
+    return 1
 }
