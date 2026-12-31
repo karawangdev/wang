@@ -5313,7 +5313,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.152 (pure-Wang self-hosted)")
+        print("wangc 0.1.153 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

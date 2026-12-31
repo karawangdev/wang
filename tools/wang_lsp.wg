@@ -221,6 +221,36 @@ fn _lsp_builtin_sig(name: str) -> str {
     if name == "path_extname" { return "fn path_extname(p: str) -> str  // std/path.wg" }
     if name == "dns_build_query_hex" { return "fn dns_build_query_hex(domain: str, txid: i64) -> str  // std/dns.wg" }
     if name == "dns_parse_a_hex" { return "fn dns_parse_a_hex(resp_hex: str) -> str  // std/dns.wg" }
+    if name == "rand_u64" { return "fn rand_u64() -> i64  // std/rand.wg" }
+    if name == "rand_range" { return "fn rand_range(lo: i64, hi: i64) -> i64  // std/rand.wg" }
+    if name == "rand_hex" { return "fn rand_hex(nbytes: i64) -> str  // std/rand.wg" }
+    if name == "rand_token" { return "fn rand_token(nbytes: i64) -> str  // std/rand.wg" }
+    if name == "rng_new" { return "fn rng_new(seed: i64) -> i64  // std/rand.wg" }
+    if name == "rng_next" { return "fn rng_next(r: i64) -> i64  // std/rand.wg" }
+    if name == "rng_range" { return "fn rng_range(r: i64, lo: i64, hi: i64) -> i64  // std/rand.wg" }
+    if name == "uuid_v4" { return "fn uuid_v4() -> str  // std/uuid.wg (CSPRNG)" }
+    if name == "uuid_v4_seeded" { return "fn uuid_v4_seeded(seed: i64) -> str  // std/uuid.wg" }
+    if name == "uuid_is_valid" { return "fn uuid_is_valid(u: str) -> bool  // std/uuid.wg" }
+    if name == "math_pi" { return "fn math_pi() -> f64  // std/math.wg" }
+    if name == "math_tau" { return "fn math_tau() -> f64  // std/math.wg" }
+    if name == "math_e" { return "fn math_e() -> f64  // std/math.wg" }
+    if name == "abs_i64" { return "fn abs_i64(x: i64) -> i64  // std/math.wg" }
+    if name == "min_i64" { return "fn min_i64(a: i64, b: i64) -> i64  // std/math.wg" }
+    if name == "max_i64" { return "fn max_i64(a: i64, b: i64) -> i64  // std/math.wg" }
+    if name == "clamp_i64" { return "fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64  // std/math.wg" }
+    if name == "gcd_i64" { return "fn gcd_i64(a: i64, b: i64) -> i64  // std/math.wg" }
+    if name == "lcm_i64" { return "fn lcm_i64(a: i64, b: i64) -> i64  // std/math.wg" }
+    if name == "isqrt_i64" { return "fn isqrt_i64(n: i64) -> i64  // std/math.wg" }
+    if name == "abs_f64" { return "fn abs_f64(x: f64) -> f64  // std/math.wg" }
+    if name == "min_f64" { return "fn min_f64(a: f64, b: f64) -> f64  // std/math.wg" }
+    if name == "max_f64" { return "fn max_f64(a: f64, b: f64) -> f64  // std/math.wg" }
+    if name == "clamp_f64" { return "fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64  // std/math.wg" }
+    if name == "sqrt_f64" { return "fn sqrt_f64(x: f64) -> f64  // std/math.wg" }
+    if name == "pow_f64_i64" { return "fn pow_f64_i64(base: f64, exp: i64) -> f64  // std/math.wg" }
+    if name == "sin_f64" { return "fn sin_f64(x: f64) -> f64  // std/math.wg" }
+    if name == "cos_f64" { return "fn cos_f64(x: f64) -> f64  // std/math.wg" }
+    if name == "exp_f64" { return "fn exp_f64(x: f64) -> f64  // std/math.wg" }
+    if name == "ln_f64" { return "fn ln_f64(x: f64) -> f64  // std/math.wg" }
     return ""
 }
 
@@ -464,7 +494,7 @@ fn _lsp_symbols_json(text: str) -> str {
 }
 
 fn _lsp_completions_json(uri: str, text: str) -> str {
-    let builtins = ["fn", "let", "var", "if", "else", "while", "for", "return", "struct", "enum", "impl", "match", "defer", "import", "print", "eprint", "print_num", "assert", "len", "push", "str_len", "str_sub", "str_byte", "str_split", "str_join", "str_trim", "str_lower", "str_upper", "str_index_of", "str_contains", "str_starts_with", "str_ends_with", "str_replace", "i64_to_str", "str_to_i64", "chr", "map_new", "map_get_str", "map_set_str", "map_get_i64", "map_set_i64", "map_has", "map_del", "map_keys", "buf_new", "bytes_new", "bytes_len", "bytes_get", "bytes_set", "bytes_fill", "bytes_copy", "bytes_find", "bytes_eq", "bytes_u16_le", "bytes_set_u16_le", "bytes_u16_be", "bytes_set_u16_be", "bytes_u32_le", "bytes_set_u32_le", "bytes_u32_be", "bytes_set_u32_be", "bytes_u64_le", "bytes_set_u64_le", "bytes_u64_be", "bytes_set_u64_be", "bytes_from_str", "bytes_to_str", "rand_bytes", "jparse", "jparse_file", "jok", "jerr", "jroot", "jkind", "jlen", "jat", "jget", "jkey", "ji64", "jbool", "jstr", "jpath", "fs_read", "fs_write", "fs_append", "fs_exists", "fs_remove", "fs_temp_path", "fs_size", "fs_find_files", "time_ms", "env_get", "proc_run", "proc_capture", "shell_quote", "json_quote", "json_parse", "json_stringify", "json_path", "json_sum_field_i64", "regex_match", "regex_find", "regex_replace", "sha256_hex", "hmac_sha256_hex", "jwt_sign_hs256", "jwt_verify_hs256", "net_tcp_connect", "net_tcp_listen", "net_tcp_accept", "net_tcp_send", "net_tcp_recv", "net_tcp_close", "net_poll_fd", "net_poll_batch", "net_udp_query_hex", "net_ev_create", "net_ev_add", "net_ev_del", "net_ev_wait", "http_client_get", "http_client_post", "http_query_get", "http_mime_type", "toml_parse", "toml_get_str", "toml_get_i64", "toml_get_bool", "semver_cmp", "semver_satisfies", "md_to_html", "tpl_render", "tpl_escape_html", "log_format_json", "log_format_cli", "rl_new", "rl_allow", "path_clean", "path_join2", "path_dirname", "path_basename", "path_extname", "dns_build_query_hex", "dns_parse_a_hex"]
+    let builtins = ["fn", "let", "var", "if", "else", "while", "for", "return", "struct", "enum", "impl", "match", "defer", "import", "print", "eprint", "print_num", "assert", "len", "push", "str_len", "str_sub", "str_byte", "str_split", "str_join", "str_trim", "str_lower", "str_upper", "str_index_of", "str_contains", "str_starts_with", "str_ends_with", "str_replace", "i64_to_str", "str_to_i64", "chr", "map_new", "map_get_str", "map_set_str", "map_get_i64", "map_set_i64", "map_has", "map_del", "map_keys", "buf_new", "bytes_new", "bytes_len", "bytes_get", "bytes_set", "bytes_fill", "bytes_copy", "bytes_find", "bytes_eq", "bytes_u16_le", "bytes_set_u16_le", "bytes_u16_be", "bytes_set_u16_be", "bytes_u32_le", "bytes_set_u32_le", "bytes_u32_be", "bytes_set_u32_be", "bytes_u64_le", "bytes_set_u64_le", "bytes_u64_be", "bytes_set_u64_be", "bytes_from_str", "bytes_to_str", "rand_bytes", "jparse", "jparse_file", "jok", "jerr", "jroot", "jkind", "jlen", "jat", "jget", "jkey", "ji64", "jbool", "jstr", "jpath", "fs_read", "fs_write", "fs_append", "fs_exists", "fs_remove", "fs_temp_path", "fs_size", "fs_find_files", "time_ms", "env_get", "proc_run", "proc_capture", "shell_quote", "json_quote", "json_parse", "json_stringify", "json_path", "json_sum_field_i64", "regex_match", "regex_find", "regex_replace", "sha256_hex", "hmac_sha256_hex", "jwt_sign_hs256", "jwt_verify_hs256", "net_tcp_connect", "net_tcp_listen", "net_tcp_accept", "net_tcp_send", "net_tcp_recv", "net_tcp_close", "net_poll_fd", "net_poll_batch", "net_udp_query_hex", "net_ev_create", "net_ev_add", "net_ev_del", "net_ev_wait", "http_client_get", "http_client_post", "http_query_get", "http_mime_type", "toml_parse", "toml_get_str", "toml_get_i64", "toml_get_bool", "semver_cmp", "semver_satisfies", "md_to_html", "tpl_render", "tpl_escape_html", "log_format_json", "log_format_cli", "rl_new", "rl_allow", "path_clean", "path_join2", "path_dirname", "path_basename", "path_extname", "dns_build_query_hex", "dns_parse_a_hex", "rand_u64", "rand_range", "rand_hex", "rand_token", "rng_new", "rng_next", "rng_range", "uuid_v4", "uuid_v4_seeded", "uuid_is_valid", "math_pi", "math_tau", "math_e", "abs_i64", "min_i64", "max_i64", "clamp_i64", "gcd_i64", "lcm_i64", "isqrt_i64", "abs_f64", "min_f64", "max_f64", "clamp_f64", "sqrt_f64", "pow_f64_i64", "sin_f64", "cos_f64", "exp_f64", "ln_f64"]
     let seen = map_new()
     var items: [str] = []
     var i: i64 = 0
