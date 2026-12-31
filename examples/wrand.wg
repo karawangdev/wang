@@ -1,0 +1,60 @@
+// wrand — Pure-Wang OS CSPRNG generator CLI (UUID v4, hex, URL-safe token, unbiased int range)
+// Usage:
+//   wrand uuid [count]
+//   wrand hex [nbytes]
+//   wrand token [nbytes]
+//   wrand int <lo> <hi>
+
+import "../std/rand.wg"
+import "../std/uuid.wg"
+
+fn main() {
+    let pos = args_pos()
+    if len(pos) < 1 || arg_has("-h") || arg_has("--help") {
+        print("usage: wrand <uuid [n] | hex [bytes] | token [bytes] | int <lo> <hi>>")
+        return
+    }
+    let sub = pos[0]
+    if sub == "uuid" {
+        var n: i64 = 1
+        if len(pos) >= 2 && str_is_i64(pos[1]) {
+            n = str_to_i64(pos[1])
+            if n < 1 { n = 1 }
+            if n > 1000 { n = 1000 }
+        }
+        var i: i64 = 0
+        while i < n {
+            print(uuid_v4())
+            i = i + 1
+        }
+        return
+    }
+    if sub == "hex" {
+        var nb: i64 = 16
+        if len(pos) >= 2 && str_is_i64(pos[1]) { nb = str_to_i64(pos[1]) }
+        if nb < 1 { nb = 1 }
+        if nb > 4096 { nb = 4096 }
+        print(rand_hex(nb))
+        return
+    }
+    if sub == "token" {
+        var nb: i64 = 24
+        if len(pos) >= 2 && str_is_i64(pos[1]) { nb = str_to_i64(pos[1]) }
+        if nb < 1 { nb = 1 }
+        if nb > 4096 { nb = 4096 }
+        print(rand_token(nb))
+        return
+    }
+    if sub == "int" {
+        if len(pos) < 3 || !str_is_i64(pos[1]) || !str_is_i64(pos[2]) {
+            eprint("usage: wrand int <lo> <hi>")
+            os_exit(1)
+        }
+        let lo = str_to_i64(pos[1])
+        let hi = str_to_i64(pos[2])
+        print(i64_to_str(rand_range(lo, hi)))
+        return
+    }
+    eprint("wrand: unknown subcommand: " + sub)
+    os_exit(1)
+}

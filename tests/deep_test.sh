@@ -71,4 +71,10 @@ fn main() {
 EOF
 "$WANGC" run "$TMPD/ret_inf.wg" | grep -q "RET_INF_OK"
 
+# 8. Pure-Wang CSPRNG CLI (examples/wrand.wg)
+"$WANGC" build --strip examples/wrand.wg -o "$TMPD/wrand"
+test "$(echo "$("$TMPD/wrand" uuid 2)" | wc -l | tr -d ' ')" = "2"
+test "$(echo "$("$TMPD/wrand" hex 16)" | wc -c | tr -d ' ')" = "33"
+test "$(echo "$("$TMPD/wrand" token 24)" | wc -c | tr -d ' ')" = "33"
+
 echo "DEEP_SUITE_ALL_PASS"
