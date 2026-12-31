@@ -117,7 +117,23 @@ EOF
 "$WANGC" build --strip examples/v09_demo.wg -o "$TMPD/v09_demo"
 "$TMPD/v09_demo" | grep -q "^status=OK$"
 
-# 12. wcsv pure-Wang CLI (std/csv + std/table + std/str + std/stats)
+# 12. Mixed i64/f64 arithmetic & let inference (10 - 2.5 -> f64)
+cat <<'EOF' > "$TMPD/mix_f64.wg"
+fn main() {
+    let n = 8
+    let a = n * 1.0
+    let b = 2.5 + 1
+    let c = 10 - 2.5
+    let d = 9 / 2.0
+    assert(a == 8.0 && b == 3.5 && c == 7.5 && d == 4.5, "mix arith")
+    assert(3 < 3.5 && 4.0 == 4 && 5 != 4.5, "mix cmp")
+    print("MIXED_F64_ALL_PASS")
+}
+EOF
+"$WANGC" build --strip "$TMPD/mix_f64.wg" -o "$TMPD/mix_f64"
+"$TMPD/mix_f64" | grep -q "^MIXED_F64_ALL_PASS$"
+
+# 13. wcsv pure-Wang CLI (std/csv + std/table + std/str + std/stats)
 printf 'name,score\nWang,100\nKara,90\nNusa,80\nSilo,90\n' > "$TMPD/s.csv"
 "$WANGC" build --strip examples/wcsv.wg -o "$TMPD/wcsv"
 "$TMPD/wcsv" table "$TMPD/s.csv" | grep -q '^+------+-------+$'

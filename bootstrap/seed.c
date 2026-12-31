@@ -2199,7 +2199,7 @@ static WgStr wg_fn_lower_fstr(WgStr wg_v_raw, WgVecStr wg_v_sym_names, WgVecStr 
                             if (wg_fn_is_digit(wg_str_byte(wg_v_idx_s,0LL))) {wg_v_c_idx=wg_str_cat(wg_v_idx_s, WG_S("LL"));
                         }
                         WgStr wg_v_at=wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_an,WG_S(""));
-                            if (wg_str_eq(wg_v_at, WG_S("[str]"))||wg_str_eq(wg_v_at, WG_S("[i64]"))) {
+                            if (wg_str_eq(wg_v_at, WG_S("[str]"))||wg_str_eq(wg_v_at, WG_S("[i64]"))||wg_str_eq(wg_v_at, WG_S("[f64]"))) {
                             wg_v_c_ex=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_an), WG_S(".data[")), wg_v_c_idx), WG_S("]"));
                             }else  {
                             wg_v_c_ex=wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_an), WG_S("[")), wg_v_c_idx), WG_S("]"));
@@ -3901,7 +3901,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             else  {wg_v_vty=WG_S("i64");
                         }
                     }
-                        if (wg_str_eq(wg_v_nt_, WG_S("("))||wg_str_eq(wg_v_nt_, WG_S("-"))||wg_v_nk==15LL) {
+                        if (wg_str_eq(wg_v_nt_, WG_S("("))||wg_str_eq(wg_v_nt_, WG_S("-"))||wg_v_nk==15LL||wg_v_nk==16LL) {
                         long long wg_v_sc_f=wg_v_p+1LL;
                         bool wg_v_saw_f64=false;
                         bool wg_v_saw_cmp=false;
@@ -4775,7 +4775,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         WgStr wg_v_eat=wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_et,WG_S(""));
                             if (wg_str_eq(wg_v_eat, WG_S("[str]"))) {wg_v_etag=WG_S("s");wg_vec_str_push(&wg_v_e_buf,wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_et), WG_S(".data")));
                         }
-                            else if (wg_str_eq(wg_v_eat, WG_S("[i64]"))||wg_str_eq(wg_v_eat, WG_S("[bool]"))) {wg_vec_str_push(&wg_v_e_buf,wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_et), WG_S(".data")));
+                            else if (wg_str_eq(wg_v_eat, WG_S("[i64]"))||wg_str_eq(wg_v_eat, WG_S("[bool]"))||wg_str_eq(wg_v_eat, WG_S("[f64]"))) {wg_vec_str_push(&wg_v_e_buf,wg_str_cat(wg_str_cat(WG_S("wg_v_"), wg_v_et), WG_S(".data")));
                         }
                             else  {wg_vec_str_push(&wg_v_e_buf,wg_str_cat(WG_S("wg_v_"), wg_v_et));
                         }
@@ -5308,7 +5308,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             continue;
                         }
                         wg_vec_str_push(&wg_v_buf,wg_str_cat(WG_S("wg_v_"), wg_v_tt));
-                        }else if (wg_str_eq(wg_v_at, WG_S("[str]"))||wg_str_eq(wg_v_at, WG_S("[i64]"))||wg_str_eq(wg_v_at, WG_S("[bool]"))) {
+                        }else if (wg_str_eq(wg_v_at, WG_S("[str]"))||wg_str_eq(wg_v_at, WG_S("[i64]"))||wg_str_eq(wg_v_at, WG_S("[bool]"))||wg_str_eq(wg_v_at, WG_S("[f64]"))) {
                         long long wg_v_sp_a=wg_v_p+2LL;
                         long long wg_v_bd_a=1LL;
                         long long wg_v_dot_a=-1LL;
@@ -6766,7 +6766,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.173 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.178 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

@@ -1413,6 +1413,7 @@ fn parse_type_kind(lx: i64) -> i64 {
         let inner = parse_type_kind(lx)
         tk_expect_op(lx, "]")
         if inner == 3 { return 2 }
+        if inner == 5 { return 7 }
         return 1
     }
     if tk_kind(lx) == 3 {
@@ -1565,7 +1566,7 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
             if bind_pk == 3 { ps_mark_str(ps, pay_r) }
             else if bind_pk == 5 { ps_mark_f64(ps, pay_r) }
             else if bind_pk == 6 { ps_mark_bool(ps, pay_r) }
-            else if bind_pk == 1 || bind_pk == 2 { ps_mark_arr(ps, pay_r, bind_pk) }
+            else if bind_pk == 1 || bind_pk == 2 || bind_pk == 7 { ps_mark_arr(ps, pay_r, bind_pk) }
             ps_bind_var(ps, bind_name, pay_r)
         }
         if tk_is_kw(lx, "if") {
@@ -1623,6 +1624,17 @@ fn parse_match_expr(lx: i64, ps: i64) -> i64 {
     return res_r
 }
 
+fn ps_as_f64(ps: i64, r: i64) -> i64 {
+    if ps_is_f64(ps, r) { return r }
+    let f = map_get_i64(ps, "f")
+    let conv = fn_new_reg(f)
+    var ca: [i64] = []
+    push(ca, r)
+    let _c = fn_emit_call(f, conv, "i64_to_f64", ca)
+    ps_mark_f64(ps, conv)
+    return conv
+}
+
 fn parse_eq(lx: i64, ps: i64) -> i64 {
     let ir = map_get_i64(ps, "ir")
     let f = map_get_i64(ps, "f")
@@ -1643,8 +1655,10 @@ fn parse_eq(lx: i64, ps: i64) -> i64 {
                 let _n = fn_emit(f, "NOT", dst, eq_t, 0)
             }
         } else if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
-            if op == "==" { let _e = fn_emit(f, "FCMP_EQ", dst, lhs, rhs) }
-            else { let _e = fn_emit(f, "FCMP_NE", dst, lhs, rhs) }
+            let fl = ps_as_f64(ps, lhs)
+            let fr = ps_as_f64(ps, rhs)
+            if op == "==" { let _e = fn_emit(f, "FCMP_EQ", dst, fl, fr) }
+            else { let _e = fn_emit(f, "FCMP_NE", dst, fl, fr) }
         } else {
             if op == "==" { let _e = fn_emit(f, "CMP_EQ", dst, lhs, rhs) }
             else { let _e = fn_emit(f, "CMP_NE", dst, lhs, rhs) }
@@ -1664,10 +1678,12 @@ fn parse_rel(lx: i64, ps: i64) -> i64 {
         let rhs = parse_shift(lx, ps)
         let dst = fn_new_reg(f)
         if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
-            if op == "<" { let _e = fn_emit(f, "FCMP_LT", dst, lhs, rhs) }
-            else if op == "<=" { let _e = fn_emit(f, "FCMP_LE", dst, lhs, rhs) }
-            else if op == ">" { let _e = fn_emit(f, "FCMP_GT", dst, lhs, rhs) }
-            else { let _e = fn_emit(f, "FCMP_GE", dst, lhs, rhs) }
+            let fl = ps_as_f64(ps, lhs)
+            let fr = ps_as_f64(ps, rhs)
+            if op == "<" { let _e = fn_emit(f, "FCMP_LT", dst, fl, fr) }
+            else if op == "<=" { let _e = fn_emit(f, "FCMP_LE", dst, fl, fr) }
+            else if op == ">" { let _e = fn_emit(f, "FCMP_GT", dst, fl, fr) }
+            else { let _e = fn_emit(f, "FCMP_GE", dst, fl, fr) }
         } else {
             if op == "<" { let _e = fn_emit(f, "CMP_LT", dst, lhs, rhs) }
             else if op == "<=" { let _e = fn_emit(f, "CMP_LE", dst, lhs, rhs) }
@@ -1710,8 +1726,10 @@ fn parse_add(lx: i64, ps: i64) -> i64 {
             let _e = fn_emit(f, "STR_CAT", dst, lhs, rhs)
             ps_mark_str(ps, dst)
         } else if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
-            if op == "+" { let _e = fn_emit(f, "FADD", dst, lhs, rhs) }
-            else { let _e = fn_emit(f, "FSUB", dst, lhs, rhs) }
+            let fl = ps_as_f64(ps, lhs)
+            let fr = ps_as_f64(ps, rhs)
+            if op == "+" { let _e = fn_emit(f, "FADD", dst, fl, fr) }
+            else { let _e = fn_emit(f, "FSUB", dst, fl, fr) }
             ps_mark_f64(ps, dst)
         } else if op == "+" {
             let _e = fn_emit(f, "ADD", dst, lhs, rhs)
@@ -1732,8 +1750,10 @@ fn parse_mul(lx: i64, ps: i64) -> i64 {
         let rhs = parse_cast(lx, ps)
         let dst = fn_new_reg(f)
         if ps_is_f64(ps, lhs) || ps_is_f64(ps, rhs) {
-            if op == "*" { let _e = fn_emit(f, "FMUL", dst, lhs, rhs) }
-            else { let _e = fn_emit(f, "FDIV", dst, lhs, rhs) }
+            let fl = ps_as_f64(ps, lhs)
+            let fr = ps_as_f64(ps, rhs)
+            if op == "*" { let _e = fn_emit(f, "FMUL", dst, fl, fr) }
+            else { let _e = fn_emit(f, "FDIV", dst, fl, fr) }
             ps_mark_f64(ps, dst)
         } else {
             if op == "*" { let _e = fn_emit(f, "MUL", dst, lhs, rhs) }
@@ -1988,6 +2008,7 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
         while !tk_is_op(lx, "]") && tk_kind(lx) != 0 {
             let elem = parse_expr(lx, ps)
             if ps_is_str(ps, elem) { ak = 2 }
+            else if ps_is_f64(ps, elem) { ak = 7 }
             let pargs: [i64] = []
             var pa: [i64] = pargs
             push(pa, arr)
@@ -2267,7 +2288,7 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 let _g = fn_emit_call(f, dst, "__rt_vec_get", ga)
                 if fk == 3 { ps_mark_str(ps, dst) }
                 else if fk == 5 { ps_mark_f64(ps, dst) }
-                else if fk == 1 || fk == 2 { ps_mark_arr(ps, dst, fk) }
+                else if fk == 1 || fk == 2 || fk == 7 { ps_mark_arr(ps, dst, fk) }
                 if map_has(ir, ft_key) {
                     let ftn = map_get_str(ir, ft_key)
                     if map_has(ir, "struct_nfields_" + ftn) { ps_mark_stype(ps, dst, ftn) }
@@ -2357,6 +2378,8 @@ fn parse_primary(lx: i64, ps: i64) -> i64 {
                 let _g = fn_emit_call(f, dst, "__rt_vec_get", ga)
                 if ps_arr_kind(ps, res_reg) == 2 {
                     ps_mark_str(ps, dst)
+                } else if ps_arr_kind(ps, res_reg) == 7 {
+                    ps_mark_f64(ps, dst)
                 }
                 res_reg = dst
             }
@@ -2456,7 +2479,7 @@ fn parse_stmt(lx: i64, ps: i64) -> void {
         if ann_k == 5 || ps_is_f64(ps, val) { ps_mark_f64(ps, slot) }
         if ann_k == 6 || ps_is_bool(ps, val) { ps_mark_bool(ps, slot) }
         if ann_k == 4 || ps_is_fnptr(ps, val) { ps_mark_fnptr(ps, slot) }
-        if ann_k == 1 || ann_k == 2 {
+        if ann_k == 1 || ann_k == 2 || ann_k == 7 {
             ps_mark_arr(ps, slot, ann_k)
         } else {
             let vk = ps_arr_kind(ps, val)
@@ -2971,6 +2994,20 @@ fn prescan_fns(lx: i64, ir: i64) -> void {
     tk_seek(lx, saved)
 }
 
+fn _ir_has_f64_lit(s: str) -> bool {
+    let n = str_len(s)
+    var i: i64 = 1
+    while i + 1 < n {
+        if str_byte(s, i) == 46 {
+            let p = str_byte(s, i - 1)
+            let q = str_byte(s, i + 1)
+            if p >= 48 && p <= 57 && q >= 48 && q <= 57 { return true }
+        }
+        i = i + 1
+    }
+    return false
+}
+
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
     let is_wasm_t: bool = tgt_arg == "wasm" || tgt_arg == "wasi"
@@ -3158,7 +3195,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "str_is_f64(") && !str_contains(cur, "fn str_is_f64(") {
             extra = extra + "\nfn str_is_f64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return false }\n    var saw_dot: i64 = 0\n    var saw_dig: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c >= 48 && c <= 57 { saw_dig = 1 }\n        else if c == 46 && saw_dot == 0 { saw_dot = 1 }\n        else if (c == 101 || c == 69) && saw_dig == 1 {\n            i = i + 1\n            if i < end && (str_byte(s, i) == 45 || str_byte(s, i) == 43) { i = i + 1 }\n            var edig: i64 = 0\n            while i < end {\n                let ec = str_byte(s, i)\n                if ec < 48 || ec > 57 { return false }\n                edig = 1\n                i = i + 1\n            }\n            return edig == 1\n        } else { return false }\n        i = i + 1\n    }\n    return saw_dig == 1\n}\n"
         }
-        if str_contains(cur, "i64_to_f64(") && !str_contains(cur, "fn i64_to_f64(") {
+        if !str_contains(cur, "fn i64_to_f64(") && !str_contains(cur, "fn ir_f64_str_to_bits(") && (str_contains(cur, "i64_to_f64(") || str_contains(cur, "f64") || _ir_has_f64_lit(cur)) {
             extra = extra + "\nfn i64_to_f64(n: i64) -> f64 {\n    if n == 0 { return 0.0 }\n    var neg: i64 = 0\n    var v = n\n    if v < 0 { neg = 1; v = 0 - v }\n    var msb: i64 = 0\n    var t = v\n    while t > 1 { t = t >> 1; msb = msb + 1 }\n    var mant: i64 = 0\n    if msb <= 52 {\n        mant = (v - (1 << msb)) << (52 - msb)\n    } else {\n        let sh = msb - 52\n        let half = 1 << (sh - 1)\n        var rounded = (v >> sh)\n        let rem = v & ((1 << sh) - 1)\n        if rem > half || (rem == half && (rounded & 1) == 1) { rounded = rounded + 1 }\n        if rounded >= 9007199254740992 { rounded = rounded >> 1; msb = msb + 1 }\n        mant = rounded & 4503599627370495\n    }\n    return (neg << 63) | ((msb + 1023) << 52) | mant\n}\n"
         }
         if str_contains(cur, "f64_to_i64(") && !str_contains(cur, "fn f64_to_i64(") {
@@ -3968,7 +4005,7 @@ fn parse_program(src: str) -> i64 {
             if pk == 3 { ps_mark_str(ps, preg) }
             else if pk == 5 { ps_mark_f64(ps, preg) }
             else if pk == 6 { ps_mark_bool(ps, preg) }
-            else if pk == 1 || pk == 2 { ps_mark_arr(ps, preg, pk) }
+            else if pk == 1 || pk == 2 || pk == 7 { ps_mark_arr(ps, preg, pk) }
             else if pk == 4 { ps_mark_fnptr(ps, preg) }
             if ptn != "" {
                 if map_has(ir, "struct_nfields_" + ptn) { ps_mark_stype(ps, preg, ptn) }

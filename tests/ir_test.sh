@@ -2469,4 +2469,25 @@ GOT_IN=$("$TMPD/ini_arm64")
 echo "$GOT_IN" | grep -q "^INI_TEST_ALL_PASS" || fail "ini_test arm64 got [$GOT_IN]"
 ok
 
+# v0.1.178: Automatic mixed i64/f64 promotion across ARM64 & WASM
+cat <<'EOF' > "$TMPD/mix_f64.wg"
+fn main() -> i64 {
+    let n = 8
+    let a = n * 1.0
+    let b = 2.5 + 1
+    let c = 10 - 2.5
+    let d = 9 / 2.0
+    assert(a == 8.0 && b == 3.5 && c == 7.5 && d == 4.5, "arith")
+    assert(3 < 3.5 && 4.0 == 4 && 5 != 4.5, "cmp")
+    print("MIXED_F64_ALL_PASS")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMPD/mix_f64.wg" -o "$TMPD/mix_arm64" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMPD/mix_arm64" >/dev/null 2>&1 || true
+"$TMPD/mix_arm64" | grep -q "^MIXED_F64_ALL_PASS" || fail "mix_f64 arm64"
+"$WANG_IR" "$TMPD/mix_f64.wg" --target=wasm -o "$TMPD/mix.wasm" >/dev/null
+run_wasm "$TMPD/mix.wasm" | grep -q "^MIXED_F64_ALL_PASS" || fail "mix_f64 wasm"
+ok
+
 echo "PASS: $PASS/$PASS Wang Linear IR parity tests passed (CTFE/SROA/Auto-Memo/NEON-128/x64-RA + multi-inline/DFE/LICM/unroll/MADD/CSEL/TST/coalesce + struct/enum/match/defer + GVN-CSE + bitwise + str_starts/ends/eq + args12/print + syntax_parity + ops_phase1 + phase2_compound + phase3_try_import + fn_ptr_lambda + generics_mono + win_arm64_x64_rt + s5_ergo + s6_shims + s7_cli + s8_wave2 + v09_auto_test + wasm_shims + v14_v17_v18_tests + opt_peephole + opt_unreach + mul_sr + f64_core + bool_fstr_v16 + match_guards + f64_multi_backend + c99_data_rt + fs_lines_rt + wa64_str_rt + cbz_fuse + impl_gen_match + wasm_vec_pop + gen_impl_box + neon_sr + wasm_fs + wasi_preview1 + wmap_del + std_json_rfc8259 + std_regex_nfa + net_tcp_http + arena_scope + fs_append/time_ms/env_get + ARM64/Linux/WinARM64/WinX64/JIT/WASM/WASI/x86_64/C99)."

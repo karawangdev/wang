@@ -1358,7 +1358,7 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
                         var c_idx = "wg_v_" + idx_s
                         if is_digit(str_byte(idx_s, 0)) { c_idx = idx_s + "LL" }
                         let at = lookup_str_map(sym_names, sym_tys, an, "")
-                        if at == "[str]" || at == "[i64]" {
+                        if at == "[str]" || at == "[i64]" || at == "[f64]" {
                             c_ex = "wg_v_" + an + ".data[" + c_idx + "]"
                         } else {
                             c_ex = "wg_v_" + an + "[" + c_idx + "]"
@@ -2958,7 +2958,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if str_contains(nt_, ".") { vty = "f64" }
                         else { vty = "i64" }
                     }
-                    if nt_ == "(" || nt_ == "-" || nk == 15 {
+                    if nt_ == "(" || nt_ == "-" || nk == 15 || nk == 16 {
                         var sc_f: i64 = p + 1
                         var saw_f64 = false
                         var saw_cmp = false
@@ -3737,7 +3737,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     } else if ek == 15 && p + 1 < nt && tk_text[p + 1] == "[" {
                         let eat = lookup_str_map(sym_names, sym_tys, et, "")
                         if eat == "[str]" { etag = "s"; push(e_buf, "wg_v_" + et + ".data") }
-                        else if eat == "[i64]" || eat == "[bool]" { push(e_buf, "wg_v_" + et + ".data") }
+                        else if eat == "[i64]" || eat == "[bool]" || eat == "[f64]" { push(e_buf, "wg_v_" + et + ".data") }
                         else { push(e_buf, "wg_v_" + et) }
                     } else if ek == 15 {
                         if lookup_str_map(sym_names, sym_tys, et, "") == "str" { etag = "s" }
@@ -4197,7 +4197,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             continue
                         }
                         push(buf, "wg_v_" + tt)
-                    } else if at == "[str]" || at == "[i64]" || at == "[bool]" {
+                    } else if at == "[str]" || at == "[i64]" || at == "[bool]" || at == "[f64]" {
                         var sp_a: i64 = p + 2
                         var bd_a: i64 = 1
                         var dot_a: i64 = -1
@@ -5621,7 +5621,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.173 (pure-Wang self-hosted)")
+        print("wangc 0.1.178 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
