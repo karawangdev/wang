@@ -4114,6 +4114,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             if tt == "=" || tt == "+=" || tt == "-=" || tt == "*=" || tt == "/=" || tt == "%=" || tt == "&=" || tt == "|=" || tt == "^=" || tt == "<<=" || tt == ">>=" {
                 need_semi = true
             }
+            if tt == "[" && p > 0 && tk_text[p - 1] == ")" {
+                push(buf, ".data[")
+                push(buf_ty, "n")
+                p = p + 1
+                continue
+            }
             if tk == 17 {
                 push(buf, "WG_S(" + c_fix_hex(tt) + ")")
                 push(buf_ty, "s")
@@ -5413,7 +5419,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.158 (pure-Wang self-hosted)")
+        print("wangc 0.1.159 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

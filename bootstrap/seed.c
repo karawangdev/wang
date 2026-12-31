@@ -5176,6 +5176,12 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 if (wg_str_eq(wg_v_tt, WG_S("="))||wg_str_eq(wg_v_tt, WG_S("+="))||wg_str_eq(wg_v_tt, WG_S("-="))||wg_str_eq(wg_v_tt, WG_S("*="))||wg_str_eq(wg_v_tt, WG_S("/="))||wg_str_eq(wg_v_tt, WG_S("%="))||wg_str_eq(wg_v_tt, WG_S("&="))||wg_str_eq(wg_v_tt, WG_S("|="))||wg_str_eq(wg_v_tt, WG_S("^="))||wg_str_eq(wg_v_tt, WG_S("<<="))||wg_str_eq(wg_v_tt, WG_S(">>="))) {
                 wg_v_need_semi=true;
             }
+                if (wg_str_eq(wg_v_tt, WG_S("["))&&wg_v_p>0LL&&wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S(")"))) {
+                wg_vec_str_push(&wg_v_buf,WG_S(".data["));
+                wg_vec_str_push(&wg_v_buf_ty,WG_S("n"));
+                wg_v_p=wg_v_p+1LL;
+                continue;
+            }
                 if (wg_v_tk==17LL) {
                 wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_tt)), WG_S(")")));
                 wg_vec_str_push(&wg_v_buf_ty,WG_S("s"));
@@ -6498,7 +6504,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.158 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.159 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
