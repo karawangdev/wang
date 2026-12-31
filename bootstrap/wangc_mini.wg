@@ -3201,6 +3201,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if ak == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
                                 if at == "print" { u_print_str = true }
                                 if at == "print_num" { u_print_i64 = true }
+                                if at == "assert" { u_assert = true }
                                 push(abuf, c_fn_name(at))
                                 push(abuf_ty, "n")
                             } else if ak == 15 {
@@ -3223,12 +3224,16 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         }
                         if tk_text[p] == "}" { p = p + 1 }
                     } else {
-                        while p < nt && tk_text[p] != "," && tk_text[p] != "}" {
+                        var arm_pd: i64 = 0
+                        while p < nt && (arm_pd > 0 || (tk_text[p] != "," && tk_text[p] != "}")) {
                             let ak = tk_kind[p]
                             let at = tk_text[p]
+                            if at == "(" { arm_pd = arm_pd + 1 }
+                            else if at == ")" && arm_pd > 0 { arm_pd = arm_pd - 1 }
                             if ak == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
                                 if at == "print" { u_print_str = true }
                                 if at == "print_num" { u_print_i64 = true }
+                                if at == "assert" { u_assert = true }
                                 push(abuf, c_fn_name(at))
                                 push(abuf_ty, "n")
                             } else if ak == 15 {
@@ -5340,7 +5345,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.155 (pure-Wang self-hosted)")
+        print("wangc 0.1.156 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
