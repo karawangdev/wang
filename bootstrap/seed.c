@@ -444,6 +444,8 @@ static WgStr wg_fn_punct_1(long long wg_v_b);
 static WgStr wg_fn_op_1(long long wg_v_b);
 static WgStr wg_fn_op_2(long long wg_v_b, long long wg_v_b1);
 static WgStr wg_fn_rewrite_str_expr(WgVecStr wg_v_raw_toks, WgVecStr wg_v_raw_tys);
+static bool wg_fn_c_is_hex_ch(long long wg_v_c);
+static WgStr wg_fn_c_fix_hex(WgStr wg_v_raw);
 static WgStr wg_fn_c_num_lit(WgStr wg_v_s);
 static WgStr wg_fn_c_fn_name(WgStr wg_v_name);
 static bool wg_fn_is_safe_loop_builtin(WgStr wg_v_nm);
@@ -1390,6 +1392,37 @@ static WgStr wg_fn_rewrite_str_expr(WgVecStr wg_v_raw_toks, WgVecStr wg_v_raw_ty
     return wg_str_join(wg_v_toks,WG_S(""));
 }
 
+static bool wg_fn_c_is_hex_ch(long long wg_v_c) {
+    return (wg_v_c>=48LL&&wg_v_c<=57LL)||(wg_v_c>=65LL&&wg_v_c<=70LL)||(wg_v_c>=97LL&&wg_v_c<=102LL);
+}
+
+static WgStr wg_fn_c_fix_hex(WgStr wg_v_raw) {
+        if (!wg_str_contains(wg_v_raw,WG_S("\\x"))) {return wg_v_raw;
+    }
+    long long wg_v_n=wg_str_len(wg_v_raw);
+    WgStr wg_v_out=WG_S("");
+    long long wg_v_i=0LL;
+        while (wg_v_i<wg_v_n) {
+        long long wg_v_c=wg_str_byte(wg_v_raw,wg_v_i);
+            if (wg_v_c==92LL&&wg_v_i+3LL<wg_v_n&&wg_str_byte(wg_v_raw,wg_v_i+1LL)==120LL&&wg_fn_c_is_hex_ch(wg_str_byte(wg_v_raw,wg_v_i+2LL))&&wg_fn_c_is_hex_ch(wg_str_byte(wg_v_raw,wg_v_i+3LL))) {
+            wg_v_out=wg_str_cat(wg_v_out, wg_str_sub(wg_v_raw,wg_v_i,wg_v_i+4LL));
+            wg_v_i=wg_v_i+4LL;
+                if (wg_v_i<wg_v_n&&wg_fn_c_is_hex_ch(wg_str_byte(wg_v_raw,wg_v_i))) {
+                wg_v_out=wg_str_cat(wg_v_out, WG_S("\"\""));
+            }
+            continue;
+        }
+            if (wg_v_c==92LL&&wg_v_i+1LL<wg_v_n) {
+            wg_v_out=wg_str_cat(wg_v_out, wg_str_sub(wg_v_raw,wg_v_i,wg_v_i+2LL));
+            wg_v_i=wg_v_i+2LL;
+            continue;
+        }
+        wg_v_out=wg_str_cat(wg_v_out, wg_str_sub(wg_v_raw,wg_v_i,wg_v_i+1LL));
+        wg_v_i=wg_v_i+1LL;
+    }
+    return wg_v_out;
+}
+
 static WgStr wg_fn_c_num_lit(WgStr wg_v_s) {
     WgStr wg_v_clean=WG_S("");
     long long wg_v_sl=wg_str_len(wg_v_s);
@@ -2110,7 +2143,7 @@ static WgStr wg_fn_lower_fstr(WgStr wg_v_raw, WgVecStr wg_v_sym_names, WgVecStr 
             }
             WgStr wg_v_c_ex=WG_S("");
                 if (wg_str_byte(wg_v_ex_raw,0LL)==34LL) {
-                wg_v_c_ex=wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_ex_raw), WG_S(")"));
+                wg_v_c_ex=wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_ex_raw)), WG_S(")"));
                 }else if (wg_fn_is_digit(wg_str_byte(wg_v_ex_raw,0LL))||(wg_str_byte(wg_v_ex_raw,0LL)==45LL&&wg_str_len(wg_v_ex_raw)>1LL&&wg_fn_is_digit(wg_str_byte(wg_v_ex_raw,1LL)))) {
                 wg_v_c_ex=wg_str_cat(wg_v_ex_raw, WG_S("LL"));
                 }else  {
@@ -3681,7 +3714,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 }
                                     if (wg_v_ek_==17LL||wg_v_ek_==23LL) {
                                     wg_v_is_es=true;
-                                    wg_vec_str_push(&wg_v_ep_toks,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_et_), WG_S(")")));wg_vec_str_push(&wg_v_ep_tys,WG_S("s"));
+                                    wg_vec_str_push(&wg_v_ep_toks,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_et_)), WG_S(")")));wg_vec_str_push(&wg_v_ep_tys,WG_S("s"));
                                     }else if (wg_v_ek_==16LL) {
                                     wg_vec_str_push(&wg_v_ep_toks,wg_fn_c_num_lit(wg_v_et_));wg_vec_str_push(&wg_v_ep_tys,WG_S("n"));
                                     }else if (wg_v_ek_==15LL) {
@@ -3733,7 +3766,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 }
                                     else if (wg_str_eq(wg_v_ct_d, WG_S(")"))) {wg_v_pd_c=wg_v_pd_c-1LL;
                                 }
-                                    if (wg_v_ck_d==17LL) {wg_vec_str_push(&wg_v_c_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_ct_d), WG_S(")")));
+                                    if (wg_v_ck_d==17LL) {wg_vec_str_push(&wg_v_c_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_ct_d)), WG_S(")")));
                                 }
                                     else if (wg_v_ck_d==16LL) {wg_vec_str_push(&wg_v_c_buf,wg_fn_c_num_lit(wg_v_ct_d));
                                 }
@@ -3933,7 +3966,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                     }else if (wg_v_rk_q==16LL) {
                                     wg_vec_str_push(&wg_v_rhs_buf,wg_fn_c_num_lit(wg_v_rt_q));wg_vec_str_push(&wg_v_rhs_ty,WG_S("n"));
                                     }else if (wg_v_rk_q==17LL) {
-                                    wg_vec_str_push(&wg_v_rhs_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_rt_q), WG_S(")")));wg_vec_str_push(&wg_v_rhs_ty,WG_S("s"));
+                                    wg_vec_str_push(&wg_v_rhs_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_rt_q)), WG_S(")")));wg_vec_str_push(&wg_v_rhs_ty,WG_S("s"));
                                     }else  {
                                     wg_vec_str_push(&wg_v_rhs_buf,wg_v_rt_q);wg_vec_str_push(&wg_v_rhs_ty,WG_S("n"));
                                 }
@@ -3987,7 +4020,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         }else if (wg_v_dk==16LL) {
                         wg_vec_str_push(&wg_v_dbuf,wg_fn_c_num_lit(wg_v_dt));
                         }else if (wg_v_dk==17LL) {
-                        wg_vec_str_push(&wg_v_dbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_dt), WG_S(")")));
+                        wg_vec_str_push(&wg_v_dbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_dt)), WG_S(")")));
                         }else  {
                         wg_vec_str_push(&wg_v_dbuf,wg_v_dt);
                     }
@@ -4016,7 +4049,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         }
                             else if (wg_str_eq(wg_v_mt, WG_S(")"))) {wg_v_mpd=wg_v_mpd-1LL;
                         }
-                            if (wg_v_mk==17LL) {wg_vec_str_push(&wg_v_mbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_mt), WG_S(")")));
+                            if (wg_v_mk==17LL) {wg_vec_str_push(&wg_v_mbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_mt)), WG_S(")")));
                         }
                             else if (wg_v_mk==16LL) {wg_vec_str_push(&wg_v_mbuf,wg_fn_c_num_lit(wg_v_mt));
                         }
@@ -4049,7 +4082,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                     else if (wg_str_eq(wg_v_mt2, WG_S(")"))) {wg_v_mpd2=wg_v_mpd2-1LL;if (wg_v_mpd2==0LL) {wg_v_p=wg_v_p+1LL;break;
                                 }
                             }
-                                if (wg_v_mk2==17LL) {wg_vec_str_push(&wg_v_mbuf2,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_mt2), WG_S(")")));
+                                if (wg_v_mk2==17LL) {wg_vec_str_push(&wg_v_mbuf2,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_mt2)), WG_S(")")));
                             }
                                 else if (wg_v_mk2==16LL) {wg_vec_str_push(&wg_v_mbuf2,wg_fn_c_num_lit(wg_v_mt2));
                             }
@@ -4162,7 +4195,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 wg_vec_str_push(&wg_v_abuf,wg_fn_c_num_lit(wg_v_at));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
                                 }else if (wg_v_ak==17LL) {
-                                wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_at), WG_S(")")));
+                                wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_at)), WG_S(")")));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("s"));
                                 }else if (wg_str_eq(wg_v_at, WG_S("return"))) {
                                 wg_vec_str_push(&wg_v_abuf,WG_S("return "));
@@ -4200,7 +4233,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 wg_vec_str_push(&wg_v_abuf,wg_fn_c_num_lit(wg_v_at));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("n"));
                                 }else if (wg_v_ak==17LL) {
-                                wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_at), WG_S(")")));
+                                wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_at)), WG_S(")")));
                                 wg_vec_str_push(&wg_v_abuf_ty,WG_S("s"));
                                 }else if (wg_str_eq(wg_v_at, WG_S("return"))) {
                                 wg_vec_str_push(&wg_v_abuf,WG_S("return "));
@@ -4282,7 +4315,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                     }
                         if (wg_v_tk_==16LL) {wg_v_piece=wg_fn_c_num_lit(wg_v_tx_);
                     }
-                        if (wg_v_tk_==17LL) {wg_v_piece=wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_tx_), WG_S(")"));
+                        if (wg_v_tk_==17LL) {wg_v_piece=wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_tx_)), WG_S(")"));
                     }
                         if (wg_v_is_range) {
                         wg_vec_str_push(&wg_v_tgt_b,wg_v_piece);
@@ -4502,7 +4535,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         }else if (wg_v_ck==16LL) {
                         wg_vec_str_push(&wg_v_buf,wg_fn_c_num_lit(wg_v_ct));
                         }else if (wg_v_ck==17LL) {
-                        wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_ct), WG_S(")")));
+                        wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_ct)), WG_S(")")));
                         }else  {
                         wg_vec_str_push(&wg_v_buf,wg_v_ct);
                     }
@@ -4549,7 +4582,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             if (wg_v_pd_rt==0LL) {wg_v_p=wg_v_p+1LL;break;
                         }
                     }
-                        if (wg_v_rtk==17LL) {wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_rtt), WG_S(")")));wg_vec_str_push(&wg_v_buf_ty,WG_S("s"));
+                        if (wg_v_rtk==17LL) {wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_rtt)), WG_S(")")));wg_vec_str_push(&wg_v_buf_ty,WG_S("s"));
                     }
                         else if (wg_v_rtk==16LL) {wg_vec_str_push(&wg_v_buf,wg_fn_c_num_lit(wg_v_rtt));wg_vec_str_push(&wg_v_buf_ty,WG_S("n"));
                     }
@@ -4663,7 +4696,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         wg_vec_str_push(&wg_v_e_buf,wg_fn_c_num_lit(wg_v_et));
                         }else if (wg_v_ek==17LL) {
                         wg_v_etag=WG_S("s");
-                        wg_vec_str_push(&wg_v_e_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_et), WG_S(")")));
+                        wg_vec_str_push(&wg_v_e_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_et)), WG_S(")")));
                         }else  {
                         wg_vec_str_push(&wg_v_e_buf,wg_v_et);
                     }
@@ -4792,7 +4825,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }else if (wg_v_lk==16LL) {
                             wg_vec_str_push(&wg_v_lbuf,wg_fn_c_num_lit(wg_v_lt));
                             }else if (wg_v_lk==17LL) {
-                            wg_vec_str_push(&wg_v_lbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_lt), WG_S(")")));
+                            wg_vec_str_push(&wg_v_lbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_lt)), WG_S(")")));
                             }else  {
                             wg_vec_str_push(&wg_v_lbuf,wg_v_lt);
                         }
@@ -4836,7 +4869,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                                 }else if (wg_v_tk_kind.data[wg_v_p]==16LL) {
                                 wg_vec_str_push(&wg_v_fvbuf,wg_fn_c_num_lit(wg_v_tk_text.data[wg_v_p]));
                                 }else if (wg_v_tk_kind.data[wg_v_p]==17LL) {
-                                wg_vec_str_push(&wg_v_fvbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_tk_text.data[wg_v_p]), WG_S(")")));
+                                wg_vec_str_push(&wg_v_fvbuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_tk_text.data[wg_v_p])), WG_S(")")));
                                 }else  {
                                 wg_vec_str_push(&wg_v_fvbuf,wg_v_tk_text.data[wg_v_p]);
                             }
@@ -4903,7 +4936,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }else if (wg_v_ak==16LL) {
                             wg_vec_str_push(&wg_v_abuf,wg_fn_c_num_lit(wg_v_at));
                             }else if (wg_v_ak==17LL) {
-                            wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_at), WG_S(")")));
+                            wg_vec_str_push(&wg_v_abuf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_at)), WG_S(")")));
                             }else  {
                             wg_vec_str_push(&wg_v_abuf,wg_v_at);
                         }
@@ -5144,7 +5177,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 wg_v_need_semi=true;
             }
                 if (wg_v_tk==17LL) {
-                wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_v_tt), WG_S(")")));
+                wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(WG_S("WG_S("), wg_fn_c_fix_hex(wg_v_tt)), WG_S(")")));
                 wg_vec_str_push(&wg_v_buf_ty,WG_S("s"));
                 }else  {
                 wg_vec_str_push(&wg_v_buf,wg_v_tt);
@@ -6465,7 +6498,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.157 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.158 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

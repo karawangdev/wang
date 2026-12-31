@@ -660,6 +660,36 @@ fn rewrite_str_expr(raw_toks: [str], raw_tys: [str]) -> str {
     return str_join(toks, "")
 }
 
+fn c_is_hex_ch(c: i64) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+fn c_fix_hex(raw: str) -> str {
+    if !str_contains(raw, "\\x") { return raw }
+    let n = str_len(raw)
+    var out = ""
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(raw, i)
+        if c == 92 && i + 3 < n && str_byte(raw, i + 1) == 120 && c_is_hex_ch(str_byte(raw, i + 2)) && c_is_hex_ch(str_byte(raw, i + 3)) {
+            out = out + str_sub(raw, i, i + 4)
+            i = i + 4
+            if i < n && c_is_hex_ch(str_byte(raw, i)) {
+                out = out + "\"\""
+            }
+            continue
+        }
+        if c == 92 && i + 1 < n {
+            out = out + str_sub(raw, i, i + 2)
+            i = i + 2
+            continue
+        }
+        out = out + str_sub(raw, i, i + 1)
+        i = i + 1
+    }
+    return out
+}
+
 fn c_num_lit(s: str) -> str {
     var clean = ""
     let sl = str_len(s)
@@ -1294,7 +1324,7 @@ fn lower_fstr(raw: str, sym_names: [str], sym_tys: [str], fn_names: [str], fn_re
             }
             var c_ex = ""
             if str_byte(ex_raw, 0) == 34 {
-                c_ex = "WG_S(" + ex_raw + ")"
+                c_ex = "WG_S(" + c_fix_hex(ex_raw) + ")"
             } else if is_digit(str_byte(ex_raw, 0)) || (str_byte(ex_raw, 0) == 45 && str_len(ex_raw) > 1 && is_digit(str_byte(ex_raw, 1))) {
                 c_ex = ex_raw + "LL"
             } else {
@@ -2789,7 +2819,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 }
                                 if ek_ == 17 || ek_ == 23 {
                                     is_es = true
-                                    push(ep_toks, "WG_S(" + et_ + ")"); push(ep_tys, "s")
+                                    push(ep_toks, "WG_S(" + c_fix_hex(et_) + ")"); push(ep_tys, "s")
                                 } else if ek_ == 16 {
                                     push(ep_toks, c_num_lit(et_)); push(ep_tys, "n")
                                 } else if ek_ == 15 {
@@ -2836,7 +2866,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 let ct_d = tk_text[p]
                                 if ct_d == "(" { pd_c = pd_c + 1 }
                                 else if ct_d == ")" { pd_c = pd_c - 1 }
-                                if ck_d == 17 { push(c_buf, "WG_S(" + ct_d + ")") }
+                                if ck_d == 17 { push(c_buf, "WG_S(" + c_fix_hex(ct_d) + ")") }
                                 else if ck_d == 16 { push(c_buf, c_num_lit(ct_d)) }
                                 else if ck_d == 15 { push(c_buf, "wg_v_" + ct_d) }
                                 else { push(c_buf, ct_d) }
@@ -3006,7 +3036,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 } else if rk_q == 16 {
                                     push(rhs_buf, c_num_lit(rt_q)); push(rhs_ty, "n")
                                 } else if rk_q == 17 {
-                                    push(rhs_buf, "WG_S(" + rt_q + ")"); push(rhs_ty, "s")
+                                    push(rhs_buf, "WG_S(" + c_fix_hex(rt_q) + ")"); push(rhs_ty, "s")
                                 } else {
                                     push(rhs_buf, rt_q); push(rhs_ty, "n")
                                 }
@@ -3056,7 +3086,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     } else if dk == 16 {
                         push(dbuf, c_num_lit(dt))
                     } else if dk == 17 {
-                        push(dbuf, "WG_S(" + dt + ")")
+                        push(dbuf, "WG_S(" + c_fix_hex(dt) + ")")
                     } else {
                         push(dbuf, dt)
                     }
@@ -3085,7 +3115,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         let mt = tk_text[p]
                         if mt == "(" { mpd = mpd + 1 }
                         else if mt == ")" { mpd = mpd - 1 }
-                        if mk == 17 { push(mbuf, "WG_S(" + mt + ")") }
+                        if mk == 17 { push(mbuf, "WG_S(" + c_fix_hex(mt) + ")") }
                         else if mk == 16 { push(mbuf, c_num_lit(mt)) }
                         else if mk == 15 { push(mbuf, "wg_v_" + mt) }
                         else { push(mbuf, mt) }
@@ -3110,7 +3140,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             let mt2 = tk_text[p]
                             if mt2 == "(" { mpd2 = mpd2 + 1 }
                             else if mt2 == ")" { mpd2 = mpd2 - 1; if mpd2 == 0 { p = p + 1; break } }
-                            if mk2 == 17 { push(mbuf2, "WG_S(" + mt2 + ")") }
+                            if mk2 == 17 { push(mbuf2, "WG_S(" + c_fix_hex(mt2) + ")") }
                             else if mk2 == 16 { push(mbuf2, c_num_lit(mt2)) }
                             else if mk2 == 15 { push(mbuf2, "wg_v_" + mt2) }
                             else { push(mbuf2, mt2) }
@@ -3211,7 +3241,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 push(abuf, c_num_lit(at))
                                 push(abuf_ty, "n")
                             } else if ak == 17 {
-                                push(abuf, "WG_S(" + at + ")")
+                                push(abuf, "WG_S(" + c_fix_hex(at) + ")")
                                 push(abuf_ty, "s")
                             } else if at == "return" {
                                 push(abuf, "return ")
@@ -3243,7 +3273,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                                 push(abuf, c_num_lit(at))
                                 push(abuf_ty, "n")
                             } else if ak == 17 {
-                                push(abuf, "WG_S(" + at + ")")
+                                push(abuf, "WG_S(" + c_fix_hex(at) + ")")
                                 push(abuf_ty, "s")
                             } else if at == "return" {
                                 push(abuf, "return ")
@@ -3321,7 +3351,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         piece = "wg_v_" + tx_
                     }
                     if tk_ == 16 { piece = c_num_lit(tx_) }
-                    if tk_ == 17 { piece = "WG_S(" + tx_ + ")" }
+                    if tk_ == 17 { piece = "WG_S(" + c_fix_hex(tx_) + ")" }
                     if is_range {
                         push(tgt_b, piece)
                     } else {
@@ -3516,7 +3546,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     } else if ck == 16 {
                         push(buf, c_num_lit(ct))
                     } else if ck == 17 {
-                        push(buf, "WG_S(" + ct + ")")
+                        push(buf, "WG_S(" + c_fix_hex(ct) + ")")
                     } else {
                         push(buf, ct)
                     }
@@ -3562,7 +3592,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         pd_rt = pd_rt - 1
                         if pd_rt == 0 { p = p + 1; break }
                     }
-                    if rtk == 17 { push(buf, "WG_S(" + rtt + ")"); push(buf_ty, "s") }
+                    if rtk == 17 { push(buf, "WG_S(" + c_fix_hex(rtt) + ")"); push(buf_ty, "s") }
                     else if rtk == 16 { push(buf, c_num_lit(rtt)); push(buf_ty, "n") }
                     else if rtk == 15 {
                         var rt_tag = "n"
@@ -3663,7 +3693,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         push(e_buf, c_num_lit(et))
                     } else if ek == 17 {
                         etag = "s"
-                        push(e_buf, "WG_S(" + et + ")")
+                        push(e_buf, "WG_S(" + c_fix_hex(et) + ")")
                     } else {
                         push(e_buf, et)
                     }
@@ -3761,7 +3791,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         } else if lk == 16 {
                             push(lbuf, c_num_lit(lt))
                         } else if lk == 17 {
-                            push(lbuf, "WG_S(" + lt + ")")
+                            push(lbuf, "WG_S(" + c_fix_hex(lt) + ")")
                         } else {
                             push(lbuf, lt)
                         }
@@ -3805,7 +3835,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             } else if tk_kind[p] == 16 {
                                 push(fvbuf, c_num_lit(tk_text[p]))
                             } else if tk_kind[p] == 17 {
-                                push(fvbuf, "WG_S(" + tk_text[p] + ")")
+                                push(fvbuf, "WG_S(" + c_fix_hex(tk_text[p]) + ")")
                             } else {
                                 push(fvbuf, tk_text[p])
                             }
@@ -3863,7 +3893,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         } else if ak == 16 {
                             push(abuf, c_num_lit(at))
                         } else if ak == 17 {
-                            push(abuf, "WG_S(" + at + ")")
+                            push(abuf, "WG_S(" + c_fix_hex(at) + ")")
                         } else {
                             push(abuf, at)
                         }
@@ -4085,7 +4115,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 need_semi = true
             }
             if tk == 17 {
-                push(buf, "WG_S(" + tt + ")")
+                push(buf, "WG_S(" + c_fix_hex(tt) + ")")
                 push(buf_ty, "s")
             } else {
                 push(buf, tt)
@@ -5383,7 +5413,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.157 (pure-Wang self-hosted)")
+        print("wangc 0.1.158 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
