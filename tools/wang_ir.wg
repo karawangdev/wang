@@ -13854,7 +13854,10 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                 if sr_done == 0 {
                     var ar = 9
                     if hc_a == 1 {
-                        ac_imm64(st, 9, ra_cval(ra, a))
+                        let cv_ma = ra_cval(ra, a)
+                        let hr_ma = map_get_or(st, "hreg_" + i64_to_str(cv_ma), -1)
+                        if hr_ma >= 0 { ar = hr_ma }
+                        else { ac_imm64(st, 9, cv_ma) }
                     } else {
                         ar = ra_load(st, ra, a, 9)
                     }
@@ -13890,9 +13893,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                     }
                                 }
                                 if ra_has_c(ra, c_reg_v) == 1 {
-                                    ac_imm64(st, 11, ra_cval(ra, c_reg_v))
+                                    let cv_mc = ra_cval(ra, c_reg_v)
+                                    let hr_mc = map_get_or(st, "hreg_" + i64_to_str(cv_mc), -1)
+                                    var cr_m = 11
+                                    if hr_mc >= 0 { cr_m = hr_mc }
+                                    else { ac_imm64(st, 11, cv_mc) }
                                     let dr2 = ra_dst_reg(ra, out_r, 9)
-                                    let _fm = ac_emit(st, arm_madd(dr2, ar, br, 11))
+                                    let _fm = ac_emit(st, arm_madd(dr2, ar, br, cr_m))
                                     ra_store_if_spill(st, ra, out_r, dr2)
                                 } else {
                                     let cr = ra_load(st, ra, c_reg_v, 11)
@@ -13915,9 +13922,13 @@ fn emit_arm64_code(ir: i64, is_jit: i64, is_linux: i64) -> i64 {
                                     }
                                 }
                                 if ra_has_c(ra, na) == 1 {
-                                    ac_imm64(st, 11, ra_cval(ra, na))
+                                    let cv_ms = ra_cval(ra, na)
+                                    let hr_ms = map_get_or(st, "hreg_" + i64_to_str(cv_ms), -1)
+                                    var cr_s = 11
+                                    if hr_ms >= 0 { cr_s = hr_ms }
+                                    else { ac_imm64(st, 11, cv_ms) }
                                     let dr2 = ra_dst_reg(ra, out_rs, 9)
-                                    let _fm = ac_emit(st, arm_msub(dr2, ar, br, 11))
+                                    let _fm = ac_emit(st, arm_msub(dr2, ar, br, cr_s))
                                     ra_store_if_spill(st, ra, out_rs, dr2)
                                 } else {
                                     let cr = ra_load(st, ra, na, 11)
