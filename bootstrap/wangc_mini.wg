@@ -312,8 +312,12 @@ fn c_builtin_name(name: str) -> str {
     if name == "bytes_copy" { return "wg_bytes_copy" }
     if name == "bytes_find" { return "wg_bytes_find" }
     if name == "bytes_eq" { return "wg_bytes_eq" }
+    if name == "bytes_u16_le" { return "wg_bytes_u16_le" }
+    if name == "bytes_set_u16_le" { return "wg_bytes_set_u16_le" }
     if name == "bytes_u32_le" { return "wg_bytes_u32_le" }
     if name == "bytes_set_u32_le" { return "wg_bytes_set_u32_le" }
+    if name == "bytes_u32_be" { return "wg_bytes_u32_be" }
+    if name == "bytes_set_u32_be" { return "wg_bytes_set_u32_be" }
     if name == "bytes_u64_le" { return "wg_bytes_u64_le" }
     if name == "bytes_set_u64_le" { return "wg_bytes_set_u64_le" }
     if name == "bytes_from_str" { return "wg_bytes_from_str" }
@@ -4075,8 +4079,12 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     push(out, "WG_INLINE void wg_bytes_copy(long long dst, long long doff, long long src, long long soff, long long n) { if (WG_UNLIKELY(!dst || !src || n <= 0 || doff < 0 || soff < 0)) return; long long dc = wg_bytes_len(dst), sc = wg_bytes_len(src); if (doff >= dc || soff >= sc) return; if (doff + n > dc) n = dc - doff; if (soff + n > sc) n = sc - soff; memmove((unsigned char *)(uintptr_t)dst + doff, (const unsigned char *)(uintptr_t)src + soff, (size_t)n); }")
     push(out, "WG_INLINE long long wg_bytes_find(long long b, long long byte, long long start) { if (WG_UNLIKELY(!b || start < 0)) return -1; long long n = wg_bytes_len(b); if (start >= n) return -1; const unsigned char *p = (const unsigned char *)(uintptr_t)b; const void *m = memchr(p + start, (int)(byte & 255), (size_t)(n - start)); return m ? (long long)((const unsigned char *)m - p) : -1; }")
     push(out, "WG_INLINE bool wg_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return true; if (!a || !b) return false; if (n > wg_bytes_len(a) || n > wg_bytes_len(b)) return false; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0; }")
+    push(out, "WG_INLINE long long wg_bytes_u16_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 2 > n) return 0; uint16_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 2); return (long long)v; }")
+    push(out, "WG_INLINE void wg_bytes_set_u16_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 2 > n) return; uint16_t x = (uint16_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 2); }")
     push(out, "WG_INLINE long long wg_bytes_u32_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }")
     push(out, "WG_INLINE void wg_bytes_set_u32_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); }")
+    push(out, "WG_INLINE long long wg_bytes_u32_be(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 4 > n) return 0; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 24) | ((long long)p[1] << 16) | ((long long)p[2] << 8) | (long long)p[3]; }")
+    push(out, "WG_INLINE void wg_bytes_set_u32_be(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 4 > n) return; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }")
     push(out, "WG_INLINE long long wg_bytes_u64_le(long long b, long long off) { if (WG_UNLIKELY(!b || off < 0)) return 0; long long n = wg_bytes_len(b); if (off + 8 > n) return 0; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }")
     push(out, "WG_INLINE void wg_bytes_set_u64_le(long long b, long long off, long long v) { if (WG_UNLIKELY(!b || off < 0)) return; long long n = wg_bytes_len(b); if (off + 8 > n) return; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); }")
     push(out, "WG_INLINE long long wg_bytes_from_str(WgStr s) { long long b = wg_bytes_new(s.len); if (s.ptr && s.len > 0) memcpy((unsigned char *)(uintptr_t)b, s.ptr, (size_t)s.len); return b; }")
@@ -5271,7 +5279,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.140 (pure-Wang self-hosted)")
+        print("wangc 0.1.141 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

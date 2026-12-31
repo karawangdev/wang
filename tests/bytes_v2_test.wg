@@ -23,11 +23,21 @@ fn main() {
     bytes_copy(b, 1, b, 4, 4)
     assert(bytes_get(b, 3) == 66, "copy overlap bwd")
 
-    // Unaligned-safe LE u32 / u64 round-trip
+    // Unaligned-safe LE/BE u16 / u32 / u64 round-trip
+    bytes_set_u16_le(b, 11, 51966)
+    assert(bytes_u16_le(b, 11) == 51966, "u16_le roundtrip")
+    assert(bytes_get(b, 11) == 254, "u16_le byte0")
+    assert(bytes_get(b, 12) == 202, "u16_le byte1")
+
     bytes_set_u32_le(b, 13, 305419896)
     assert(bytes_u32_le(b, 13) == 305419896, "u32_le roundtrip")
     assert(bytes_get(b, 13) == 120, "u32_le byte0")
     assert(bytes_get(b, 16) == 18, "u32_le byte3")
+
+    bytes_set_u32_be(b, 27, 305419896)
+    assert(bytes_u32_be(b, 27) == 305419896, "u32_be roundtrip")
+    assert(bytes_get(b, 27) == 18, "u32_be byte0")
+    assert(bytes_get(b, 30) == 120, "u32_be byte3")
 
     bytes_set_u64_le(b, 19, 123456789012345)
     assert(bytes_u64_le(b, 19) == 123456789012345, "u64_le roundtrip")
