@@ -2062,6 +2062,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
     var const_names: [str] = []
     var const_tys: [str] = []
     var struct_names: [str] = []
+    var struct_fld_keys: [str] = []
+    var struct_fld_tys: [str] = []
     var tup_sigs: [str] = []
     var enum_names: [str] = []
     var tagged_enum_names: [str] = []
@@ -2171,6 +2173,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if fty == "[str]" { u_vec_str = true }
                 push(cflds, c_ty(fty) + " " + fn_ + ";")
                 push(oflds, fn_ + ": " + fty)
+                push(struct_fld_keys, sname + "." + fn_)
+                push(struct_fld_tys, fty)
                 if tk_text[p] == "," { p = p + 1 }
             }
             if tk_text[p] == "}" { p = p + 1 }
@@ -2943,6 +2947,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             vty = "fn:" + lookup_str_map(fn_names, fn_arities, nt_, "1")
                         } else {
                             vty = lookup_str_map(sym_names, sym_tys, nt_, "i64")
+                            if p + 3 < nt && tk_text[p + 2] == "." {
+                                let sf_key = vty + "." + tk_text[p + 3]
+                                let sf_ty = lookup_str_map(struct_fld_keys, struct_fld_tys, sf_key, "")
+                                if sf_ty != "" { vty = sf_ty }
+                            }
                         }
                         if p + 2 < nt && tk_text[p + 2] == "[" {
                             var is_arr_sl = false
@@ -3791,7 +3800,22 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             p = p + 1
                             continue
                         }
-                        if ak == 15 {
+                        if ak == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
+                            if at == "len" && p + 3 < nt && tk_text[p + 3] == ")" {
+                                let an_e = tk_text[p + 2]
+                                let at_e = lookup_str_map(sym_names, sym_tys, an_e, "i64")
+                                if at_e == "str" { push(abuf, "wg_str_len(wg_v_" + an_e + ")") }
+                                else { push(abuf, "wg_v_" + an_e + ".len") }
+                                p = p + 4
+                                continue
+                            }
+                            if at == "str_sub" { u_str_sub = true }
+                            if at == "str_join" { u_str_join = true; u_vec_str = true }
+                            if at == "str_contains" || at == "str_starts_with" || at == "str_ends_with" || at == "str_trim" || at == "str_slice" || at == "i64_to_str" || at == "f64_to_str" || at == "str_to_f64" { u_str_ops = true }
+                            if at == "str_replace" || at == "str_upper" || at == "str_lower" || at == "str_index_of" || at == "str_repeat" || at == "str_to_i64" || at == "str_is_i64" || at == "str_split" { u_str_extra = true; u_vec_str = true }
+                            if str_starts_with(at, "fs_") || at == "rand_bytes" { u_fs = true; u_vec_i64 = true }
+                            push(abuf, c_fn_name(at))
+                        } else if ak == 15 {
                             push(abuf, "wg_v_" + at)
                         } else if ak == 16 {
                             push(abuf, c_num_lit(at))
@@ -5316,7 +5340,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.154 (pure-Wang self-hosted)")
+        print("wangc 0.1.155 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
