@@ -1291,13 +1291,21 @@ fn ir_map_rt(name: str) -> str {
     if name == "buf_get" || name == "sbuf_get" { return "__rt_vec_get" }
     if name == "buf_set" || name == "sbuf_set" { return "__rt_vec_set" }
     if name == "buf_len" || name == "sbuf_len" { return "__rt_vec_len" }
-    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" {
+    if name == "bytes_new" || name == "bytes_get" || name == "bytes_set" || name == "bytes_len" || name == "bytes_fill" || name == "bytes_copy" || name == "bytes_find" || name == "bytes_eq" || name == "bytes_u32_le" || name == "bytes_set_u32_le" || name == "bytes_u64_le" || name == "bytes_set_u64_le" {
         let _t_by = ir_arg_val("--target", "macos-arm64")
         if _t_by == "macos-arm64" || _t_by == "linux-arm64" {
             if name == "bytes_new" { return "__rt_bytes_new" }
             if name == "bytes_get" { return "__rt_bytes_get" }
             if name == "bytes_set" { return "__rt_bytes_set" }
-            return "__rt_bytes_len"
+            if name == "bytes_len" { return "__rt_bytes_len" }
+            if name == "bytes_fill" { return "__rt_bytes_fill" }
+            if name == "bytes_copy" { return "__rt_bytes_copy" }
+            if name == "bytes_find" { return "__rt_bytes_find" }
+            if name == "bytes_eq" { return "__rt_bytes_eq" }
+            if name == "bytes_u32_le" { return "__rt_bytes_u32_le" }
+            if name == "bytes_set_u32_le" { return "__rt_bytes_set_u32_le" }
+            if name == "bytes_u64_le" { return "__rt_bytes_u64_le" }
+            return "__rt_bytes_set_u64_le"
         }
         return ""
     }
@@ -12093,6 +12101,258 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, bs_nil, arm_cbz(0, bs_epc - bs_nil))
     ac_patch(st, bs_oob, arm_b_cond(2, bs_epc - bs_oob))
     let _bs4 = ac_emit(st, arm_ret())
+
+    // __rt_bytes_fill(b: x0, val: x1, n: x2) -> void (bounds-safe leaf)
+    ac_reg_fn(st, "__rt_bytes_fill")
+    let bf_nil = ac_emit(st, arm_cbz(0, 0))
+    let _bf0 = ac_emit(st, arm_cmp_imm(2, 0))
+    let bf_z = ac_emit(st, arm_b_cond(13, 0)) // b.le ret
+    let _bf1 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bf2 = ac_emit(st, arm_ldr_slot(9, 9, 0)) // cap
+    let _bf3 = ac_emit(st, arm_cmp_reg(2, 9))
+    let bf_ok = ac_emit(st, arm_b_cond(13, 0))
+    let _bf4 = ac_emit(st, arm_mov_reg(2, 9))
+    ac_patch(st, bf_ok, arm_b_cond(13, ac_pc(st) - bf_ok))
+    let _bf5 = ac_emit(st, arm_movz(10, 0))
+    let bf_lp = ac_pc(st)
+    let _bf6 = ac_emit(st, arm_cmp_reg(10, 2))
+    let bf_dn = ac_emit(st, arm_b_cond(10, 0)) // b.ge done
+    let _bf7 = ac_emit(st, arm_strb_idx(1, 0, 10))
+    let _bf8 = ac_emit(st, arm_add_imm(10, 10, 1))
+    let _bf9 = ac_emit(st, arm_b(bf_lp - ac_pc(st)))
+    let bf_epc = ac_pc(st)
+    ac_patch(st, bf_nil, arm_cbz(0, bf_epc - bf_nil))
+    ac_patch(st, bf_z, arm_b_cond(13, bf_epc - bf_z))
+    ac_patch(st, bf_dn, arm_b_cond(10, bf_epc - bf_dn))
+    let _bfr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_copy(dst: x0, doff: x1, src: x2, soff: x3, n: x4) -> void (memmove-safe leaf)
+    ac_reg_fn(st, "__rt_bytes_copy")
+    let bc_nd = ac_emit(st, arm_cbz(0, 0))
+    let bc_ns = ac_emit(st, arm_cbz(2, 0))
+    let _bc0 = ac_emit(st, arm_cmp_imm(4, 0))
+    let bc_z = ac_emit(st, arm_b_cond(13, 0))
+    let bc_nd2 = ac_emit(st, arm_tbnz_63(1, 0))
+    let bc_ns2 = ac_emit(st, arm_tbnz_63(3, 0))
+    let _bc1 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bc2 = ac_emit(st, arm_ldr_slot(9, 9, 0))   // dc
+    let _bc3 = ac_emit(st, arm_cmp_reg(1, 9))
+    let bc_o1 = ac_emit(st, arm_b_cond(10, 0))
+    let _bc4 = ac_emit(st, arm_sub_imm(10, 2, 16))
+    let _bc5 = ac_emit(st, arm_ldr_slot(10, 10, 0)) // sc
+    let _bc6 = ac_emit(st, arm_cmp_reg(3, 10))
+    let bc_o2 = ac_emit(st, arm_b_cond(10, 0))
+    let _bc7 = ac_emit(st, arm_sub_reg(9, 9, 1))    // dc - doff
+    let _bc8 = ac_emit(st, arm_cmp_reg(4, 9))
+    let bc_c1 = ac_emit(st, arm_b_cond(13, 0))
+    let _bc9 = ac_emit(st, arm_mov_reg(4, 9))
+    ac_patch(st, bc_c1, arm_b_cond(13, ac_pc(st) - bc_c1))
+    let _bca = ac_emit(st, arm_sub_reg(10, 10, 3))  // sc - soff
+    let _bcb = ac_emit(st, arm_cmp_reg(4, 10))
+    let bc_c2 = ac_emit(st, arm_b_cond(13, 0))
+    let _bcc = ac_emit(st, arm_mov_reg(4, 10))
+    ac_patch(st, bc_c2, arm_b_cond(13, ac_pc(st) - bc_c2))
+    let _bcd = ac_emit(st, arm_add_reg(9, 0, 1))    // dp = dst + doff
+    let _bce = ac_emit(st, arm_add_reg(10, 2, 3))   // sp = src + soff
+    let _bcf = ac_emit(st, arm_cmp_reg(9, 10))
+    let bc_fwd = ac_emit(st, arm_b_cond(13, 0))     // if dp <= sp copy forward
+    // Backward copy (overlap-safe when dp > sp)
+    let _bwb0 = ac_emit(st, arm_mov_reg(11, 4))
+    let bwb_lp = ac_pc(st)
+    let bwb_dn = ac_emit(st, arm_cbz(11, 0))
+    let _bwb1 = ac_emit(st, arm_sub_imm(11, 11, 1))
+    let _bwb2 = ac_emit(st, arm_ldrb_idx(12, 10, 11))
+    let _bwb3 = ac_emit(st, arm_strb_idx(12, 9, 11))
+    let _bwb4 = ac_emit(st, arm_b(bwb_lp - ac_pc(st)))
+    // Forward copy
+    ac_patch(st, bc_fwd, arm_b_cond(13, ac_pc(st) - bc_fwd))
+    let _bwf0 = ac_emit(st, arm_movz(11, 0))
+    let bwf_lp = ac_pc(st)
+    let _bwf1 = ac_emit(st, arm_cmp_reg(11, 4))
+    let bwf_dn = ac_emit(st, arm_b_cond(10, 0))
+    let _bwf2 = ac_emit(st, arm_ldrb_idx(12, 10, 11))
+    let _bwf3 = ac_emit(st, arm_strb_idx(12, 9, 11))
+    let _bwf4 = ac_emit(st, arm_add_imm(11, 11, 1))
+    let _bwf5 = ac_emit(st, arm_b(bwf_lp - ac_pc(st)))
+    let bc_epc = ac_pc(st)
+    ac_patch(st, bc_nd, arm_cbz(0, bc_epc - bc_nd))
+    ac_patch(st, bc_ns, arm_cbz(2, bc_epc - bc_ns))
+    ac_patch(st, bc_z, arm_b_cond(13, bc_epc - bc_z))
+    ac_patch(st, bc_nd2, arm_tbnz_63(1, bc_epc - bc_nd2))
+    ac_patch(st, bc_ns2, arm_tbnz_63(3, bc_epc - bc_ns2))
+    ac_patch(st, bc_o1, arm_b_cond(10, bc_epc - bc_o1))
+    ac_patch(st, bc_o2, arm_b_cond(10, bc_epc - bc_o2))
+    ac_patch(st, bwb_dn, arm_cbz(11, bc_epc - bwb_dn))
+    ac_patch(st, bwf_dn, arm_b_cond(10, bc_epc - bwf_dn))
+    let _bcr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_find(b: x0, byte: x1, start: x2) -> idx: x0 (-1 if missing)
+    ac_reg_fn(st, "__rt_bytes_find")
+    let bfn_nil = ac_emit(st, arm_cbz(0, 0))
+    let bfn_neg = ac_emit(st, arm_tbnz_63(2, 0))
+    let _bfn0 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bfn1 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bfn2a = ac_emit(st, arm_movz(11, 255))
+    let _bfn2 = ac_emit(st, arm_and_reg(1, 1, 11))
+    let bfn_lp = ac_pc(st)
+    let _bfn3 = ac_emit(st, arm_cmp_reg(2, 9))
+    let bfn_oob = ac_emit(st, arm_b_cond(10, 0))
+    let _bfn4 = ac_emit(st, arm_ldrb_idx(10, 0, 2))
+    let _bfn5 = ac_emit(st, arm_cmp_reg(10, 1))
+    let bfn_hit = ac_emit(st, arm_b_cond(0, 0))
+    let _bfn6 = ac_emit(st, arm_add_imm(2, 2, 1))
+    let _bfn7 = ac_emit(st, arm_b(bfn_lp - ac_pc(st)))
+    ac_patch(st, bfn_hit, arm_b_cond(0, ac_pc(st) - bfn_hit))
+    let _bfn8 = ac_emit(st, arm_mov_reg(0, 2))
+    let _bfn9 = ac_emit(st, arm_ret())
+    let bfn_epc = ac_pc(st)
+    ac_patch(st, bfn_nil, arm_cbz(0, bfn_epc - bfn_nil))
+    ac_patch(st, bfn_neg, arm_tbnz_63(2, bfn_epc - bfn_neg))
+    ac_patch(st, bfn_oob, arm_b_cond(10, bfn_epc - bfn_oob))
+    ac_imm64(st, 0, -1)
+    let _bfnr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_eq(a: x0, b: x1, n: x2) -> 0/1: x0
+    ac_reg_fn(st, "__rt_bytes_eq")
+    let _beq0 = ac_emit(st, arm_cmp_imm(2, 0))
+    let beq_true0 = ac_emit(st, arm_b_cond(13, 0))
+    let beq_na = ac_emit(st, arm_cbz(0, 0))
+    let beq_nb = ac_emit(st, arm_cbz(1, 0))
+    let _beq1 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _beq2 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _beq3 = ac_emit(st, arm_cmp_reg(2, 9))
+    let beq_f1 = ac_emit(st, arm_b_cond(12, 0))
+    let _beq4 = ac_emit(st, arm_sub_imm(9, 1, 16))
+    let _beq5 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _beq6 = ac_emit(st, arm_cmp_reg(2, 9))
+    let beq_f2 = ac_emit(st, arm_b_cond(12, 0))
+    let _beq7 = ac_emit(st, arm_movz(10, 0))
+    let beq_lp = ac_pc(st)
+    let _beq8 = ac_emit(st, arm_cmp_reg(10, 2))
+    let beq_ok = ac_emit(st, arm_b_cond(10, 0))
+    let _beq9 = ac_emit(st, arm_ldrb_idx(11, 0, 10))
+    let _beqa = ac_emit(st, arm_ldrb_idx(12, 1, 10))
+    let _beqb = ac_emit(st, arm_cmp_reg(11, 12))
+    let beq_ne = ac_emit(st, arm_b_cond(1, 0))
+    let _beqc = ac_emit(st, arm_add_imm(10, 10, 1))
+    let _beqd = ac_emit(st, arm_b(beq_lp - ac_pc(st)))
+    let beq_tpc = ac_pc(st)
+    ac_patch(st, beq_true0, arm_b_cond(13, beq_tpc - beq_true0))
+    ac_patch(st, beq_ok, arm_b_cond(10, beq_tpc - beq_ok))
+    let _beqt = ac_emit(st, arm_movz(0, 1))
+    let _beqtr = ac_emit(st, arm_ret())
+    let beq_fpc = ac_pc(st)
+    ac_patch(st, beq_na, arm_cbz(0, beq_fpc - beq_na))
+    ac_patch(st, beq_nb, arm_cbz(1, beq_fpc - beq_nb))
+    ac_patch(st, beq_f1, arm_b_cond(12, beq_fpc - beq_f1))
+    ac_patch(st, beq_f2, arm_b_cond(12, beq_fpc - beq_f2))
+    ac_patch(st, beq_ne, arm_b_cond(1, beq_fpc - beq_ne))
+    let _beqf = ac_emit(st, arm_movz(0, 0))
+    let _beqfr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_u32_le(b: x0, off: x1) -> u32: x0 (unaligned-safe)
+    ac_reg_fn(st, "__rt_bytes_u32_le")
+    let bu3_nil = ac_emit(st, arm_cbz(0, 0))
+    let bu3_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bu30 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bu31 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bu32 = ac_emit(st, arm_add_imm(10, 1, 4))
+    let _bu33 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bu3_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bu34 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bu35 = ac_emit(st, arm_ldrb_imm(0, 11, 0))
+    let _bu36 = ac_emit(st, arm_ldrb_imm(12, 11, 1))
+    let _bu37 = ac_emit(st, arm_lsl_imm(12, 12, 8))
+    let _bu38 = ac_emit(st, arm_orr_reg(0, 0, 12))
+    let _bu39 = ac_emit(st, arm_ldrb_imm(12, 11, 2))
+    let _bu3a = ac_emit(st, arm_lsl_imm(12, 12, 16))
+    let _bu3b = ac_emit(st, arm_orr_reg(0, 0, 12))
+    let _bu3c = ac_emit(st, arm_ldrb_imm(12, 11, 3))
+    let _bu3d = ac_emit(st, arm_lsl_imm(12, 12, 24))
+    let _bu3e = ac_emit(st, arm_orr_reg(0, 0, 12))
+    let _bu3r = ac_emit(st, arm_ret())
+    let bu3_epc = ac_pc(st)
+    ac_patch(st, bu3_nil, arm_cbz(0, bu3_epc - bu3_nil))
+    ac_patch(st, bu3_neg, arm_tbnz_63(1, bu3_epc - bu3_neg))
+    ac_patch(st, bu3_oob, arm_b_cond(12, bu3_epc - bu3_oob))
+    let _bu3z = ac_emit(st, arm_movz(0, 0))
+    let _bu3zr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_set_u32_le(b: x0, off: x1, v: x2) -> void
+    ac_reg_fn(st, "__rt_bytes_set_u32_le")
+    let bsu3_nil = ac_emit(st, arm_cbz(0, 0))
+    let bsu3_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bsu30 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bsu31 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bsu32 = ac_emit(st, arm_add_imm(10, 1, 4))
+    let _bsu33 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bsu3_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bsu34 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bsu35 = ac_emit(st, arm_movz(12, 0))
+    let _bsu36 = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let _bsu37 = ac_emit(st, arm_lsr_imm(2, 2, 8))
+    let _bsu38 = ac_emit(st, arm_movz(12, 1))
+    let _bsu39 = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let _bsu3a = ac_emit(st, arm_lsr_imm(2, 2, 8))
+    let _bsu3b = ac_emit(st, arm_movz(12, 2))
+    let _bsu3c = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let _bsu3d = ac_emit(st, arm_lsr_imm(2, 2, 8))
+    let _bsu3e = ac_emit(st, arm_movz(12, 3))
+    let _bsu3f = ac_emit(st, arm_strb_idx(2, 11, 12))
+    let bsu3_epc = ac_pc(st)
+    ac_patch(st, bsu3_nil, arm_cbz(0, bsu3_epc - bsu3_nil))
+    ac_patch(st, bsu3_neg, arm_tbnz_63(1, bsu3_epc - bsu3_neg))
+    ac_patch(st, bsu3_oob, arm_b_cond(12, bsu3_epc - bsu3_oob))
+    let _bsu3r = ac_emit(st, arm_ret())
+
+    // __rt_bytes_u64_le(b: x0, off: x1) -> u64: x0 (unaligned-safe)
+    ac_reg_fn(st, "__rt_bytes_u64_le")
+    let bu6_nil = ac_emit(st, arm_cbz(0, 0))
+    let bu6_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bu60 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bu61 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bu62 = ac_emit(st, arm_add_imm(10, 1, 8))
+    let _bu63 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bu6_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bu64 = ac_emit(st, arm_add_reg(11, 0, 1))
+    let _bu65 = ac_emit(st, arm_ldrb_imm(0, 11, 0))
+    var _bi6: i64 = 1
+    while _bi6 < 8 {
+        let _bl6 = ac_emit(st, arm_ldrb_imm(12, 11, _bi6))
+        let _bs6 = ac_emit(st, arm_lsl_imm(12, 12, _bi6 * 8))
+        let _bo6 = ac_emit(st, arm_orr_reg(0, 0, 12))
+        _bi6 = _bi6 + 1
+    }
+    let _bu6r = ac_emit(st, arm_ret())
+    let bu6_epc = ac_pc(st)
+    ac_patch(st, bu6_nil, arm_cbz(0, bu6_epc - bu6_nil))
+    ac_patch(st, bu6_neg, arm_tbnz_63(1, bu6_epc - bu6_neg))
+    ac_patch(st, bu6_oob, arm_b_cond(12, bu6_epc - bu6_oob))
+    let _bu6z = ac_emit(st, arm_movz(0, 0))
+    let _bu6zr = ac_emit(st, arm_ret())
+
+    // __rt_bytes_set_u64_le(b: x0, off: x1, v: x2) -> void
+    ac_reg_fn(st, "__rt_bytes_set_u64_le")
+    let bsu6_nil = ac_emit(st, arm_cbz(0, 0))
+    let bsu6_neg = ac_emit(st, arm_tbnz_63(1, 0))
+    let _bsu60 = ac_emit(st, arm_sub_imm(9, 0, 16))
+    let _bsu61 = ac_emit(st, arm_ldr_slot(9, 9, 0))
+    let _bsu62 = ac_emit(st, arm_add_imm(10, 1, 8))
+    let _bsu63 = ac_emit(st, arm_cmp_reg(10, 9))
+    let bsu6_oob = ac_emit(st, arm_b_cond(12, 0))
+    let _bsu64 = ac_emit(st, arm_add_reg(11, 0, 1))
+    var _si6: i64 = 0
+    while _si6 < 8 {
+        let _sm6 = ac_emit(st, arm_movz(12, _si6))
+        let _st6 = ac_emit(st, arm_strb_idx(2, 11, 12))
+        if _si6 < 7 { let _sr6 = ac_emit(st, arm_lsr_imm(2, 2, 8)) }
+        _si6 = _si6 + 1
+    }
+    let bsu6_epc = ac_pc(st)
+    ac_patch(st, bsu6_nil, arm_cbz(0, bsu6_epc - bsu6_nil))
+    ac_patch(st, bsu6_neg, arm_tbnz_63(1, bsu6_epc - bsu6_neg))
+    ac_patch(st, bsu6_oob, arm_b_cond(12, bsu6_epc - bsu6_oob))
+    let _bsu6r = ac_emit(st, arm_ret())
 
     // __rt_vec_push(hdr: x0, val: x1) -> void (doubles cap in bump arena when full)
     ac_reg_fn(st, "__rt_vec_push")
