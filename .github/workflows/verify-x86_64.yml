@@ -5,11 +5,13 @@ on:
     branches: [main, nekat]
     paths:
       - "tools/wang_ir.wg"
+      - "compiler/x64_*.wg"
       - ".github/workflows/verify-x86_64.yml"
   pull_request:
     branches: [main]
     paths:
       - "tools/wang_ir.wg"
+      - "compiler/x64_*.wg"
       - ".github/workflows/verify-x86_64.yml"
   workflow_dispatch:
 

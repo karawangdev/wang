@@ -6,6 +6,7 @@
 //   wang_fmt --write <path...>      # format file(s) or .wg files in dir in place
 //   wang_fmt --check <path...>      # exit 1 if any file needs formatting
 //   wang_fmt --diff <file.wg>       # show unified diff without modifying
+//   wang_fmt --stdin                # read source from stdin, write formatted to stdout
 
 import "../std/diff.wg"
 
@@ -119,9 +120,20 @@ fn main() -> i64 {
     let mode_check = arg_has("--check")
     let mode_write = arg_has("--write")
     let mode_diff = arg_has("--diff")
+    let mode_stdin = arg_has("--stdin")
+    if mode_stdin {
+        var chunks: [str] = []
+        while true {
+            let chunk = stdin_read_n(65536)
+            if str_len(chunk) == 0 { break }
+            push(chunks, chunk)
+        }
+        let _ws = stdout_write_raw(fmt_source(str_join(chunks, "")))
+        return 0
+    }
     let pos = args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_fmt [--check|--write|--diff] <file.wg|dir...>")
+        eprint("usage: wang_fmt [--check|--write|--diff|--stdin] <file.wg|dir...>")
         return 1
     }
     if !mode_check && !mode_write && !mode_diff {

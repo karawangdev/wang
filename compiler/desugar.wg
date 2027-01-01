@@ -21,7 +21,9 @@ fn ir_has_fn_def(src: str, sig: str) -> bool {
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
     let is_wasm_t: bool = tgt_arg == "wasm" || tgt_arg == "wasi"
-    let is_x64_t: bool = tgt_arg == "linux-x86_64" || tgt_arg == "windows-x86_64" || tgt_arg == "windows-arm64"
+    let is_win_t: bool = tgt_arg == "windows-x86_64" || tgt_arg == "windows-arm64"
+    let is_unix_native_t: bool = !is_wasm_t && !is_win_t
+    let is_x64_t: bool = tgt_arg == "linux-x86_64" || is_win_t
     let is_wa64_t: bool = tgt_arg == "windows-arm64"
     let use_str_shims: bool = is_wasm_t || is_x64_t
     var cur = src
@@ -55,10 +57,10 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "proc_capture(") && !ir_has_fn_def(cur, "proc_capture(") {
             extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = fs_temp_path(\"wg_pc\")\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
         }
-        if str_contains(cur, "is_tty_stdout(") && !ir_has_fn_def(cur, "is_tty_stdout(") {
+        if !is_unix_native_t && str_contains(cur, "is_tty_stdout(") && !ir_has_fn_def(cur, "is_tty_stdout(") {
             extra = extra + "\nfn is_tty_stdout() -> bool {\n    let _o = proc_run(\"test -t 1\")\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "is_tty_stdin(") && !ir_has_fn_def(cur, "is_tty_stdin(") {
+        if !is_unix_native_t && str_contains(cur, "is_tty_stdin(") && !ir_has_fn_def(cur, "is_tty_stdin(") {
             extra = extra + "\nfn is_tty_stdin() -> bool {\n    let _o = proc_run(\"test -t 0\")\n    return proc_last_code() == 0\n}\n"
         }
         if str_contains(cur, "term_width(") && !ir_has_fn_def(cur, "term_width(") {
@@ -70,7 +72,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if str_contains(cur, "fs_tail(") && !ir_has_fn_def(cur, "fs_tail(") {
             extra = extra + "\nfn fs_tail(path: str, n: i64) -> bool {\n    if !fs_exists(path) { return false }\n    let ls = fs_read_lines(path)\n    var st = len(ls) - n\n    if st < 0 { st = 0 }\n    while st < len(ls) { print(ls[st]); st = st + 1 }\n    return true\n}\n"
         }
-        if str_contains(cur, "fs_is_dir(") && !ir_has_fn_def(cur, "fs_is_dir(") {
+        if !is_unix_native_t && str_contains(cur, "fs_is_dir(") && !ir_has_fn_def(cur, "fs_is_dir(") {
             extra = extra + "\nfn fs_is_dir(p: str) -> bool {\n    let _o = proc_run(\"test -d \" + shell_quote(p))\n    return proc_last_code() == 0\n}\n"
         }
         if str_contains(cur, "fs_cwd(") && !ir_has_fn_def(cur, "fs_cwd(") {
@@ -200,7 +202,11 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn fs_cat(path: str) -> bool {\n    if !fs_exists(path) { return false }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n > 0 {\n        if str_byte(raw, n - 1) == 10 { print(str_sub(raw, 0, n - 1)) }\n        else { print(raw) }\n    }\n    return true\n}\n"
         }
         if str_contains(cur, "fs_mkdir(") && !ir_has_fn_def(cur, "fs_mkdir(") {
-            extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let _o = proc_run(\"mkdir -p '\" + str_replace(p, \"'\", \"'\\\\''\") + \"'\")\n    return fs_is_dir(p)\n}\n"
+            if is_unix_native_t {
+                extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let n = str_len(p)\n    var i: i64 = 1\n    while i < n {\n        if str_byte(p, i) == 47 {\n            let sub = str_sub(p, 0, i)\n            if str_len(sub) > 0 && !fs_is_dir(sub) { let _m = __rt_fs_mkdir_one(sub) }\n        }\n        i = i + 1\n    }\n    return __rt_fs_mkdir_one(p)\n}\n"
+            } else {
+                extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let _o = proc_run(\"mkdir -p '\" + str_replace(p, \"'\", \"'\\\\''\") + \"'\")\n    return fs_is_dir(p)\n}\n"
+            }
         }
         if str_contains(cur, "str_is_f64(") && !ir_has_fn_def(cur, "str_is_f64(") {
             extra = extra + "\nfn str_is_f64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return false }\n    var saw_dot: i64 = 0\n    var saw_dig: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c >= 48 && c <= 57 { saw_dig = 1 }\n        else if c == 46 && saw_dot == 0 { saw_dot = 1 }\n        else if (c == 101 || c == 69) && saw_dig == 1 {\n            i = i + 1\n            if i < end && (str_byte(s, i) == 45 || str_byte(s, i) == 43) { i = i + 1 }\n            var edig: i64 = 0\n            while i < end {\n                let ec = str_byte(s, i)\n                if ec < 48 || ec > 57 { return false }\n                edig = 1\n                i = i + 1\n            }\n            return edig == 1\n        } else { return false }\n        i = i + 1\n    }\n    return saw_dig == 1\n}\n"

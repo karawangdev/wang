@@ -6,7 +6,7 @@ This document maps the actual repository layout as of `v0.1.201`.
 
 | Path | Responsibility |
 | :--- | :--- |
-| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**22 focused modules**, incl. `lower.wg` & `arm64_rt.wg`). |
+| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**23 focused modules**, incl. `lower.wg`, `arm64_rt.wg`, `x64_elf.wg`, `x64_pe.wg`). |
 | `tools/` | Thin CLI entrypoints: `wang.wg` (unified CLI), `wang_ir.wg`, `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
 | `bootstrap/` | Reproducible self-hosted C99 bootstrap compiler (`wangc_mini.wg` + `seed.c` + `verify.sh`). |
 | `std/` | 43 pure-Wang standard library modules (`41/41` offline & ARM64, `30/30` WASM). |
@@ -40,7 +40,7 @@ This document maps the actual repository layout as of `v0.1.201`.
 | x86_64 | `x64_enc.wg` | x86_64 encoder and SSE2 shift-reduce matcher |
 | x86_64 | `x64_ra.wg` | x86_64 linear-scan register allocator |
 | x86_64 | `x64_rt.wg` | x86_64 runtime helper emitter |
-| x86_64 | `x64_emit.wg` | Linux ELF64 & Windows PE32+ (`.exe`) emitters |
+| x86_64 | `x64_elf.wg`, `x64_pe.wg` | Split Linux ELF64 & Windows PE32+ (`.exe`) emitters |
 | C99 | `backend_c99.wg` | Portable C99 backend emitted from Linear IR |
 
 ## Verification Gates

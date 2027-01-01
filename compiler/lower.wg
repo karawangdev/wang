@@ -275,6 +275,33 @@ fn _low_emit_defers(ast: i64, ir: i64, f: i64, ctx: i64) -> void {
     }
 }
 
+fn _low_emit_bounds_check(ir: i64, f: i64, base: i64, idx: i64, line: i64) -> void {
+    if !ir_arg_has("--bounds-check") { return }
+    let l_oob = fn_new_lbl(f)
+    let l_ok = fn_new_lbl(f)
+    let z = fn_new_reg(f)
+    let _cz = fn_emit(f, "CONST_I64", z, 0, 0)
+    let ge0 = fn_new_reg(f)
+    let _c0 = fn_emit(f, "CMP_GE", ge0, idx, z)
+    let _j0 = fn_emit(f, "JMP_Z", 0, ge0, l_oob)
+    let ln_r = fn_new_reg(f)
+    var la: [i64] = []
+    push(la, base)
+    let _gl = fn_emit_call(f, ln_r, "__rt_vec_len", la)
+    let lt = fn_new_reg(f)
+    let _c1 = fn_emit(f, "CMP_LT", lt, idx, ln_r)
+    let _j1 = fn_emit(f, "JMP_Z", 0, lt, l_oob)
+    let _jk = fn_emit(f, "JMP", l_ok, 0, 0)
+    let _lo = fn_emit(f, "LABEL", l_oob, 0, 0)
+    let ms = fn_new_reg(f)
+    let _cm = fn_emit(f, "CONST_STR", ms, ir_intern_str(ir, "wang panic: index out of bounds at line " + i64_to_str(line)), 0)
+    let _pm = fn_emit(f, "PRINT_STR", 0, ms, 1)
+    let ec = fn_new_reg(f)
+    let _ce = fn_emit(f, "CONST_I64", ec, 1, 0)
+    let _ex = fn_emit(f, "EXIT", 0, ec, 0)
+    let _lok = fn_emit(f, "LABEL", l_ok, 0, 0)
+}
+
 fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
     if id < 0 {
         let z = fn_new_reg(f)
@@ -443,6 +470,7 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
         map_set_i64(ir, "needs_str_rt", 1)
         let base = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
         let idx = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+        _low_emit_bounds_check(ir, f, base, idx, ast_nl(ast, id))
         let dst = fn_new_reg(f)
         var ga: [i64] = []
         push(ga, base)
@@ -692,6 +720,7 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
             map_set_i64(ir, "needs_str_rt", 1)
             let base = _low_expr(ast, ir, f, ctx, ast_na(ast, lhs))
             let idx = _low_expr(ast, ir, f, ctx, ast_nb(ast, lhs))
+            _low_emit_bounds_check(ir, f, base, idx, ast_nl(ast, id))
             let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
             var val_r = rhs
             if op != "=" {

@@ -1376,6 +1376,112 @@ fn emit_runtime_routines(st: i64) -> void {
     ac_patch(st, rd_done, arm_b(rm_end - rd_done))
     let _rmr = ac_emit(st, arm_ret())
 
+    // __rt_is_tty_stdout() -> bool: x0 (Darwin SYS_ioctl=54 TIOCGETA, Linux SYS_ioctl=29 TCGETS)
+    ac_reg_fn(st, "__rt_is_tty_stdout")
+    let _ts0 = ac_emit(st, arm_sub_sp(128))
+    let _ts1 = ac_emit(st, arm_movz(0, 1))
+    if is_linux == 1 {
+        let _ts2 = ac_emit(st, arm_movz(1, 21505))
+        let _ts3 = ac_emit(st, arm_add_imm(2, 31, 0))
+        let _ts4 = ac_emit(st, arm_movz(sys_reg, 29))
+        let _ts5 = ac_emit(st, svc_insn)
+    } else {
+        ac_imm64(st, 1, 1078490131)
+        let _ts3 = ac_emit(st, arm_add_imm(2, 31, 0))
+        let _ts4 = ac_emit(st, arm_movz(sys_reg, 54))
+        let _ts5 = ac_emit(st, svc_insn)
+    }
+    let ts_err = emit_sys_err_branch(st)
+    let _ts_ok = ac_emit(st, arm_movz(0, 1))
+    let ts_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, ts_err, ac_pc(st))
+    let _ts_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, ts_done, arm_b(ac_pc(st) - ts_done))
+    let _ts6 = ac_emit(st, arm_add_sp(128))
+    let _ts7 = ac_emit(st, arm_ret())
+
+    // __rt_is_tty_stdin() -> bool: x0
+    ac_reg_fn(st, "__rt_is_tty_stdin")
+    let _ti0 = ac_emit(st, arm_sub_sp(128))
+    let _ti1 = ac_emit(st, arm_movz(0, 0))
+    if is_linux == 1 {
+        let _ti2 = ac_emit(st, arm_movz(1, 21505))
+        let _ti3 = ac_emit(st, arm_add_imm(2, 31, 0))
+        let _ti4 = ac_emit(st, arm_movz(sys_reg, 29))
+        let _ti5 = ac_emit(st, svc_insn)
+    } else {
+        ac_imm64(st, 1, 1078490131)
+        let _ti3 = ac_emit(st, arm_add_imm(2, 31, 0))
+        let _ti4 = ac_emit(st, arm_movz(sys_reg, 54))
+        let _ti5 = ac_emit(st, svc_insn)
+    }
+    let ti_err = emit_sys_err_branch(st)
+    let _ti_ok = ac_emit(st, arm_movz(0, 1))
+    let ti_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, ti_err, ac_pc(st))
+    let _ti_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, ti_done, arm_b(ac_pc(st) - ti_done))
+    let _ti6 = ac_emit(st, arm_add_sp(128))
+    let _ti7 = ac_emit(st, arm_ret())
+
+    // __rt_fs_is_dir(path: x0) -> bool: x0 (Darwin SYS_stat64=338 st_mode+1=5, Linux newfstatat=79 st_mode+1=17)
+    ac_reg_fn(st, "__rt_fs_is_dir")
+    let _id0 = ac_emit(st, arm_sub_sp(160))
+    if is_linux == 1 {
+        let _id1 = ac_emit(st, arm_mov_reg(1, 0))
+        ac_imm64(st, 0, -100)
+        let _id2 = ac_emit(st, arm_add_imm(2, 31, 0))
+        let _id3 = ac_emit(st, arm_movz(3, 0))
+        let _id4 = ac_emit(st, arm_movz(sys_reg, 79))
+        let _id5 = ac_emit(st, svc_insn)
+    } else {
+        let _id1 = ac_emit(st, arm_add_imm(1, 31, 0))
+        let _id2 = ac_emit(st, arm_movz(sys_reg, 338))
+        let _id3 = ac_emit(st, svc_insn)
+    }
+    let id_err = emit_sys_err_branch(st)
+    if is_linux == 1 {
+        let _id6 = ac_emit(st, arm_ldrb_imm(9, 31, 17))
+    } else {
+        let _id6 = ac_emit(st, arm_ldrb_imm(9, 31, 5))
+    }
+    let _id7 = ac_emit(st, arm_movz(10, 240))
+    let _id8 = ac_emit(st, arm_and_reg(9, 9, 10))
+    let _id9 = ac_emit(st, arm_cmp_imm(9, 64))
+    let _ida = ac_emit(st, arm_cset(0, 0))
+    let id_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, id_err, ac_pc(st))
+    let _id_z = ac_emit(st, arm_movz(0, 0))
+    ac_patch(st, id_done, arm_b(ac_pc(st) - id_done))
+    let _idb = ac_emit(st, arm_add_sp(160))
+    let _idc = ac_emit(st, arm_ret())
+
+    // __rt_fs_mkdir(path: x0) -> bool: x0 (Darwin SYS_mkdir=136, Linux SYS_mkdirat=34, mode 0755)
+    ac_reg_fn(st, "__rt_fs_mkdir")
+    let _mkd_p = ac_emit(st, arm_stp_fp_lr_pre())
+    let _mkd_s = ac_emit(st, arm_mov_reg(6, 0))
+    if is_linux == 1 {
+        let _mkd1 = ac_emit(st, arm_mov_reg(1, 0))
+        ac_imm64(st, 0, -100)
+        let _mkd2 = ac_emit(st, arm_movz(2, 493))
+        let _mkd3 = ac_emit(st, arm_movz(sys_reg, 34))
+        let _mkd4 = ac_emit(st, svc_insn)
+    } else {
+        let _mkd1 = ac_emit(st, arm_movz(1, 493))
+        let _mkd2 = ac_emit(st, arm_movz(sys_reg, 136))
+        let _mkd3 = ac_emit(st, svc_insn)
+    }
+    let mkd_err = emit_sys_err_branch(st)
+    let _mkd_ok = ac_emit(st, arm_movz(0, 1))
+    let mkd_done = ac_emit(st, arm_b(0))
+    patch_sys_err_branch(st, mkd_err, ac_pc(st))
+    let _mkd_r0 = ac_emit(st, arm_mov_reg(0, 6))
+    let bl_mkd_id = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_mkd_id, "__rt_fs_is_dir", 0)
+    ac_patch(st, mkd_done, arm_b(ac_pc(st) - mkd_done))
+    let _mkd_q = ac_emit(st, arm_ldp_fp_lr_post())
+    let _mkd_rt = ac_emit(st, arm_ret())
+
     // __rt_input(prompt: x0) -> str: x0 (writes prompt, reads 1 line up to 4095B from stdin)
     ac_reg_fn(st, "__rt_input")
     let _ip0 = ac_emit(st, arm_stp_fp_lr_pre())

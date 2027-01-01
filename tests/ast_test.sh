@@ -244,6 +244,23 @@ command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/emf_ir" >
 test "$("$TMP/emf_ir" | tr '\n' ',')" = "g,ok=15,err=zero,sum=5," || { echo "FAIL --ast-ir enum/match/fstr: $("$TMP/emf_ir" | tr '\n' ',')" >&2; exit 1; }
 echo "[PASS] --ast-ir lowering v4 (fib, while, for ..=/arr, arrays, str_eq, struct, defer, const, enum, match, f-string)"
 
+# 12b. Native --bounds-check catches OOB read with line number and exits 1
+cat <<'EOF' > "$TMP/oob_ast.wg"
+fn main() -> i64 {
+    let xs = [10, 20, 30]
+    print_num(xs[5])
+    return 0
+}
+EOF
+"$WANG_IR" "$TMP/oob_ast.wg" --ast-ir --bounds-check $AST_TGT -o "$TMP/oob_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/oob_ir" >/dev/null 2>&1 || true
+if "$TMP/oob_ir" > "$TMP/oob.out" 2>&1; then
+    echo "FAIL --bounds-check should exit non-zero on OOB" >&2
+    exit 1
+fi
+grep -q "index out of bounds at line 3" "$TMP/oob.out" || { echo "FAIL --bounds-check msg: $(cat "$TMP/oob.out")" >&2; exit 1; }
+echo "[PASS] --bounds-check detects OOB index with line number"
+
 # 13. Negative test: call argument type mismatch (A0503) & expr type propagation
 cat <<'EOF' > "$TMP/arg_ty.wg"
 fn take_num(x: i64) -> i64 { return x + 1 }

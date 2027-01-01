@@ -36,6 +36,7 @@ EOF
 "$FMT" --check "$TMPD/dirty.wg" | grep -q "OK: 1 file(s)"
 grep -q '^    let x = 1$' "$TMPD/dirty.wg"
 grep -q '^        print(x)$' "$TMPD/dirty.wg"
+printf 'fn s() {\nlet a = 1\n}\n' | "$FMT" --stdin | grep -q '^    let a = 1$'
 
 # 2. wang_test: pass + --json + --filter + fail non-zero exit
 mkdir -p "$TMPD/suite"
@@ -57,6 +58,10 @@ EOF
 "$WTEST" "$TMPD/suite" --filter alpha --json | grep -q '"passed":1'
 "$WTEST" "$TMPD/suite" --filter gamma --json | grep -q '"passed":1'
 ! "$WTEST" "$TMPD/suite" --filter beta >/dev/null 2>&1
+BAIL_OUT="$("$WTEST" "$TMPD/suite" --bail --json || true)"
+echo "$BAIL_OUT" | grep -q '"failed":1'
+echo "$BAIL_OUT" | grep -q '"total":3'
+! echo "$BAIL_OUT" | grep -q 'gamma_test.wg'
 
 # 3. wang_pkg: init, add local silo, install, verify, fail-closed tamper check, tree, semver check
 mkdir -p "$TMPD/silo" "$TMPD/app"

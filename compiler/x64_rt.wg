@@ -554,6 +554,70 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     code[lfr_ok2] = lfr_ok_at - (lfr_ok2 + 1)
     push(code, 184); code = x64_u32_le(code, 1); push(code, 91); push(code, 195)
 
+    // __rt_is_tty_stdout() -> rax (SYS_ioctl = 16, TCGETS = 0x5401)
+    map_set_i64(fn_off, "__rt_is_tty_stdout", len(code))
+    push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, 128) // sub rsp, 128
+    push(code, 191); code = x64_u32_le(code, 1)                                     // mov edi, 1
+    push(code, 190); code = x64_u32_le(code, 21505)                                 // mov esi, 0x5401
+    push(code, 72); push(code, 137); push(code, 226)                                // mov rdx, rsp
+    push(code, 184); code = x64_u32_le(code, 16)                                    // mov eax, 16
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 15); push(code, 153); push(code, 192)                                // setns al
+    push(code, 72); push(code, 15); push(code, 182); push(code, 192)                // movzbq al, rax
+    push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 128) // add rsp, 128
+    push(code, 195)
+
+    // __rt_is_tty_stdin() -> rax
+    map_set_i64(fn_off, "__rt_is_tty_stdin", len(code))
+    push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, 128) // sub rsp, 128
+    push(code, 49); push(code, 255)                                                 // xor edi, edi
+    push(code, 190); code = x64_u32_le(code, 21505)                                 // mov esi, 0x5401
+    push(code, 72); push(code, 137); push(code, 226)                                // mov rdx, rsp
+    push(code, 184); code = x64_u32_le(code, 16)                                    // mov eax, 16
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 15); push(code, 153); push(code, 192)                                // setns al
+    push(code, 72); push(code, 15); push(code, 182); push(code, 192)                // movzbq al, rax
+    push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 128) // add rsp, 128
+    push(code, 195)
+
+    // __rt_fs_is_dir(rdi = path) -> rax (SYS_stat = 4, st_mode high byte @ rsp+25)
+    map_set_i64(fn_off, "__rt_fs_is_dir", len(code))
+    push(code, 72); push(code, 129); push(code, 236); code = x64_u32_le(code, 160) // sub rsp, 160
+    push(code, 72); push(code, 137); push(code, 230)                                // mov rsi, rsp
+    push(code, 184); code = x64_u32_le(code, 4)                                     // mov eax, SYS_stat
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 120); let lfid_f = len(code); push(code, 0)                          // js fail
+    push(code, 15); push(code, 182); push(code, 68); push(code, 36); push(code, 25) // movzx eax, [rsp+25]
+    push(code, 37); code = x64_u32_le(code, 240)                                    // and eax, 0xF0
+    push(code, 61); code = x64_u32_le(code, 64)                                     // cmp eax, 0x40
+    push(code, 15); push(code, 148); push(code, 192)                                // sete al
+    push(code, 72); push(code, 15); push(code, 182); push(code, 192)                // movzbq al, rax
+    push(code, 235); let lfid_d = len(code); push(code, 0)                          // jmp done
+    code[lfid_f] = len(code) - (lfid_f + 1)
+    push(code, 49); push(code, 192)                                                 // xor eax, eax
+    code[lfid_d] = len(code) - (lfid_d + 1)
+    push(code, 72); push(code, 129); push(code, 196); code = x64_u32_le(code, 160) // add rsp, 160
+    push(code, 195)
+
+    // __rt_fs_mkdir(rdi = path) -> rax (SYS_mkdir = 83, mode 0755; fallback __rt_fs_is_dir)
+    map_set_i64(fn_off, "__rt_fs_mkdir", len(code))
+    push(code, 83)                                                                  // push rbx
+    push(code, 72); push(code, 137); push(code, 251)                                // mov rbx, rdi
+    push(code, 190); code = x64_u32_le(code, 493)                                   // mov esi, 0755
+    push(code, 184); code = x64_u32_le(code, 83)                                    // mov eax, SYS_mkdir
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 121); let lmk_ok = len(code); push(code, 0)                          // jns ok
+    push(code, 72); push(code, 137); push(code, 223)                                // mov rdi, rbx
+    push(code, 232); let lmk_id = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lmk_id, map_get_i64(fn_off, "__rt_fs_is_dir"))
+    push(code, 91); push(code, 195)
+    code[lmk_ok] = len(code) - (lmk_ok + 1)
+    push(code, 184); code = x64_u32_le(code, 1); push(code, 91); push(code, 195)
+
     // __rt_fs_write(rdi = path, rsi = content) -> rax (openat 257 O_WRONLY|O_CREAT|O_TRUNC 0644)
     map_set_i64(fn_off, "__rt_fs_write", len(code))
     push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push r12, r13, r14

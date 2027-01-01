@@ -1,9 +1,9 @@
 // tools/wang_test.wg — Pure-Wang test runner for *_test.wg suites.
 // Compiles and executes each test via wangc, measures per-test duration (ms),
-// supports --filter <substr>, --skip <a,b>, --json, and non-zero exit on failure.
+// supports --filter <substr>, --skip <a,b>, --json, --bail, and non-zero exit on failure.
 //
 // Usage:
-//   wang_test [dir] [--filter <substr>] [--skip <a,b>] [--json]
+//   wang_test [dir] [--filter <substr>] [--skip <a,b>] [--json] [--bail]
 
 import "../std/color.wg"
 
@@ -36,6 +36,7 @@ fn main() -> i64 {
     let filter = arg_val("--filter", "")
     let skip_csv = arg_val("--skip", "")
     let as_json = arg_has("--json")
+    let do_bail = arg_has("--bail")
     let use_col = color_enabled(is_tty_stdout(), env_get("NO_COLOR"))
     let wc = _wt_find_wangc()
 
@@ -104,6 +105,7 @@ fn main() -> i64 {
             if ok { ok_s = "true" }
             push(j_items, "{\"name\":" + json_quote(bn) + ",\"ok\":" + ok_s + ",\"code\":" + i64_to_str(code) + ",\"ms\":" + i64_to_str(dt) + "}")
         }
+        if !ok && do_bail { break }
         ti = ti + 1
     }
 

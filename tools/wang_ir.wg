@@ -38,7 +38,8 @@ import "../compiler/backend_wasm.wg"
 import "../compiler/x64_enc.wg"
 import "../compiler/x64_ra.wg"
 import "../compiler/x64_rt.wg"
-import "../compiler/x64_emit.wg"
+import "../compiler/x64_elf.wg"
+import "../compiler/x64_pe.wg"
 import "../compiler/backend_c99.wg"
 
 // ── Pure-Wang CLI Arg Helpers (for native self-hosting without stdlib) ───────

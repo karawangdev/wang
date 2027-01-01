@@ -535,6 +535,26 @@ fn ir_map_rt(name: str) -> str {
     if name == "fs_write" { return "__rt_fs_write" }
     if name == "fs_write_bytes" { return "__rt_fs_write_bytes" }
     if name == "fs_remove" { return "__rt_fs_remove" }
+    if name == "is_tty_stdout" {
+        let _t_tt = ir_arg_val("--target", "macos-arm64")
+        if _t_tt == "wasm" || _t_tt == "wasi" || _t_tt == "windows-x86_64" || _t_tt == "windows-arm64" { return "" }
+        return "__rt_is_tty_stdout"
+    }
+    if name == "is_tty_stdin" {
+        let _t_tt2 = ir_arg_val("--target", "macos-arm64")
+        if _t_tt2 == "wasm" || _t_tt2 == "wasi" || _t_tt2 == "windows-x86_64" || _t_tt2 == "windows-arm64" { return "" }
+        return "__rt_is_tty_stdin"
+    }
+    if name == "fs_is_dir" {
+        let _t_id = ir_arg_val("--target", "macos-arm64")
+        if _t_id == "wasm" || _t_id == "wasi" || _t_id == "windows-x86_64" || _t_id == "windows-arm64" { return "" }
+        return "__rt_fs_is_dir"
+    }
+    if name == "__rt_fs_mkdir_one" {
+        let _t_mk = ir_arg_val("--target", "macos-arm64")
+        if _t_mk == "wasm" || _t_mk == "wasi" || _t_mk == "windows-x86_64" || _t_mk == "windows-arm64" { return "" }
+        return "__rt_fs_mkdir"
+    }
     if name == "proc_run" { return "__rt_proc_run" }
     if name == "proc_last_code" { return "__rt_proc_last_code" }
     if name == "input" { return "__rt_input" }
