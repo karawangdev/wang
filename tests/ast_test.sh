@@ -109,4 +109,21 @@ AOUT="$("$WANG_IR" "$TMP/arity.wg" --check-ast --json || true)"
 echo "$AOUT" | grep -q '"code":"A0501"' || { echo "FAIL expected A0501: $AOUT" >&2; exit 1; }
 echo "[PASS] negative A0501 call arity mismatch"
 
+# 10. Negative test: return type mismatch (A0502)
+cat <<'EOF' > "$TMP/ret_ty.wg"
+fn num() -> i64 {
+    return "oops"
+}
+EOF
+RTOUT="$("$WANG_IR" "$TMP/ret_ty.wg" --check-ast --json || true)"
+echo "$RTOUT" | grep -q '"code":"A0502"' || { echo "FAIL expected A0502: $RTOUT" >&2; exit 1; }
+echo "[PASS] negative A0502 return type mismatch"
+
+# 11. --strict turns warning A0402 into non-zero exit
+if "$WANG_IR" "$TMP/dead.wg" --check-ast --strict >/dev/null 2>&1; then
+    echo "FAIL --strict should exit non-zero on A0402 warning" >&2
+    exit 1
+fi
+echo "[PASS] --strict fails closed on warnings"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"
