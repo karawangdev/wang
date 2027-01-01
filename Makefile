@@ -1,7 +1,7 @@
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local/bin
 
-.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-std-all test-deep test-lsp test-tools test-apps test-ast test-arm64 test-ir install install-ir install-arm64 install-pkg install-lsp install-fmt install-test clean
+.PHONY: all selfhost bootstrap verify-selfhost verify-native-selfhost test-stdlib test-std-all test-deep test-lsp test-tools test-apps test-ast test-arm64 test-ir install install-cli install-ir install-arm64 install-pkg install-lsp install-fmt install-test clean
 
 # Build 100% Wang-authored compiler from reproducible self-hosted bootstrap/seed.c
 all: wangc
@@ -111,6 +111,12 @@ install-test: wangc
 	./wangc build --strip tools/wang_test.wg -o $(PREFIX)/wang_test
 	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang_test >/dev/null 2>&1 || true
 	@echo "Installed Wang test runner to $(PREFIX)/wang_test"
+
+install-cli: wangc
+	mkdir -p $(PREFIX)
+	./wangc build --strip tools/wang.wg -o $(PREFIX)/wang
+	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wang >/dev/null 2>&1 || true
+	@echo "Installed unified Wang CLI to $(PREFIX)/wang"
 
 clean:
 	rm -f wangc wangc.new bootstrap/seed_new.c bootstrap/seed_check.c a.out

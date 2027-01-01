@@ -1,0 +1,322 @@
+// compiler/lower.wg — Structured AST -> Wang Linear IR lowering pass.
+// Replaces token-stream lowering incrementally: runs directly off compiler/ast.wg
+// into compiler/ir_core.wg, feeding the existing optimizer and all backends.
+
+fn _low_binop_name(op: str) -> str {
+    if op == "+" { return "ADD" }
+    if op == "-" { return "SUB" }
+    if op == "*" { return "MUL" }
+    if op == "/" { return "DIV" }
+    if op == "%" { return "MOD" }
+    if op == "&" { return "BAND" }
+    if op == "|" { return "BOR" }
+    if op == "^" { return "BXOR" }
+    if op == "<<" { return "SHL" }
+    if op == ">>" { return "SHR" }
+    if op == "==" { return "CMP_EQ" }
+    if op == "!=" { return "CMP_NE" }
+    if op == "<" { return "CMP_LT" }
+    if op == "<=" { return "CMP_LE" }
+    if op == ">" { return "CMP_GT" }
+    if op == ">=" { return "CMP_GE" }
+    return ""
+}
+
+fn _low_is_str_expr(ast: i64, ctx: i64, id: i64) -> bool {
+    if id < 0 { return false }
+    let k = ast_nk(ast, id)
+    if k == 30 || k == 31 { return true }
+    if k == 32 {
+        let nm = ast_ns(ast, id)
+        return map_has(map_get_i64(ctx, "str_vars"), nm)
+    }
+    if k == 23 && ast_ns(ast, id) == "+" {
+        return _low_is_str_expr(ast, ctx, ast_na(ast, id)) || _low_is_str_expr(ast, ctx, ast_nb(ast, id))
+    }
+    return false
+}
+
+fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
+    if id < 0 {
+        let z = fn_new_reg(f)
+        let _c = fn_emit(f, "CONST_I64", z, 0, 0)
+        return z
+    }
+    let k = ast_nk(ast, id)
+    let vars = map_get_i64(ctx, "vars")
+    if k == 28 {
+        let r = fn_new_reg(f)
+        let _c = fn_emit(f, "CONST_I64", r, str_to_i64(ast_ns(ast, id)), 0)
+        return r
+    }
+    if k == 30 || k == 31 {
+        let r = fn_new_reg(f)
+        let sid = ir_intern_str(ir, ast_ns(ast, id))
+        let _c = fn_emit(f, "CONST_STR", r, sid, 0)
+        map_set_i64(ir, "needs_str_rt", 1)
+        return r
+    }
+    if k == 32 {
+        let nm = ast_ns(ast, id)
+        if nm == "true" {
+            let r = fn_new_reg(f)
+            let _c = fn_emit(f, "CONST_I64", r, 1, 0)
+            return r
+        }
+        if nm == "false" {
+            let r = fn_new_reg(f)
+            let _c = fn_emit(f, "CONST_I64", r, 0, 0)
+            return r
+        }
+        if map_has(vars, nm) {
+            return map_get_i64(vars, nm)
+        }
+        fail_msg("ast-ir: undefined variable '" + nm + "' at line " + i64_to_str(ast_nl(ast, id)))
+        return 0
+    }
+    if k == 24 {
+        let op = ast_ns(ast, id)
+        let sub = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+        let dst = fn_new_reg(f)
+        if op == "-" { let _e = fn_emit(f, "NEG", dst, sub, 0); return dst }
+        if op == "!" { let _e = fn_emit(f, "NOT", dst, sub, 0); return dst }
+        if op == "~" { let _e = fn_emit(f, "BNOT", dst, sub, 0); return dst }
+        return sub
+    }
+    if k == 23 {
+        let op = ast_ns(ast, id)
+        if op == "&&" {
+            let l_false = fn_new_lbl(f)
+            let l_end = fn_new_lbl(f)
+            let res = fn_new_reg(f)
+            let lhs = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+            let _j1 = fn_emit(f, "JMP_Z", 0, lhs, l_false)
+            let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+            let _j2 = fn_emit(f, "JMP_Z", 0, rhs, l_false)
+            let _t = fn_emit(f, "CONST_I64", res, 1, 0)
+            let _je = fn_emit(f, "JMP", l_end, 0, 0)
+            let _lf = fn_emit(f, "LABEL", l_false, 0, 0)
+            let _z = fn_emit(f, "CONST_I64", res, 0, 0)
+            let _le = fn_emit(f, "LABEL", l_end, 0, 0)
+            return res
+        }
+        if op == "||" {
+            let l_rhs = fn_new_lbl(f)
+            let l_zero = fn_new_lbl(f)
+            let l_end = fn_new_lbl(f)
+            let res = fn_new_reg(f)
+            let lhs = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+            let _j1 = fn_emit(f, "JMP_Z", 0, lhs, l_rhs)
+            let _t1 = fn_emit(f, "CONST_I64", res, 1, 0)
+            let _je1 = fn_emit(f, "JMP", l_end, 0, 0)
+            let _lr = fn_emit(f, "LABEL", l_rhs, 0, 0)
+            let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+            let _j2 = fn_emit(f, "JMP_Z", 0, rhs, l_zero)
+            let _t2 = fn_emit(f, "CONST_I64", res, 1, 0)
+            let _je2 = fn_emit(f, "JMP", l_end, 0, 0)
+            let _lz = fn_emit(f, "LABEL", l_zero, 0, 0)
+            let _z = fn_emit(f, "CONST_I64", res, 0, 0)
+            let _le = fn_emit(f, "LABEL", l_end, 0, 0)
+            return res
+        }
+        let lhs = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+        let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+        let dst = fn_new_reg(f)
+        if op == "+" && (_low_is_str_expr(ast, ctx, ast_na(ast, id)) || _low_is_str_expr(ast, ctx, ast_nb(ast, id))) {
+            map_set_i64(ir, "needs_str_rt", 1)
+            let _e = fn_emit(f, "STR_CAT", dst, lhs, rhs)
+            return dst
+        }
+        let ir_op = _low_binop_name(op)
+        if ir_op == "" {
+            fail_msg("ast-ir: unsupported binary op '" + op + "' at line " + i64_to_str(ast_nl(ast, id)))
+        }
+        let _e = fn_emit(f, ir_op, dst, lhs, rhs)
+        return dst
+    }
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        let cname = ast_ns(ast, callee)
+        let cc = ast_child_count(ast, id)
+        var args: [i64] = []
+        var i: i64 = 0
+        while i < cc {
+            push(args, _low_expr(ast, ir, f, ctx, ast_child_at(ast, id, i)))
+            i = i + 1
+        }
+        if cname == "print_num" && cc == 1 {
+            let _p = fn_emit(f, "PRINT_I64", 0, args[0], 0)
+            let dst = fn_new_reg(f)
+            let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
+            return dst
+        }
+        if cname == "print" && cc == 1 {
+            if _low_is_str_expr(ast, ctx, ast_child_at(ast, id, 0)) {
+                let _p = fn_emit(f, "PRINT_STR", 0, args[0], 1)
+            } else {
+                let _p = fn_emit(f, "PRINT_I64", 0, args[0], 0)
+            }
+            let dst = fn_new_reg(f)
+            let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
+            return dst
+        }
+        let dst = fn_new_reg(f)
+        let _c = fn_emit_call(f, dst, cname, args)
+        return dst
+    }
+    fail_msg("ast-ir: unsupported expr kind " + ast_kind_name(k) + " at line " + i64_to_str(ast_nl(ast, id)))
+    return 0
+}
+
+fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> void {
+    if id < 0 { return }
+    let k = ast_nk(ast, id)
+    let vars = map_get_i64(ctx, "vars")
+    let str_vars = map_get_i64(ctx, "str_vars")
+    if k == 10 {
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            _low_stmt(ast, ir, f, ctx, ast_child_at(ast, id, i), is_tail && i == cc - 1)
+            i = i + 1
+        }
+        return
+    }
+    if k == 11 || k == 12 {
+        let nm = ast_ns(ast, id)
+        let init_id = ast_na(ast, id)
+        let val = _low_expr(ast, ir, f, ctx, init_id)
+        let slot = fn_new_reg(f)
+        let _cp = fn_emit(f, "COPY", slot, val, 0)
+        map_set_i64(vars, nm, slot)
+        if ast_nt(ast, id) == "str" || _low_is_str_expr(ast, ctx, init_id) {
+            map_set_i64(str_vars, nm, 1)
+        }
+        return
+    }
+    if k == 22 {
+        let lhs = ast_na(ast, id)
+        let op = ast_ns(ast, id)
+        let nm = ast_ns(ast, lhs)
+        if !map_has(vars, nm) {
+            fail_msg("ast-ir: assignment to undefined variable '" + nm + "' at line " + i64_to_str(ast_nl(ast, id)))
+            return
+        }
+        let slot = map_get_i64(vars, nm)
+        let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+        if op == "=" {
+            let _cp = fn_emit(f, "COPY", slot, rhs, 0)
+            return
+        }
+        let base_op = str_sub(op, 0, str_len(op) - 1)
+        let ir_op = _low_binop_name(base_op)
+        let tmp = fn_new_reg(f)
+        let _e = fn_emit(f, ir_op, tmp, slot, rhs)
+        let _cp = fn_emit(f, "COPY", slot, tmp, 0)
+        return
+    }
+    if k == 13 {
+        let vid = ast_na(ast, id)
+        if vid >= 0 {
+            let r = _low_expr(ast, ir, f, ctx, vid)
+            let _rt = fn_emit(f, "RET", r, 0, 0)
+        } else {
+            let z = fn_new_reg(f)
+            let _c = fn_emit(f, "CONST_I64", z, 0, 0)
+            let _rt = fn_emit(f, "RET", z, 0, 0)
+        }
+        return
+    }
+    if k == 14 {
+        let cond = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+        let cc = ast_child_count(ast, id)
+        let l_else = fn_new_lbl(f)
+        let l_end = fn_new_lbl(f)
+        let _jz = fn_emit(f, "JMP_Z", 0, cond, l_else)
+        if cc >= 1 { _low_stmt(ast, ir, f, ctx, ast_child_at(ast, id, 0), is_tail) }
+        let _je = fn_emit(f, "JMP", l_end, 0, 0)
+        let _le = fn_emit(f, "LABEL", l_else, 0, 0)
+        if cc >= 2 { _low_stmt(ast, ir, f, ctx, ast_child_at(ast, id, 1), is_tail) }
+        let _ld = fn_emit(f, "LABEL", l_end, 0, 0)
+        return
+    }
+    if k == 15 {
+        let l_top = fn_new_lbl(f)
+        let l_end = fn_new_lbl(f)
+        let old_b = map_get_i64(ctx, "brk")
+        let old_c = map_get_i64(ctx, "cont")
+        map_set_i64(ctx, "brk", l_end)
+        map_set_i64(ctx, "cont", l_top)
+        let _lt = fn_emit(f, "LABEL", l_top, 0, 0)
+        let cid = ast_na(ast, id)
+        if cid >= 0 {
+            let cond = _low_expr(ast, ir, f, ctx, cid)
+            let _jz = fn_emit(f, "JMP_Z", 0, cond, l_end)
+        }
+        _low_stmt(ast, ir, f, ctx, ast_nb(ast, id), false)
+        let _j = fn_emit(f, "JMP", l_top, 0, 0)
+        let _le = fn_emit(f, "LABEL", l_end, 0, 0)
+        map_set_i64(ctx, "brk", old_b)
+        map_set_i64(ctx, "cont", old_c)
+        return
+    }
+    if k == 18 {
+        let bl = map_get_i64(ctx, "brk")
+        if bl >= 0 { let _j = fn_emit(f, "JMP", bl, 0, 0) }
+        return
+    }
+    if k == 19 {
+        let cl = map_get_i64(ctx, "cont")
+        if cl >= 0 { let _j = fn_emit(f, "JMP", cl, 0, 0) }
+        return
+    }
+    if k == 21 {
+        let r = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
+        if is_tail && map_get_str(f, "name") != "main" {
+            let _rt = fn_emit(f, "RET", r, 0, 0)
+        }
+        return
+    }
+    fail_msg("ast-ir: unsupported stmt kind " + ast_kind_name(k) + " at line " + i64_to_str(ast_nl(ast, id)))
+}
+
+fn lower_ast_to_ir(ast: i64) -> i64 {
+    let ir = ir_new()
+    let root = map_get_i64(ast, "root")
+    if root < 0 { return ir }
+    let cc = ast_child_count(ast, root)
+    var i: i64 = 0
+    while i < cc {
+        let item = ast_child_at(ast, root, i)
+        if ast_nk(ast, item) == 8 {
+            let fname = ast_ns(ast, item)
+            let f = ir_new_fn(ir, fname)
+            let pc = ast_child_count(ast, item)
+            map_set_i64(f, "nparams", pc)
+            let ctx = map_new()
+            let vars = map_new()
+            let str_vars = map_new()
+            map_set_i64(ctx, "vars", vars)
+            map_set_i64(ctx, "str_vars", str_vars)
+            map_set_i64(ctx, "brk", -1)
+            map_set_i64(ctx, "cont", -1)
+            var pi: i64 = 0
+            while pi < pc {
+                let p = ast_child_at(ast, item, pi)
+                let pnm = ast_ns(ast, p)
+                let pr = fn_new_reg(f)
+                map_set_i64(vars, pnm, pr)
+                if ast_nt(ast, p) == "str" { map_set_i64(str_vars, pnm, 1) }
+                pi = pi + 1
+            }
+            let rty = ast_nt(ast, item)
+            let want_tail = fname != "main" && rty != "" && rty != "void"
+            _low_stmt(ast, ir, f, ctx, ast_na(ast, item), want_tail)
+            let z = fn_new_reg(f)
+            let _cz = fn_emit(f, "CONST_I64", z, 0, 0)
+            let _rt = fn_emit(f, "RET", z, 0, 0)
+        }
+        i = i + 1
+    }
+    return ir
+}

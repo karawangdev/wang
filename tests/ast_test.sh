@@ -126,4 +126,29 @@ if "$WANG_IR" "$TMP/dead.wg" --check-ast --strict >/dev/null 2>&1; then
 fi
 echo "[PASS] --strict fails closed on warnings"
 
+# 12. Real AST -> Linear IR lowering (--ast-ir) parity on fib & control flow
+"$WANG_IR" examples/fib.wg --ast-ir -o "$TMP/fib_ast_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/fib_ast_ir" >/dev/null 2>&1 || true
+test "$("$TMP/fib_ast_ir")" = "102334155" || { echo "FAIL --ast-ir fib" >&2; exit 1; }
+cat <<'EOF' > "$TMP/cf_ast.wg"
+fn sum_even(n: i64) -> i64 {
+    var s: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        i += 1
+        if (i % 2) != 0 { continue }
+        s += i
+    }
+    s
+}
+fn main() -> i64 {
+    print_num(sum_even(10))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMP/cf_ast.wg" --ast-ir -o "$TMP/cf_ast_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/cf_ast_ir" >/dev/null 2>&1 || true
+test "$("$TMP/cf_ast_ir")" = "30" || { echo "FAIL --ast-ir control flow" >&2; exit 1; }
+echo "[PASS] --ast-ir lowering (AST -> Linear IR -> Opt -> ARM64)"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"

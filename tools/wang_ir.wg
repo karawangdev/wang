@@ -23,6 +23,7 @@ import "../compiler/lexer.wg"
 import "../compiler/ast.wg"
 import "../compiler/typeck.wg"
 import "../compiler/ir_core.wg"
+import "../compiler/lower.wg"
 import "../compiler/desugar.wg"
 import "../compiler/parser.wg"
 import "../compiler/opt_core.wg"
@@ -136,8 +137,20 @@ fn main() -> i64 {
         if errs > 0 || (ir_arg_has("--strict") && warns > 0) { os_exit(1) }
         return 0
     }
-    let src = ir_load_with_imports(in_path)
-    let ir = parse_program(src)
+    var ir: i64 = 0
+    if ir_arg_has("--ast-ir") {
+        let raw_src2 = ir_load_with_imports(in_path)
+        let ast2 = ast_parse_source(raw_src2)
+        let tck2 = tck_check_ast(ast2)
+        if tck_err_count(tck2) > 0 {
+            let _re = tck_report(tck2, in_path, false)
+            os_exit(1)
+        }
+        ir = lower_ast_to_ir(ast2)
+    } else {
+        let src = ir_load_with_imports(in_path)
+        ir = parse_program(src)
+    }
     let raw_ops = count_ir_ops(ir)
     if ir_arg_val("--target", "macos-arm64") == "wasm" {
         map_set_i64(ir, "skip_bin_acc", 1)

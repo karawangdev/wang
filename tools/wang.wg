@@ -1,0 +1,234 @@
+// tools/wang.wg — Unified single-binary Super-CLI for the Wang ecosystem.
+// Delegates cleanly to sibling tools (wangc, wang_ir, wang_lsp, wang_fmt, wang_pkg, wang_test).
+// Features: smart zero-cc backend auto-pick & `wang watch` hot-reload loop.
+
+fn _w_sh(cmd: str) -> i64 {
+    let rc = proc_system(cmd)
+    if rc == 0 { return 0 }
+    if rc >= 256 { return rc / 256 }
+    return rc
+}
+
+fn _w_find_tool(name: str) -> str {
+    let self_dir = path_dir(arg(0))
+    if str_len(self_dir) > 0 {
+        let sib = path_join(self_dir, name)
+        if fs_exists(sib) { return sib }
+    }
+    let loc = "./" + name
+    if fs_exists(loc) { return loc }
+    let home = env_get("HOME")
+    if str_len(home) > 0 {
+        let hbin = home + "/.local/bin/" + name
+        if fs_exists(hbin) { return hbin }
+    }
+    return name
+}
+
+fn _w_join_args(start: i64) -> str {
+    let n = args_count()
+    var out = ""
+    var i: i64 = start
+    while i < n {
+        if i > start { out = out + " " }
+        out = out + shell_quote(arg(i))
+        i = i + 1
+    }
+    return out
+}
+
+fn _w_needs_c_backend(path: str) -> bool {
+    if !fs_exists(path) { return true }
+    let s = fs_read(path)
+    if str_contains(s, "sqlite_") || str_contains(s, "net_tls_") || str_contains(s, "pty_") { return true }
+    if str_contains(s, "http_post") || str_contains(s, "http_get") || str_contains(s, "os_install_stop") { return true }
+    if str_contains(s, "fs_atomic_write") || str_contains(s, "net_ev_") || str_contains(s, "net_poll_") { return true }
+    if str_contains(s, "import ") { return true }
+    return false
+}
+
+fn _w_mtime_sig(path: str) -> str {
+    let out = str_trim(proc_capture("stat -f %m " + shell_quote(path) + " 2>/dev/null || stat -c %Y " + shell_quote(path) + " 2>/dev/null || echo 0"))
+    return out + ":" + i64_to_str(fs_size(path))
+}
+
+fn _w_usage() -> void {
+    print("wang 0.1.197 — Unified Wang CLI")
+    print("Usage: wang <command> [args...]")
+    print("")
+    print("Commands:")
+    print("  run <file.wg> [args...]     Compile & run")
+    print("  build <file.wg> [flags]     Build native binary (auto-picks wang_ir zero-cc when possible)")
+    print("  check <file.wg> [--strict]  Run wangc check + AST typeck")
+    print("  ast <file.wg> [--json]      Dump structured AST from compiler/ast.wg")
+    print("  ir <file.wg> [flags]        Pass through to wang_ir multi-backend compiler")
+    print("  fmt [args...]               Format .wg source (wang_fmt)")
+    print("  test [args...]              Run test suite (wang_test)")
+    print("  pkg [args...]               Manage silos (wang_pkg)")
+    print("  lsp                         Start Language Server (wang_lsp)")
+    print("  watch <file.wg> [--test]    Rebuild & hot-reload on file change (SIGTERM clean stop)")
+    print("  bench                       Run scripts/bench_compare.sh")
+    print("  fuzz [count]                Run scripts/diff_fuzz.sh across backends")
+    print("  doctor                      Check installed toolchain binaries")
+    print("  version                     Print version")
+}
+
+fn _w_cmd_doctor() -> i64 {
+    let tools = ["wangc", "wang_ir", "wang_lsp", "wang_fmt", "wang_pkg", "wang_test"]
+    var i: i64 = 0
+    while i < len(tools) {
+        let nm = tools[i]
+        let p = _w_find_tool(nm)
+        if p != nm || _w_sh("command -v " + shell_quote(nm) + " >/dev/null 2>&1") == 0 {
+            print("[ok] " + nm + " -> " + p)
+        } else {
+            print("[missing] " + nm)
+        }
+        i = i + 1
+    }
+    if _w_sh("command -v cc >/dev/null 2>&1") == 0 { print("[ok] cc found") } else { print("[missing] cc") }
+    if _w_sh("command -v node >/dev/null 2>&1") == 0 { print("[ok] node found (WASM)") } else { print("[optional] node missing") }
+    return 0
+}
+
+fn _w_cmd_watch(file_p: str, test_mode: bool) -> i64 {
+    if !fs_exists(file_p) {
+        eprint("wang watch: file not found: " + file_p)
+        return 1
+    }
+    let wc = _w_find_tool("wangc")
+    let bin = fs_temp_path("wang_watch_bin")
+    let pidf = fs_temp_path("wang_watch_pid")
+    let _rm_p = fs_remove(pidf)
+    var last = ""
+    os_install_stop_handler()
+    print("Watching " + file_p + " (Ctrl+C to stop)...")
+    while !os_should_stop() {
+        let cur = _w_mtime_sig(file_p)
+        if cur != last {
+            last = cur
+            if fs_exists(pidf) {
+                let old_pid = str_trim(fs_read(pidf))
+                if str_len(old_pid) > 0 {
+                    let _k = _w_sh("kill -TERM " + old_pid + " 2>/dev/null; wait " + old_pid + " 2>/dev/null || true")
+                }
+                let _rm_o = fs_remove(pidf)
+            }
+            if test_mode {
+                print("[watch] running tests: " + file_p)
+                let _t = _w_sh(shell_quote(wc) + " test " + shell_quote(file_p))
+            } else {
+                print("[watch] rebuilding: " + file_p)
+                let rc = _w_sh(shell_quote(wc) + " build " + shell_quote(file_p) + " -o " + shell_quote(bin))
+                if rc == 0 {
+                    let _st = _w_sh(shell_quote(bin) + " & echo $! > " + shell_quote(pidf))
+                } else {
+                    eprint("[watch] build failed, waiting for change...")
+                }
+            }
+        }
+        sleep_ms(250)
+    }
+    if fs_exists(pidf) {
+        let old_pid = str_trim(fs_read(pidf))
+        if str_len(old_pid) > 0 {
+            let _k = _w_sh("kill -TERM " + old_pid + " 2>/dev/null || true")
+        }
+        let _rm_o = fs_remove(pidf)
+    }
+    let _rm_b = fs_remove(bin)
+    return 0
+}
+
+fn main() -> i64 {
+    if args_count() < 2 {
+        _w_usage()
+        return 0
+    }
+    let cmd = arg(1)
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        _w_usage()
+        return 0
+    }
+    if cmd == "version" || cmd == "--version" || cmd == "-v" {
+        print("wang 0.1.197 (unified CLI)")
+        return 0
+    }
+    if cmd == "doctor" {
+        return _w_cmd_doctor()
+    }
+    if cmd == "fmt" {
+        let t = _w_find_tool("wang_fmt")
+        return _w_sh(shell_quote(t) + " " + _w_join_args(2))
+    }
+    if cmd == "test" {
+        let t = _w_find_tool("wang_test")
+        return _w_sh(shell_quote(t) + " " + _w_join_args(2))
+    }
+    if cmd == "pkg" {
+        let t = _w_find_tool("wang_pkg")
+        return _w_sh(shell_quote(t) + " " + _w_join_args(2))
+    }
+    if cmd == "lsp" {
+        let t = _w_find_tool("wang_lsp")
+        return _w_sh(shell_quote(t) + " " + _w_join_args(2))
+    }
+    if cmd == "ir" {
+        let t = _w_find_tool("wang_ir")
+        return _w_sh(shell_quote(t) + " " + _w_join_args(2))
+    }
+    if cmd == "ast" {
+        if args_count() < 3 { eprint("usage: wang ast <file.wg> [--json]"); return 1 }
+        let t = _w_find_tool("wang_ir")
+        var flag = "--dump-ast"
+        if arg_has("--json") { flag = "--dump-ast-json" }
+        return _w_sh(shell_quote(t) + " " + shell_quote(arg(2)) + " " + flag)
+    }
+    if cmd == "check" {
+        if args_count() < 3 { eprint("usage: wang check <file.wg> [--json] [--strict]"); return 1 }
+        let f = arg(2)
+        let wc = _w_find_tool("wangc")
+        let wir = _w_find_tool("wang_ir")
+        if arg_has("--json") {
+            let sflag = ""
+            var cmd_a = shell_quote(wir) + " " + shell_quote(f) + " --check-ast --json"
+            if arg_has("--strict") { cmd_a = cmd_a + " --strict" }
+            let _unused = sflag
+            return _w_sh(cmd_a)
+        }
+        let r1 = _w_sh(shell_quote(wc) + " check " + shell_quote(f))
+        if r1 != 0 { return r1 }
+        var cmd_a = shell_quote(wir) + " " + shell_quote(f) + " --check-ast"
+        if arg_has("--strict") { cmd_a = cmd_a + " --strict" }
+        return _w_sh(cmd_a)
+    }
+    if cmd == "run" {
+        let wc = _w_find_tool("wangc")
+        return _w_sh(shell_quote(wc) + " run " + _w_join_args(2))
+    }
+    if cmd == "build" {
+        let wc = _w_find_tool("wangc")
+        let wir = _w_find_tool("wang_ir")
+        let backend = arg_val("--backend", "auto")
+        if args_count() >= 3 && backend == "auto" && !arg_has("--release") && !_w_needs_c_backend(arg(2)) {
+            let out_p = arg_val("-o", "a.out")
+            let r_ir = _w_sh(shell_quote(wir) + " " + shell_quote(arg(2)) + " -o " + shell_quote(out_p))
+            if r_ir == 0 { return 0 }
+        }
+        return _w_sh(shell_quote(wc) + " build " + _w_join_args(2))
+    }
+    if cmd == "bench" {
+        return _w_sh("sh scripts/bench_compare.sh " + shell_quote(_w_find_tool("wangc")))
+    }
+    if cmd == "fuzz" {
+        var cnt = "60"
+        if args_count() >= 3 { cnt = arg(2) }
+        return _w_sh("sh scripts/diff_fuzz.sh " + shell_quote(_w_find_tool("wangc")) + " " + shell_quote(cnt))
+    }
+    if cmd == "watch" {
+        if args_count() < 3 { eprint("usage: wang watch <file.wg> [--test]"); return 1 }
+        return _w_cmd_watch(arg(2), arg_has("--test"))
+    }
+    eprint("wang: unknown command '" + cmd + "' (run 'wang help')")
+    return 1
+}
