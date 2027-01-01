@@ -63,7 +63,7 @@ fn ir_append_needed_shims(src: str) -> str {
         if !is_unix_native_t && str_contains(cur, "is_tty_stdin(") && !ir_has_fn_def(cur, "is_tty_stdin(") {
             extra = extra + "\nfn is_tty_stdin() -> bool {\n    let _o = proc_run(\"test -t 0\")\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "term_width(") && !ir_has_fn_def(cur, "term_width(") {
+        if !is_unix_native_t && str_contains(cur, "term_width(") && !ir_has_fn_def(cur, "term_width(") {
             extra = extra + "\nfn term_width() -> i64 {\n    let tf = fs_temp_path(\"wg_tw\")\n    let _o = proc_run(\"tput cols > \" + tf + \" 2>/dev/null || echo 80 > \" + tf)\n    let s = str_trim(fs_read(tf))\n    let _rm = fs_remove(tf)\n    if str_is_i64(s) {\n        let w = str_to_i64(s)\n        if w > 0 { return w }\n    }\n    return 80\n}\n"
         }
         if str_contains(cur, "fs_find_files(") && !ir_has_fn_def(cur, "fs_find_files(") {
@@ -75,17 +75,20 @@ fn ir_append_needed_shims(src: str) -> str {
         if !is_unix_native_t && str_contains(cur, "fs_is_dir(") && !ir_has_fn_def(cur, "fs_is_dir(") {
             extra = extra + "\nfn fs_is_dir(p: str) -> bool {\n    let _o = proc_run(\"test -d \" + shell_quote(p))\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "fs_cwd(") && !ir_has_fn_def(cur, "fs_cwd(") {
+        if !is_unix_native_t && str_contains(cur, "fs_cwd(") && !ir_has_fn_def(cur, "fs_cwd(") {
             extra = extra + "\nfn fs_cwd() -> str {\n    return str_trim(proc_capture(\"pwd\"))\n}\n"
         }
+        if (str_contains(cur, "time_now_ts(") || str_contains(cur, "time_today(") || str_contains(cur, "time_yesterday(")) && !ir_has_fn_def(cur, "__wg_fmt_utc(") {
+            extra = extra + "\nfn __wg_pad2(n: i64) -> str {\n    if n < 10 { return \"0\" + i64_to_str(n) }\n    return i64_to_str(n)\n}\nfn __wg_fmt_utc(sec: i64, with_hms: bool) -> str {\n    var days = sec / 86400\n    var rem = sec - days * 86400\n    if rem < 0 { rem = rem + 86400; days = days - 1 }\n    let z = days + 719468\n    var era = z / 146097\n    if z < 0 { era = (z - 146096) / 146097 }\n    let doe = z - era * 146097\n    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365\n    var y = yoe + era * 400\n    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)\n    let mp = (5 * doy + 2) / 153\n    let d = doy - (153 * mp + 2) / 5 + 1\n    var m = mp + 3\n    if mp >= 10 { m = mp - 9 }\n    if m <= 2 { y = y + 1 }\n    let ymd = i64_to_str(y) + \"-\" + __wg_pad2(m) + \"-\" + __wg_pad2(d)\n    if !with_hms { return ymd }\n    let hh = rem / 3600\n    let mm = (rem - hh * 3600) / 60\n    let ss = rem - hh * 3600 - mm * 60\n    return ymd + \" \" + __wg_pad2(hh) + \":\" + __wg_pad2(mm) + \":\" + __wg_pad2(ss)\n}\n"
+        }
         if str_contains(cur, "time_now_ts(") && !ir_has_fn_def(cur, "time_now_ts(") {
-            extra = extra + "\nfn time_now_ts() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d %H:%M:%S'\"))\n}\n"
+            extra = extra + "\nfn time_now_ts() -> str {\n    return __wg_fmt_utc(time_ms() / 1000, true)\n}\n"
         }
         if str_contains(cur, "time_today(") && !ir_has_fn_def(cur, "time_today(") {
-            extra = extra + "\nfn time_today() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d'\"))\n}\n"
+            extra = extra + "\nfn time_today() -> str {\n    return __wg_fmt_utc(time_ms() / 1000, false)\n}\n"
         }
         if str_contains(cur, "time_yesterday(") && !ir_has_fn_def(cur, "time_yesterday(") {
-            extra = extra + "\nfn time_yesterday() -> str {\n    return str_trim(proc_capture(\"date -v-1d '+%Y-%m-%d' 2>/dev/null || date -d yesterday '+%Y-%m-%d'\"))\n}\n"
+            extra = extra + "\nfn time_yesterday() -> str {\n    return __wg_fmt_utc((time_ms() / 1000) - 86400, false)\n}\n"
         }
         if str_contains(cur, "strip_ansi(") && !ir_has_fn_def(cur, "strip_ansi(") {
             extra = extra + "\nfn strip_ansi(s: str) -> str {\n    let n = str_len(s)\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < n {\n        if str_byte(s, i) == 27 && i + 1 < n && str_byte(s, i + 1) == 91 {\n            i = i + 2\n            while i < n {\n                let cc = str_byte(s, i)\n                i = i + 1\n                if (cc >= 64 && cc <= 126) { break }\n            }\n            continue\n        }\n        push(parts, str_sub(s, i, i + 1))\n        i = i + 1\n    }\n    return str_join(parts, \"\")\n}\n"

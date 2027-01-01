@@ -618,6 +618,47 @@ fn x64_emit_rt_helpers(code_in: [i64], fn_off: i64) -> [i64] {
     code[lmk_ok] = len(code) - (lmk_ok + 1)
     push(code, 184); code = x64_u32_le(code, 1); push(code, 91); push(code, 195)
 
+    // __rt_term_width() -> rax (SYS_ioctl = 16, TIOCGWINSZ = 0x5413, ws_col @ rsp+2; fallback 80)
+    map_set_i64(fn_off, "__rt_term_width", len(code))
+    push(code, 72); push(code, 131); push(code, 236); push(code, 16)                // sub rsp, 16
+    push(code, 72); push(code, 199); push(code, 4); push(code, 36); code = x64_u32_le(code, 0) // mov qword [rsp], 0
+    push(code, 191); code = x64_u32_le(code, 1)                                     // mov edi, 1
+    push(code, 190); code = x64_u32_le(code, 21523)                                 // mov esi, 0x5413
+    push(code, 72); push(code, 137); push(code, 226)                                // mov rdx, rsp
+    push(code, 184); code = x64_u32_le(code, 16)                                    // mov eax, 16
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 120); let ltw_f = len(code); push(code, 0)                           // js fallback
+    push(code, 15); push(code, 183); push(code, 68); push(code, 36); push(code, 2)  // movzwl eax, word [rsp+2]
+    push(code, 133); push(code, 192)                                                // test eax, eax
+    push(code, 117); let ltw_ok = len(code); push(code, 0)                          // jnz ok
+    code[ltw_f] = len(code) - (ltw_f + 1)
+    push(code, 184); code = x64_u32_le(code, 80)                                    // mov eax, 80
+    code[ltw_ok] = len(code) - (ltw_ok + 1)
+    push(code, 72); push(code, 131); push(code, 196); push(code, 16)                // add rsp, 16
+    push(code, 195)
+
+    // __rt_fs_cwd() -> rax (SYS_getcwd = 79, 4096B heap buf; fallback "")
+    map_set_i64(fn_off, "__rt_fs_cwd", len(code))
+    push(code, 83)                                                                  // push rbx
+    push(code, 191); code = x64_u32_le(code, 4096)                                  // mov edi, 4096
+    push(code, 232); let lcw_al = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lcw_al, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 72); push(code, 137); push(code, 195)                                // mov rbx, rax
+    push(code, 72); push(code, 137); push(code, 199)                                // mov rdi, rax
+    push(code, 190); code = x64_u32_le(code, 4096)                                  // mov esi, 4096
+    push(code, 184); code = x64_u32_le(code, 79)                                    // mov eax, SYS_getcwd
+    push(code, 15); push(code, 5)                                                   // syscall
+    push(code, 72); push(code, 133); push(code, 192)                                // test rax, rax
+    push(code, 120); let lcw_f = len(code); push(code, 0)                           // js fail
+    push(code, 72); push(code, 137); push(code, 216)                                // mov rax, rbx
+    push(code, 91); push(code, 195)
+    code[lcw_f] = len(code) - (lcw_f + 1)
+    push(code, 191); code = x64_u32_le(code, 1)                                     // mov edi, 1
+    push(code, 232); let lcw_a2 = len(code); code = x64_u32_le(code, 0)
+    code = x64_patch_rel32(code, lcw_a2, map_get_i64(fn_off, "__x64_alloc"))
+    push(code, 91); push(code, 195)
+
     // __rt_fs_write(rdi = path, rsi = content) -> rax (openat 257 O_WRONLY|O_CREAT|O_TRUNC 0644)
     map_set_i64(fn_off, "__rt_fs_write", len(code))
     push(code, 65); push(code, 84); push(code, 65); push(code, 85); push(code, 65); push(code, 86) // push r12, r13, r14
