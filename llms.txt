@@ -1,4 +1,4 @@
-# Wang (.wg) v0.1.203 — AI Reference
+# Wang (.wg) v0.1.204 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
@@ -10,7 +10,7 @@
 
 ## Official Silo Domain Packs (`karawangdev/silo`, zero-dep)
 - Core `std/` is **frozen at 43 modules**. Install domain packs via `wang_pkg add <name>`:
-  `silo-cli`, `silo-web`, `silo-ai`, `silo-db`, `silo-ops`, `silo-validate`, `silo-text`, `silo-iot`, `silo-webhook`, `silo-cron`, `silo-svg` (each includes `wang.toml`, `lib.wg`, `tests/`, and `< 60`-line `llms.txt`).
+  `silo-cli`, `silo-web`, `silo-ai`, `silo-db`, `silo-ops`, `silo-validate`, `silo-text`, `silo-iot`, `silo-webhook`, `silo-cron`, `silo-svg`, `silo-tui`, `silo-s3` (each includes `wang.toml`, `lib.wg`, `tests/`, and `< 60`-line `llms.txt`).
 
 ## `wangc` CLI
 - `wangc init [dir]` — scaffold `wang.toml`, `src/main.wg`, `tests/main_test.wg`

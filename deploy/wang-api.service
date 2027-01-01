@@ -1,0 +1,19 @@
+[Unit]
+Description=Wang Micro API Service
+After=network.target
+
+[Service]
+Type=simple
+User=wang
+Group=wang
+Environment=API_HOST=127.0.0.1
+ExecStart=/usr/local/bin/api_starter 8080
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

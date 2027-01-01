@@ -1,0 +1,104 @@
+// examples/api_starter.wg — Production micro-API starter template for Wang.
+// Features:
+//   - Per-request arena_mark() / arena_reset() (flat RSS under sustained load)
+//   - Graceful SIGTERM / SIGINT shutdown via os_install_stop_handler()
+//   - Request ID propagation (X-Request-Id)
+//   - Structured JSON access logs (http_log_json)
+//   - Health, readiness, and Prometheus text /metrics endpoints
+//
+// Usage:
+//   wang run examples/api_starter.wg [port] [max_reqs]
+//   Put behind Caddy / Nginx / Cloudflare Tunnel for TLS 1.3 + HTTP/2.
+
+import "../std/http_server.wg"
+
+fn _as_send_with_id(cfd: i64, status: i64, content_type: str, req_id: str, body: str) -> i64 {
+    var r = "HTTP/1.1 " + i64_to_str(status) + " " + http_reason(status) + "\r\n"
+    r = r + "Content-Type: " + content_type + "\r\n"
+    r = r + "X-Request-Id: " + req_id + "\r\n"
+    r = r + "X-Content-Type-Options: nosniff\r\n"
+    r = r + "Content-Length: " + i64_to_str(str_len(body)) + "\r\n"
+    r = r + "Connection: close\r\n\r\n" + body
+    return net_tcp_send(cfd, r)
+}
+
+fn main() -> i64 {
+    var port: i64 = 8080
+    var max_reqs: i64 = 0
+    if args_count() >= 2 && str_is_i64(arg(1)) { port = str_to_i64(arg(1)) }
+    if args_count() >= 3 && str_is_i64(arg(2)) { max_reqs = str_to_i64(arg(2)) }
+
+    let host = env_get("API_HOST")
+    var bind_host = "127.0.0.1"
+    if str_len(host) > 0 { bind_host = host }
+
+    let sfd = net_tcp_listen(bind_host, port)
+    if sfd < 0 {
+        eprint("api_starter: failed to listen on " + bind_host + ":" + i64_to_str(port))
+        return 1
+    }
+
+    os_install_stop_handler()
+    let started_ms = time_ms()
+    var req_total: i64 = 0
+    var err_total: i64 = 0
+    print("{\"event\":\"listen\",\"addr\":" + json_quote(bind_host + ":" + i64_to_str(port)) + "}")
+
+    while !os_should_stop() && (max_reqs == 0 || req_total < max_reqs) {
+        let ready = net_poll_fd(sfd, 250)
+        if ready <= 0 { continue }
+        let cfd = net_tcp_accept(sfd)
+        if cfd < 0 { continue }
+        let _to = net_tcp_set_timeout(cfd, 3000)
+
+        let mark = arena_mark()
+        let t0 = time_ms()
+        let raw = http_read_request(cfd)
+        if str_len(raw) == 0 {
+            let _c0 = net_tcp_close(cfd)
+            arena_reset(mark)
+            continue
+        }
+
+        let method = http_req_method(raw)
+        let path = http_req_path(raw)
+        var req_id = str_trim(http_req_header(raw, "x-request-id"))
+        if str_len(req_id) == 0 {
+            req_id = "req-" + i64_to_str(req_total + 1)
+        }
+
+        var status: i64 = 200
+        if method == "GET" && path == "/health" {
+            let _s = _as_send_with_id(cfd, 200, "application/json", req_id, "{\"ok\":true,\"status\":\"healthy\"}")
+        } else if method == "GET" && path == "/ready" {
+            let _s = _as_send_with_id(cfd, 200, "application/json", req_id, "{\"ok\":true,\"ready\":true}")
+        } else if method == "GET" && path == "/metrics" {
+            let up_s = (time_ms() - started_ms) / 1000
+            var m = "# TYPE wang_requests_total counter\n"
+            m = m + "wang_requests_total " + i64_to_str(req_total) + "\n"
+            m = m + "# TYPE wang_errors_total counter\n"
+            m = m + "wang_errors_total " + i64_to_str(err_total) + "\n"
+            m = m + "# TYPE wang_uptime_seconds gauge\n"
+            m = m + "wang_uptime_seconds " + i64_to_str(up_s) + "\n"
+            let _s = _as_send_with_id(cfd, 200, "text/plain; version=0.0.4", req_id, m)
+        } else if method == "GET" && path == "/v1/ping" {
+            let _s = _as_send_with_id(cfd, 200, "application/json", req_id, "{\"pong\":true,\"req_id\":" + json_quote(req_id) + "}")
+        } else {
+            status = 404
+            err_total = err_total + 1
+            let _s = _as_send_with_id(cfd, 404, "application/json", req_id, "{\"ok\":false,\"error\":\"not found\"}")
+        }
+
+        req_total = req_total + 1
+        let elapsed = time_ms() - t0
+        if env_get("API_LOG") != "0" {
+            print(http_log_json(method, path, status, elapsed))
+        }
+        let _cc = net_tcp_close(cfd)
+        arena_reset(mark)
+    }
+
+    let _sc = net_tcp_close(sfd)
+    print("{\"event\":\"shutdown\",\"requests\":" + i64_to_str(req_total) + "}")
+    return 0
+}
