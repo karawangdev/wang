@@ -242,7 +242,12 @@ EOF
 "$WANG_IR" "$TMP/enum_match_fstr_ast.wg" --ast-ir $AST_TGT -o "$TMP/emf_ir" >/dev/null
 command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/emf_ir" >/dev/null 2>&1 || true
 test "$("$TMP/emf_ir" | tr '\n' ',')" = "g,ok=15,err=zero,sum=5," || { echo "FAIL --ast-ir enum/match/fstr: $("$TMP/emf_ir" | tr '\n' ',')" >&2; exit 1; }
-echo "[PASS] --ast-ir lowering v4 (fib, while, for ..=/arr, arrays, str_eq, struct, defer, const, enum, match, f-string)"
+if command -v cc >/dev/null 2>&1; then
+    "$WANG_IR" "$TMP/enum_match_fstr_ast.wg" --ast-ir --target=c -o "$TMP/emf_c.c" >/dev/null
+    cc -O2 "$TMP/emf_c.c" -o "$TMP/emf_c_bin"
+    test "$("$TMP/emf_c_bin" | tr '\n' ',')" = "g,ok=15,err=zero,sum=5," || { echo "FAIL --ast-ir --target=c enum/match/fstr" >&2; exit 1; }
+fi
+echo "[PASS] --ast-ir lowering v4 (fib, while, for ..=/arr, arrays, str_eq, struct, defer, const, enum, match, f-string, C99)"
 
 # 12b. Native --bounds-check catches OOB read with line number and exits 1
 cat <<'EOF' > "$TMP/oob_ast.wg"

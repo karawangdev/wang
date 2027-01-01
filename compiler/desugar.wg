@@ -67,7 +67,11 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn term_width() -> i64 {\n    let tf = fs_temp_path(\"wg_tw\")\n    let _o = proc_run(\"tput cols > \" + tf + \" 2>/dev/null || echo 80 > \" + tf)\n    let s = str_trim(fs_read(tf))\n    let _rm = fs_remove(tf)\n    if str_is_i64(s) {\n        let w = str_to_i64(s)\n        if w > 0 { return w }\n    }\n    return 80\n}\n"
         }
         if str_contains(cur, "fs_find_files(") && !ir_has_fn_def(cur, "fs_find_files(") {
-            extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    let tf = fs_temp_path(\"wg_ff\")\n    let _o = proc_run(\"find \" + shell_quote(dir) + \" -type f 2>/dev/null > \" + tf)\n    let res = fs_read_lines(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+            if is_unix_native_t {
+                extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    var out: [str] = []\n    var q: [str] = []\n    push(q, dir)\n    while len(q) > 0 {\n        let d = pop(q)\n        let entries = fs_list_dir(d)\n        var i: i64 = 0\n        while i < len(entries) {\n            let nm = entries[i]\n            var p = nm\n            if d == \"/\" { p = \"/\" + nm }\n            else if str_ends_with(d, \"/\") { p = d + nm }\n            else { p = d + \"/\" + nm }\n            if fs_is_dir(p) { push(q, p) } else { push(out, p) }\n            i = i + 1\n        }\n    }\n    return out\n}\n"
+            } else {
+                extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    let tf = fs_temp_path(\"wg_ff\")\n    let _o = proc_run(\"find \" + shell_quote(dir) + \" -type f 2>/dev/null > \" + tf)\n    let res = fs_read_lines(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+            }
         }
         if str_contains(cur, "fs_tail(") && !ir_has_fn_def(cur, "fs_tail(") {
             extra = extra + "\nfn fs_tail(path: str, n: i64) -> bool {\n    if !fs_exists(path) { return false }\n    let ls = fs_read_lines(path)\n    var st = len(ls) - n\n    if st < 0 { st = 0 }\n    while st < len(ls) { print(ls[st]); st = st + 1 }\n    return true\n}\n"

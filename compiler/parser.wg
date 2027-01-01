@@ -565,6 +565,11 @@ fn ir_map_rt(name: str) -> str {
         if _t_cw == "wasm" || _t_cw == "wasi" || _t_cw == "windows-x86_64" || _t_cw == "windows-arm64" { return "" }
         return "__rt_fs_cwd"
     }
+    if name == "fs_list_dir" {
+        let _t_ld = ir_arg_val("--target", "macos-arm64")
+        if _t_ld == "wasm" || _t_ld == "wasi" || _t_ld == "windows-x86_64" || _t_ld == "windows-arm64" { return "" }
+        return "__rt_fs_list_dir"
+    }
     if name == "proc_run" { return "__rt_proc_run" }
     if name == "proc_last_code" { return "__rt_proc_last_code" }
     if name == "input" { return "__rt_input" }

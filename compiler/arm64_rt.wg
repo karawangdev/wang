@@ -1567,6 +1567,128 @@ fn emit_runtime_routines(st: i64) -> void {
     let _cw7 = ac_emit(st, arm_ldp_fp_lr_post())
     let _cw8 = ac_emit(st, arm_ret())
 
+    // __rt_fs_list_dir(dir: x0) -> [str]: x0 (Darwin SYS_getdirentries64=344, Linux SYS_getdents64=61)
+    // Stack slots: [0]=vec, [8]=fd, [16]=buf, [24]=pos, [32]=nread, [40]=basep, [48]=name_ptr, [56]=namelen
+    ac_reg_fn(st, "__rt_fs_list_dir")
+    let _ld0 = ac_emit(st, arm_stp_fp_lr_pre())
+    let _ld1 = ac_emit(st, arm_sub_sp(64))
+    let _ld_dir = ac_emit(st, arm_str_slot(0, 31, 6)) // temp save dir
+    let bl_ldv = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_ldv, "__rt_vec_new", 0)
+    let _ld_sv = ac_emit(st, arm_str_slot(0, 31, 0))
+    let _ld_d0 = ac_emit(st, arm_ldr_slot(0, 31, 6))
+    let _ld_o1 = ac_emit(st, arm_movz(1, 0))
+    let _ld_o2 = ac_emit(st, arm_movz(2, 0))
+    emit_open_call(st)
+    let _ld_ok = ac_emit(st, arm_cmp_reg(0, 31))
+    let ld_bad = ac_emit(st, arm_b_cond(11, 0)) // b.lt done_empty
+    let _ld_fd = ac_emit(st, arm_str_slot(0, 31, 1))
+    ac_imm64(st, 0, 16384)
+    let bl_ldb = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_ldb, "__rt_alloc", 0)
+    let _ld_bf = ac_emit(st, arm_str_slot(0, 31, 2))
+    let _ld_bp = ac_emit(st, arm_str_slot(31, 31, 5)) // basep = 0
+    let ld_outer = ac_pc(st)
+    let _ld_g0 = ac_emit(st, arm_ldr_slot(0, 31, 1))
+    let _ld_g1 = ac_emit(st, arm_ldr_slot(1, 31, 2))
+    ac_imm64(st, 2, 16384)
+    if is_linux == 1 {
+        let _ld_g3 = ac_emit(st, arm_movz(sys_reg, 61))
+        let _ld_g4 = ac_emit(st, svc_insn)
+    } else {
+        let _ld_g3 = ac_emit(st, arm_add_imm(3, 31, 40))
+        let _ld_g4 = ac_emit(st, arm_movz(sys_reg, 344))
+        let _ld_g5 = ac_emit(st, svc_insn)
+    }
+    let ld_gerr = emit_sys_err_branch(st)
+    let ld_gz = ac_emit(st, arm_cbz(0, 0))
+    let _ld_nr = ac_emit(st, arm_str_slot(0, 31, 4)) // nread
+    let _ld_pz = ac_emit(st, arm_str_slot(31, 31, 3)) // pos = 0
+    let ld_inner = ac_pc(st)
+    let _ld_p = ac_emit(st, arm_ldr_slot(9, 31, 3))
+    let _ld_n = ac_emit(st, arm_ldr_slot(10, 31, 4))
+    let _ld_cmp = ac_emit(st, arm_cmp_reg(9, 10))
+    let ld_next_buf = ac_emit(st, arm_b_cond(10, 0)) // b.ge outer
+    let _ld_buf = ac_emit(st, arm_ldr_slot(11, 31, 2))
+    let _ld_ent = ac_emit(st, arm_add_reg(11, 11, 9))
+    let _ld_rl0 = ac_emit(st, arm_ldrb_imm(12, 11, 16))
+    let _ld_rl1 = ac_emit(st, arm_ldrb_imm(13, 11, 17))
+    let _ld_s8 = ac_emit(st, arm_movz(14, 8))
+    let _ld_rls = ac_emit(st, arm_lslv(13, 13, 14))
+    let _ld_rl = ac_emit(st, arm_add_reg(12, 12, 13))
+    let ld_rlz = ac_emit(st, arm_cbz(12, 0)) // corrupt reclen==0 -> outer/close
+    let _ld_np = ac_emit(st, arm_add_reg(9, 9, 12))
+    let _ld_sp = ac_emit(st, arm_str_slot(9, 31, 3)) // pos += reclen
+    var d_name_off: i64 = 21
+    if is_linux == 1 { d_name_off = 19 }
+    let _ld_nm = ac_emit(st, arm_add_imm(11, 11, d_name_off))
+    // Skip "." and ".."
+    let _ld_c0 = ac_emit(st, arm_ldrb_imm(12, 11, 0))
+    let _ld_ce = ac_emit(st, arm_cmp_imm(12, 46))
+    let ld_not_dot = ac_emit(st, arm_b_cond(1, 0)) // b.ne copy
+    let _ld_c1 = ac_emit(st, arm_ldrb_imm(13, 11, 1))
+    let ld_skip1 = ac_emit(st, arm_cbz(13, 0)) // "." -> skip
+    let _ld_c1d = ac_emit(st, arm_cmp_imm(13, 46))
+    let ld_not_dd = ac_emit(st, arm_b_cond(1, 0)) // b.ne copy
+    let _ld_c2 = ac_emit(st, arm_ldrb_imm(14, 11, 2))
+    let ld_skip2 = ac_emit(st, arm_cbz(14, 0)) // ".." -> skip
+    let ld_copy = ac_pc(st)
+    ac_patch(st, ld_not_dot, arm_b_cond(1, ld_copy - ld_not_dot))
+    ac_patch(st, ld_not_dd, arm_b_cond(1, ld_copy - ld_not_dd))
+    // Measure NUL-terminated length in x12
+    let _ld_lx = ac_emit(st, arm_movz(12, 0))
+    let ld_len_l = ac_pc(st)
+    let _ld_lb = ac_emit(st, arm_ldrb_idx(13, 11, 12))
+    let ld_len_e = ac_emit(st, arm_cbz(13, 0))
+    let _ld_li = ac_emit(st, arm_add_imm(12, 12, 1))
+    let _ld_lj = ac_emit(st, arm_b(ld_len_l - ac_pc(st)))
+    ac_patch(st, ld_len_e, arm_cbz(13, ac_pc(st) - ld_len_e))
+    let _ld_snm = ac_emit(st, arm_str_slot(11, 31, 6))
+    let _ld_sln = ac_emit(st, arm_str_slot(12, 31, 7))
+    let _ld_sz = ac_emit(st, arm_add_imm(0, 12, 1))
+    let bl_lda = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_lda, "__rt_alloc", 0)
+    // Copy x12 bytes + NUL from [sp+48] to x0
+    let _ld_src = ac_emit(st, arm_ldr_slot(11, 31, 6))
+    let _ld_len = ac_emit(st, arm_ldr_slot(12, 31, 7))
+    let _ld_ci = ac_emit(st, arm_movz(13, 0))
+    let ld_cp_l = ac_pc(st)
+    let _ld_cc = ac_emit(st, arm_cmp_reg(13, 12))
+    let ld_cp_e = ac_emit(st, arm_b_cond(10, 0)) // b.ge done_copy
+    let _ld_cb = ac_emit(st, arm_ldrb_idx(14, 11, 13))
+    let _ld_cs = ac_emit(st, arm_strb_idx(14, 0, 13))
+    let _ld_cinc = ac_emit(st, arm_add_imm(13, 13, 1))
+    let _ld_cj = ac_emit(st, arm_b(ld_cp_l - ac_pc(st)))
+    ac_patch(st, ld_cp_e, arm_b_cond(10, ac_pc(st) - ld_cp_e))
+    let _ld_nul = ac_emit(st, arm_strb_idx(31, 0, 12))
+    let _ld_pv1 = ac_emit(st, arm_mov_reg(1, 0))
+    let _ld_pv0 = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let bl_ldp = ac_emit(st, arm_bl(0))
+    ac_bl_fixup(st, bl_ldp, "__rt_vec_push", 0)
+    let ld_skip_t = ac_pc(st)
+    ac_patch(st, ld_skip1, arm_cbz(13, ld_skip_t - ld_skip1))
+    ac_patch(st, ld_skip2, arm_cbz(14, ld_skip_t - ld_skip2))
+    let _ld_ij = ac_emit(st, arm_b(ld_inner - ac_pc(st)))
+    let ld_nb_t = ac_pc(st)
+    ac_patch(st, ld_next_buf, arm_b_cond(10, ld_nb_t - ld_next_buf))
+    let _ld_oj = ac_emit(st, arm_b(ld_outer - ac_pc(st)))
+    let ld_close = ac_pc(st)
+    patch_sys_err_branch(st, ld_gerr, ld_close)
+    ac_patch(st, ld_gz, arm_cbz(0, ld_close - ld_gz))
+    ac_patch(st, ld_rlz, arm_cbz(12, ld_close - ld_rlz))
+    let _ld_cl0 = ac_emit(st, arm_ldr_slot(0, 31, 1))
+    let _ld_cl1 = ac_emit(st, arm_movz(sys_reg, 6))
+    if is_linux == 1 {
+        let _ld_cll = ac_emit(st, arm_movz(sys_reg, 57))
+    }
+    let _ld_cl2 = ac_emit(st, svc_insn)
+    let ld_ret = ac_pc(st)
+    ac_patch(st, ld_bad, arm_b_cond(11, ld_ret - ld_bad))
+    let _ld_rv = ac_emit(st, arm_ldr_slot(0, 31, 0))
+    let _ld_sp_ep = ac_emit(st, arm_add_sp(64))
+    let _ld_q = ac_emit(st, arm_ldp_fp_lr_post())
+    let _ld_rt = ac_emit(st, arm_ret())
+
     // __rt_input(prompt: x0) -> str: x0 (writes prompt, reads 1 line up to 4095B from stdin)
     ac_reg_fn(st, "__rt_input")
     let _ip0 = ac_emit(st, arm_stp_fp_lr_pre())
