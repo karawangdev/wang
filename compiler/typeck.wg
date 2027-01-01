@@ -1,10 +1,17 @@
 // compiler/typeck.wg — AST-based static checker (symbols, duplicate declarations,
-// and control-flow return-path soundness) with human & JSON diagnostics.
+// duplicate params, loop-control checks, call arity, unreachable code, and
+// control-flow return-path soundness) with human & JSON diagnostics.
 
 fn tck_add_err(tck: i64, line: i64, code: str, msg: str) -> void {
     buf_push(map_get_i64(tck, "elines"), line)
     sbuf_push(map_get_i64(tck, "ecodes"), code)
     sbuf_push(map_get_i64(tck, "emsgs"), msg)
+}
+
+fn tck_add_warn(tck: i64, line: i64, code: str, msg: str) -> void {
+    buf_push(map_get_i64(tck, "wlines"), line)
+    sbuf_push(map_get_i64(tck, "wcodes"), code)
+    sbuf_push(map_get_i64(tck, "wmsgs"), msg)
 }
 
 fn tck_stmt_always_returns(ast: i64, id: i64) -> bool {
@@ -29,6 +36,13 @@ fn tck_stmt_always_returns(ast: i64, id: i64) -> bool {
     return false
 }
 
+fn tck_stmt_terminates(ast: i64, id: i64) -> bool {
+    if id < 0 { return false }
+    let k = ast_nk(ast, id)
+    if k == 13 || k == 18 || k == 19 { return true }
+    return tck_stmt_always_returns(ast, id)
+}
+
 fn tck_block_has_tail_expr(ast: i64, block_id: i64) -> bool {
     if block_id < 0 { return false }
     let cc = ast_child_count(ast, block_id)
@@ -43,16 +57,138 @@ fn tck_block_has_tail_expr(ast: i64, block_id: i64) -> bool {
     return false
 }
 
-fn tck_check_fn(ast: i64, tck: i64, fid: i64) -> void {
+fn tck_check_expr(ast: i64, tck: i64, fn_arity: i64, id: i64) -> void {
+    if id < 0 { return }
+    let k = ast_nk(ast, id)
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 && ast_nk(ast, callee) == 32 {
+            let cname = ast_ns(ast, callee)
+            if map_has(fn_arity, cname) {
+                let want = map_get_i64(fn_arity, cname)
+                let got = ast_child_count(ast, id)
+                if want >= 0 && got != want {
+                    tck_add_err(tck, ast_nl(ast, id), "A0501", "call to '" + cname + "' expects " + i64_to_str(want) + " arg(s), got " + i64_to_str(got))
+                }
+            }
+        }
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            tck_check_expr(ast, tck, fn_arity, ast_child_at(ast, id, i))
+            i = i + 1
+        }
+        if callee >= 0 && ast_nk(ast, callee) != 32 {
+            tck_check_expr(ast, tck, fn_arity, callee)
+        }
+        return
+    }
+    let a = ast_na(ast, id)
+    let b = ast_nb(ast, id)
+    if a >= 0 && (k == 23 || k == 24 || k == 26 || k == 27 || k == 4) {
+        tck_check_expr(ast, tck, fn_arity, a)
+    }
+    if b >= 0 && (k == 23 || k == 26) {
+        tck_check_expr(ast, tck, fn_arity, b)
+    }
+    if k == 33 || k == 34 {
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            tck_check_expr(ast, tck, fn_arity, ast_child_at(ast, id, i))
+            i = i + 1
+        }
+    }
+}
+
+fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, id: i64, loop_depth: i64) -> void {
+    if id < 0 { return }
+    let k = ast_nk(ast, id)
+    let ln = ast_nl(ast, id)
+    if k == 10 {
+        let cc = ast_child_count(ast, id)
+        var terminated = false
+        var warned_dead = false
+        var i: i64 = 0
+        while i < cc {
+            let st = ast_child_at(ast, id, i)
+            if terminated && !warned_dead {
+                tck_add_warn(tck, ast_nl(ast, st), "A0402", "unreachable statement after terminator")
+                warned_dead = true
+            }
+            tck_check_stmt(ast, tck, fn_arity, st, loop_depth)
+            if tck_stmt_terminates(ast, st) {
+                terminated = true
+            }
+            i = i + 1
+        }
+        return
+    }
+    if k == 18 {
+        if loop_depth == 0 {
+            tck_add_err(tck, ln, "A0306", "'break' used outside of loop")
+        }
+        return
+    }
+    if k == 19 {
+        if loop_depth == 0 {
+            tck_add_err(tck, ln, "A0306", "'continue' used outside of loop")
+        }
+        return
+    }
+    if k == 11 || k == 12 || k == 13 || k == 17 || k == 21 {
+        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        return
+    }
+    if k == 22 {
+        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        tck_check_expr(ast, tck, fn_arity, ast_nb(ast, id))
+        return
+    }
+    if k == 14 {
+        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            tck_check_stmt(ast, tck, fn_arity, ast_child_at(ast, id, i), loop_depth)
+            i = i + 1
+        }
+        return
+    }
+    if k == 15 || k == 16 {
+        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        tck_check_stmt(ast, tck, fn_arity, ast_nb(ast, id), loop_depth + 1)
+        return
+    }
+}
+
+fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fid: i64) -> void {
     let fname = ast_ns(ast, fid)
     let rty = ast_nt(ast, fid)
     let fln = ast_nl(ast, fid)
     let body = ast_na(ast, fid)
-    let fns_cnt = map_get_i64(tck, "fns")
-    map_set_i64(tck, "fns", fns_cnt + 1)
+    map_set_i64(tck, "fns", map_get_i64(tck, "fns") + 1)
+
+    // Check duplicate parameter names (A0305)
+    let seen_p = map_new()
+    let pc = ast_child_count(ast, fid)
+    var pi: i64 = 0
+    while pi < pc {
+        let p = ast_child_at(ast, fid, pi)
+        let pnm = ast_ns(ast, p)
+        if pnm != "" && pnm != "_" {
+            if map_has(seen_p, pnm) {
+                tck_add_err(tck, ast_nl(ast, p), "A0305", "duplicate parameter '" + pnm + "' in function '" + fname + "'")
+            } else {
+                map_set_i64(seen_p, pnm, 1)
+            }
+        }
+        pi = pi + 1
+    }
+
     if body >= 0 && ast_nk(ast, body) == 10 {
-        let stmts_cnt = map_get_i64(tck, "stmts")
-        map_set_i64(tck, "stmts", stmts_cnt + ast_child_count(ast, body))
+        map_set_i64(tck, "stmts", map_get_i64(tck, "stmts") + ast_child_count(ast, body))
+        tck_check_stmt(ast, tck, fn_arity, body, 0)
     }
     if fname != "main" && rty != "" && rty != "void" && body >= 0 {
         if !tck_stmt_always_returns(ast, body) && !tck_block_has_tail_expr(ast, body) {
@@ -66,6 +202,9 @@ fn tck_check_ast(ast: i64) -> i64 {
     map_set_i64(tck, "elines", buf_new())
     map_set_i64(tck, "ecodes", sbuf_new())
     map_set_i64(tck, "emsgs", sbuf_new())
+    map_set_i64(tck, "wlines", buf_new())
+    map_set_i64(tck, "wcodes", sbuf_new())
+    map_set_i64(tck, "wmsgs", sbuf_new())
     map_set_i64(tck, "fns", 0)
     map_set_i64(tck, "structs", 0)
     map_set_i64(tck, "enums", 0)
@@ -83,7 +222,10 @@ fn tck_check_ast(ast: i64) -> i64 {
     if root < 0 { return tck }
     let seen_fn = map_new()
     let seen_ty = map_new()
+    let fn_arity = map_new()
     let cc = ast_child_count(ast, root)
+
+    // Pass 1: collect top-level declarations and function arities
     var i: i64 = 0
     while i < cc {
         let item = ast_child_at(ast, root, i)
@@ -93,10 +235,11 @@ fn tck_check_ast(ast: i64) -> i64 {
         if k == 8 {
             if map_has(seen_fn, nm) {
                 tck_add_err(tck, ln, "A0303", "duplicate function declaration: " + nm)
+                map_set_i64(fn_arity, nm, -1)
             } else {
                 map_set_i64(seen_fn, nm, ln)
+                map_set_i64(fn_arity, nm, ast_child_count(ast, item))
             }
-            tck_check_fn(ast, tck, item)
         } else if k == 3 {
             map_set_i64(tck, "structs", map_get_i64(tck, "structs") + 1)
             if map_has(seen_ty, nm) {
@@ -122,7 +265,24 @@ fn tck_check_ast(ast: i64) -> i64 {
                 } else {
                     map_set_i64(seen_fn, mnm, ast_nl(ast, m))
                 }
-                tck_check_fn(ast, tck, m)
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+
+    // Pass 2: check function bodies with full arity table
+    i = 0
+    while i < cc {
+        let item = ast_child_at(ast, root, i)
+        let k = ast_nk(ast, item)
+        if k == 8 {
+            tck_check_fn(ast, tck, fn_arity, item)
+        } else if k == 7 {
+            let mc = ast_child_count(ast, item)
+            var j: i64 = 0
+            while j < mc {
+                tck_check_fn(ast, tck, fn_arity, ast_child_at(ast, item, j))
                 j = j + 1
             }
         }
@@ -139,7 +299,11 @@ fn tck_report(tck: i64, path: str, as_json: bool) -> i64 {
     let elines = map_get_i64(tck, "elines")
     let ecodes = map_get_i64(tck, "ecodes")
     let emsgs = map_get_i64(tck, "emsgs")
+    let wlines = map_get_i64(tck, "wlines")
+    let wcodes = map_get_i64(tck, "wcodes")
+    let wmsgs = map_get_i64(tck, "wmsgs")
     let ec = buf_len(elines)
+    let wc = buf_len(wlines)
     if as_json {
         var rows: [str] = []
         var i: i64 = 0
@@ -148,17 +312,29 @@ fn tck_report(tck: i64, path: str, as_json: bool) -> i64 {
             push(rows, r)
             i = i + 1
         }
+        var wrows: [str] = []
+        i = 0
+        while i < wc {
+            let wr = "{\"line\":" + i64_to_str(buf_get(wlines, i)) + ",\"code\":" + ast_json_esc(sbuf_get(wcodes, i)) + ",\"msg\":" + ast_json_esc(sbuf_get(wmsgs, i)) + "}"
+            push(wrows, wr)
+            i = i + 1
+        }
         var ok_s = "false"
         if ec == 0 { ok_s = "true" }
-        let stats = "{\"fns\":" + i64_to_str(map_get_i64(tck, "fns")) + ",\"structs\":" + i64_to_str(map_get_i64(tck, "structs")) + ",\"enums\":" + i64_to_str(map_get_i64(tck, "enums")) + ",\"stmts\":" + i64_to_str(map_get_i64(tck, "stmts")) + "}"
-        print("{\"ok\":" + ok_s + ",\"file\":" + ast_json_esc(path) + ",\"stats\":" + stats + ",\"errors\":[" + str_join(rows, ",") + "]}")
+        let stats = "{\"fns\":" + i64_to_str(map_get_i64(tck, "fns")) + ",\"structs\":" + i64_to_str(map_get_i64(tck, "structs")) + ",\"enums\":" + i64_to_str(map_get_i64(tck, "enums")) + ",\"stmts\":" + i64_to_str(map_get_i64(tck, "stmts")) + ",\"warnings\":" + i64_to_str(wc) + "}"
+        print("{\"ok\":" + ok_s + ",\"file\":" + ast_json_esc(path) + ",\"stats\":" + stats + ",\"errors\":[" + str_join(rows, ",") + "],\"warnings\":[" + str_join(wrows, ",") + "]}")
         return ec
     }
-    if ec == 0 {
+    if ec == 0 && wc == 0 {
         print("AST check OK: " + path + " (" + i64_to_str(map_get_i64(tck, "fns")) + " fn, " + i64_to_str(map_get_i64(tck, "structs")) + " struct, " + i64_to_str(map_get_i64(tck, "enums")) + " enum)")
         return 0
     }
     var i: i64 = 0
+    while i < wc {
+        eprint(path + ":" + i64_to_str(buf_get(wlines, i)) + ": warn[" + sbuf_get(wcodes, i) + "]: " + sbuf_get(wmsgs, i))
+        i = i + 1
+    }
+    i = 0
     while i < ec {
         eprint(path + ":" + i64_to_str(buf_get(elines, i)) + ": error[" + sbuf_get(ecodes, i) + "]: " + sbuf_get(emsgs, i))
         i = i + 1

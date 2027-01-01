@@ -858,9 +858,11 @@ fn _lsp_publish_diag_file(uri: str, check_path: str) -> void {
 fn _lsp_publish_diag_buffer(uri: str, text: str) -> void {
     let real_path = _lsp_uri_to_path(uri)
     let dir = path_dir(real_path)
-    var tmp_path = "/tmp/.wang_lsp_check.wg"
+    let tmp_base = fs_temp_path("wang_lsp_chk")
+    let _rm_b = fs_remove(tmp_base)
+    var tmp_path = tmp_base + ".wg"
     if str_len(dir) > 0 && fs_exists(dir) {
-        tmp_path = path_join(dir, ".wang_lsp_check.wg")
+        tmp_path = path_join(dir, "." + path_base(tmp_base) + ".wg")
     }
     if fs_write(tmp_path, text) {
         _lsp_publish_diag_file(uri, tmp_path)

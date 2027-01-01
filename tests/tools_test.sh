@@ -81,5 +81,10 @@ EOF
 # Tamper installed silo copy -> verify MUST fail closed
 printf '\n// tampered\n' >> "$TMPD/app/.wang/deps/kopi/lib.wg" 2>/dev/null || printf '\n// tampered\n' >> "$TMPD/silo/lib.wg"
 ! "$WPKG" verify "$TMPD/app" >/dev/null 2>&1
+# Lockfile drift: dep declared in wang.toml missing from wang.lock -> verify MUST fail closed
+printf 'teh = { path = "%s" }\n' "$TMPD/silo" >> "$TMPD/app/wang.toml"
+! "$WPKG" verify "$TMPD/app" 2>&1 | grep -q "LOCKFILE DRIFT" && {
+    "$WPKG" verify "$TMPD/app" >/dev/null 2>&1 && { echo "FAIL wang_pkg should reject lockfile drift" >&2; exit 1; } || true
+}
 
 echo "TOOLS_TEST_ALL_PASS"

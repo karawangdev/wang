@@ -1,0 +1,427 @@
+// compiler/x64_ra.wg — x86_64 linear-scan register allocator and load/store helpers.
+
+// x86_64 Linear-Scan Register Allocator over 5 callee-saved regs:
+//   0=r12, 1=r13, 2=r14, 3=r15, 4=rbx (preserved across SysV & MS x64 calls + syscalls + idiv)
+fn x64_regalloc(f: i64) -> i64 {
+    let ra = map_new()
+    let np = map_get_i64(f, "nparams")
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    let nlbls = map_get_i64(f, "nlbls")
+    let icnt = map_get_i64(f, "icnt")
+    let v_start = buf_new()
+    let v_end = buf_new()
+    let v_loc = buf_new()
+    let v_spill = buf_new()
+    let v_has_c = buf_new()
+    let v_cval = buf_new()
+    let v_cross = buf_new()
+    var zi: i64 = 0
+    while zi < nr {
+        buf_push(v_start, -1)
+        buf_push(v_end, -1)
+        buf_push(v_loc, -1)
+        buf_push(v_spill, -1)
+        buf_push(v_has_c, 0)
+        buf_push(v_cval, 0)
+        buf_push(v_cross, 0)
+        zi = zi + 1
+    }
+    var fnr = nr
+    var p0: i64 = 0
+    while p0 < np {
+        buf_set(v_start, p0, 0)
+        buf_set(v_end, p0, 0)
+        p0 = p0 + 1
+    }
+    var lbl_pos: [i64] = []
+    zi = 0
+    while zi < nlbls { push(lbl_pos, -1); zi = zi + 1 }
+    var k: i64 = 0
+    while k < icnt {
+        let op = f_op(f, k)
+        let d = f_d(f, k)
+        let a = f_a(f, k)
+        let b = f_b(f, k)
+        if op == "LABEL" {
+            while d >= len(lbl_pos) { push(lbl_pos, -1) }
+            lbl_pos[d] = k
+        }
+        if opt_writes_d(op) {
+            while d >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, d)
+            if cs < 0 { buf_set(v_start, d, k); buf_set(v_end, d, k) }
+            else { if k < cs { buf_set(v_start, d, k) }; if k > buf_get(v_end, d) { buf_set(v_end, d, k) } }
+        }
+        if opt_uses_a(op) {
+            while a >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, a)
+            if cs < 0 { buf_set(v_start, a, k); buf_set(v_end, a, k) }
+            else { if k < cs { buf_set(v_start, a, k) }; if k > buf_get(v_end, a) { buf_set(v_end, a, k) } }
+        }
+        if opt_uses_b(op) {
+            while b >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, b)
+            if cs < 0 { buf_set(v_start, b, k); buf_set(v_end, b, k) }
+            else { if k < cs { buf_set(v_start, b, k) }; if k > buf_get(v_end, b) { buf_set(v_end, b, k) } }
+        }
+        if op == "RET" {
+            while d >= fnr {
+                buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+            }
+            let cs = buf_get(v_start, d)
+            if cs < 0 { buf_set(v_start, d, k); buf_set(v_end, d, k) }
+            else { if k < cs { buf_set(v_start, d, k) }; if k > buf_get(v_end, d) { buf_set(v_end, d, k) } }
+        }
+        if op == "CALL" || op == "CALL_IND" {
+            let argc = f_ac(f, k)
+            var j: i64 = 0
+            while j < argc {
+                let avj = f_arg(f, k, j)
+                while avj >= fnr {
+                    buf_push(v_start, -1); buf_push(v_end, -1); buf_push(v_loc, -1); buf_push(v_spill, -1)
+                    buf_push(v_has_c, 0); buf_push(v_cval, 0); buf_push(v_cross, 0); fnr = fnr + 1
+                }
+                let cs = buf_get(v_start, avj)
+                if cs < 0 { buf_set(v_start, avj, k); buf_set(v_end, avj, k) }
+                else { if k < cs { buf_set(v_start, avj, k) }; if k > buf_get(v_end, avj) { buf_set(v_end, avj, k) } }
+                j = j + 1
+            }
+        }
+        k = k + 1
+    }
+    k = 0
+    while k < icnt {
+        let op = f_op(f, k)
+        var tgt: i64 = -1
+        if op == "JMP" { tgt = d_or_lbl(f, k, 0) }
+        else if op == "JMP_Z" { tgt = d_or_lbl(f, k, 1) }
+        if tgt >= 0 && tgt < len(lbl_pos) {
+            let lp = lbl_pos[tgt]
+            if lp >= 0 && lp < k {
+                var v: i64 = 0
+                while v < fnr {
+                    let vs = buf_get(v_start, v)
+                    if vs >= 0 {
+                        let ve = buf_get(v_end, v)
+                        if vs <= lp && ve >= lp && ve < k {
+                            buf_set(v_end, v, k)
+                        }
+                    }
+                    v = v + 1
+                }
+            }
+        }
+        k = k + 1
+    }
+    var ov: [i64] = []
+    var v: i64 = 0
+    while v < fnr {
+        if buf_get(v_start, v) >= 0 { push(ov, v) }
+        v = v + 1
+    }
+    var si: i64 = 1
+    while si < len(ov) {
+        let cv = ov[si]
+        let cs = buf_get(v_start, cv)
+        var sj = si - 1
+        while sj >= 0 && buf_get(v_start, ov[sj]) > cs {
+            ov[sj + 1] = ov[sj]
+            sj = sj - 1
+        }
+        ov[sj + 1] = cv
+        si = si + 1
+    }
+    var av: [i64] = []
+    var ar: [i64] = []
+    var ae: [i64] = []
+    var av_len: i64 = 0
+    var reg_busy: [i64] = [0, 0, 0, 0, 0]
+    var nspills: i64 = 0
+    var max_callee: i64 = -1
+    var oi: i64 = 0
+    while oi < len(ov) {
+        let rv = ov[oi]
+        let rs = buf_get(v_start, rv)
+        let re = buf_get(v_end, rv)
+        var ai: i64 = 0
+        var nw: i64 = 0
+        while ai < av_len {
+            if ae[ai] < rs {
+                reg_busy[ar[ai]] = 0
+            } else {
+                if nw != ai { av[nw] = av[ai]; ar[nw] = ar[ai]; ae[nw] = ae[ai] }
+                nw = nw + 1
+            }
+            ai = ai + 1
+        }
+        av_len = nw
+        var chosen: i64 = -1
+        var r_try: i64 = 0
+        while r_try < 5 {
+            if reg_busy[r_try] == 0 {
+                chosen = r_try
+                if r_try > max_callee { max_callee = r_try }
+                break
+            }
+            r_try = r_try + 1
+        }
+        if chosen >= 0 {
+            buf_set(v_loc, rv, chosen)
+            reg_busy[chosen] = 1
+            if av_len < len(av) { av[av_len] = rv; ar[av_len] = chosen; ae[av_len] = re }
+            else { push(av, rv); push(ar, chosen); push(ae, re) }
+            av_len = av_len + 1
+        } else {
+            buf_set(v_loc, rv, -1)
+            buf_set(v_spill, rv, nspills)
+            nspills = nspills + 1
+        }
+        oi = oi + 1
+    }
+    map_set_i64(ra, "vn", fnr)
+    map_set_i64(ra, "v_start", v_start)
+    map_set_i64(ra, "v_end", v_end)
+    map_set_i64(ra, "v_loc", v_loc)
+    map_set_i64(ra, "v_spill", v_spill)
+    map_set_i64(ra, "v_has_c", v_has_c)
+    map_set_i64(ra, "v_cval", v_cval)
+    map_set_i64(ra, "v_cross", v_cross)
+    map_set_i64(ra, "nspills", nspills)
+    map_set_i64(ra, "ncallee", max_callee + 1)
+    return ra
+}
+
+fn x64_ra_load_rax(buf: [i64], ra: i64, v: i64) -> [i64] {
+    var out = buf
+    let loc = ra_loc(ra, v)
+    if loc == 0 { push(out, 76); push(out, 137); push(out, 224); return out }
+    if loc == 1 { push(out, 76); push(out, 137); push(out, 232); return out }
+    if loc == 2 { push(out, 76); push(out, 137); push(out, 240); return out }
+    if loc == 3 { push(out, 76); push(out, 137); push(out, 248); return out }
+    if loc == 4 { push(out, 72); push(out, 137); push(out, 216); return out }
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
+    return x64_load_vreg_rax(out, slot)
+}
+
+fn x64_ra_load_rcx(buf: [i64], ra: i64, v: i64) -> [i64] {
+    var out = buf
+    let loc = ra_loc(ra, v)
+    if loc == 0 { push(out, 76); push(out, 137); push(out, 225); return out }
+    if loc == 1 { push(out, 76); push(out, 137); push(out, 233); return out }
+    if loc == 2 { push(out, 76); push(out, 137); push(out, 241); return out }
+    if loc == 3 { push(out, 76); push(out, 137); push(out, 249); return out }
+    if loc == 4 { push(out, 72); push(out, 137); push(out, 217); return out }
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
+    return x64_load_vreg_rcx(out, slot)
+}
+
+fn x64_ra_store_rax(buf: [i64], ra: i64, v: i64) -> [i64] {
+    var out = buf
+    let loc = ra_loc(ra, v)
+    if loc == 0 { push(out, 73); push(out, 137); push(out, 196); return out }
+    if loc == 1 { push(out, 73); push(out, 137); push(out, 197); return out }
+    if loc == 2 { push(out, 73); push(out, 137); push(out, 198); return out }
+    if loc == 3 { push(out, 73); push(out, 137); push(out, 199); return out }
+    if loc == 4 { push(out, 72); push(out, 137); push(out, 195); return out }
+    if !ra_has_start(ra, v) { return out }
+    var sp = ra_spill(ra, v)
+    if sp < 0 { sp = 0 }
+    let slot = sp + map_get_i64(ra, "ncallee")
+    return x64_store_rax_vreg(out, slot)
+}
+
+// SSE2 scalar IEEE-754 double ops (bits in rax/rcx -> result in rax)
+fn x64_emit_fbinop(buf: [i64], op: str) -> [i64] {
+    var out = buf
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 192) // movq xmm0, rax
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 201) // movq xmm1, rcx
+    push(out, 242); push(out, 15)
+    if op == "FADD" { push(out, 88) }       // addsd xmm0, xmm1
+    else if op == "FSUB" { push(out, 92) }  // subsd xmm0, xmm1
+    else if op == "FMUL" { push(out, 89) }  // mulsd xmm0, xmm1
+    else { push(out, 94) }                  // divsd xmm0, xmm1
+    push(out, 193)
+    push(out, 102); push(out, 72); push(out, 15); push(out, 126); push(out, 192) // movq rax, xmm0
+    return out
+}
+
+// NaN-correct SSE2 scalar double comparison (bits in rax/rcx -> 0/1 in rax)
+fn x64_emit_fcmp(buf: [i64], op: str) -> [i64] {
+    var out = buf
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 192) // movq xmm0, rax
+    push(out, 102); push(out, 72); push(out, 15); push(out, 110); push(out, 201) // movq xmm1, rcx
+    if op == "FCMP_LT" || op == "FCMP_LE" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 200) // ucomisd xmm0, xmm1 (swap)
+        push(out, 15)
+        if op == "FCMP_LT" { push(out, 151) } else { push(out, 147) } // seta / setae al
+        push(out, 192)
+    } else if op == "FCMP_GT" || op == "FCMP_GE" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15)
+        if op == "FCMP_GT" { push(out, 151) } else { push(out, 147) } // seta / setae al
+        push(out, 192)
+    } else if op == "FCMP_EQ" {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15); push(out, 148); push(out, 192)                 // sete al
+        push(out, 15); push(out, 155); push(out, 193)                 // setnp cl
+        push(out, 32); push(out, 200)                                 // andb cl, al
+    } else {
+        push(out, 102); push(out, 15); push(out, 46); push(out, 193) // ucomisd xmm1, xmm0
+        push(out, 15); push(out, 149); push(out, 192)                 // setne al
+        push(out, 15); push(out, 154); push(out, 193)                 // setp cl
+        push(out, 8); push(out, 200)                                  // orb cl, al
+    }
+    push(out, 72); push(out, 15); push(out, 182); push(out, 192)      // movzbq al, rax
+    return out
+}
+
+fn x64_emit_push_callee(buf: [i64], nc: i64) -> [i64] {
+    var out = buf
+    if nc > 0 { push(out, 65); push(out, 84) }
+    if nc > 1 { push(out, 65); push(out, 85) }
+    if nc > 2 { push(out, 65); push(out, 86) }
+    if nc > 3 { push(out, 65); push(out, 87) }
+    if nc > 4 { push(out, 83) }
+    return out
+}
+
+fn x64_emit_epilogue(buf: [i64], nc: i64) -> [i64] {
+    var out = buf
+    if nc > 0 {
+        push(out, 72); push(out, 141); push(out, 101); push(out, 256 - nc * 8)
+        if nc > 4 { push(out, 91) }
+        if nc > 3 { push(out, 65); push(out, 95) }
+        if nc > 2 { push(out, 65); push(out, 94) }
+        if nc > 1 { push(out, 65); push(out, 93) }
+        push(out, 65); push(out, 92)
+    } else {
+        push(out, 72); push(out, 137); push(out, 236)
+    }
+    push(out, 93)
+    push(out, 195)
+    return out
+}
+
+fn x64_emit_print_i64(buf: [i64]) -> [i64] {
+    // Helper __x64_print_i64(rdi = signed i64): prints decimal + '\n' via Linux write(1, ...)
+    var out = buf
+    // sub rsp, 32
+    push(out, 72)
+    push(out, 131)
+    push(out, 236)
+    push(out, 32)
+    // mov rsi, rsp; add rsi, 31; mov byte [rsi], 10 (newline)
+    push(out, 72)
+    push(out, 137)
+    push(out, 230)
+    push(out, 72)
+    push(out, 131)
+    push(out, 198)
+    push(out, 31)
+    push(out, 198)
+    push(out, 6)
+    push(out, 10)
+    // mov r8, 0 (neg flag); mov rax, rdi; test rax, rax; jns +6; mov r8, 1; neg rax
+    push(out, 73)
+    push(out, 199)
+    push(out, 192)
+    out = x64_u32_le(out, 0)
+    push(out, 72)
+    push(out, 137)
+    push(out, 248)
+    push(out, 72)
+    push(out, 133)
+    push(out, 192)
+    push(out, 121) // jns rel8
+    let jns_pos = len(out)
+    push(out, 0)
+    push(out, 73)
+    push(out, 199)
+    push(out, 192)
+    out = x64_u32_le(out, 1)
+    push(out, 72)
+    push(out, 247)
+    push(out, 216) // neg rax
+    out[jns_pos] = len(out) - (jns_pos + 1)
+    // mov rcx, 10
+    push(out, 72)
+    push(out, 199)
+    push(out, 193)
+    out = x64_u32_le(out, 10)
+    // loop: xor rdx, rdx; div rcx (unsigned so INT64_MIN works!); add dl, 48; dec rsi; mov [rsi], dl; test rax, rax; jnz loop
+    let loop_pos = len(out)
+    push(out, 72)
+    push(out, 49)
+    push(out, 210)
+    push(out, 72)
+    push(out, 247)
+    push(out, 241) // div rcx
+    push(out, 128)
+    push(out, 194)
+    push(out, 48)
+    push(out, 72)
+    push(out, 255)
+    push(out, 206)
+    push(out, 136)
+    push(out, 22)
+    push(out, 72)
+    push(out, 133)
+    push(out, 192)
+    push(out, 117) // jnz rel8
+    let jnz_pos = len(out)
+    push(out, 0)
+    out[jnz_pos] = 256 + (loop_pos - (jnz_pos + 1))
+    // test r8, r8; jz +6; dec rsi; mov byte [rsi], 45 ('-')
+    push(out, 77)
+    push(out, 133)
+    push(out, 192)
+    push(out, 116) // jz rel8
+    let jz_pos = len(out)
+    push(out, 0)
+    push(out, 72)
+    push(out, 255)
+    push(out, 206)
+    push(out, 198)
+    push(out, 6)
+    push(out, 45)
+    out[jz_pos] = len(out) - (jz_pos + 1)
+    // rdx = rsp + 32 - rsi; rdi = 1; rax = 1; syscall
+    push(out, 72)
+    push(out, 137)
+    push(out, 226)
+    push(out, 72)
+    push(out, 131)
+    push(out, 194)
+    push(out, 32)
+    push(out, 72)
+    push(out, 41)
+    push(out, 242)
+    push(out, 191)
+    out = x64_u32_le(out, 1)
+    push(out, 184)
+    out = x64_u32_le(out, 1)
+    push(out, 15)
+    push(out, 5)
+    // add rsp, 32; ret
+    push(out, 72)
+    push(out, 131)
+    push(out, 196)
+    push(out, 32)
+    push(out, 195)
+    return out
+}

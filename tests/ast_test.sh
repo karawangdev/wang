@@ -71,4 +71,42 @@ EOF
 "$WANG_IR" "$TMP/ok_ret.wg" --check-ast --json | grep -q '"ok":true' || { echo "FAIL ok_ret" >&2; exit 1; }
 echo "[PASS] positive implicit tail & full if/else return"
 
+# 6. Negative test: duplicate parameter name (A0305)
+cat <<'EOF' > "$TMP/dupp.wg"
+fn add(a: i64, a: i64) -> i64 { return a }
+EOF
+POUT="$("$WANG_IR" "$TMP/dupp.wg" --check-ast --json || true)"
+echo "$POUT" | grep -q '"code":"A0305"' || { echo "FAIL expected A0305: $POUT" >&2; exit 1; }
+echo "[PASS] negative A0305 duplicate parameter"
+
+# 7. Negative test: break/continue outside loop (A0306)
+cat <<'EOF' > "$TMP/brk.wg"
+fn bad() -> void {
+    break
+}
+EOF
+BOUT="$("$WANG_IR" "$TMP/brk.wg" --check-ast --json || true)"
+echo "$BOUT" | grep -q '"code":"A0306"' || { echo "FAIL expected A0306: $BOUT" >&2; exit 1; }
+echo "[PASS] negative A0306 break outside loop"
+
+# 8. Warning test: unreachable statement after return (A0402)
+cat <<'EOF' > "$TMP/dead.wg"
+fn dead() -> i64 {
+    return 1
+    let x = 2
+}
+EOF
+WOUT="$("$WANG_IR" "$TMP/dead.wg" --check-ast --json)"
+echo "$WOUT" | grep -q '"code":"A0402"' || { echo "FAIL expected A0402: $WOUT" >&2; exit 1; }
+echo "[PASS] warning A0402 unreachable statement"
+
+# 9. Negative test: user-defined function call arity mismatch (A0501)
+cat <<'EOF' > "$TMP/arity.wg"
+fn pair(a: i64, b: i64) -> i64 { return a + b }
+fn main() -> i64 { return pair(1) }
+EOF
+AOUT="$("$WANG_IR" "$TMP/arity.wg" --check-ast --json || true)"
+echo "$AOUT" | grep -q '"code":"A0501"' || { echo "FAIL expected A0501: $AOUT" >&2; exit 1; }
+echo "[PASS] negative A0501 call arity mismatch"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"

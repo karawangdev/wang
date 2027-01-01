@@ -1,0 +1,935 @@
+// compiler/opt_core.wg — Linear IR core optimizer passes (copy/const prop, DCE, peephole).
+
+fn opt_is_bitop(op: str) -> bool {
+    return op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR"
+}
+
+fn opt_is_binop(op: str) -> bool {
+    return op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" || op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE"
+}
+
+fn opt_is_fbinop(op: str) -> bool {
+    return op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" || op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE"
+}
+
+fn opt_is_pure_def(op: str) -> bool {
+    return op == "CONST_I64" || op == "CONST_STR" || op == "FN_ADDR" || op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || opt_is_binop(op) || opt_is_fbinop(op)
+}
+
+fn opt_uses_a(op: str) -> bool {
+    return op == "COPY" || op == "NEG" || op == "NOT" || op == "BNOT" || op == "JMP_Z" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_RESET" || op == "STR_LEN" || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" || op == "CALL_IND" || opt_is_binop(op) || opt_is_fbinop(op)
+}
+
+fn opt_uses_b(op: str) -> bool {
+    return opt_is_binop(op) || opt_is_fbinop(op) || op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS"
+}
+
+fn opt_writes_d(op: str) -> bool {
+    return opt_is_pure_def(op) || op == "CALL" || op == "CALL_IND" || op == "ARENA_MARK"
+}
+
+fn opt_eval_binop(op: str, a: i64, b: i64) -> i64 {
+    if op == "ADD" { return a + b }
+    if op == "SUB" { return a - b }
+    if op == "MUL" { return a * b }
+    if op == "DIV" { return a / b }
+    if op == "MOD" { return a % b }
+    if op == "CMP_EQ" { if a == b { return 1 } else { return 0 } }
+    if op == "CMP_NE" { if a != b { return 1 } else { return 0 } }
+    if op == "CMP_LT" { if a < b { return 1 } else { return 0 } }
+    if op == "CMP_LE" { if a <= b { return 1 } else { return 0 } }
+    if op == "CMP_GT" { if a > b { return 1 } else { return 0 } }
+    if op == "CMP_GE" { if a >= b { return 1 } else { return 0 } }
+    return 0
+}
+
+fn opt_copy_root(copy_of: i64, r: i64) -> i64 {
+    var cur = r
+    var guard: i64 = 0
+    while guard < 32 {
+        let ck = i64_to_str(cur)
+        if !map_has(copy_of, ck) {
+            return cur
+        }
+        cur = map_get_i64(copy_of, ck)
+        guard = guard + 1
+    }
+    return cur
+}
+
+fn opt_copy_inst(f: i64, dst_idx: i64, src_idx: i64) -> void {
+    let v_op = map_get_i64(f, "v_op")
+    let v_d = map_get_i64(f, "v_d")
+    let v_a = map_get_i64(f, "v_a")
+    let v_b = map_get_i64(f, "v_b")
+    let v_s = map_get_i64(f, "v_s")
+    let v_ac = map_get_i64(f, "v_ac")
+    let v_aoff = map_get_i64(f, "v_aoff")
+    sbuf_set(v_op, dst_idx, sbuf_get(v_op, src_idx))
+    buf_set(v_d, dst_idx, buf_get(v_d, src_idx))
+    buf_set(v_a, dst_idx, buf_get(v_a, src_idx))
+    buf_set(v_b, dst_idx, buf_get(v_b, src_idx))
+    sbuf_set(v_s, dst_idx, sbuf_get(v_s, src_idx))
+    buf_set(v_ac, dst_idx, buf_get(v_ac, src_idx))
+    buf_set(v_aoff, dst_idx, buf_get(v_aoff, src_idx))
+}
+
+fn opt_compact_vregs(f: i64) -> void {
+    let np = map_get_i64(f, "nparams")
+    let icnt = map_get_i64(f, "icnt")
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    var rmap: [i64] = []
+    var zi: i64 = 0
+    while zi < nr {
+        push(rmap, -1)
+        zi = zi + 1
+    }
+    var next_r = np
+    var p0: i64 = 0
+    while p0 < np {
+        rmap[p0] = p0
+        p0 = p0 + 1
+    }
+    var i: i64 = 0
+    while i < icnt {
+        let op = f_op(f, i)
+        if opt_writes_d(op) {
+            let d = f_d(f, i)
+            while d >= len(rmap) { push(rmap, -1) }
+            if rmap[d] < 0 {
+                rmap[d] = next_r
+                next_r = next_r + 1
+            }
+            if rmap[d] != d { f_set_d(f, i, rmap[d]) }
+        }
+        if opt_uses_a(op) {
+            let a = f_a(f, i)
+            if a >= 0 && a < len(rmap) && rmap[a] >= 0 && rmap[a] != a { f_set_a(f, i, rmap[a]) }
+        }
+        if opt_uses_b(op) {
+            let b = f_b(f, i)
+            if b >= 0 && b < len(rmap) && rmap[b] >= 0 && rmap[b] != b { f_set_b(f, i, rmap[b]) }
+        }
+        if op == "RET" {
+            let d = f_d(f, i)
+            if d >= 0 && d < len(rmap) && rmap[d] >= 0 && rmap[d] != d { f_set_d(f, i, rmap[d]) }
+        }
+        if op == "CALL" || op == "CALL_IND" {
+            let argc = f_ac(f, i)
+            var j: i64 = 0
+            while j < argc {
+                let av = f_arg(f, i, j)
+                if av >= 0 && av < len(rmap) && rmap[av] >= 0 && rmap[av] != av { f_set_arg(f, i, j, rmap[av]) }
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    map_set_i64(f, "nregs", next_r)
+}
+
+fn opt_fn(f: i64) -> void {
+    let np = map_get_i64(f, "nparams")
+    let nlbls = map_get_i64(f, "nlbls")
+    var icnt = map_get_i64(f, "icnt")
+    // Load instruction fields + CALL args ONCE across all opt_fn passes (zero re-read from hash map!)
+    var ops: [str] = []
+    var ds: [i64] = []
+    var as_: [i64] = []
+    var bs_: [i64] = []
+    var call_off: [i64] = []
+    var call_len: [i64] = []
+    var call_args: [i64] = []
+    var li0: i64 = 0
+    while li0 < icnt {
+        let lop = f_op(f, li0)
+        push(ops, lop)
+        push(ds, f_d(f, li0))
+        push(as_, f_a(f, li0))
+        push(bs_, f_b(f, li0))
+        if lop == "CALL" || lop == "CALL_IND" {
+            let ac = f_ac(f, li0)
+            push(call_off, len(call_args))
+            push(call_len, ac)
+            var aj: i64 = 0
+            while aj < ac {
+                push(call_args, f_arg(f, li0, aj))
+                aj = aj + 1
+            }
+        } else {
+            push(call_off, -1)
+            push(call_len, 0)
+        }
+        li0 = li0 + 1
+    }
+    var any_changed: i64 = 0
+    var pass: i64 = 0
+    while pass < 4 {
+        var nregs = map_get_i64(f, "nregs")
+        if np > nregs { nregs = np }
+        var changed: i64 = 0
+
+        // Flat vreg-indexed arrays (zero i64_to_str / hash map overhead!)
+        var def_cnt: [i64] = []
+        var copy_of: [i64] = []
+        var has_const: [i64] = []
+        var const_val: [i64] = []
+        var live: [i64] = []
+        var zi: i64 = 0
+        while zi < nregs {
+            push(def_cnt, 0)
+            push(copy_of, -1)
+            push(has_const, 0)
+            push(const_val, 0)
+            push(live, 0)
+            zi = zi + 1
+        }
+        var keep: [i64] = []
+        zi = 0
+        while zi < icnt {
+            push(keep, 0)
+            zi = zi + 1
+        }
+        var used_lbls: [i64] = []
+        zi = 0
+        while zi < nlbls {
+            push(used_lbls, 0)
+            zi = zi + 1
+        }
+
+        // Params count as 1 def so they are immutable roots
+        var pi: i64 = 0
+        while pi < np {
+            def_cnt[pi] = 1
+            pi = pi + 1
+        }
+        var has_unary_nb: i64 = 0
+        var has_early_term: i64 = 0
+        var has_any_lbl: i64 = 0
+        var i: i64 = 0
+        while i < icnt {
+            let op = ops[i]
+            if opt_writes_d(op) {
+                let d = ds[i]
+                while d >= len(def_cnt) {
+                    push(def_cnt, 0)
+                    push(copy_of, -1)
+                    push(has_const, 0)
+                    push(const_val, 0)
+                    push(live, 0)
+                }
+                def_cnt[d] = def_cnt[d] + 1
+            }
+            if op == "NEG" || op == "BNOT" { has_unary_nb = 1 }
+            if op == "LABEL" { has_any_lbl = 1 }
+            if i + 1 < icnt && (op == "JMP" || op == "RET" || op == "EXIT") { has_early_term = 1 }
+            i = i + 1
+        }
+        let nr = len(def_cnt)
+        var unary_kind: [i64] = []
+        var unary_src: [i64] = []
+        if has_unary_nb == 1 {
+            zi = 0
+            while zi < nr {
+                push(unary_kind, 0)
+                push(unary_src, -1)
+                zi = zi + 1
+            }
+        }
+
+        // Single-assignment copy propagation
+        i = 0
+        while i < icnt {
+            if ops[i] == "COPY" {
+                let d = ds[i]
+                let a = as_[i]
+                if d != a && d >= 0 && d < nr && a >= 0 && a < nr && def_cnt[d] == 1 && def_cnt[a] == 1 {
+                    var cr = a
+                    var cs: i64 = 0
+                    while cs < 32 && cr >= 0 && cr < nr && copy_of[cr] >= 0 {
+                        let nx = copy_of[cr]
+                        if nx == cr { break }
+                        cr = nx
+                        cs = cs + 1
+                    }
+                    copy_of[d] = cr
+                }
+            }
+            i = i + 1
+        }
+
+        // Rewrite all source operands through copy_of
+        i = 0
+        while i < icnt {
+            let op = ops[i]
+            if opt_uses_a(op) {
+                let a = as_[i]
+                var ra = a
+                var cs: i64 = 0
+                while cs < 32 && ra >= 0 && ra < nr && copy_of[ra] >= 0 {
+                    let nx = copy_of[ra]
+                    if nx == ra { break }
+                    ra = nx
+                    cs = cs + 1
+                }
+                if ra != a {
+                    f_set_a(f, i, ra)
+                    as_[i] = ra
+                    changed = 1
+                }
+            }
+            if opt_uses_b(op) {
+                let b = bs_[i]
+                var rb = b
+                var cs: i64 = 0
+                while cs < 32 && rb >= 0 && rb < nr && copy_of[rb] >= 0 {
+                    let nx = copy_of[rb]
+                    if nx == rb { break }
+                    rb = nx
+                    cs = cs + 1
+                }
+                if rb != b {
+                    f_set_b(f, i, rb)
+                    bs_[i] = rb
+                    changed = 1
+                }
+            }
+            if op == "RET" {
+                let d = ds[i]
+                var rd = d
+                var cs: i64 = 0
+                while cs < 32 && rd >= 0 && rd < nr && copy_of[rd] >= 0 {
+                    let nx = copy_of[rd]
+                    if nx == rd { break }
+                    rd = nx
+                    cs = cs + 1
+                }
+                if rd != d {
+                    f_set_d(f, i, rd)
+                    ds[i] = rd
+                    changed = 1
+                }
+            }
+            if op == "CALL" {
+                let coff = call_off[i]
+                let argc = call_len[i]
+                var j: i64 = 0
+                while j < argc {
+                    let av = call_args[coff + j]
+                    var rav = av
+                    var cs: i64 = 0
+                    while cs < 32 && rav >= 0 && rav < nr && copy_of[rav] >= 0 {
+                        let nx = copy_of[rav]
+                        if nx == rav { break }
+                        rav = nx
+                        cs = cs + 1
+                    }
+                    if rav != av {
+                        call_args[coff + j] = rav
+                        f_set_arg(f, i, j, rav)
+                        changed = 1
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+
+        // Constant folding & algebraic identities (single-assignment only)
+        i = 0
+        while i < icnt {
+            let op = ops[i]
+            let d = ds[i]
+            let a = as_[i]
+            let b = bs_[i]
+            var dc_d: i64 = 0
+            if d >= 0 && d < nr { dc_d = def_cnt[d] }
+            if op == "CONST_I64" && dc_d == 1 {
+                has_const[d] = 1
+                const_val[d] = a
+            } else if op == "NEG" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
+                let v = -const_val[a]
+                f_set_op(f, i, "CONST_I64")
+                f_set_a(f, i, v)
+                f_set_b(f, i, 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
+                has_const[d] = 1
+                const_val[d] = v
+                changed = 1
+            } else if op == "NEG" && a >= 0 && a < nr && dc_d == 1 && def_cnt[a] == 1 {
+                if unary_kind[a] == 1 {
+                    let src_u = unary_src[a]
+                    if src_u >= 0 && src_u < nr && def_cnt[src_u] == 1 {
+                        f_set_op(f, i, "COPY")
+                        f_set_a(f, i, src_u)
+                        f_set_b(f, i, 0)
+                        ops[i] = "COPY"; as_[i] = src_u; bs_[i] = 0
+                        changed = 1
+                    }
+                } else {
+                    unary_kind[d] = 1
+                    unary_src[d] = a
+                }
+            } else if op == "BNOT" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
+                let v = -const_val[a] - 1
+                f_set_op(f, i, "CONST_I64")
+                f_set_a(f, i, v)
+                f_set_b(f, i, 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
+                has_const[d] = 1
+                const_val[d] = v
+                changed = 1
+            } else if op == "BNOT" && a >= 0 && a < nr && dc_d == 1 && def_cnt[a] == 1 {
+                if unary_kind[a] == 2 {
+                    let src_u = unary_src[a]
+                    if src_u >= 0 && src_u < nr && def_cnt[src_u] == 1 {
+                        f_set_op(f, i, "COPY")
+                        f_set_a(f, i, src_u)
+                        f_set_b(f, i, 0)
+                        ops[i] = "COPY"; as_[i] = src_u; bs_[i] = 0
+                        changed = 1
+                    }
+                } else {
+                    unary_kind[d] = 2
+                    unary_src[d] = a
+                }
+            } else if op == "JMP_Z" && a >= 0 && a < nr && has_const[a] == 1 {
+                if const_val[a] == 0 {
+                    f_set_op(f, i, "JMP")
+                    f_set_d(f, i, b)
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "JMP"; ds[i] = b; as_[i] = 0; bs_[i] = 0
+                } else {
+                    f_set_op(f, i, "NOP")
+                    ops[i] = "NOP"
+                }
+                changed = 1
+            } else if op == "NOT" && a >= 0 && a < nr && has_const[a] == 1 && dc_d == 1 {
+                var v: i64 = 0
+                if const_val[a] == 0 { v = 1 }
+                f_set_op(f, i, "CONST_I64")
+                f_set_a(f, i, v)
+                f_set_b(f, i, 0)
+                ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
+                has_const[d] = 1
+                const_val[d] = v
+                changed = 1
+            } else if opt_is_binop(op) && dc_d == 1 {
+                var hc_a: i64 = 0
+                var hc_b: i64 = 0
+                if a >= 0 && a < nr { hc_a = has_const[a] }
+                if b >= 0 && b < nr { hc_b = has_const[b] }
+                if hc_a == 1 && hc_b == 1 && !opt_is_bitop(op) {
+                    let av = const_val[a]
+                    let bv = const_val[b]
+                    if !((op == "DIV" || op == "MOD") && bv == 0) {
+                        let v = opt_eval_binop(op, av, bv)
+                        f_set_op(f, i, "CONST_I64")
+                        f_set_a(f, i, v)
+                        f_set_b(f, i, 0)
+                        ops[i] = "CONST_I64"; as_[i] = v; bs_[i] = 0
+                        has_const[d] = 1
+                        const_val[d] = v
+                        changed = 1
+                    }
+                } else if (op == "BAND" && ((hc_b == 1 && const_val[b] == 0) || (hc_a == 1 && const_val[a] == 0))) || ((op == "SHL" || op == "SHR") && hc_a == 1 && const_val[a] == 0) {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 0
+                    changed = 1
+                } else if (op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR") && hc_b == 1 && const_val[b] == 0 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if (op == "BOR" || op == "BXOR") && hc_a == 1 && const_val[a] == 0 {
+                    f_set_op(f, i, "COPY")
+                    f_set_a(f, i, b)
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
+                    changed = 1
+                } else if op == "ADD" && hc_b == 1 && const_val[b] == 0 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if op == "ADD" && hc_a == 1 && const_val[a] == 0 {
+                    f_set_op(f, i, "COPY")
+                    f_set_a(f, i, b)
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
+                    changed = 1
+                } else if op == "SUB" && hc_b == 1 && const_val[b] == 0 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if op == "MUL" && hc_b == 1 && const_val[b] == 1 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if op == "MUL" && hc_a == 1 && const_val[a] == 1 {
+                    f_set_op(f, i, "COPY")
+                    f_set_a(f, i, b)
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; as_[i] = b; bs_[i] = 0
+                    changed = 1
+                } else if op == "MUL" && ((hc_b == 1 && const_val[b] == 0) || (hc_a == 1 && const_val[a] == 0)) {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 0
+                    changed = 1
+                } else if op == "DIV" && hc_b == 1 && const_val[b] == 1 {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                } else if a == b && (op == "SUB" || op == "BXOR" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_GT") {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 0)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 0; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 0
+                    changed = 1
+                } else if a == b && (op == "CMP_EQ" || op == "CMP_LE" || op == "CMP_GE") {
+                    f_set_op(f, i, "CONST_I64")
+                    f_set_a(f, i, 1)
+                    f_set_b(f, i, 0)
+                    ops[i] = "CONST_I64"; as_[i] = 1; bs_[i] = 0
+                    has_const[d] = 1
+                    const_val[d] = 1
+                    changed = 1
+                } else if a == b && (op == "BAND" || op == "BOR") {
+                    f_set_op(f, i, "COPY")
+                    f_set_b(f, i, 0)
+                    ops[i] = "COPY"; bs_[i] = 0
+                    changed = 1
+                }
+            }
+            i = i + 1
+        }
+
+        // Pre-DCE reachability fixpoint — skipped completely on functions without early JMP/RET/EXIT!
+        // Also when no LABEL exists, a single linear pass marks everything up to the first RET/EXIT/JMP.
+        var reach: [i64] = []
+        if has_early_term == 1 {
+            zi = 0
+            while zi < icnt { push(reach, 0); zi = zi + 1 }
+            if has_any_lbl == 0 {
+                i = 0
+                while i < icnt {
+                    reach[i] = 1
+                    let op_r = ops[i]
+                    if op_r == "JMP" || op_r == "RET" || op_r == "EXIT" { break }
+                    i = i + 1
+                }
+            } else {
+                var rlbl: [i64] = []
+                zi = 0
+                while zi < nlbls { push(rlbl, 0); zi = zi + 1 }
+                var rchg: i64 = 1
+                while rchg == 1 {
+                    rchg = 0
+                    var cur_r: i64 = 1
+                    i = 0
+                    while i < icnt {
+                        let op_r = ops[i]
+                        if op_r == "LABEL" {
+                            let ld_r = ds[i]
+                            while ld_r >= len(rlbl) { push(rlbl, 0) }
+                            if rlbl[ld_r] == 1 { cur_r = 1 }
+                        }
+                        if cur_r == 1 {
+                            if reach[i] == 0 { reach[i] = 1; rchg = 1 }
+                            if op_r == "JMP" {
+                                let lt = ds[i]
+                                while lt >= len(rlbl) { push(rlbl, 0) }
+                                if rlbl[lt] == 0 { rlbl[lt] = 1; rchg = 1 }
+                                cur_r = 0
+                            } else if op_r == "JMP_Z" {
+                                let lt = bs_[i]
+                                while lt >= len(rlbl) { push(rlbl, 0) }
+                                if rlbl[lt] == 0 { rlbl[lt] = 1; rchg = 1 }
+                            } else if op_r == "RET" || op_r == "EXIT" {
+                                cur_r = 0
+                            }
+                        }
+                        i = i + 1
+                    }
+                }
+            }
+        }
+
+        // Fixed-point Dead Code Elimination (DCE) — zero hash map reads!
+        var dce_changed: i64 = 1
+        while dce_changed == 1 {
+            dce_changed = 0
+            i = icnt - 1
+            while i >= 0 {
+                if has_early_term == 1 && reach[i] == 0 {
+                    i = i - 1
+                    continue
+                }
+                let op = ops[i]
+                if op == "NOP" {
+                    i = i - 1
+                    continue
+                }
+                let d = ds[i]
+                let a = as_[i]
+                let b = bs_[i]
+                var is_root: i64 = 0
+                if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "RET" || op == "CALL" || op == "CALL_IND" || op == "PRINT_I64" || op == "PRINT_STR" || op == "EXIT" || op == "ARENA_MARK" || op == "ARENA_RESET" {
+                    is_root = 1
+                }
+                var d_live: i64 = 0
+                if d >= 0 && d < nr { d_live = live[d] }
+                if is_root == 1 || d_live == 1 {
+                    if keep[i] == 0 {
+                        keep[i] = 1
+                        dce_changed = 1
+                    }
+                    if opt_uses_a(op) && a >= 0 && a < nr && live[a] == 0 {
+                        live[a] = 1
+                        dce_changed = 1
+                    }
+                    if opt_uses_b(op) && b >= 0 && b < nr && live[b] == 0 {
+                        live[b] = 1
+                        dce_changed = 1
+                    }
+                    if op == "RET" && d >= 0 && d < nr && live[d] == 0 {
+                        live[d] = 1
+                        dce_changed = 1
+                    }
+                    if op == "CALL" || op == "CALL_IND" {
+                        let coff = call_off[i]
+                        let argc = call_len[i]
+                        var j: i64 = 0
+                        while j < argc {
+                            let av = call_args[coff + j]
+                            if av >= 0 && av < nr && live[av] == 0 {
+                                live[av] = 1
+                                dce_changed = 1
+                            }
+                            j = j + 1
+                        }
+                    }
+                }
+                i = i - 1
+            }
+        }
+
+        // Remove dead instructions, redundant JMP->next LABEL, and self-copies
+        i = 0
+        while i < icnt {
+            if keep[i] == 1 {
+                let op = ops[i]
+                if op == "JMP" {
+                    let ld = ds[i]
+                    while ld >= len(used_lbls) { push(used_lbls, 0) }
+                    used_lbls[ld] = 1
+                } else if op == "JMP_Z" {
+                    let lb = bs_[i]
+                    while lb >= len(used_lbls) { push(used_lbls, 0) }
+                    used_lbls[lb] = 1
+                }
+            }
+            i = i + 1
+        }
+        var w: i64 = 0
+        var f_hlbl: i64 = 0
+        var f_hcall: i64 = 0
+        var f_hcopy: i64 = 0
+        var f_hvn: i64 = 0
+        var f_hsl: i64 = 0
+        var f_hlh: i64 = 0
+        var prev_op1 = ""
+        var prev_op2 = ""
+        i = 0
+        while i < icnt {
+            if keep[i] == 0 {
+                changed = 1
+                i = i + 1
+                continue
+            }
+            let op = ops[i]
+            if op == "COPY" && ds[i] == as_[i] {
+                changed = 1
+                i = i + 1
+                continue
+            }
+            if op == "LABEL" {
+                let ld = ds[i]
+                if ld >= 0 && ld < len(used_lbls) && used_lbls[ld] == 0 {
+                    changed = 1
+                    i = i + 1
+                    continue
+                }
+            }
+            if op == "JMP" && i + 1 < icnt {
+                if ops[i + 1] == "LABEL" && ds[i + 1] == ds[i] {
+                    changed = 1
+                    i = i + 1
+                    continue
+                }
+            }
+            if op == "LABEL" { f_hlbl = 1 }
+            else if op == "COPY" { f_hcopy = 1 }
+            else if op == "STR_LEN" { f_hsl = 1 }
+            else if op == "CALL_IND" { f_hcall = 1 }
+            else if op == "CALL" {
+                f_hcall = 1
+                if f_hvn == 0 && f_s(f, i) == "__rt_vec_new" { f_hvn = 1 }
+            }
+            if op == "JMP_Z" && prev_op1 == "CMP_LT" && prev_op2 == "LABEL" { f_hlh = 1 }
+            prev_op2 = prev_op1
+            prev_op1 = op
+            if w != i {
+                opt_copy_inst(f, w, i)
+                ops[w] = op
+                ds[w] = ds[i]
+                as_[w] = as_[i]
+                bs_[w] = bs_[i]
+                call_off[w] = call_off[i]
+                call_len[w] = call_len[i]
+            }
+            w = w + 1
+            i = i + 1
+        }
+        map_set_i64(f, "icnt", w)
+        icnt = w
+        if changed == 0 {
+            map_set_i64(f, "f_hlbl", f_hlbl)
+            map_set_i64(f, "f_hcall", f_hcall)
+            map_set_i64(f, "f_hcopy", f_hcopy)
+            map_set_i64(f, "f_hvn", f_hvn)
+            map_set_i64(f, "f_hsl", f_hsl)
+            map_set_i64(f, "f_hlh", f_hlh)
+            break
+        }
+        any_changed = 1
+        pass = pass + 1
+    }
+    if any_changed == 1 {
+        // Inline vreg compaction directly over flat arrays (zero hash-map re-reads!)
+        var nr_c = map_get_i64(f, "nregs")
+        if np > nr_c { nr_c = np }
+        var rmap: [i64] = []
+        var zc: i64 = 0
+        while zc < nr_c { push(rmap, -1); zc = zc + 1 }
+        var next_r = np
+        var p0: i64 = 0
+        while p0 < np { rmap[p0] = p0; p0 = p0 + 1 }
+        var ci: i64 = 0
+        while ci < icnt {
+            let op = ops[ci]
+            if opt_writes_d(op) {
+                let d = ds[ci]
+                while d >= len(rmap) { push(rmap, -1) }
+                if rmap[d] < 0 { rmap[d] = next_r; next_r = next_r + 1 }
+                if rmap[d] != d { f_set_d(f, ci, rmap[d]) }
+            }
+            if opt_uses_a(op) {
+                let a = as_[ci]
+                if a >= 0 && a < len(rmap) && rmap[a] >= 0 && rmap[a] != a { f_set_a(f, ci, rmap[a]) }
+            }
+            if opt_uses_b(op) {
+                let b = bs_[ci]
+                if b >= 0 && b < len(rmap) && rmap[b] >= 0 && rmap[b] != b { f_set_b(f, ci, rmap[b]) }
+            }
+            if op == "RET" {
+                let d = ds[ci]
+                if d >= 0 && d < len(rmap) && rmap[d] >= 0 && rmap[d] != d { f_set_d(f, ci, rmap[d]) }
+            }
+            if op == "CALL" || op == "CALL_IND" {
+                let coff = call_off[ci]
+                let argc = call_len[ci]
+                var cj: i64 = 0
+                while cj < argc {
+                    let av = call_args[coff + cj]
+                    if av >= 0 && av < len(rmap) && rmap[av] >= 0 && rmap[av] != av {
+                        f_set_arg(f, ci, cj, rmap[av])
+                    }
+                    cj = cj + 1
+                }
+            }
+            ci = ci + 1
+        }
+        map_set_i64(f, "nregs", next_r)
+    }
+}
+
+// Self-Tail-Call Optimization (TCO) at IR level:
+// Rewrites `CALL d, @self(args...); RET d` into safe temp copies + `COPY param_j, tmp_j` + `JMP L_tco`.
+// Works automatically across ALL backends (ARM64, WASM, x86_64, C99).
+fn opt_tco_fn(f: i64) -> void {
+    let fname = map_get_str(f, "name")
+    let np = map_get_i64(f, "nparams")
+    let icnt = map_get_i64(f, "icnt")
+    var has_tco: i64 = 0
+    var i: i64 = 0
+    while i + 1 < icnt {
+        if f_op(f, i) == "CALL" && f_s(f, i) == fname && f_ac(f, i) == np {
+            if f_op(f, i + 1) == "RET" && f_d(f, i + 1) == f_d(f, i) {
+                has_tco = 1
+                break
+            }
+        }
+        i = i + 1
+    }
+    if has_tco == 0 { return }
+
+    let l_tco = fn_new_lbl(f)
+    let tmp = fn_tmp_new(map_get_i64(f, "nregs"))
+    let _lbl_e = fn_emit(tmp, "LABEL", l_tco, 0, 0)
+
+    i = 0
+    while i < icnt {
+        let op = f_op(f, i)
+        if op == "CALL" && i + 1 < icnt {
+            if f_s(f, i) == fname && f_op(f, i + 1) == "RET" && f_d(f, i + 1) == f_d(f, i) && f_ac(f, i) == np {
+                let temps: [i64] = []
+                var ts: [i64] = temps
+                var j: i64 = 0
+                while j < np {
+                    let tr = fn_new_reg(f)
+                    push(ts, tr)
+                    let _c1 = fn_emit(tmp, "COPY", tr, f_arg(f, i, j), 0)
+                    j = j + 1
+                }
+                j = 0
+                while j < np {
+                    let _c2 = fn_emit(tmp, "COPY", j, ts[j], 0)
+                    j = j + 1
+                }
+                let _jm = fn_emit(tmp, "JMP", l_tco, 0, 0)
+                i = i + 2
+                continue
+            }
+        }
+        opt_copy_inst_into(tmp, f, i)
+        i = i + 1
+    }
+    map_set_i64(tmp, "nregs", map_get_i64(f, "nregs"))
+    opt_write_back_fn(f, tmp)
+}
+
+// General Scalar-Evolution (SCEV) closed-form arithmetic-series loop collapse:
+// Recognizes single-block loops of the form:
+//   acc = init_acc; iv = lo;
+//   L_hdr:
+//     cmp = iv < hi (or iv <= hi)
+//     jmp_z cmp, L_exit
+//     acc = acc + (A * iv + B)      // A, B constant (A=1, B=0 allowed)
+//     iv = iv + 1
+//     jmp L_hdr
+//   L_exit:
+// Replaces the entire loop with exact overflow-guarded O(1) closed-form math!
+// Works across ALL 4 backends (ARM64, WASM, x86_64, C99).
+fn scev_is_const_i64(f: i64, idx_end: i64, r: i64, out_map: i64) -> bool {
+    let rk = i64_to_str(r)
+    if map_has(out_map, "c_" + rk) { return true }
+    var j = idx_end - 1
+    while j >= 0 {
+        let op = f_op(f, j)
+        if opt_writes_d(op) && f_d(f, j) == r {
+            if op == "CONST_I64" {
+                map_set_i64(out_map, "c_" + rk, f_a(f, j))
+                return true
+            }
+            if op == "COPY" {
+                return scev_is_const_i64(f, j, f_a(f, j), out_map)
+            }
+            return false
+        }
+        j = j - 1
+    }
+    return false
+}
+
+fn scev_get_const_i64(f: i64, idx_end: i64, r: i64) -> i64 {
+    var cur = r
+    var guard: i64 = 0
+    while guard < 16 {
+        var found: i64 = 0
+        var j = idx_end - 1
+        while j >= 0 {
+            let op = f_op(f, j)
+            if opt_writes_d(op) && f_d(f, j) == cur {
+                if op == "CONST_I64" { return f_a(f, j) }
+                if op == "COPY" {
+                    cur = f_a(f, j)
+                    idx_end = j
+                    found = 1
+                    break
+                }
+                return 0
+            }
+            j = j - 1
+        }
+        if found == 0 { return 0 }
+        guard = guard + 1
+    }
+    return 0
+}
+
+fn scev_match_affine(f: i64, lo_i: i64, hi_i: i64, expr_r: i64, iv: i64, cmap: i64, res: i64) -> bool {
+    if expr_r == iv {
+        map_set_i64(res, "A", 1)
+        map_set_i64(res, "B", 0)
+        return true
+    }
+    let erk = i64_to_str(expr_r)
+    if map_has(cmap, "c_" + erk) {
+        map_set_i64(res, "A", 0)
+        map_set_i64(res, "B", map_get_i64(cmap, "c_" + erk))
+        return true
+    }
+    // Find definition inside [lo_i, hi_i)
+    var j = hi_i - 1
+    while j >= lo_i {
+        let op = f_op(f, j)
+        if opt_writes_d(op) && f_d(f, j) == expr_r {
+            let a = f_a(f, j)
+            let b = f_b(f, j)
+            let ak = i64_to_str(a)
+            let bk = i64_to_str(b)
+            if op == "MUL" {
+                if a == iv && map_has(cmap, "c_" + bk) {
+                    map_set_i64(res, "A", map_get_i64(cmap, "c_" + bk))
+                    map_set_i64(res, "B", 0)
+                    return true
+                }
+                if b == iv && map_has(cmap, "c_" + ak) {
+                    map_set_i64(res, "A", map_get_i64(cmap, "c_" + ak))
+                    map_set_i64(res, "B", 0)
+                    return true
+                }
+                return false
+            }
+            if op == "ADD" {
+                let r1 = map_new()
+                let r2 = map_new()
+                if scev_match_affine(f, lo_i, j, a, iv, cmap, r1) && scev_match_affine(f, lo_i, j, b, iv, cmap, r2) {
+                    map_set_i64(res, "A", map_get_i64(r1, "A") + map_get_i64(r2, "A"))
+                    map_set_i64(res, "B", map_get_i64(r1, "B") + map_get_i64(r2, "B"))
+                    return true
+                }
+                return false
+            }
+            return false
+        }
+        j = j - 1
+    }
+    return false
+}

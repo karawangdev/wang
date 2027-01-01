@@ -405,6 +405,22 @@ fn cmd_update(dir: str, name: str) -> i64 {
 
 fn cmd_verify(dir: str) -> i64 {
     let lock = _pkg_read_lock(dir)
+    let toml_path = dir + "/wang.toml"
+    let declared = map_new()
+    if fs_exists(toml_path) {
+        let deps = _pkg_parse_deps(toml_path)
+        var di: i64 = 0
+        while di < len(deps) {
+            let parts = str_split(deps[di], "\t")
+            let dname = parts[0]
+            map_set_i64(declared, dname, 1)
+            if !map_has(lock, "h:" + dname) {
+                eprint("wang_pkg: LOCKFILE DRIFT — '" + dname + "' in wang.toml is missing from wang.lock (run wang_pkg install)")
+                return 1
+            }
+            di = di + 1
+        }
+    }
     let keys = sort_str(map_keys(lock))
     var checked: i64 = 0
     var i: i64 = 0
@@ -412,6 +428,10 @@ fn cmd_verify(dir: str) -> i64 {
         let k = keys[i]
         if str_starts_with(k, "h:") {
             let name = str_sub(k, 2, str_len(k))
+            if fs_exists(toml_path) && !map_has(declared, name) {
+                eprint("wang_pkg: LOCKFILE DRIFT — orphaned '" + name + "' in wang.lock (not declared in wang.toml)")
+                return 1
+            }
             let want = map_get_str(lock, "h:" + name)
             let dst = dir + "/.wang/deps/" + name
             if !fs_exists(dst) {
@@ -427,7 +447,7 @@ fn cmd_verify(dir: str) -> i64 {
         }
         i = i + 1
     }
-    print("Verified " + i64_to_str(checked) + " locked package(s): SHA-256 OK")
+    print("Verified " + i64_to_str(checked) + " locked package(s): SHA-256 + lockfile sync OK")
     return 0
 }
 

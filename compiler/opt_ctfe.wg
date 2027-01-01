@@ -1,0 +1,485 @@
+// compiler/opt_ctfe.wg — CTFE mini-VM, opt_program driver, and dump_ir.
+
+// ── Compile-Time Function Execution (CTFE Mini-VM with Memo Cache) ───────────
+fn ctfe_is_pure_op(op: str) -> bool {
+    if op == "CONST_I64" || op == "COPY" || op == "NEG" || op == "NOT" { return true }
+    if op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" { return true }
+    if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" { return true }
+    if op == "LABEL" || op == "JMP" || op == "JMP_Z" || op == "RET" || op == "CALL" { return true }
+    return false
+}
+
+fn ctfe_eval_fn(ir: i64, pure_fns: i64, memo: i64, st: i64, fname: str, args: [i64], depth: i64) -> i64 {
+    if depth > 64 {
+        map_set_i64(st, "fail", 1)
+        return 0
+    }
+    if map_get_or(pure_fns, fname, 0) == 0 || !map_has(ir, "fidx_" + fname) {
+        map_set_i64(st, "fail", 1)
+        return 0
+    }
+    let fidx = map_get_i64(ir, "fidx_" + fname)
+    if fidx < 0 {
+        map_set_i64(st, "fail", 1)
+        return 0
+    }
+    let is_memo_ok = len(args) == 1
+    var mkey = ""
+    if is_memo_ok {
+        mkey = fname + ":" + i64_to_str(args[0])
+        if map_has(memo, mkey) {
+            return map_get_i64(memo, mkey)
+        }
+    }
+    let f = map_get_i64(ir, "fn_" + i64_to_str(fidx))
+    let np = map_get_i64(f, "nparams")
+    if len(args) != np {
+        map_set_i64(st, "fail", 1)
+        return 0
+    }
+    let icnt = map_get_i64(f, "icnt")
+    let nlbls = map_get_i64(f, "nlbls")
+    var lpos: [i64] = []
+    var zi: i64 = 0
+    while zi < nlbls { push(lpos, -1); zi = zi + 1 }
+    var lk: i64 = 0
+    while lk < icnt {
+        if f_op(f, lk) == "LABEL" {
+            let ld = f_d(f, lk)
+            while ld >= len(lpos) { push(lpos, -1) }
+            lpos[ld] = lk
+        }
+        lk = lk + 1
+    }
+    let lpl = len(lpos)
+    var nr = map_get_i64(f, "nregs")
+    if np > nr { nr = np }
+    var regs: [i64] = []
+    zi = 0
+    while zi < nr {
+        if zi < np { push(regs, args[zi]) } else { push(regs, 0) }
+        zi = zi + 1
+    }
+    var rlen = len(regs)
+    var pc: i64 = 0
+    while pc < icnt {
+        let steps = map_get_i64(st, "steps") + 1
+        if steps > 100000 {
+            map_set_i64(st, "fail", 1)
+            return 0
+        }
+        map_set_i64(st, "steps", steps)
+        let op = f_op(f, pc)
+        let d = f_d(f, pc)
+        let a = f_a(f, pc)
+        let b = f_b(f, pc)
+        if op == "LABEL" {
+            pc = pc + 1
+        } else if op == "CONST_I64" {
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = a
+            pc = pc + 1
+        } else if op == "COPY" {
+            var va: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = va
+            pc = pc + 1
+        } else if op == "NEG" {
+            var va: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = 0 - va
+            pc = pc + 1
+        } else if op == "NOT" {
+            var va: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            var nv: i64 = 0
+            if va == 0 { nv = 1 }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = nv
+            pc = pc + 1
+        } else if op == "DIV" || op == "MOD" {
+            var va: i64 = 0
+            var vb: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            if b >= 0 && b < rlen { vb = regs[b] }
+            if vb == 0 || (vb == -1 && va == (-9223372036854775807 - 1)) {
+                map_set_i64(st, "fail", 1)
+                return 0
+            }
+            var rv: i64 = 0
+            if op == "DIV" { rv = va / vb } else { rv = va % vb }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = rv
+            pc = pc + 1
+        } else if opt_is_binop(op) {
+            var va: i64 = 0
+            var vb: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            if b >= 0 && b < rlen { vb = regs[b] }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = opt_eval_binop(op, va, vb)
+            pc = pc + 1
+        } else if op == "JMP" {
+            if d < 0 || d >= lpl || lpos[d] < 0 { map_set_i64(st, "fail", 1); return 0 }
+            pc = lpos[d]
+        } else if op == "JMP_Z" {
+            var va: i64 = 0
+            if a >= 0 && a < rlen { va = regs[a] }
+            if va == 0 {
+                if b < 0 || b >= lpl || lpos[b] < 0 { map_set_i64(st, "fail", 1); return 0 }
+                pc = lpos[b]
+            } else {
+                pc = pc + 1
+            }
+        } else if op == "CALL" {
+            let cn = f_s(f, pc)
+            let ac = f_ac(f, pc)
+            let ca0: [i64] = []
+            var cargs: [i64] = ca0
+            var aj: i64 = 0
+            while aj < ac {
+                let ar = f_arg(f, pc, aj)
+                var av: i64 = 0
+                if ar >= 0 && ar < rlen { av = regs[ar] }
+                push(cargs, av)
+                aj = aj + 1
+            }
+            let cv = ctfe_eval_fn(ir, pure_fns, memo, st, cn, cargs, depth + 1)
+            if map_get_i64(st, "fail") == 1 { return 0 }
+            while d >= rlen { push(regs, 0); rlen = rlen + 1 }
+            regs[d] = cv
+            pc = pc + 1
+        } else if op == "RET" {
+            var ret_v: i64 = 0
+            if d >= 0 && d < rlen { ret_v = regs[d] }
+            if is_memo_ok {
+                map_set_i64(memo, mkey, ret_v)
+            }
+            return ret_v
+        } else {
+            map_set_i64(st, "fail", 1)
+            return 0
+        }
+    }
+    return 0
+}
+
+fn opt_ctfe_program(ir: i64) -> void {
+    let fc = map_get_i64(ir, "fn_cnt")
+    let pure_fns = map_new()
+    var pure_cnt: i64 = 0
+    var i: i64 = 0
+    while i < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(i))
+        let fn_name = map_get_str(f, "name")
+        if fn_name != "main" {
+            var ok_p: i64 = 1
+            let icnt = map_get_i64(f, "icnt")
+            let _fop = map_get_i64(f, "v_op")
+            var k: i64 = 0
+            while k < icnt {
+                if !ctfe_is_pure_op(sbuf_get(_fop, k)) { ok_p = 0; break }
+                k = k + 1
+            }
+            if ok_p == 1 {
+                map_set_i64(pure_fns, fn_name, 1)
+                pure_cnt = pure_cnt + 1
+            }
+        }
+        i = i + 1
+    }
+    if pure_cnt == 0 { return }
+    // Fixpoint: remove functions that call impure/unknown functions
+    var ch: i64 = 1
+    while ch == 1 && pure_cnt > 0 {
+        ch = 0
+        i = 0
+        while i < fc {
+            let f = map_get_i64(ir, "fn_" + i64_to_str(i))
+            let fn_name = map_get_str(f, "name")
+            if map_get_or(pure_fns, fn_name, 0) == 1 {
+                let icnt = map_get_i64(f, "icnt")
+                let _fop = map_get_i64(f, "v_op")
+                let _fs = map_get_i64(f, "v_s")
+                var k: i64 = 0
+                while k < icnt {
+                    if sbuf_get(_fop, k) == "CALL" {
+                        let cn = sbuf_get(_fs, k)
+                        if map_get_or(pure_fns, cn, 0) == 0 {
+                            map_set_i64(pure_fns, fn_name, 0)
+                            pure_cnt = pure_cnt - 1
+                            ch = 1
+                            break
+                        }
+                    }
+                    k = k + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+    if pure_cnt == 0 { return }
+    let memo = map_new()
+    i = 0
+    while i < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(i))
+        if map_get_or(f, "f_hcall", 1) == 0 {
+            i = i + 1
+            continue
+        }
+        let icnt = map_get_i64(f, "icnt")
+        let _fop = map_get_i64(f, "v_op")
+        let _fs = map_get_i64(f, "v_s")
+        var has_pure_call: i64 = 0
+        var k: i64 = 0
+        while k < icnt {
+            if sbuf_get(_fop, k) == "CALL" && map_get_or(pure_fns, sbuf_get(_fs, k), 0) == 1 {
+                has_pure_call = 1
+                break
+            }
+            k = k + 1
+        }
+        if has_pure_call == 0 {
+            i = i + 1
+            continue
+        }
+        var ops: [str] = []
+        k = 0
+        while k < icnt { push(ops, sbuf_get(_fop, k)); k = k + 1 }
+        var nr = map_get_i64(f, "nregs")
+        let np = map_get_i64(f, "nparams")
+        if np > nr { nr = np }
+        var def_cnt: [i64] = []
+        var c_ok: [i64] = []
+        var c_val: [i64] = []
+        var zi: i64 = 0
+        while zi < nr { push(def_cnt, 0); push(c_ok, 0); push(c_val, 0); zi = zi + 1 }
+        k = 0
+        while k < icnt {
+            let op = ops[k]
+            if opt_writes_d(op) {
+                let d = f_d(f, k)
+                while d >= len(def_cnt) { push(def_cnt, 0); push(c_ok, 0); push(c_val, 0) }
+                let dc = def_cnt[d] + 1
+                def_cnt[d] = dc
+                if op == "CONST_I64" && dc == 1 {
+                    c_ok[d] = 1
+                    c_val[d] = f_a(f, k)
+                } else {
+                    c_ok[d] = 0
+                }
+            }
+            k = k + 1
+        }
+        let fnr = len(def_cnt)
+        k = 0
+        while k < icnt {
+            if ops[k] == "CALL" {
+                let cn = f_s(f, k)
+                if map_get_or(pure_fns, cn, 0) == 1 {
+                    let ac = f_ac(f, k)
+                    let av0: [i64] = []
+                    var avals: [i64] = av0
+                    var all_c: i64 = 1
+                    var aj: i64 = 0
+                    while aj < ac {
+                        let ar = f_arg(f, k, aj)
+                        if ar < 0 || ar >= fnr || c_ok[ar] != 1 { all_c = 0; break }
+                        push(avals, c_val[ar])
+                        aj = aj + 1
+                    }
+                    if all_c == 1 {
+                        let st = map_new()
+                        map_set_i64(st, "steps", 0)
+                        map_set_i64(st, "fail", 0)
+                        let res = ctfe_eval_fn(ir, pure_fns, memo, st, cn, avals, 0)
+                        if map_get_i64(st, "fail") == 0 {
+                            f_set_op(f, k, "CONST_I64")
+                            f_set_a(f, k, res)
+                            f_set_b(f, k, 0)
+                            f_set_ac(f, k, 0)
+                            map_set_i64(f, "dirty", 1)
+                        }
+                    }
+                }
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+}
+
+fn opt_program(ir: i64) -> void {
+    opt_inline_program(ir)
+    let fc = map_get_i64(ir, "fn_cnt")
+    var i: i64 = 0
+    while i < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(i))
+        opt_tco_fn(f)
+        opt_fn(f)
+        map_set_i64(f, "dirty", 0)
+        if map_get_or(ir, "skip_sroa", 0) == 0 && map_get_or(f, "f_hvn", 1) == 1 && (map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1) {
+            opt_sroa_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+        }
+        opt_cse_fn(f)
+        if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+        if map_get_or(ir, "skip_auto_memo", 0) == 0 && map_get_or(f, "f_hlbl", 1) == 1 {
+            opt_auto_memo_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+        }
+        if map_get_or(ir, "skip_bin_acc", 0) == 0 && map_get_or(f, "f_hcall", 1) == 1 {
+            opt_bin_accum_rec_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+        }
+        if map_get_or(f, "f_hlbl", 1) == 1 {
+            opt_scev_sum_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+            opt_licm_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+        }
+        if map_get_or(f, "f_hcopy", 1) == 1 { opt_coalesce_copies_fn(f) }
+        opt_dead_write_fn(f)
+        if map_get_or(ir, "skip_unroll", 0) == 0 && map_get_or(f, "f_hlh", 1) == 1 {
+            opt_unroll_fn(f)
+            if map_get_or(f, "dirty", 0) == 1 {
+                opt_fn(f)
+                opt_coalesce_copies_fn(f)
+                opt_dead_write_fn(f)
+                map_set_i64(f, "dirty", 0)
+            }
+        }
+        if map_get_or(ir, "skip_self_inline", 0) == 0 && map_get_or(f, "f_hcall", 1) == 1 {
+            opt_self_inline_fn(f)
+        }
+        if map_get_or(ir, "needs_rt", 0) == 1 || map_get_or(ir, "needs_str_rt", 0) == 1 {
+            if map_get_or(f, "f_hsl", 1) == 1 && map_get_or(f, "f_hcall", 1) == 1 {
+                opt_str_view_len_fn(f)
+                if map_get_or(f, "dirty", 0) == 1 { opt_fn(f); map_set_i64(f, "dirty", 0) }
+            }
+            if map_get_or(f, "f_hlbl", 1) == 1 { opt_arena_reset_fn(f) }
+        }
+        i = i + 1
+    }
+    if map_get_or(ir, "skip_ctfe", 0) == 0 {
+        opt_ctfe_program(ir)
+        i = 0
+        while i < fc {
+            let cf = map_get_i64(ir, "fn_" + i64_to_str(i))
+            if map_get_or(cf, "dirty", 0) == 1 { opt_fn(cf); map_set_i64(cf, "dirty", 0) }
+            i = i + 1
+        }
+    }
+    opt_dfe_program(ir)
+    opt_recompute_rt(ir)
+}
+
+fn count_ir_ops(ir: i64) -> i64 {
+    let fc = map_get_i64(ir, "fn_cnt")
+    var total: i64 = 0
+    var i: i64 = 0
+    while i < fc {
+        total = total + map_get_i64(map_get_i64(ir, "fn_" + i64_to_str(i)), "icnt")
+        i = i + 1
+    }
+    return total
+}
+
+// ── IR Printer (--dump-ir) ───────────────────────────────────────────────────
+
+fn dump_ir(ir: i64) -> void {
+    let sc = map_get_i64(ir, "str_cnt")
+    if sc > 0 {
+        print("; string pool (" + i64_to_str(sc) + ")")
+        var si: i64 = 0
+        while si < sc {
+            print(";   s" + i64_to_str(si) + " = \"" + map_get_str(ir, "str_" + i64_to_str(si)) + "\"")
+            si = si + 1
+        }
+        print("")
+    }
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let name = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        var hdr = "fn @" + name + "("
+        var pi: i64 = 0
+        while pi < np {
+            if pi > 0 { hdr = hdr + ", " }
+            hdr = hdr + "%t" + i64_to_str(pi)
+            pi = pi + 1
+        }
+        hdr = hdr + ") -> i64 {"
+        print(hdr)
+        let icnt = map_get_i64(f, "icnt")
+        var k: i64 = 0
+        while k < icnt {
+            let op = f_op(f, k)
+            let d = f_d(f, k)
+            let a = f_a(f, k)
+            let b = f_b(f, k)
+            if op == "LABEL" {
+                print("L" + i64_to_str(d) + ":")
+            } else if op == "CONST_I64" {
+                print("    %t" + i64_to_str(d) + " = const.i64 " + i64_to_str(a))
+            } else if op == "CONST_STR" {
+                print("    %t" + i64_to_str(d) + " = const.str s" + i64_to_str(a))
+            } else if op == "COPY" {
+                print("    %t" + i64_to_str(d) + " = copy %t" + i64_to_str(a))
+            } else if op == "NEG" || op == "NOT" || op == "BNOT" || op == "STR_LEN" {
+                print("    %t" + i64_to_str(d) + " = " + str_lower(op) + " %t" + i64_to_str(a))
+            } else if op == "JMP" {
+                print("    jmp L" + i64_to_str(d))
+            } else if op == "JMP_Z" {
+                print("    jmp_z %t" + i64_to_str(a) + ", L" + i64_to_str(b))
+            } else if op == "RET" {
+                print("    ret %t" + i64_to_str(d))
+            } else if op == "PRINT_I64" {
+                print("    print_i64 %t" + i64_to_str(a))
+            } else if op == "PRINT_STR" {
+                print("    print_str %t" + i64_to_str(a))
+            } else if op == "EXIT" {
+                print("    exit %t" + i64_to_str(a))
+            } else if op == "ARENA_MARK" {
+                print("    %t" + i64_to_str(d) + " = arena_mark")
+            } else if op == "ARENA_RESET" {
+                print("    arena_reset %t" + i64_to_str(a))
+            } else if op == "FN_ADDR" {
+                print("    %t" + i64_to_str(d) + " = fn_addr @" + f_s(f, k))
+            } else if op == "CALL_IND" {
+                let argc_di = f_ac(f, k)
+                var line_di = "    %t" + i64_to_str(d) + " = call_ind %t" + i64_to_str(a) + "("
+                var j_di: i64 = 0
+                while j_di < argc_di {
+                    if j_di > 0 { line_di = line_di + ", " }
+                    line_di = line_di + "%t" + i64_to_str(f_arg(f, k, j_di))
+                    j_di = j_di + 1
+                }
+                print(line_di + ")")
+            } else if op == "CALL" {
+                let callee = f_s(f, k)
+                let argc = f_ac(f, k)
+                var line = "    %t" + i64_to_str(d) + " = call @" + callee + "("
+                var j: i64 = 0
+                while j < argc {
+                    if j > 0 { line = line + ", " }
+                    line = line + "%t" + i64_to_str(f_arg(f, k, j))
+                    j = j + 1
+                }
+                print(line + ")")
+            } else {
+                print("    %t" + i64_to_str(d) + " = " + str_lower(op) + " %t" + i64_to_str(a) + ", %t" + i64_to_str(b))
+            }
+            k = k + 1
+        }
+        print("}")
+        if fi + 1 < fc { print("") }
+        fi = fi + 1
+    }
+}
+
+// ── Backend 1: Zero-cc ARM64 Mach-O 64-bit ───────────────────────────────────
