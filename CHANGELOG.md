@@ -4,6 +4,81 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 
 > Versioning follows slow pre-1.0 SemVer (`0.1.PATCH` on `main` only; bump patch by `+1` whenever meaningful changes are promoted to `main`, e.g. `v0.1.2 → v0.1.3 → v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 → v0.1.8 → v0.1.9 → v0.1.10 → v0.1.11 → v0.1.12 → v0.1.13 → v0.1.14 → v0.1.15 → v0.1.16 → v0.1.17 → v0.1.18 → v0.1.19 → v0.1.20 → v0.1.21 → v0.1.22 → v0.1.23 → v0.1.24 → v0.1.25 → v0.1.26 → v0.1.27 → v0.1.28 → v0.1.29 → v0.1.30 → v0.1.31 → v0.1.32 → v0.1.33 → v0.1.34 → v0.1.35 → v0.1.36 → v0.1.37 → v0.1.38 → v0.1.39 → v0.1.40 → v0.1.41 → v0.1.42 → v0.1.43 → v0.1.44 → v0.1.45 → v0.1.46 → v0.1.47 → v0.1.48 → v0.1.49 → v0.1.50 → v0.1.51 → v0.1.52 → v0.1.53 → v0.1.54 → v0.1.55 → v0.1.56 → v0.1.57 → v0.1.58 → v0.1.59 → v0.1.60 → v0.1.61 → v0.1.62 → v0.1.63 → v0.1.64 → v0.1.65 → v0.1.66 → v0.1.67 → v0.1.68 → v0.1.69 → v0.1.70 → v0.1.71 → v0.1.72 → v0.1.73 → v0.1.74 → v0.1.75 → v0.1.76 → v0.1.77 → v0.1.78 → v0.1.79 → v0.1.80 → v0.1.81 → v0.1.82 → v0.1.83 → v0.1.84 → v0.1.85 → v0.1.86 → v0.1.87 → v0.1.88 → v0.1.89 → v0.1.90 → v0.1.91 → v0.1.92 → v0.1.93 → v0.1.94 → v0.1.95 → v0.1.96 → v0.1.97 → v0.1.98 → v0.1.99 → v0.1.100 → v0.1.101 → v0.1.102 → v0.1.103 → v0.1.104 → v0.1.105 → v0.1.106 → v0.1.107 → v0.1.108 → v0.1.109 → v0.1.110 → v0.1.111 → v0.1.112 → v0.1.113 → v0.1.114 → v0.1.115 → v0.1.116 → v0.1.117 → v0.1.118 → v0.1.119 → v0.1.120 → v0.1.121 → v0.1.122 → v0.1.123 → v0.1.124 → v0.1.125 → v0.1.126 → v0.1.127 → v0.1.128 → v0.1.129 → v0.1.130`).
 
+## [Unreleased] — Path to `v0.2.0`
+- Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and 1 micro API (`examples/api_starter.wg` or `apps/notes_api.wg` behind Caddy / Cloudflare Tunnel).
+
+## [0.1.209] - 2027-01-01
+### Pre-`v0.2.0` Gate Expansion & Changelog Backfill
+- Expanded `tests/ast_test.sh` `--check-ast` gate to cover **`tools/*.wg`**, **`apps/*.wg`**, and **`examples/api_starter.wg`** (**`104` files** total on Linux & macOS CI).
+- Backfilled `CHANGELOG.md` entries for **`v0.1.191 → v0.1.208`** directly from git history.
+- Synced `karawangdev/silo/README.md` with all **13 official zero-dep packs** (`silo-webhook`, `silo-cron`, `silo-svg`, `silo-tui`, `silo-s3` added).
+
+## [0.1.208] - 2027-01-01
+- Added native **source-line call stack traces** on `--bounds-check` panics (`__rt_trace_push`/`pop`/`dump` in `compiler/arm64_rt.wg` via `[x28+88]`, `compiler/backend_c99.wg`, and `compiler/lower.wg`): prints `wang panic: index out of bounds at line N` + full `at <fn> (line M)` trace on ARM64 & C99.
+- Added **9 runtime helpers** to `compiler/backend_c99.wg` (`is_tty_stdout`, `is_tty_stdin`, `fs_is_dir`, `fs_mkdir`, `fs_cwd`, `term_width`, `fs_list_dir`, `os_install_stop_handler`, `os_should_stop`) — `C99_PARITY_PASS`.
+
+## [0.1.207] - 2027-01-01
+- Added zero-shell native **`fs_list_dir`** (`SYS_getdirentries64` Darwin ARM64, `SYS_getdents64` Linux ARM64/x86_64) and pure-Wang BFS/DFS **`fs_find_files`** (eliminates `/bin/sh`, `find`, and temp files; space-safe).
+- Fixed `jns` opcode (`136`/`js` → `137`/`jns`) in `compiler/x64_rt.wg`.
+- Locked end-to-end **`ast.wg` → `typeck.wg` → `lower.wg` v4 → `opt_*.wg` → `backend_c99.wg` → `cc -O2`** gate inside `tests/ast_test.sh`.
+
+## [0.1.206] - 2027-01-01
+- Added zero-shell native **`fs_cwd`** (`open(".")` + `fcntl(F_GETPATH)` Darwin ARM64, `SYS_getcwd` Linux) and **`term_width`** (`TIOCGWINSZ`), plus pure-Wang UTC **`time_now_ts`/`time_today`/`time_yesterday`** from `time_ms()`.
+- Added `fs_cwd`, `time_now_ts`, `time_today`, `time_yesterday` to string-returning builtin inference in `compiler/parser.wg`.
+- Removed redundant `.github/workflows/verify-windows.yml` (covered 4/4 by `verify-x86_64.yml`).
+
+## [0.1.205] - 2027-01-01
+- Upgraded **`compiler/lower.wg` v4** (`const`, `enum` unit & payload, `match` w/ bindings & wildcard, `f-string` interpolation incl. nested calls & `const` refs via `root_ast`), added real `MatchArm` (`kind=36`) parsing in `compiler/ast.wg` + `typeck.wg`.
+- Added zero-shell native **`is_tty_stdout`**, **`is_tty_stdin`**, **`fs_is_dir`**, and **`fs_mkdir`** (Darwin/Linux ARM64 & Linux x86_64).
+- Added native **`--bounds-check`** flag (`wang panic: index out of bounds at line N`).
+- Split `compiler/x64_emit.wg` into **`compiler/x64_elf.wg`** (`583L`) + **`compiler/x64_pe.wg`** (`2,502L`) (**23 focused modules** in `compiler/`).
+- Added `wang_fmt --stdin`, `wang_test --bail`, rebuilt `editors/vscode/wang-lang-1.3.0.vsix`, migrated `examples/v17_test.wg`/`v18_test.wg` off hardcoded `/tmp/`.
+
+## [0.1.204] - 2027-01-01
+- Added production micro-API template **`examples/api_starter.wg`** (`/health`, `/ready`, `/v1/ping` + `X-Request-Id`, Prometheus `/metrics`, JSON access log, `arena_reset`, graceful `SIGTERM`) + **`deploy/`** kit (`Dockerfile`, `Caddyfile`, `wang-api.service`, `README.md`).
+
+## [0.1.203] - 2027-01-01
+- Upgraded **`compiler/lower.wg` v3** (`f64` literals + `FADD/FSUB/FMUL/FDIV`, `struct` decl/literal/field R/W, LIFO `defer`), VS Code grammar **`v1.3.0`**, and replaced hardcoded `/tmp` default in `examples/wapi_fullstack.wg`.
+
+## [0.1.202] - 2027-01-01
+- Fixed Linux `tests/ast_test.sh` target flag (`--target=x64` → `--target=linux-x86_64`) and synced `llms.txt`.
+
+## [0.1.201] - 2027-01-01
+- Split `compiler/arm64_ra.wg` (`5,062L`) into **`compiler/arm64_ra.wg`** (`570L`) + **`compiler/arm64_rt.wg`** (`4,493L`) (**22 focused modules**, byte-exact self-host).
+
+## [0.1.200] - 2027-01-01
+- Upgraded **`compiler/lower.wg` v2** (`for ..`/`..=`/`arr`, array literals, `a[i]`/`a[i]=v`, `len`/`push`/`pop`, `STR_EQ`) + cross-OS `ast_test.sh` target detection.
+
+## [0.1.199] - 2027-01-01
+- Upgraded **`compiler/typeck.wg`** with **`A0503`** (arg type mismatch), **`A0504`** (immutable `let` reassignment), alias normalization, and expression/call-return type propagation.
+- Upgraded **`scripts/diff_fuzz.sh` v2** (recursion + `--ast-ir` parity).
+
+## [0.1.198] - 2027-01-01
+- Added single-source-of-truth **`VERSION`** + **`scripts/check_version_sync.sh`** CI gate.
+- Fixed unquoted `chmod +x` shell quoting bug (`shell_quote(out_path)`) in `compiler/arm64_emit.wg`.
+- Added unified **`wang`** CLI (`tools/wang.wg`) to `install.sh`, `release.yml`, `homebrew-tap`, and `ci.yml`; enabled `ast_test.sh` on Linux and `diff_fuzz.sh` in CI.
+
+## [0.1.197] - 2027-01-01
+- Added `scripts/diff_fuzz.sh` (`60×4=240`, `0` mismatches), unified `wang` CLI (`watch` hot-reload), and initial `compiler/lower.wg` AST → Linear IR pass.
+
+## [0.1.196] - 2027-01-01
+- Added `typeck.wg` **`A0502`** (return type mismatch), `--strict` flag, `wang-lsp 0.1.196`, and refreshed docs.
+
+## [0.1.195] - 2027-01-01
+- Added live LSP AST diagnostics (`wang_ast`), `silo-spec` v1, and reproducible benchmark notes.
+
+## [0.1.194] - 2027-01-01
+- Reached 20-module `compiler/`, added `typeck.wg` **`A0305`/`A0306`/`A0402`/`A0501`** (91 files), fixed LSP temp race, and added `wang_pkg` lockfile drift check.
+
+## [0.1.193] - 2027-01-01
+- Added **`compiler/ast.wg`** + **`compiler/typeck.wg`** (84-file AST gate) and fixed 61 desugar checks via `ir_has_fn_def`.
+
+## [0.1.192] - 2027-01-01
+- Split `tools/wang_ir.wg` monolith (`26,391L`) into 11 focused `compiler/*.wg` modules and fixed `fs_temp_path` self-host check.
+
+## [0.1.191] - 2027-01-01
+- Added implicit tail return, `-Werror=return-type`, fixed `wtree`/`wlog` and `wang_ir` temp paths, and locked 19/19 CLI gate.
+
 ## [0.1.190] - 2027-01-01
 ### Pure-Wang Zero-Syscall `std/size.wg` (**43** `std/` Modules!), `wdu`/`wrepo`/`wtree` Upgrades & 8-CLI Gate
 - Added [std/size.wg](std/size.wg) (`size_fmt_iec`, `size_fmt_si`, `size_parse_bytes`; `16,160 B` ARM64, `7.4 KB` WASM) + [tests/size_test.wg](tests/size_test.wg), wired into `tests/std_all.sh` (`41/41`), `tests/arm64_test.sh` (`41/41`), `.github/workflows/ci.yml` WASM smoke (`30/30`), and `tools/wang_lsp.wg` (`299` completions).

@@ -20,9 +20,9 @@ trap 'rm -rf "$TMP"; [ "$CLEAN_BIN" = "1" ] && rm -f "$WANG_IR"' EXIT
 "$WANG_IR" examples/fib.wg --dump-ast-json | grep -q '"kind":"Program"' || { echo "FAIL --dump-ast-json" >&2; exit 1; }
 echo "[PASS] --dump-ast & --dump-ast-json"
 
-# 2. Check all std/*.wg, examples/w*.wg, and compiler/*.wg cleanly
+# 2. Check all std/*.wg, examples/w*.wg, examples/api_starter.wg, compiler/*.wg, tools/*.wg, and apps/*.wg cleanly
 cnt=0
-for f in std/*.wg examples/w*.wg compiler/*.wg; do
+for f in std/*.wg examples/w*.wg examples/api_starter.wg compiler/*.wg tools/*.wg apps/*.wg; do
     [ -f "$f" ] || continue
     "$WANG_IR" "$f" --check-ast --json | grep -q '"ok":true' || {
         echo "FAIL --check-ast $f:" >&2
@@ -31,7 +31,7 @@ for f in std/*.wg examples/w*.wg compiler/*.wg; do
     }
     cnt=$((cnt + 1))
 done
-echo "[PASS] --check-ast on $cnt files (std/*.wg, examples/w*.wg, compiler/*.wg)"
+echo "[PASS] --check-ast on $cnt files (std, examples/w*, api_starter, compiler, tools, apps)"
 
 # 3. Negative test: duplicate function (A0303)
 cat <<'EOF' > "$TMP/dup.wg"
