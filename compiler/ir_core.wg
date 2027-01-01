@@ -1,0 +1,132 @@
+// compiler/ir_core.wg — Linear IR container, string interning, and function/vreg/label builders.
+
+fn ir_new() -> i64 {
+    let ir = map_new()
+    map_set_i64(ir, "str_cnt", 0)
+    map_set_i64(ir, "str_map", map_new())
+    map_set_i64(ir, "fn_cnt", 0)
+    map_set_i64(ir, "needs_str_rt", 0)
+    map_set_i64(ir, "needs_rt", 0)
+    return ir
+}
+
+fn ir_intern_str(ir: i64, s: str) -> i64 {
+    let sm = map_get_i64(ir, "str_map")
+    let hit = map_get_or(sm, s, -1)
+    if hit >= 0 {
+        return hit
+    }
+    let cnt = map_get_i64(ir, "str_cnt")
+    map_set_str(ir, "str_" + i64_to_str(cnt), s)
+    map_set_i64(sm, s, cnt)
+    map_set_i64(ir, "str_cnt", cnt + 1)
+    return cnt
+}
+
+fn fn_init_vecs(f: i64) -> void {
+    map_set_i64(f, "v_op", sbuf_new())
+    map_set_i64(f, "v_d", buf_new())
+    map_set_i64(f, "v_a", buf_new())
+    map_set_i64(f, "v_b", buf_new())
+    map_set_i64(f, "v_s", sbuf_new())
+    map_set_i64(f, "v_ac", buf_new())
+    map_set_i64(f, "v_aoff", buf_new())
+    map_set_i64(f, "v_args", buf_new())
+}
+
+fn fn_tmp_new(nregs: i64) -> i64 {
+    let nf = map_new()
+    map_set_i64(nf, "nregs", nregs)
+    map_set_i64(nf, "icnt", 0)
+    fn_init_vecs(nf)
+    return nf
+}
+
+fn f_op(f: i64, k: i64) -> str { return sbuf_get(map_get_i64(f, "v_op"), k) }
+fn f_d(f: i64, k: i64) -> i64 { return buf_get(map_get_i64(f, "v_d"), k) }
+fn f_a(f: i64, k: i64) -> i64 { return buf_get(map_get_i64(f, "v_a"), k) }
+fn f_b(f: i64, k: i64) -> i64 { return buf_get(map_get_i64(f, "v_b"), k) }
+fn f_s(f: i64, k: i64) -> str { return sbuf_get(map_get_i64(f, "v_s"), k) }
+fn f_ac(f: i64, k: i64) -> i64 { return buf_get(map_get_i64(f, "v_ac"), k) }
+fn f_arg(f: i64, k: i64, j: i64) -> i64 { return buf_get(map_get_i64(f, "v_args"), buf_get(map_get_i64(f, "v_aoff"), k) + j) }
+fn f_set_op(f: i64, k: i64, v: str) -> void { sbuf_set(map_get_i64(f, "v_op"), k, v) }
+fn f_set_d(f: i64, k: i64, v: i64) -> void { buf_set(map_get_i64(f, "v_d"), k, v) }
+fn f_set_a(f: i64, k: i64, v: i64) -> void { buf_set(map_get_i64(f, "v_a"), k, v) }
+fn f_set_b(f: i64, k: i64, v: i64) -> void { buf_set(map_get_i64(f, "v_b"), k, v) }
+fn f_set_s(f: i64, k: i64, v: str) -> void { sbuf_set(map_get_i64(f, "v_s"), k, v) }
+fn f_set_ac(f: i64, k: i64, v: i64) -> void { buf_set(map_get_i64(f, "v_ac"), k, v) }
+fn f_set_arg(f: i64, k: i64, j: i64, v: i64) -> void { buf_set(map_get_i64(f, "v_args"), buf_get(map_get_i64(f, "v_aoff"), k) + j, v) }
+fn f_set_call_args(f: i64, k: i64, args: [i64]) -> void {
+    let argc = len(args)
+    buf_set(map_get_i64(f, "v_ac"), k, argc)
+    if argc > 0 {
+        let va = map_get_i64(f, "v_args")
+        buf_set(map_get_i64(f, "v_aoff"), k, buf_len(va))
+        var j: i64 = 0
+        while j < argc {
+            buf_push(va, args[j])
+            j = j + 1
+        }
+    } else {
+        buf_set(map_get_i64(f, "v_aoff"), k, -1)
+    }
+}
+
+fn ir_new_fn(ir: i64, name: str) -> i64 {
+    let f = map_new()
+    map_set_str(f, "name", name)
+    map_set_i64(f, "nparams", 0)
+    map_set_i64(f, "nregs", 0)
+    map_set_i64(f, "nlbls", 0)
+    map_set_i64(f, "icnt", 0)
+    fn_init_vecs(f)
+    let idx = map_get_i64(ir, "fn_cnt")
+    map_set_i64(ir, "fn_" + i64_to_str(idx), f)
+    map_set_i64(ir, "fn_cnt", idx + 1)
+    map_set_i64(ir, "fidx_" + name, idx)
+    return f
+}
+
+fn fn_new_reg(f: i64) -> i64 {
+    let r = map_get_i64(f, "nregs")
+    map_set_i64(f, "nregs", r + 1)
+    return r
+}
+
+fn fn_new_lbl(f: i64) -> i64 {
+    let l = map_get_i64(f, "nlbls")
+    map_set_i64(f, "nlbls", l + 1)
+    return l
+}
+
+fn fn_emit(f: i64, op: str, d: i64, a: i64, b: i64) -> i64 {
+    let k = map_get_i64(f, "icnt")
+    sbuf_push(map_get_i64(f, "v_op"), op)
+    buf_push(map_get_i64(f, "v_d"), d)
+    buf_push(map_get_i64(f, "v_a"), a)
+    buf_push(map_get_i64(f, "v_b"), b)
+    sbuf_push(map_get_i64(f, "v_s"), "")
+    buf_push(map_get_i64(f, "v_ac"), 0)
+    buf_push(map_get_i64(f, "v_aoff"), -1)
+    map_set_i64(f, "icnt", k + 1)
+    return k
+}
+
+fn fn_emit_call(f: i64, d: i64, callee: str, args: [i64]) -> i64 {
+    let k = fn_emit(f, "CALL", d, 0, 0)
+    sbuf_set(map_get_i64(f, "v_s"), k, callee)
+    let argc = len(args)
+    if argc > 0 {
+        let va = map_get_i64(f, "v_args")
+        buf_set(map_get_i64(f, "v_ac"), k, argc)
+        buf_set(map_get_i64(f, "v_aoff"), k, buf_len(va))
+        var j: i64 = 0
+        while j < argc {
+            buf_push(va, args[j])
+            j = j + 1
+        }
+    }
+    return k
+}
+
+// ── Parser -> Linear IR lowering ─────────────────────────────────────────────

@@ -1,0 +1,352 @@
+// compiler/backend_c99.wg — Portable C99 backend emitted from Wang Linear IR.
+
+fn c_escape_str(s: str) -> str {
+    var out = ""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let ch = str_byte(s, i)
+        if ch == 92 { out = out + "\\\\" }
+        else if ch == 34 { out = out + "\\\"" }
+        else if ch == 10 { out = out + "\\n" }
+        else if ch == 13 { out = out + "\\r" }
+        else if ch == 9 { out = out + "\\t" }
+        else { out = out + str_sub(s, i, i + 1) }
+        i = i + 1
+    }
+    return out
+}
+
+fn c_i64_lit(v: i64) -> str {
+    if v == -9223372036854775807 - 1 {
+        return "(-9223372036854775807LL - 1LL)"
+    }
+    return i64_to_str(v) + "LL"
+}
+
+fn emit_c99(ir: i64, out_path: str) -> void {
+    let needs_str_rt = map_get_or(ir, "needs_str_rt", 0)
+    let needs_rt_c = map_get_or(ir, "needs_rt", 0)
+    var use_c_rt: i64 = 0
+    if needs_str_rt == 1 || needs_rt_c == 1 { use_c_rt = 1 }
+    var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <sys/socket.h>\n#include <poll.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\n#include <netdb.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
+    out = out + "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n"
+    out = out + "\n"
+    out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
+    out = out + "static long long wg_d2i(double d) { long long x; memcpy(&x, &d, 8); return x; }\n"
+    if use_c_rt == 1 {
+        out = out + "static long long wg_is_ws(unsigned char c) { return c == ' ' || c == '\\t' || c == '\\r' || c == '\\n'; }\n"
+        out = out + "static long long wg_fn___rt_strlen(long long s) { return s ? (long long)strlen((const char *)s) : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_streq(long long a, long long b) { if (!a || !b) return a == b; return strcmp((const char *)a, (const char *)b) == 0 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_contains(long long a, long long b) { if (!a || !b) return 0LL; return strstr((const char *)a, (const char *)b) != NULL ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_index_of(long long a, long long b) { if (!a || !b) return -1LL; const char *sa = (const char *)a, *sb = (const char *)b; if (!*sb) return 0LL; const char *p = strstr(sa, sb); return p ? (long long)(p - sa) : -1LL; }\n"
+        out = out + "static long long wg_fn___rt_strbyte(long long s, long long i) { if (!s || i < 0) return 0LL; const char *p = (const char *)s; if ((size_t)i >= strlen(p)) return 0LL; return (long long)(unsigned char)p[i]; }\n"
+        out = out + "static long long wg_fn___rt_chr(long long b) { char *s = (char *)malloc(2); s[0] = (char)(b & 0xFF); s[1] = '\\0'; return (long long)s; }\n"
+        out = out + "static long long wg_fn___rt_i64_to_str(long long v) { char *b = (char *)malloc(32); snprintf(b, 32, \"%lld\", v); return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_str_slice_len(long long s, long long lo, long long hi) { long long n = (long long)strlen((const char *)s); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; return hi > lo ? hi - lo : 0; }\n"
+        out = out + "static long long wg_fn___rt_str_trim_len(long long s) { const char *p = (const char *)s; if (!p) return 0; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
+        out = out + "static long long wg_fn___rt_str_trim_slice_len(long long s, long long lo, long long hi) { const char *p = (const char *)s; if (!p) return 0; long long n = (long long)strlen(p); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return hi - lo; }\n"
+        out = out + "static long long wg_fn___rt_str_starts(long long s, long long pfx) { const char *a = (const char *)s, *b = (const char *)pfx; if (!a || !b) return 0; size_t lb = strlen(b); return strncmp(a, b, lb) == 0 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_str_ends(long long s, long long sfx) { const char *a = (const char *)s, *b = (const char *)sfx; if (!a || !b) return 0; size_t la = strlen(a), lb = strlen(b); return (la >= lb && memcmp(a + la - lb, b, lb) == 0) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_strslice(long long s, long long lo, long long hi) { const char *p = (const char *)s; if (!p) return (long long)\"\"; long long n = (long long)strlen(p); if (lo < 0) lo = 0; if (lo > n) lo = n; if (hi < 0) hi = 0; if (hi > n) hi = n; if (hi < lo) hi = lo; size_t sl = (size_t)(hi - lo); char *o = (char *)malloc(sl + 1); memcpy(o, p + lo, sl); o[sl] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_s_cat(long long a, long long b) {\n"
+        out = out + "    const char *sa = a ? (const char *)a : \"\", *sb = b ? (const char *)b : \"\";\n"
+        out = out + "    size_t la = strlen(sa), lb = strlen(sb);\n"
+        out = out + "    char *p = (char *)malloc(la + lb + 1);\n"
+        out = out + "    memcpy(p, sa, la); memcpy(p + la, sb, lb + 1);\n"
+        out = out + "    return (long long)p;\n}\n"
+        out = out + "static long long wg_fn___rt_strcat(long long a, long long b) { return wg_s_cat(a, b); }\n"
+        out = out + "typedef struct { long long len, cap, *data; } WgCVec;\n"
+        out = out + "static long long wg_fn___rt_vec_new(void) { WgCVec *v = (WgCVec *)calloc(1, sizeof(WgCVec)); v->cap = 8; v->data = (long long *)calloc(8, sizeof(long long)); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_vec_clone(long long p) { WgCVec *s = (WgCVec *)p; if (!s) return wg_fn___rt_vec_new(); WgCVec *v = (WgCVec *)calloc(1, sizeof(WgCVec)); v->len = s->len; v->cap = s->cap > 0 ? s->cap : 8; v->data = (long long *)calloc((size_t)v->cap, sizeof(long long)); if (s->len > 0) memcpy(v->data, s->data, (size_t)s->len * sizeof(long long)); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_vec_len(long long p) { return p ? ((WgCVec *)p)->len : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_get(long long p, long long i) { WgCVec *v = (WgCVec *)p; if (!v || i < 0 || i >= v->len) return 0LL; return v->data[i]; }\n"
+        out = out + "static long long wg_fn___rt_vec_set(long long p, long long i, long long x) { WgCVec *v = (WgCVec *)p; if (v && i >= 0 && i < v->len) v->data[i] = x; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_push(long long p, long long x) { WgCVec *v = (WgCVec *)p; if (!v) return 0LL; if (v->len >= v->cap) { v->cap = v->cap ? v->cap * 2 : 8; v->data = (long long *)realloc(v->data, (size_t)v->cap * sizeof(long long)); } v->data[v->len++] = x; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_vec_pop(long long p) { WgCVec *v = (WgCVec *)p; if (!v || v->len <= 0) return 0LL; return v->data[--v->len]; }\n"
+        out = out + "typedef struct { char *k; long long v; unsigned char st; } WgCME;\n"
+        out = out + "typedef struct { long long len, cap; WgCME *e; } WgCM;\n"
+        out = out + "static uint64_t wg_ch(const char *s) { uint64_t h = 1469598103934665603ULL; while (*s) { h ^= (unsigned char)*s++; h *= 1099511628211ULL; } return h; }\n"
+        out = out + "static void wg_cm_grow(WgCM *m) { long long oc = m->cap; WgCME *oe = m->e; m->cap = oc ? oc * 2 : 64; m->e = (WgCME *)calloc((size_t)m->cap, sizeof(WgCME)); m->len = 0; for (long long i = 0; i < oc; i++) if (oe[i].st == 1) { uint64_t idx = wg_ch(oe[i].k) & (uint64_t)(m->cap - 1); while (m->e[idx].st == 1) idx = (idx + 1) & (uint64_t)(m->cap - 1); m->e[idx] = oe[i]; m->len++; } free(oe); }\n"
+        out = out + "static long long wg_cm_slot(WgCM *m, const char *k, int ins) { if (ins && m->len * 2 >= m->cap) wg_cm_grow(m); uint64_t idx = wg_ch(k) & (uint64_t)(m->cap - 1); long long td = -1; for (;;) { if (m->e[idx].st == 0) return (ins && td >= 0) ? td : (long long)idx; if (m->e[idx].st == 2 && td < 0) td = (long long)idx; if (m->e[idx].st == 1 && strcmp(m->e[idx].k, k) == 0) return (long long)idx; idx = (idx + 1) & (uint64_t)(m->cap - 1); } }\n"
+        out = out + "static long long wg_fn___rt_map_new(void) { WgCM *m = (WgCM *)calloc(1, sizeof(WgCM)); m->cap = 64; m->e = (WgCME *)calloc(64, sizeof(WgCME)); return (long long)m; }\n"
+        out = out + "static long long wg_fn___rt_map_set_i64(long long p, long long k, long long v) { WgCM *m = (WgCM *)p; const char *ks = (const char *)k; long long i = wg_cm_slot(m, ks, 1); if (m->e[i].st != 1) { m->e[i].k = strdup(ks); m->e[i].st = 1; m->len++; } m->e[i].v = v; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_get_i64(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_get_or(long long p, long long k, long long d) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : d; }\n"
+        out = out + "static long long wg_fn___rt_map_inc(long long p, long long k) { WgCM *m = (WgCM *)p; const char *ks = (const char *)k; long long i = wg_cm_slot(m, ks, 1); if (m->e[i].st != 1) { m->e[i].k = strdup(ks); m->e[i].st = 1; m->e[i].v = 0; m->len++; } return ++m->e[i].v; }\n"
+        out = out + "static long long wg_fn___rt_map_has(long long p, long long k) { WgCM *m = (WgCM *)p; return m->e[wg_cm_slot(m, (const char *)k, 0)].st == 1 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_len(long long p) { return p ? ((WgCM *)p)->len : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_del(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); if (m->e[i].st == 1) { free(m->e[i].k); m->e[i].k = NULL; m->e[i].v = 0; m->e[i].st = 2; m->len--; return 1LL; } return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_map_set_str(long long p, long long k, long long v) { return wg_fn___rt_map_set_i64(p, k, (long long)strdup((const char *)v)); }\n"
+        out = out + "static long long wg_fn___rt_map_get_str(long long p, long long k) { WgCM *m = (WgCM *)p; long long i = wg_cm_slot(m, (const char *)k, 0); return m->e[i].st == 1 ? m->e[i].v : (long long)\"\"; }\n"
+        out = out + "static long long wg_fn___rt_map_keys(long long p) { WgCM *m = (WgCM *)p; long long v = wg_fn___rt_vec_new(); if (!m) return v; for (long long i = 0; i < m->cap; i++) if (m->e[i].st == 1) wg_fn___rt_vec_push(v, (long long)m->e[i].k); return v; }\n"
+        out = out + "static long long wg_fn___rt_args_count(void) { return (long long)wg_argc; }\n"
+        out = out + "static long long wg_fn___rt_arg(long long i) { return (i >= 0 && i < wg_argc) ? (long long)wg_argv[i] : (long long)\"\"; }\n"
+        out = out + "static long long wg_fn___rt_str_trim(long long s) { const char *p = s ? (const char *)s : \"\"; long long lo = 0, hi = (long long)strlen(p); while (lo < hi && wg_is_ws((unsigned char)p[lo])) lo++; while (hi > lo && wg_is_ws((unsigned char)p[hi - 1])) hi--; return wg_fn___rt_strslice((long long)p, lo, hi); }\n"
+        out = out + "static long long wg_fn___rt_str_upper(long long s) { const char *p = s ? (const char *)s : \"\"; size_t n = strlen(p); char *o = (char *)malloc(n + 1); for (size_t i = 0; i < n; i++) o[i] = (char)toupper((unsigned char)p[i]); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_str_lower(long long s) { const char *p = s ? (const char *)s : \"\"; size_t n = strlen(p); char *o = (char *)malloc(n + 1); for (size_t i = 0; i < n; i++) o[i] = (char)tolower((unsigned char)p[i]); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_str_split(long long s, long long sep) { long long v = wg_fn___rt_vec_new(); const char *p = s ? (const char *)s : \"\"; const char *d = sep ? (const char *)sep : \"\"; size_t dl = strlen(d); if (dl == 0) { wg_fn___rt_vec_push(v, wg_fn___rt_strcat(s, (long long)\"\")); return v; } const char *cur = p; for (;;) { const char *hit = strstr(cur, d); if (!hit) { wg_fn___rt_vec_push(v, wg_fn___rt_strslice((long long)cur, 0, (long long)strlen(cur))); break; } wg_fn___rt_vec_push(v, wg_fn___rt_strslice((long long)cur, 0, (long long)(hit - cur))); cur = hit + dl; } return v; }\n"
+        out = out + "static long long wg_fn___rt_str_join(long long vp, long long sep) { WgCVec *v = (WgCVec *)vp; const char *d = sep ? (const char *)sep : \"\"; if (!v || v->len <= 0) return (long long)\"\"; size_t dl = strlen(d), tot = 0; for (long long i = 0; i < v->len; i++) { const char *s = v->data[i] ? (const char *)v->data[i] : \"\"; tot += strlen(s) + (i ? dl : 0); } char *o = (char *)malloc(tot + 1), *q = o; for (long long i = 0; i < v->len; i++) { if (i && dl) { memcpy(q, d, dl); q += dl; } const char *s = v->data[i] ? (const char *)v->data[i] : \"\"; size_t l = strlen(s); if (l) { memcpy(q, s, l); q += l; } } *q = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_fs_exists(long long p) { return (p && access((const char *)p, F_OK) == 0) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_size(long long p) { struct stat st; return (p && stat((const char *)p, &st) == 0) ? (long long)st.st_size : -1LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_remove(long long p) { if (!p) return 0LL; const char *s = (const char *)p; return (unlink(s) == 0 || rmdir(s) == 0) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_read(long long p) { if (!p) return (long long)\"\"; FILE *f = fopen((const char *)p, \"rb\"); if (!f) return (long long)\"\"; fseek(f, 0, SEEK_END); long n = ftell(f); if (n < 0) { fclose(f); return (long long)\"\"; } fseek(f, 0, SEEK_SET); char *b = (char *)malloc((size_t)n + 1); size_t r = n ? fread(b, 1, (size_t)n, f) : 0; b[r] = '\\0'; fclose(f); return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_fs_write(long long p, long long s) { if (!p) return 0LL; FILE *f = fopen((const char *)p, \"wb\"); if (!f) return 0LL; const char *d = s ? (const char *)s : \"\"; size_t l = strlen(d); int ok = (!l || fwrite(d, 1, l, f) == l); fclose(f); return ok ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_append(long long p, long long s) { if (!p) return 0LL; FILE *f = fopen((const char *)p, \"ab\"); if (!f) return 0LL; const char *d = s ? (const char *)s : \"\"; size_t l = strlen(d); int ok = (!l || fwrite(d, 1, l, f) == l); fclose(f); return ok ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_count_lines(long long p) { if (!p) return -1LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return -1LL; unsigned char buf[65536]; long long lines = 0, tot = 0; unsigned char last = 0; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { tot += r; last = buf[r - 1]; for (ssize_t i = 0; i < r; i++) lines += (buf[i] == '\\n'); } close(fd); if (tot > 0 && last != '\\n') lines++; return lines; }\n"
+        out = out + "static long long wg_fn___rt_fs_cat(long long p) { if (!p) return 0LL; int fd = open((const char *)p, O_RDONLY); if (fd < 0) return 0LL; char buf[65536]; ssize_t r; while ((r = read(fd, buf, sizeof(buf))) > 0) { ssize_t w = write(1, buf, (size_t)r); (void)w; } close(fd); return 1LL; }\n"
+        out = out + "static long long wg_fn___rt_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_connect(long long h, long long p) { const char *host = (const char *)h; if (!host || !*host || p <= 0 || p > 65535) return -1LL; char pb[16]; snprintf(pb, sizeof(pb), \"%lld\", p); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pb, &hints, &res) != 0 || !res) return -1LL; int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol); if (fd < 0 || connect(fd, res->ai_addr, res->ai_addrlen) != 0) { if (fd >= 0) close(fd); freeaddrinfo(res); return -1LL; } freeaddrinfo(res); return (long long)fd; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_listen(long long h, long long p) { const char *host = (const char *)h; if (p <= 0 || p > 65535) return -1LL; int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return -1LL; int opt = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)p); if (!host || !*host || strcmp(host, \"0.0.0.0\") == 0) { addr.sin_addr.s_addr = htonl(INADDR_ANY); } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) { char pb[16]; snprintf(pb, sizeof(pb), \"%lld\", p); struct addrinfo hints = {0}, *res = NULL; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; if (getaddrinfo(host, pb, &hints, &res) != 0 || !res) { close(fd); return -1LL; } memcpy(&addr, res->ai_addr, sizeof(addr)); freeaddrinfo(res); } if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) { close(fd); return -1LL; } return (long long)fd; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_accept(long long sfd) { if (sfd < 0) return -1LL; int cfd = accept((int)sfd, NULL, NULL); return cfd < 0 ? -1LL : (long long)cfd; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_set_timeout(long long fd, long long ms) { if (fd < 0 || ms < 0) return -1LL; struct timeval tv; tv.tv_sec = (long)(ms / 1000); tv.tv_usec = (int)((ms % 1000) * 1000); if (setsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return -1LL; if (setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) return -1LL; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_net_poll_fd(long long fd, long long ms) { if (fd < 0) return -1LL; struct pollfd pfd; pfd.fd = (int)fd; pfd.events = POLLIN; pfd.revents = 0; int r = poll(&pfd, 1, (int)ms); if (r < 0) return -1LL; if (r == 0) return 0LL; return (pfd.revents & (POLLIN | POLLHUP | POLLERR)) ? 1LL : 0LL; }\n"
+        out = out + "static int wg_c_hx(int c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 'a' + 10; if (c >= 'A' && c <= 'F') return c - 'A' + 10; return -1; }\n"
+        out = out + "static long long wg_fn___rt_net_udp_query_hex(long long ip_l, long long port, long long q_l, long long ms) { const char *ip = (const char *)ip_l, *q = (const char *)q_l; if (!ip || !*ip || port <= 0 || port > 65535 || !q) return (long long)\"\"; size_t hn = strlen(q); if (hn < 2 || (hn & 1) || hn > 4096) return (long long)\"\"; unsigned char pkt[2048]; size_t plen = hn / 2; for (size_t i = 0; i < plen; i++) { int hi = wg_c_hx((unsigned char)q[i*2]), lo = wg_c_hx((unsigned char)q[i*2+1]); if (hi < 0 || lo < 0) return (long long)\"\"; pkt[i] = (unsigned char)((hi << 4) | lo); } int fd = socket(AF_INET, SOCK_DGRAM, 0); if (fd < 0) return (long long)\"\"; struct timeval tv; tv.tv_sec = (long)(ms / 1000); tv.tv_usec = (int)((ms % 1000) * 1000); setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port); if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) { close(fd); return (long long)\"\"; } if (sendto(fd, pkt, plen, 0, (struct sockaddr *)&addr, sizeof(addr)) != (ssize_t)plen) { close(fd); return (long long)\"\"; } unsigned char rbuf[2048]; ssize_t rn = recvfrom(fd, rbuf, sizeof(rbuf), 0, NULL, NULL); close(fd); if (rn <= 0) return (long long)\"\"; static const char *hx = \"0123456789abcdef\"; char *out = (char *)malloc((size_t)rn * 2 + 1); for (ssize_t i = 0; i < rn; i++) { out[i*2] = hx[(rbuf[i] >> 4) & 15]; out[i*2+1] = hx[rbuf[i] & 15]; } out[rn*2] = '\\0'; return (long long)out; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_send(long long fd, long long d) { const char *s = (const char *)d; if (fd < 0 || !s) return -1LL; size_t len = strlen(s), off = 0; while (off < len) { ssize_t w = write((int)fd, s + off, len - off); if (w <= 0) return -1LL; off += (size_t)w; } return (long long)off; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_recv(long long fd, long long m) { if (fd < 0) return (long long)\"\"; if (m <= 0) m = 4096; if (m > 65536) m = 65536; char *b = (char *)malloc((size_t)m + 1); ssize_t r = read((int)fd, b, (size_t)m); if (r <= 0) { b[0] = '\\0'; return (long long)b; } b[r] = '\\0'; return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_net_tcp_close(long long fd) { if (fd < 0) return -1LL; return close((int)fd) == 0 ? 0LL : -1LL; }\n"
+        out = out + "static long long wg_arena_mark_ctr = 0;\n"
+        out = out + "static long long wg_fn___rt_arena_mark(void) { return wg_arena_mark_ctr; }\n"
+        out = out + "static long long wg_fn___rt_arena_reset(long long m) { (void)m; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_arena_used(void) { return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_env_get(long long k) { if (!k) return (long long)\"\"; const char *v = getenv((const char *)k); return (long long)(v ? v : \"\"); }\n"
+        out = out + "static long long wg_last_rc = 0;\n"
+        out = out + "static long long wg_fn___rt_proc_run(long long c) { if (!c) return (long long)\"\"; FILE *fp = popen((const char *)c, \"r\"); if (!fp) { wg_last_rc = -1; return (long long)\"\"; } size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), fp)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; wg_last_rc = (long long)pclose(fp); while (len > 0 && (b[len - 1] == '\\n' || b[len - 1] == '\\r')) b[--len] = '\\0'; return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_proc_last_code(void) { return wg_last_rc; }\n"
+        out = out + "static int wg_cmp_str_q(const void *a, const void *b) { const char *sa = *(const char *const *)a, *sb = *(const char *const *)b; return strcmp(sa ? sa : \"\", sb ? sb : \"\"); }\n"
+        out = out + "static int wg_cmp_i64_q(const void *a, const void *b) { long long x = *(const long long *)a, y = *(const long long *)b; return (x > y) - (x < y); }\n"
+        out = out + "static long long wg_fn___rt_sort_str(long long p) { WgCVec *v = (WgCVec *)p; if (v && v->len > 1) qsort(v->data, (size_t)v->len, sizeof(long long), wg_cmp_str_q); return p; }\n"
+        out = out + "static long long wg_fn___rt_sort_i64(long long p) { WgCVec *v = (WgCVec *)p; if (v && v->len > 1) qsort(v->data, (size_t)v->len, sizeof(long long), wg_cmp_i64_q); return p; }\n"
+        out = out + "static long long wg_fn___rt_read_all_stdin(void) { size_t cap = 4096, len = 0; char *b = (char *)malloc(cap); char tmp[4096]; size_t r; while ((r = fread(tmp, 1, sizeof(tmp), stdin)) > 0) { if (len + r + 1 > cap) { cap = (len + r + 1) * 2; b = (char *)realloc(b, cap); } memcpy(b + len, tmp, r); len += r; } b[len] = '\\0'; return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_bytes_new(long long n) { if (n < 0) n = 0; unsigned char *p = (unsigned char *)calloc((size_t)n + 16, 1); ((long long *)p)[0] = n; return (long long)(uintptr_t)(p + 16); }\n"
+        out = out + "static long long wg_fn___rt_bytes_len(long long b) { return b ? ((const long long *)((const unsigned char *)(uintptr_t)b - 16))[0] : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_get(long long b, long long i) { if (!b) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b; long long n = ((const long long *)(p - 16))[0]; if ((unsigned long long)i >= (unsigned long long)n) return 0LL; return (long long)p[i]; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set(long long b, long long i, long long v) { if (!b) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b; long long n = ((const long long *)(p - 16))[0]; if ((unsigned long long)i >= (unsigned long long)n) return 0LL; p[i] = (unsigned char)v; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_fill(long long b, long long v, long long n) { if (!b || n <= 0) return 0LL; long long cap = wg_fn___rt_bytes_len(b); if (n > cap) n = cap; memset((unsigned char *)(uintptr_t)b, (int)(v & 255), (size_t)n); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_copy(long long dst, long long doff, long long src, long long soff, long long n) { if (!dst || !src || n <= 0 || doff < 0 || soff < 0) return 0LL; long long dc = wg_fn___rt_bytes_len(dst), sc = wg_fn___rt_bytes_len(src); if (doff >= dc || soff >= sc) return 0LL; if (doff + n > dc) n = dc - doff; if (soff + n > sc) n = sc - soff; memmove((unsigned char *)(uintptr_t)dst + doff, (const unsigned char *)(uintptr_t)src + soff, (size_t)n); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_find(long long b, long long byte, long long start) { if (!b || start < 0) return -1LL; long long n = wg_fn___rt_bytes_len(b); if (start >= n) return -1LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b; const void *m = memchr(p + start, (int)(byte & 255), (size_t)(n - start)); return m ? (long long)((const unsigned char *)m - p) : -1LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_eq(long long a, long long b, long long n) { if (n <= 0) return 1LL; if (!a || !b) return 0LL; if (n > wg_fn___rt_bytes_len(a) || n > wg_fn___rt_bytes_len(b)) return 0LL; return memcmp((const void *)(uintptr_t)a, (const void *)(uintptr_t)b, (size_t)n) == 0 ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u16_le(long long b, long long off) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; uint16_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 2); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u16_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; uint16_t x = (uint16_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 2); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u16_be(long long b, long long off) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 8) | (long long)p[1]; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u16_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 2 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u32_le(long long b, long long off) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; uint32_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 4); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u32_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; uint32_t x = (uint32_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 4); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u32_be(long long b, long long off) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return ((long long)p[0] << 24) | ((long long)p[1] << 16) | ((long long)p[2] << 8) | (long long)p[3]; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u32_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 4 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u64_le(long long b, long long off) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; uint64_t v = 0; memcpy(&v, (const unsigned char *)(uintptr_t)b + off, 8); return (long long)v; }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u64_le(long long b, long long off, long long v) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; uint64_t x = (uint64_t)v; memcpy((unsigned char *)(uintptr_t)b + off, &x, 8); return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_u64_be(long long b, long long off) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; const unsigned char *p = (const unsigned char *)(uintptr_t)b + off; return (long long)(((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48) | ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32) | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | (uint64_t)p[7]); }\n"
+        out = out + "static long long wg_fn___rt_bytes_set_u64_be(long long b, long long off, long long v) { if (!b || off < 0 || off + 8 > wg_fn___rt_bytes_len(b)) return 0LL; unsigned char *p = (unsigned char *)(uintptr_t)b + off; uint64_t x = (uint64_t)v; p[0] = (unsigned char)(x >> 56); p[1] = (unsigned char)(x >> 48); p[2] = (unsigned char)(x >> 40); p[3] = (unsigned char)(x >> 32); p[4] = (unsigned char)(x >> 24); p[5] = (unsigned char)(x >> 16); p[6] = (unsigned char)(x >> 8); p[7] = (unsigned char)x; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_bytes_from_str(long long s) { const char *p = s ? (const char *)s : \"\"; size_t l = strlen(p); long long b = wg_fn___rt_bytes_new((long long)l); if (l > 0) memcpy((unsigned char *)(uintptr_t)b, p, l); return b; }\n"
+        out = out + "static long long wg_fn___rt_bytes_to_str(long long b, long long n) { if (!b || n <= 0) return (long long)\"\"; long long cap = wg_fn___rt_bytes_len(b); if (n > cap) n = cap; char *o = (char *)malloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (long long)o; }\n"
+        out = out + "static long long wg_fn___rt_rand_bytes(long long n) { if (n < 0) n = 0; if (n > 1048576) n = 1048576; long long b = wg_fn___rt_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }\n"
+        var use_c_jdoc: i64 = 0
+        let jfc = map_get_i64(ir, "fn_cnt")
+        var jfi: i64 = 0
+        while jfi < jfc && use_c_jdoc == 0 {
+            let jf = map_get_i64(ir, "fn_" + i64_to_str(jfi))
+            let jic = map_get_i64(jf, "icnt")
+            var jk: i64 = 0
+            while jk < jic {
+                if f_op(jf, jk) == "CALL" && str_starts_with(f_s(jf, jk), "__rt_j") {
+                    use_c_jdoc = 1
+                    break
+                }
+                jk = jk + 1
+            }
+            jfi = jfi + 1
+        }
+        if use_c_jdoc == 1 {
+            out = out + "typedef struct { uint64_t meta; int64_t val; } WgCJN;\n"
+            out = out + "typedef struct { uint64_t koff; uint32_t klen; uint32_t vnode; } WgCJE;\n"
+            out = out + "typedef struct { const char *src; size_t src_len; WgCJN *nodes; uint32_t n_nodes, c_nodes; uint32_t *kids; uint32_t n_kids, c_kids; WgCJE *entries; uint32_t n_ent, c_ent; uint32_t *stk_k; uint32_t n_sk, c_sk; WgCJE *stk_e; uint32_t n_se, c_se; char *dec; uint32_t n_dec, c_dec; int32_t root; int ok; char err[128]; } WgCJDoc;\n"
+            out = out + "static const unsigned char wg_cjtbl[256] = { 4,4,4,4,4,4,4,4,4,5,5,4,4,5,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 1,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0, 2,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,4,0,0,0 };\n"
+            out = out + "static inline const unsigned char *wg_cj_ws(const unsigned char *p, const unsigned char *e) { while (p < e && (wg_cjtbl[*p] & 1)) p++; return p; }\n"
+            out = out + "static int32_t wg_cj_fail(WgCJDoc *d, const char *m) { if (d->ok) { d->ok = 0; strncpy(d->err, m, 127); d->err[127] = 0; } return -1; }\n"
+            out = out + "static inline int wg_cj_hex(unsigned char c) { if (c >= '0' && c <= '9') return c - '0'; if (c >= 'a' && c <= 'f') return c - 87; if (c >= 'A' && c <= 'F') return c - 55; return -1; }\n"
+            out = out + "static inline uint32_t wg_cj_pn(WgCJDoc *d, uint64_t meta, int64_t val) { if (d->n_nodes == d->c_nodes) { uint32_t nc = d->c_nodes ? d->c_nodes * 2 : 64; WgCJN *nn = (WgCJN *)malloc((size_t)nc * sizeof(WgCJN)); if (d->n_nodes) memcpy(nn, d->nodes, (size_t)d->n_nodes * sizeof(WgCJN)); d->nodes = nn; d->c_nodes = nc; } uint32_t id = d->n_nodes++; d->nodes[id].meta = meta; d->nodes[id].val = val; return id; }\n"
+            out = out + "static inline void wg_cj_grow_kids(WgCJDoc *d, uint32_t add) { if (d->n_kids + add > d->c_kids) { uint32_t nc = d->c_kids ? d->c_kids * 2 : 64; while (nc < d->n_kids + add) nc *= 2; uint32_t *nk = (uint32_t *)malloc((size_t)nc * sizeof(uint32_t)); if (d->n_kids) memcpy(nk, d->kids, (size_t)d->n_kids * sizeof(uint32_t)); d->kids = nk; d->c_kids = nc; } }\n"
+            out = out + "static inline void wg_cj_grow_ent(WgCJDoc *d, uint32_t add) { if (d->n_ent + add > d->c_ent) { uint32_t nc = d->c_ent ? d->c_ent * 2 : 64; while (nc < d->n_ent + add) nc *= 2; WgCJE *ne = (WgCJE *)malloc((size_t)nc * sizeof(WgCJE)); if (d->n_ent) memcpy(ne, d->entries, (size_t)d->n_ent * sizeof(WgCJE)); d->entries = ne; d->c_ent = nc; } }\n"
+            out = out + "static inline void wg_cj_push_sk(WgCJDoc *d, uint32_t v) { if (d->n_sk == d->c_sk) { uint32_t nc = d->c_sk ? d->c_sk * 2 : 64; uint32_t *ns = (uint32_t *)malloc((size_t)nc * sizeof(uint32_t)); if (d->n_sk) memcpy(ns, d->stk_k, (size_t)d->n_sk * sizeof(uint32_t)); d->stk_k = ns; d->c_sk = nc; } d->stk_k[d->n_sk++] = v; }\n"
+            out = out + "static inline void wg_cj_push_se(WgCJDoc *d, WgCJE v) { if (d->n_se == d->c_se) { uint32_t nc = d->c_se ? d->c_se * 2 : 64; WgCJE *ns = (WgCJE *)malloc((size_t)nc * sizeof(WgCJE)); if (d->n_se) memcpy(ns, d->stk_e, (size_t)d->n_se * sizeof(WgCJE)); d->stk_e = ns; d->c_se = nc; } d->stk_e[d->n_se++] = v; }\n"
+            out = out + "static inline const unsigned char *wg_cj_str(WgCJDoc *d, const unsigned char *p, const unsigned char *e, uint64_t *off_o, uint32_t *len_o, int *esc_o) { if (p >= e || *p != '\"') { wg_cj_fail(d, \"expected quote\"); return NULL; } const unsigned char *s = ++p; while (p < e && !(wg_cjtbl[*p] & 4)) p++; if (p < e && *p == '\"') { *off_o = (uint64_t)(s - (const unsigned char *)d->src); *len_o = (uint32_t)(p - s); *esc_o = 0; return p + 1; } if (p >= e || *p < 32) { wg_cj_fail(d, \"control char\"); return NULL; } if (!d->dec) { d->c_dec = 1024; d->dec = (char *)malloc(d->c_dec); } uint32_t ds = d->n_dec; size_t pre = (size_t)(p - s); if (d->n_dec + pre + 16 > d->c_dec) { uint32_t nc = d->c_dec * 2; while (nc < d->n_dec + (uint32_t)pre + 16) nc *= 2; d->dec = (char *)realloc(d->dec, nc); d->c_dec = nc; } if (pre) { memcpy(d->dec + d->n_dec, s, pre); d->n_dec += (uint32_t)pre; } while (p < e) { unsigned char c = *p; if (c == '\"') { *off_o = ds; *len_o = d->n_dec - ds; *esc_o = 1; return p + 1; } if (c < 32) { wg_cj_fail(d, \"control char\"); return NULL; } if (d->n_dec + 16 > d->c_dec) { d->c_dec *= 2; d->dec = (char *)realloc(d->dec, d->c_dec); } if (c == '\\\\') { p++; if (p >= e) { wg_cj_fail(d, \"unterminated escape\"); return NULL; } unsigned char x = *p++; if (x == '\"' || x == '\\\\' || x == '/') d->dec[d->n_dec++] = (char)x; else if (x == 'b') d->dec[d->n_dec++] = '\\b'; else if (x == 'f') d->dec[d->n_dec++] = '\\f'; else if (x == 'n') d->dec[d->n_dec++] = '\\n'; else if (x == 'r') d->dec[d->n_dec++] = '\\r'; else if (x == 't') d->dec[d->n_dec++] = '\\t'; else if (x == 'u') { if (p + 4 > e) { wg_cj_fail(d, \"bad \\\\u\"); return NULL; } int h0=wg_cj_hex(p[0]),h1=wg_cj_hex(p[1]),h2=wg_cj_hex(p[2]),h3=wg_cj_hex(p[3]); if ((h0|h1|h2|h3) < 0) { wg_cj_fail(d, \"bad \\\\u hex\"); return NULL; } uint32_t cp = (uint32_t)((h0<<12)|(h1<<8)|(h2<<4)|h3); p += 4; if (cp >= 0xD800 && cp <= 0xDBFF) { if (p + 6 > e || p[0] != '\\\\' || p[1] != 'u') { wg_cj_fail(d, \"missing low surrogate\"); return NULL; } int l0=wg_cj_hex(p[2]),l1=wg_cj_hex(p[3]),l2=wg_cj_hex(p[4]),l3=wg_cj_hex(p[5]); if ((l0|l1|l2|l3) < 0) { wg_cj_fail(d, \"bad low surrogate\"); return NULL; } uint32_t lo = (uint32_t)((l0<<12)|(l1<<8)|(l2<<4)|l3); p += 6; if (lo < 0xDC00 || lo > 0xDFFF) { wg_cj_fail(d, \"invalid low surrogate\"); return NULL; } cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); } else if (cp >= 0xDC00 && cp <= 0xDFFF) { wg_cj_fail(d, \"lone low surrogate\"); return NULL; } if (cp < 0x80) d->dec[d->n_dec++] = (char)cp; else if (cp < 0x800) { d->dec[d->n_dec++] = (char)(0xC0|(cp>>6)); d->dec[d->n_dec++] = (char)(0x80|(cp&63)); } else if (cp < 0x10000) { d->dec[d->n_dec++] = (char)(0xE0|(cp>>12)); d->dec[d->n_dec++] = (char)(0x80|((cp>>6)&63)); d->dec[d->n_dec++] = (char)(0x80|(cp&63)); } else { d->dec[d->n_dec++] = (char)(0xF0|(cp>>18)); d->dec[d->n_dec++] = (char)(0x80|((cp>>12)&63)); d->dec[d->n_dec++] = (char)(0x80|((cp>>6)&63)); d->dec[d->n_dec++] = (char)(0x80|(cp&63)); } } else { wg_cj_fail(d, \"invalid escape\"); return NULL; } } else { d->dec[d->n_dec++] = (char)c; p++; } } wg_cj_fail(d, \"unterminated string\"); return NULL; }\n"
+            out = out + "static inline int32_t wg_cj_num(WgCJDoc *d, const unsigned char **pp, const unsigned char *e) { const unsigned char *p = *pp, *s = p; int neg = 0; if (*p == '-') { neg = 1; p++; } if (p >= e) return wg_cj_fail(d, \"invalid number\"); int64_t acc = 0; int dig = 0, is_i = 1; if (*p == '0') { p++; dig = 1; if (p < e && (unsigned)(*p - '0') <= 9U) return wg_cj_fail(d, \"leading zero\"); } else if ((unsigned)(*p - '1') <= 8U) { acc = *p++ - '0'; dig = 1; while (p < e) { unsigned dv = (unsigned)(*p - '0'); if (dv > 9U) break; if (dig < 18) acc = acc * 10 + dv; else is_i = 0; dig++; p++; } } else return wg_cj_fail(d, \"invalid number\"); if (p < e && *p == '.') { is_i = 0; p++; if (p >= e || (unsigned)(*p - '0') > 9U) return wg_cj_fail(d, \"invalid fraction\"); while (p < e && (unsigned)(*p - '0') <= 9U) p++; } if (p < e && (*p == 'e' || *p == 'E')) { is_i = 0; p++; if (p < e && (*p == '+' || *p == '-')) p++; if (p >= e || (unsigned)(*p - '0') > 9U) return wg_cj_fail(d, \"invalid exponent\"); while (p < e && (unsigned)(*p - '0') <= 9U) p++; } *pp = p; if (is_i && dig <= 18) return (int32_t)wg_cj_pn(d, 19ULL, neg ? -acc : acc); return (int32_t)wg_cj_pn(d, 3ULL | ((uint64_t)(p - s) << 8), (int64_t)(s - (const unsigned char *)d->src)); }\n"
+            out = out + "static int32_t wg_cj_val(WgCJDoc *d, const unsigned char **pp, const unsigned char *e, int depth) { if (depth > 256) return wg_cj_fail(d, \"max nesting depth\"); const unsigned char *p = wg_cj_ws(*pp, e); if (p >= e) return wg_cj_fail(d, \"unexpected end\"); unsigned char c = *p; if (c == '{') { uint32_t oid = wg_cj_pn(d, 6ULL, 0); p = wg_cj_ws(p + 1, e); if (p < e && *p == '}') { *pp = p + 1; return (int32_t)oid; } uint32_t es0 = d->n_ent, sb = d->n_se; int nested = 0; for (;;) { if (*p != '\"') p = wg_cj_ws(p, e); uint64_t ko = 0; uint32_t kl = 0; int ke = 0; p = wg_cj_str(d, p, e, &ko, &kl, &ke); if (!p) return -1; if (*p != ':') p = wg_cj_ws(p, e); if (p >= e || *p != ':') return wg_cj_fail(d, \"expected ':'\"); p++; if (*p == ' ' || *p == '\\t' || *p == '\\n' || *p == '\\r') p = wg_cj_ws(p, e); int32_t vid; unsigned char vc = p < e ? *p : 0; if ((unsigned)(vc - '0') <= 9U || vc == '-') vid = wg_cj_num(d, &p, e); else if (vc == '\"') { uint64_t so = 0; uint32_t sl = 0; int se = 0; p = wg_cj_str(d, p, e, &so, &sl, &se); if (!p) return -1; vid = (int32_t)wg_cj_pn(d, 4ULL | ((uint64_t)se << 4) | ((uint64_t)sl << 8), (int64_t)so); } else if (vc == 't' && p + 4 <= e && memcmp(p, \"true\", 4) == 0) { p += 4; vid = (int32_t)wg_cj_pn(d, 2ULL, 1); } else if (vc == 'f' && p + 5 <= e && memcmp(p, \"false\", 5) == 0) { p += 5; vid = (int32_t)wg_cj_pn(d, 2ULL, 0); } else if (vc == 'n' && p + 4 <= e && memcmp(p, \"null\", 4) == 0) { p += 4; vid = (int32_t)wg_cj_pn(d, 1ULL, 0); } else { if (!nested && d->n_ent > es0) { uint32_t cur_cnt = d->n_ent - es0; for (uint32_t q = 0; q < cur_cnt; q++) wg_cj_push_se(d, d->entries[es0 + q]); d->n_ent = es0; } nested = 1; vid = wg_cj_val(d, &p, e, depth + 1); } if (vid < 0) return -1; WgCJE en; en.koff = ko | ((uint64_t)ke << 63); en.klen = kl; en.vnode = (uint32_t)vid; if (!nested) { wg_cj_grow_ent(d, 1); d->entries[d->n_ent++] = en; } else { wg_cj_push_se(d, en); } if (p < e && *p != ',' && *p != '}') p = wg_cj_ws(p, e); if (p >= e) return wg_cj_fail(d, \"unterminated object\"); if (*p == '}') { *pp = p + 1; if (!nested) { uint32_t cnt = d->n_ent - es0; d->nodes[oid].meta = 6ULL | ((uint64_t)cnt << 8); d->nodes[oid].val = (int64_t)es0; } else { uint32_t cnt = d->n_se - sb; wg_cj_grow_ent(d, cnt); uint32_t es = d->n_ent; memcpy(d->entries + es, d->stk_e + sb, (size_t)cnt * sizeof(WgCJE)); d->n_ent += cnt; d->n_se = sb; d->nodes[oid].meta = 6ULL | ((uint64_t)cnt << 8); d->nodes[oid].val = (int64_t)es; } return (int32_t)oid; } if (*p != ',') return wg_cj_fail(d, \"expected ',' or '}'\"); p++; } } if (c == '[') { uint32_t aid = wg_cj_pn(d, 5ULL, 0); p = wg_cj_ws(p + 1, e); if (p < e && *p == ']') { *pp = p + 1; return (int32_t)aid; } uint32_t sb = d->n_sk; for (;;) { int32_t eid = wg_cj_val(d, &p, e, depth + 1); if (eid < 0) return -1; wg_cj_push_sk(d, (uint32_t)eid); if (p < e && *p != ',' && *p != ']') p = wg_cj_ws(p, e); if (p >= e) return wg_cj_fail(d, \"unterminated array\"); if (*p == ']') { *pp = p + 1; uint32_t cnt = d->n_sk - sb; wg_cj_grow_kids(d, cnt); uint32_t ks = d->n_kids; memcpy(d->kids + ks, d->stk_k + sb, (size_t)cnt * sizeof(uint32_t)); d->n_kids += cnt; d->n_sk = sb; d->nodes[aid].meta = 5ULL | ((uint64_t)cnt << 8); d->nodes[aid].val = (int64_t)ks; return (int32_t)aid; } if (*p != ',') return wg_cj_fail(d, \"expected ',' or ']'\"); p++; } } if (c == '\"') { uint64_t so = 0; uint32_t sl = 0; int se = 0; p = wg_cj_str(d, p, e, &so, &sl, &se); if (!p) return -1; *pp = p; return (int32_t)wg_cj_pn(d, 4ULL | ((uint64_t)se << 4) | ((uint64_t)sl << 8), (int64_t)so); } if ((unsigned)(c - '0') <= 9U || c == '-') return wg_cj_num(d, pp, e); if (c == 't' && p + 4 <= e && memcmp(p, \"true\", 4) == 0) { *pp = p + 4; return (int32_t)wg_cj_pn(d, 2ULL, 1); } if (c == 'f' && p + 5 <= e && memcmp(p, \"false\", 5) == 0) { *pp = p + 5; return (int32_t)wg_cj_pn(d, 2ULL, 0); } if (c == 'n' && p + 4 <= e && memcmp(p, \"null\", 4) == 0) { *pp = p + 4; return (int32_t)wg_cj_pn(d, 1ULL, 0); } return wg_cj_fail(d, \"unexpected token\"); }\n"
+            out = out + "static long long wg_cjparse_n(const char *s, size_t sz) { WgCJDoc *d = (WgCJDoc *)calloc(1, sizeof(WgCJDoc)); d->src = s ? s : \"\"; d->src_len = sz; d->ok = 1; d->root = -1; uint32_t cn = (uint32_t)(sz / 8 + 32), ck = (uint32_t)(sz / 32 + 32), ce = (uint32_t)(sz / 10 + 32); char *slab = (char *)malloc((size_t)cn * sizeof(WgCJN) + (size_t)ck * sizeof(uint32_t) + (size_t)ce * sizeof(WgCJE) + 1024); d->nodes = (WgCJN *)slab; d->c_nodes = cn; slab += (size_t)cn * sizeof(WgCJN); d->entries = (WgCJE *)slab; d->c_ent = ce; slab += (size_t)ce * sizeof(WgCJE); d->kids = (uint32_t *)slab; d->c_kids = ck; const unsigned char *p = (const unsigned char *)d->src, *e = p + sz; d->root = wg_cj_val(d, &p, e, 0); if (d->root >= 0 && d->ok) { p = wg_cj_ws(p, e); if (p != e) wg_cj_fail(d, \"trailing data\"); } return (long long)(uintptr_t)d; }\n"
+            out = out + "static long long wg_fn___rt_jparse(long long s) { const char *p = s ? (const char *)s : \"\"; return wg_cjparse_n(p, strlen(p)); }\n"
+            out = out + "static long long wg_fn___rt_jparse_file(long long path) { if (!path) return wg_cjparse_n(\"\", 0); int fd = open((const char *)path, O_RDONLY); if (fd < 0) return wg_cjparse_n(\"\", 0); struct stat st; if (fstat(fd, &st) != 0 || st.st_size < 0) { close(fd); return wg_cjparse_n(\"\", 0); } size_t sz = (size_t)st.st_size; char *buf = (char *)malloc(sz + 1); size_t got = 0; while (got < sz) { ssize_t r = read(fd, buf + got, sz - got); if (r <= 0) break; got += (size_t)r; } close(fd); buf[got] = '\\0'; return wg_cjparse_n(buf, got); }\n"
+            out = out + "static long long wg_fn___rt_jok(long long dh) { return (dh && ((WgCJDoc *)(uintptr_t)dh)->ok) ? 1LL : 0LL; }\n"
+            out = out + "static long long wg_fn___rt_jerr(long long dh) { if (!dh) return (long long)\"null doc\"; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; return (long long)(d->err[0] ? d->err : \"\"); }\n"
+            out = out + "static long long wg_fn___rt_jroot(long long dh) { return dh ? (long long)((WgCJDoc *)(uintptr_t)dh)->root : -1LL; }\n"
+            out = out + "static long long wg_fn___rt_jkind(long long dh, long long id) { if (!dh || id < 0) return 0LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; return ((uint32_t)id < d->n_nodes) ? (long long)(d->nodes[id].meta & 15ULL) : 0LL; }\n"
+            out = out + "static long long wg_fn___rt_jlen(long long dh, long long id) { if (!dh || id < 0) return 0LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)id >= d->n_nodes) return 0LL; uint64_t m = d->nodes[id].meta, k = m & 15ULL; return (k == 5 || k == 6) ? (long long)(m >> 8) : 0LL; }\n"
+            out = out + "static long long wg_fn___rt_jat(long long dh, long long aid, long long idx) { if (!dh || aid < 0 || idx < 0) return -1LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)aid >= d->n_nodes) return -1LL; WgCJN *n = &d->nodes[aid]; if ((n->meta & 15ULL) != 5ULL || (uint64_t)idx >= (n->meta >> 8)) return -1LL; return (long long)d->kids[(uint32_t)n->val + (uint32_t)idx]; }\n"
+            out = out + "static long long wg_cjget_n(long long dh, long long oid, const char *kp_in, size_t kl) { if (!dh || oid < 0) return -1LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)oid >= d->n_nodes) return -1LL; WgCJN *n = &d->nodes[oid]; if ((n->meta & 15ULL) != 6ULL) return -1LL; uint32_t st = (uint32_t)n->val, cnt = (uint32_t)(n->meta >> 8); for (int32_t i = (int32_t)cnt - 1; i >= 0; i--) { WgCJE *en = &d->entries[st + (uint32_t)i]; if (en->klen == (uint32_t)kl) { const char *kp = (en->koff >> 63) ? (d->dec + (en->koff & 0x7FFFFFFFFFFFFFFFULL)) : (d->src + en->koff); if (memcmp(kp, kp_in, en->klen) == 0) return (long long)en->vnode; } } return -1LL; }\n"
+            out = out + "static long long wg_fn___rt_jget(long long dh, long long oid, long long key) { if (!key) return -1LL; const char *k = (const char *)key; return wg_cjget_n(dh, oid, k, strlen(k)); }\n"
+            out = out + "static long long wg_fn___rt_jkey(long long dh, long long oid, long long idx) { if (!dh || oid < 0 || idx < 0) return (long long)\"\"; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)oid >= d->n_nodes) return (long long)\"\"; WgCJN *n = &d->nodes[oid]; if ((n->meta & 15ULL) != 6ULL || (uint64_t)idx >= (n->meta >> 8)) return (long long)\"\"; WgCJE *en = &d->entries[(uint32_t)n->val + (uint32_t)idx]; const char *kp = (en->koff >> 63) ? (d->dec + (en->koff & 0x7FFFFFFFFFFFFFFFULL)) : (d->src + en->koff); char *o = (char *)malloc((size_t)en->klen + 1); memcpy(o, kp, en->klen); o[en->klen] = '\\0'; return (long long)o; }\n"
+            out = out + "static long long wg_fn___rt_ji64(long long dh, long long id) { if (!dh || id < 0) return 0LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)id >= d->n_nodes) return 0LL; WgCJN *n = &d->nodes[id]; if ((n->meta & 15ULL) != 3ULL) return 0LL; if (((n->meta >> 4) & 15ULL) == 1ULL) return (long long)n->val; uint32_t l = (uint32_t)(n->meta >> 8); char tmp[64]; if (l >= 64) l = 63; memcpy(tmp, d->src + n->val, l); tmp[l] = 0; return (long long)strtoll(tmp, NULL, 10); }\n"
+            out = out + "static long long wg_fn___rt_jbool(long long dh, long long id) { if (!dh || id < 0) return 0LL; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)id >= d->n_nodes) return 0LL; WgCJN *n = &d->nodes[id]; return ((n->meta & 15ULL) == 2ULL && n->val != 0) ? 1LL : 0LL; }\n"
+            out = out + "static long long wg_fn___rt_jstr(long long dh, long long id) { if (!dh || id < 0) return (long long)\"\"; WgCJDoc *d = (WgCJDoc *)(uintptr_t)dh; if ((uint32_t)id >= d->n_nodes) return (long long)\"\"; WgCJN *n = &d->nodes[id]; uint64_t k = n->meta & 15ULL; if (k == 4ULL) { uint32_t l = (uint32_t)(n->meta >> 8); const char *p = ((n->meta >> 4) & 1ULL) ? (d->dec + n->val) : (d->src + n->val); char *o = (char *)malloc((size_t)l + 1); memcpy(o, p, l); o[l] = '\\0'; return (long long)o; } if (k == 3ULL) { if (((n->meta >> 4) & 15ULL) == 1ULL) { char *o = (char *)malloc(32); snprintf(o, 32, \"%lld\", (long long)n->val); return (long long)o; } uint32_t l = (uint32_t)(n->meta >> 8); char *o = (char *)malloc((size_t)l + 1); memcpy(o, d->src + n->val, l); o[l] = '\\0'; return (long long)o; } return (long long)\"\"; }\n"
+            out = out + "static long long wg_fn___rt_jpath(long long dh, long long path_l) { if (!dh) return -1LL; long long cur = wg_fn___rt_jroot(dh); if (cur < 0 || !path_l) return cur; const char *p = (const char *)path_l; size_t pl = strlen(p); if (pl == 0) return cur; const char *e = p + pl; while (p < e && cur >= 0) { const char *dot = (const char *)memchr(p, '.', (size_t)(e - p)); const char *end = dot ? dot : e; size_t kl = (size_t)(end - p); long long k = wg_fn___rt_jkind(dh, cur); if (k == 6) { cur = wg_cjget_n(dh, cur, p, kl); } else if (k == 5 && kl > 0) { long long idx = 0; for (size_t i = 0; i < kl; i++) { unsigned char c = (unsigned char)p[i]; if (c < '0' || c > '9') return -1LL; idx = idx * 10 + (c - '0'); } cur = wg_fn___rt_jat(dh, cur, idx); } else return -1LL; p = dot ? (dot + 1) : e; } return cur; }\n"
+        }
+        out = out + "\n"
+    }
+    let sc = map_get_i64(ir, "str_cnt")
+    if sc > 0 {
+        out = out + "static const char *wg_strs[] = {\n"
+        var si: i64 = 0
+        while si < sc {
+            out = out + "    \"" + c_escape_str(map_get_str(ir, "str_" + i64_to_str(si))) + "\",\n"
+            si = si + 1
+        }
+        out = out + "};\n\n"
+    }
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let name = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        var sig = "static long long wg_fn_" + name + "("
+        var pi: i64 = 0
+        while pi < np {
+            if pi > 0 { sig = sig + ", " }
+            sig = sig + "long long t" + i64_to_str(pi)
+            pi = pi + 1
+        }
+        out = out + sig + ");\n"
+        fi = fi + 1
+    }
+    out = out + "\n"
+    fi = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let name = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        let nregs = map_get_i64(f, "nregs")
+        var sig = "static long long wg_fn_" + name + "("
+        var pi: i64 = 0
+        while pi < np {
+            if pi > 0 { sig = sig + ", " }
+            sig = sig + "long long t" + i64_to_str(pi)
+            pi = pi + 1
+        }
+        out = out + sig + ") {\n"
+        var ri = np
+        while ri < nregs {
+            out = out + "    long long t" + i64_to_str(ri) + " = 0;\n"
+            ri = ri + 1
+        }
+        let icnt = map_get_i64(f, "icnt")
+        var k: i64 = 0
+        while k < icnt {
+            let op = f_op(f, k)
+            let d = f_d(f, k)
+            let a = f_a(f, k)
+            let b = f_b(f, k)
+            let ds = "t" + i64_to_str(d)
+            let as_ = "t" + i64_to_str(a)
+            let bs = "t" + i64_to_str(b)
+            if op == "LABEL" { out = out + "L" + i64_to_str(d) + ":;\n" }
+            else if op == "CONST_I64" { out = out + "    " + ds + " = " + c_i64_lit(a) + ";\n" }
+            else if op == "CONST_STR" {
+                if use_c_rt == 1 { out = out + "    " + ds + " = (long long)wg_strs[" + i64_to_str(a) + "];\n" }
+                else { out = out + "    " + ds + " = " + i64_to_str(a) + "LL;\n" }
+            }
+            else if op == "STR_LEN" { out = out + "    " + ds + " = (long long)strlen((const char *)" + as_ + ");\n" }
+            else if op == "STR_EQ" { out = out + "    " + ds + " = (strcmp((const char *)" + as_ + ", (const char *)" + bs + ") == 0);\n" }
+            else if op == "STR_CAT" { out = out + "    " + ds + " = wg_s_cat(" + as_ + ", " + bs + ");\n" }
+            else if op == "STR_CONTAINS" { out = out + "    " + ds + " = (strstr((const char *)" + as_ + ", (const char *)" + bs + ") != NULL);\n" }
+            else if op == "COPY" { out = out + "    " + ds + " = " + as_ + ";\n" }
+            else if op == "NEG" { out = out + "    " + ds + " = -" + as_ + ";\n" }
+            else if op == "NOT" { out = out + "    " + ds + " = !" + as_ + ";\n" }
+            else if op == "BNOT" { out = out + "    " + ds + " = ~" + as_ + ";\n" }
+            else if op == "ADD" { out = out + "    " + ds + " = " + as_ + " + " + bs + ";\n" }
+            else if op == "SUB" { out = out + "    " + ds + " = " + as_ + " - " + bs + ";\n" }
+            else if op == "MUL" { out = out + "    " + ds + " = " + as_ + " * " + bs + ";\n" }
+            else if op == "DIV" { out = out + "    " + ds + " = " + as_ + " / " + bs + ";\n" }
+            else if op == "MOD" { out = out + "    " + ds + " = " + as_ + " % " + bs + ";\n" }
+            else if op == "BAND" { out = out + "    " + ds + " = " + as_ + " & " + bs + ";\n" }
+            else if op == "BOR" { out = out + "    " + ds + " = " + as_ + " | " + bs + ";\n" }
+            else if op == "BXOR" { out = out + "    " + ds + " = " + as_ + " ^ " + bs + ";\n" }
+            else if op == "SHL" { out = out + "    " + ds + " = " + as_ + " << " + bs + ";\n" }
+            else if op == "SHR" { out = out + "    " + ds + " = " + as_ + " >> " + bs + ";\n" }
+            else if op == "CMP_EQ" { out = out + "    " + ds + " = (" + as_ + " == " + bs + ");\n" }
+            else if op == "CMP_NE" { out = out + "    " + ds + " = (" + as_ + " != " + bs + ");\n" }
+            else if op == "CMP_LT" { out = out + "    " + ds + " = (" + as_ + " < " + bs + ");\n" }
+            else if op == "CMP_LE" { out = out + "    " + ds + " = (" + as_ + " <= " + bs + ");\n" }
+            else if op == "CMP_GT" { out = out + "    " + ds + " = (" + as_ + " > " + bs + ");\n" }
+            else if op == "CMP_GE" { out = out + "    " + ds + " = (" + as_ + " >= " + bs + ");\n" }
+            else if op == "FADD" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") + wg_i2d(" + bs + "));\n" }
+            else if op == "FSUB" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") - wg_i2d(" + bs + "));\n" }
+            else if op == "FMUL" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") * wg_i2d(" + bs + "));\n" }
+            else if op == "FDIV" { out = out + "    " + ds + " = wg_d2i(wg_i2d(" + as_ + ") / wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_EQ" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") == wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_NE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") != wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_LT" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") < wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_LE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") <= wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_GT" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") > wg_i2d(" + bs + "));\n" }
+            else if op == "FCMP_GE" { out = out + "    " + ds + " = (wg_i2d(" + as_ + ") >= wg_i2d(" + bs + "));\n" }
+            else if op == "JMP" { out = out + "    goto L" + i64_to_str(d) + ";\n" }
+            else if op == "JMP_Z" { out = out + "    if (!" + as_ + ") goto L" + i64_to_str(b) + ";\n" }
+            else if op == "PRINT_I64" { out = out + "    printf(\"%lld\\n\", " + as_ + ");\n" }
+            else if op == "PRINT_STR" {
+                if use_c_rt == 1 {
+                    if b == 2 { out = out + "    fprintf(stderr, \"%s\\n\", (const char *)" + as_ + ");\n" }
+                    else { out = out + "    puts((const char *)" + as_ + ");\n" }
+                } else {
+                    if b == 2 { out = out + "    fprintf(stderr, \"%s\\n\", wg_strs[" + as_ + "]);\n" }
+                    else { out = out + "    puts(wg_strs[" + as_ + "]);\n" }
+                }
+            }
+            else if op == "EXIT" { out = out + "    exit((int)" + as_ + ");\n" }
+            else if op == "RET" { out = out + "    return " + ds + ";\n" }
+            else if op == "FN_ADDR" {
+                out = out + "    " + ds + " = (long long)&wg_fn_" + f_s(f, k) + ";\n"
+            }
+            else if op == "CALL_IND" {
+                let argc_ci = f_ac(f, k)
+                var fp_ty = "long long (*)("
+                var tj: i64 = 0
+                while tj < argc_ci {
+                    if tj > 0 { fp_ty = fp_ty + ", " }
+                    fp_ty = fp_ty + "long long"
+                    tj = tj + 1
+                }
+                if argc_ci == 0 { fp_ty = fp_ty + "void" }
+                fp_ty = fp_ty + ")"
+                var call_ci = "    " + ds + " = ((" + fp_ty + ")(" + as_ + "))("
+                var j_ci: i64 = 0
+                while j_ci < argc_ci {
+                    if j_ci > 0 { call_ci = call_ci + ", " }
+                    call_ci = call_ci + "t" + i64_to_str(f_arg(f, k, j_ci))
+                    j_ci = j_ci + 1
+                }
+                out = out + call_ci + ");\n"
+            }
+            else if op == "CALL" {
+                let callee = f_s(f, k)
+                let argc = f_ac(f, k)
+                var call_s = "    " + ds + " = wg_fn_" + callee + "("
+                var j: i64 = 0
+                while j < argc {
+                    if j > 0 { call_s = call_s + ", " }
+                    call_s = call_s + "t" + i64_to_str(f_arg(f, k, j))
+                    j = j + 1
+                }
+                out = out + call_s + ");\n"
+            }
+            k = k + 1
+        }
+        out = out + "}\n\n"
+        fi = fi + 1
+    }
+    out = out + "int main(int argc, char **argv) { wg_argc = argc; wg_argv = argv; return (int)wg_fn_main(); }\n"
+    if !fs_write(out_path, out) {
+        fail_msg("failed to write " + out_path)
+    }
+    print("Emitted C99 from Wang IR: " + out_path + " (" + i64_to_str(str_len(out)) + "B)")
+}

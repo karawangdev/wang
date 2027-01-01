@@ -1,0 +1,148 @@
+// compiler/bytes.wg — Binary LE/LEB128 encoders, alignment, and fatal error helper.
+
+// ── Byte & LEB128 encoding helpers ───────────────────────────────────────────
+
+fn emit_u16_le(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    push(out, v % 256)
+    push(out, (v / 256) % 256)
+    return out
+}
+
+fn emit_u32_le(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    var x = v
+    if x < 0 { x = 0 }
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    x = x / 256
+    push(out, x % 256)
+    return out
+}
+
+fn emit_u64_le(buf: [i64], lo: i64, hi: i64) -> [i64] {
+    var out = emit_u32_le(buf, lo)
+    out = emit_u32_le(out, hi)
+    return out
+}
+
+fn emit_zeros(buf: [i64], count: i64) -> [i64] {
+    var out = buf
+    var i: i64 = 0
+    while i < count {
+        push(out, 0)
+        i = i + 1
+    }
+    return out
+}
+
+fn emit_ascii(buf: [i64], s: str) -> [i64] {
+    var out = buf
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        push(out, str_byte(s, i))
+        i = i + 1
+    }
+    return out
+}
+
+fn emit_ascii_pad(buf: [i64], s: str, width: i64) -> [i64] {
+    var out = buf
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < width {
+        if i < n {
+            push(out, str_byte(s, i))
+        } else {
+            push(out, 0)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn emit_uleb(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    var x = v
+    var done = 0
+    while done == 0 {
+        let b = x % 128
+        x = x / 128
+        if x == 0 {
+            push(out, b)
+            done = 1
+        } else {
+            push(out, b + 128)
+        }
+    }
+    return out
+}
+
+fn emit_sleb(buf: [i64], v: i64) -> [i64] {
+    var out = buf
+    if v >= 0 {
+        var x = v
+        var done = 0
+        while done == 0 {
+            let b = x % 128
+            x = x / 128
+            if x == 0 && b < 64 {
+                push(out, b)
+                done = 1
+            } else {
+                push(out, b + 128)
+            }
+        }
+        return out
+    }
+    if v == -9223372036854775807 - 1 {
+        var k: i64 = 0
+        while k < 9 {
+            push(out, 128)
+            k = k + 1
+        }
+        push(out, 127)
+        return out
+    }
+    var m = (-v) - 1
+    var done = 0
+    while done == 0 {
+        let mb = m % 128
+        let b = 127 - mb
+        m = m / 128
+        if m == 0 && b >= 64 {
+            push(out, b)
+            done = 1
+        } else {
+            push(out, b + 128)
+        }
+    }
+    return out
+}
+
+fn emit_bytes_append(dst: [i64], src: [i64]) -> [i64] {
+    var out = dst
+    for b in src {
+        push(out, b)
+    }
+    return out
+}
+
+fn align_up(v: i64, a: i64) -> i64 {
+    let r = v % a
+    if r == 0 { return v }
+    return v + (a - r)
+}
+
+fn fail_msg(msg: str) -> void {
+    eprint("wang_ir: " + msg)
+    os_exit(1)
+}
+
+// ── Lexer ────────────────────────────────────────────────────────────────────
+// Token kinds:
+//   0 = EOF, 1 = INT, 2 = STR, 3 = IDENT, 4 = PUNCT/OP

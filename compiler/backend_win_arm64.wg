@@ -1,0 +1,2673 @@
+// compiler/backend_win_arm64.wg — Windows ARM64 PE32+ (.exe) backend.
+
+
+// ── Backend: Windows ARM64 PE32+ (.exe) stub from Linear IR ─────────────────
+// Emits a valid PE32+ ARM64 (machine 0xAA64) importing kernel32.dll
+// (ExitProcess, GetStdHandle, WriteFile). Supports @main PRINT_STR of string
+// constants + RET of i64 constants (constant-folded via Linear IR optimizer).
+fn pe_align_up(v: i64, a: i64) -> i64 {
+    let r = v % a
+    if r == 0 { return v }
+    return v + (a - r)
+}
+
+fn wa64_emit_i64(code_in: [i64], rd: i64, v: i64) -> [i64] {
+    var code = code_in
+    let c0 = v & 65535
+    let c1 = (v >> 16) & 65535
+    let c2 = (v >> 32) & 65535
+    let c3 = (v >> 48) & 65535
+    push(code, arm_movz_hw(rd, c0, 0))
+    if c1 != 0 { push(code, arm_movk_hw(rd, c1, 1)) }
+    if c2 != 0 { push(code, arm_movk_hw(rd, c2, 2)) }
+    if c3 != 0 { push(code, arm_movk_hw(rd, c3, 3)) }
+    return code
+}
+
+fn wa64_emit_sub_sp(code_in: [i64], bytes: i64) -> [i64] {
+    var code = code_in
+    var rem = bytes
+    while rem > 4080 {
+        push(code, arm_sub_sp(4080))
+        rem = rem - 4080
+    }
+    if rem > 0 { push(code, arm_sub_sp(rem)) }
+    return code
+}
+
+fn wa64_emit_add_sp(code_in: [i64], bytes: i64) -> [i64] {
+    var code = code_in
+    var rem = bytes
+    while rem > 4080 {
+        push(code, arm_add_sp(4080))
+        rem = rem - 4080
+    }
+    if rem > 0 { push(code, arm_add_sp(rem)) }
+    return code
+}
+
+fn emit_windows_arm64_pe(ir: i64, out_path: str) -> void {
+    if !map_has(ir, "fidx_main") {
+        fail_msg("windows-arm64 backend: missing fn main()")
+    }
+    let use_str_rt = map_get_or(ir, "needs_str_rt", 0)
+    if map_get_or(ir, "needs_rt", 0) == 1 {
+        let fc_chk = map_get_i64(ir, "fn_cnt")
+        var cf_i: i64 = 0
+        while cf_i < fc_chk {
+            let cf = map_get_i64(ir, "fn_" + i64_to_str(cf_i))
+            let cic = map_get_i64(cf, "icnt")
+            var ck: i64 = 0
+            while ck < cic {
+                if f_op(cf, ck) == "CALL" {
+                    let cn = f_s(cf, ck)
+                    if str_starts_with(cn, "__rt_") && cn != "__rt_strlen" && cn != "__rt_streq" && cn != "__rt_strcat" && cn != "__rt_str_contains" && cn != "__rt_strbyte" && cn != "__rt_chr" && cn != "__rt_i64_to_str" && cn != "__rt_strslice" && cn != "__rt_str_slice_len" && cn != "__rt_vec_new" && cn != "__rt_vec_clone" && cn != "__rt_vec_len" && cn != "__rt_vec_get" && cn != "__rt_vec_set" && cn != "__rt_vec_push" && cn != "__rt_vec_pop" && cn != "__rt_args_count" && cn != "__rt_arg" && cn != "__rt_fs_exists" && cn != "__rt_fs_remove" && cn != "__rt_fs_write" && cn != "__rt_fs_size" && cn != "__rt_fs_read" && cn != "__rt_fs_append" && cn != "__rt_fs_count_lines" && cn != "__rt_time_ms" && cn != "__rt_read_all_stdin" && cn != "__rt_env_get" && cn != "__rt_fs_cat" && cn != "__rt_proc_run" && cn != "__rt_proc_last_code" && cn != "__rt_net_tcp_connect" && cn != "__rt_net_tcp_listen" && cn != "__rt_net_tcp_accept" && cn != "__rt_net_tcp_set_timeout" && cn != "__rt_net_poll_fd" && cn != "__rt_net_udp_query_hex" && cn != "__rt_net_tcp_send" && cn != "__rt_net_tcp_recv" && cn != "__rt_net_tcp_close" && cn != "__rt_arena_mark" && cn != "__rt_arena_reset" && cn != "__rt_arena_used" {
+                        fail_msg("windows-arm64 backend: builtin '" + cn + "' is not yet ported; use macos-arm64, --jit, or --target=c")
+                    }
+                }
+                ck = ck + 1
+            }
+            cf_i = cf_i + 1
+        }
+    }
+    var use_rt: i64 = 0
+    if use_str_rt == 1 || map_get_or(ir, "needs_rt", 0) == 1 { use_rt = 1 }
+    var code: [i64] = []
+    var fxp: [i64] = []        // BL instruction indices
+    var fxt: [str] = []        // target function names
+    var iat_pc: [i64] = []     // ADRP instruction indices for IAT
+    var iat_off: [i64] = []    // offset inside .idata (216=ExitProcess..376=GetExitCodeProcess, 1016=wg_last_rc)
+    var rc_pc: [i64] = []
+    var fa_pc: [i64] = []      // ADRP instruction indices for FN_ADDR
+    var fa_tgt: [str] = []     // target function names for FN_ADDR
+    var fa_rd: [i64] = []      // dest reg (x9)
+    var str_adr_pc: i64 = -1
+    let fn_pc = map_new()
+
+    // _start: bl main; adrp x16, .idata; ldr x16, [x16, #96]; br x16 (ExitProcess(x0))
+    push(fxp, len(code)); push(fxt, "main"); push(code, arm_bl(0))
+    push(iat_pc, len(code)); push(iat_off, 216); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3592356352) // br x16
+
+    // __win_a64_write(x0 = ptr, x1 = len) — never touches x18 (Windows TEB)
+    map_set_i64(fn_pc, "__win_a64_write", len(code))
+    push(code, arm_stp_fp_lr_pre())
+    push(code, arm_mov_fp_sp())
+    push(code, arm_sub_sp(32))
+    push(code, arm_str_slot(0, 31, 0))
+    push(code, arm_str_slot(1, 31, 1))
+    push(code, 310378816) // mov w0, #-11 (STD_OUTPUT_HANDLE)
+    push(iat_pc, len(code)); push(iat_off, 224); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3594453504) // blr x16 (GetStdHandle)
+    push(code, arm_ldr_slot(1, 31, 0))
+    push(code, arm_ldr_slot(2, 31, 1))
+    push(code, arm_add_imm(3, 31, 16))
+    push(code, arm_movz(4, 0))
+    push(iat_pc, len(code)); push(iat_off, 232); push(code, 2415919120); push(code, 4181721104)
+    push(code, 3594453504) // blr x16 (WriteFile)
+    push(code, arm_add_sp(32))
+    push(code, arm_ldp_fp_lr_post())
+    push(code, arm_ret())
+
+    // __win_a64_print_i64(x0 = val)
+    map_set_i64(fn_pc, "__win_a64_print_i64", len(code))
+    push(code, arm_stp_fp_lr_pre())
+    push(code, arm_mov_fp_sp())
+    push(code, arm_sub_sp(64))
+    push(code, arm_add_imm(10, 31, 63))
+    push(code, arm_movz(11, 10))
+    push(code, 956301312 + 10 * 32 + 11) // strb w11, [x10, #0] ('\n')
+    push(code, arm_mov_reg(9, 0))
+    push(code, arm_movz(13, 0))
+    push(code, arm_cmp_imm(9, 0))
+    push(code, arm_b_cond(10, 3)) // b.ge +3
+    push(code, arm_movz(13, 1))
+    push(code, arm_sub_reg(9, 31, 9))
+    push(code, arm_movz(14, 10))
+    let p_loop = len(code)
+    push(code, arm_udiv(11, 9, 14))
+    push(code, arm_msub(12, 11, 14, 9))
+    push(code, arm_add_imm(12, 12, 48))
+    push(code, arm_sub_imm(10, 10, 1))
+    push(code, 956301312 + 10 * 32 + 12) // strb w12, [x10, #0]
+    push(code, arm_mov_reg(9, 11))
+    push(code, arm_cbnz(9, p_loop - len(code)))
+    let p_cbz_neg = len(code)
+    push(code, arm_cbz(13, 0))
+    push(code, arm_sub_imm(10, 10, 1))
+    push(code, arm_movz(12, 45))
+    push(code, 956301312 + 10 * 32 + 12) // strb w12, [x10, #0]
+    code[p_cbz_neg] = arm_cbz(13, len(code) - p_cbz_neg)
+    push(code, arm_add_imm(11, 31, 64))
+    push(code, arm_sub_reg(1, 11, 10))
+    push(code, arm_mov_reg(0, 10))
+    push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+    push(code, arm_add_sp(64))
+    push(code, arm_ldp_fp_lr_post())
+    push(code, arm_ret())
+
+    // Windows ARM64 dynamic heap + string runtime (GetProcessHeap + HeapAlloc, x18 untouched)
+    if use_rt == 1 {
+        // __win_a64_alloc(x0 = size) -> x0
+        map_set_i64(fn_pc, "__win_a64_alloc", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 240); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (GetProcessHeap)
+        push(code, arm_movz(1, 8)) // HEAP_ZERO_MEMORY
+        push(code, arm_ldr_slot(2, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 248); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (HeapAlloc)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_strlen(x0 = s) -> x0
+        map_set_i64(fn_pc, "__rt_strlen", len(code))
+        push(code, arm_mov_reg(9, 0))
+        let wsl_loop = len(code)
+        push(code, 960495616 + 9 * 32 + 10) // ldrb w10, [x9]
+        let wsl_end = len(code)
+        push(code, arm_cbz(10, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wsl_loop - len(code)))
+        code[wsl_end] = arm_cbz(10, len(code) - wsl_end)
+        push(code, arm_sub_reg(0, 9, 0))
+        push(code, arm_ret())
+
+        // __rt_streq(x0 = a, x1 = b) -> x0 (0/1)
+        map_set_i64(fn_pc, "__rt_streq", len(code))
+        let wse_loop = len(code)
+        push(code, 960495616 + 0 * 32 + 9)  // ldrb w9, [x0]
+        push(code, 960495616 + 1 * 32 + 10) // ldrb w10, [x1]
+        push(code, arm_cmp_reg(9, 10))
+        let wse_ne = len(code)
+        push(code, arm_b_cond(1, 0)) // b.ne
+        let wse_eq = len(code)
+        push(code, arm_cbz(9, 0))
+        push(code, arm_add_imm(0, 0, 1))
+        push(code, arm_add_imm(1, 1, 1))
+        push(code, arm_b(wse_loop - len(code)))
+        code[wse_eq] = arm_cbz(9, len(code) - wse_eq)
+        push(code, arm_movz(0, 1))
+        push(code, arm_ret())
+        code[wse_ne] = arm_b_cond(1, len(code) - wse_ne)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+
+        // __rt_strcat(x0 = a, x1 = b) -> x0
+        map_set_i64(fn_pc, "__rt_strcat", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(1, 31, 1))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2)) // la
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 2)) // la
+        push(code, arm_add_reg(0, 0, 9))
+        push(code, arm_add_imm(0, 0, 1))   // la + lb + 1
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_mov_reg(12, 0))     // dst cursor
+        push(code, arm_ldr_slot(9, 31, 0)) // a
+        let wca_l1 = len(code)
+        push(code, 960495616 + 9 * 32 + 10)
+        let wca_e1 = len(code)
+        push(code, arm_cbz(10, 0))
+        push(code, 956301312 + 12 * 32 + 10)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wca_l1 - len(code)))
+        code[wca_e1] = arm_cbz(10, len(code) - wca_e1)
+        push(code, arm_ldr_slot(9, 31, 1)) // b
+        let wca_l2 = len(code)
+        push(code, 960495616 + 9 * 32 + 10)
+        push(code, 956301312 + 12 * 32 + 10)
+        let wca_e2 = len(code)
+        push(code, arm_cbz(10, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wca_l2 - len(code)))
+        code[wca_e2] = arm_cbz(10, len(code) - wca_e2)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_str_contains(x0 = hay, x1 = ndl) -> x0 (0/1)
+        map_set_i64(fn_pc, "__rt_str_contains", len(code))
+        push(code, 960495616 + 1 * 32 + 9)
+        let wsc_z = len(code)
+        push(code, arm_cbz(9, 0))
+        let wsc_out = len(code)
+        push(code, 960495616 + 0 * 32 + 9)
+        let wsc_nf = len(code)
+        push(code, arm_cbz(9, 0))
+        push(code, arm_mov_reg(10, 0))
+        push(code, arm_mov_reg(11, 1))
+        let wsc_in = len(code)
+        push(code, 960495616 + 11 * 32 + 12)
+        let wsc_hit = len(code)
+        push(code, arm_cbz(12, 0))
+        push(code, 960495616 + 10 * 32 + 13)
+        push(code, arm_cmp_reg(13, 12))
+        let wsc_nxt = len(code)
+        push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(10, 10, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_b(wsc_in - len(code)))
+        code[wsc_nxt] = arm_b_cond(1, len(code) - wsc_nxt)
+        push(code, arm_add_imm(0, 0, 1))
+        push(code, arm_b(wsc_out - len(code)))
+        let wsc_yes = len(code)
+        code[wsc_z] = arm_cbz(9, wsc_yes - wsc_z)
+        code[wsc_hit] = arm_cbz(12, wsc_yes - wsc_hit)
+        push(code, arm_movz(0, 1))
+        push(code, arm_ret())
+        code[wsc_nf] = arm_cbz(9, len(code) - wsc_nf)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+
+        // __win_a64_print_cstr(x0 = cstr)
+        map_set_i64(fn_pc, "__win_a64_print_cstr", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_mov_reg(1, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+        push(code, arm_movz(9, 10))
+        push(code, 956301312 + 31 * 32 + 9) // strb w9, [sp]
+        push(code, arm_add_imm(0, 31, 0))
+        push(code, arm_movz(1, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_vec_new() -> x0 (24B header {data, len, cap}, initial cap = 8)
+        map_set_i64(fn_pc, "__rt_vec_new", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_movz(0, 24))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 0)) // hdr
+        push(code, arm_movz(0, 64))        // 8 * 8B
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, arm_str_slot(0, 9, 0))  // hdr->data
+        push(code, arm_str_slot(31, 9, 1)) // hdr->len = 0
+        push(code, arm_movz(10, 8))
+        push(code, arm_str_slot(10, 9, 2)) // hdr->cap = 8
+        push(code, arm_mov_reg(0, 9))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_vec_len(x0 = v) -> x0
+        map_set_i64(fn_pc, "__rt_vec_len", len(code))
+        let wvl_z = len(code)
+        push(code, arm_cbz(0, 0))
+        push(code, arm_ldr_slot(0, 0, 1))
+        code[wvl_z] = arm_cbz(0, len(code) - wvl_z)
+        push(code, arm_ret())
+
+        // __rt_vec_get(x0 = v, x1 = idx) -> x0
+        map_set_i64(fn_pc, "__rt_vec_get", len(code))
+        let wvg_z = len(code)
+        push(code, arm_cbz(0, 0))
+        push(code, arm_cmp_imm(1, 0))
+        let wvg_lt = len(code)
+        push(code, arm_b_cond(11, 0)) // b.lt
+        push(code, arm_ldr_slot(9, 0, 1)) // len
+        push(code, arm_cmp_reg(1, 9))
+        let wvg_ge = len(code)
+        push(code, arm_b_cond(10, 0)) // b.ge
+        push(code, arm_ldr_slot(10, 0, 0)) // data
+        push(code, arm_add_lsl_imm(10, 10, 1, 3))
+        push(code, arm_ldr_slot(0, 10, 0))
+        push(code, arm_ret())
+        let wvg_oob = len(code)
+        code[wvg_z] = arm_cbz(0, wvg_oob - wvg_z)
+        code[wvg_lt] = arm_b_cond(11, wvg_oob - wvg_lt)
+        code[wvg_ge] = arm_b_cond(10, wvg_oob - wvg_ge)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+
+        // __rt_vec_set(x0 = v, x1 = idx, x2 = val) -> x0 (0)
+        map_set_i64(fn_pc, "__rt_vec_set", len(code))
+        let wvs_z = len(code)
+        push(code, arm_cbz(0, 0))
+        push(code, arm_cmp_imm(1, 0))
+        let wvs_lt = len(code)
+        push(code, arm_b_cond(11, 0))
+        push(code, arm_ldr_slot(9, 0, 1))
+        push(code, arm_cmp_reg(1, 9))
+        let wvs_ge = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, arm_ldr_slot(10, 0, 0))
+        push(code, arm_add_lsl_imm(10, 10, 1, 3))
+        push(code, arm_str_slot(2, 10, 0))
+        let wvs_done = len(code)
+        code[wvs_z] = arm_cbz(0, wvs_done - wvs_z)
+        code[wvs_lt] = arm_b_cond(11, wvs_done - wvs_lt)
+        code[wvs_ge] = arm_b_cond(10, wvs_done - wvs_ge)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+
+        // __rt_vec_push(x0 = v, x1 = val) -> x0 (0)
+        map_set_i64(fn_pc, "__rt_vec_push", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        let wvp_z = len(code)
+        push(code, arm_cbz(0, 0))
+        push(code, arm_str_slot(0, 31, 0)) // v
+        push(code, arm_str_slot(1, 31, 1)) // val
+        push(code, arm_ldr_slot(9, 0, 1))  // len
+        push(code, arm_ldr_slot(10, 0, 2)) // cap
+        push(code, arm_cmp_reg(9, 10))
+        let wvp_ok = len(code)
+        push(code, arm_b_cond(11, 0))      // b.lt (len < cap)
+        push(code, arm_lsl_imm(10, 10, 1)) // cap * 2
+        push(code, arm_cmp_imm(10, 8))
+        let wvp_cge = len(code)
+        push(code, arm_b_cond(10, 0))      // b.ge
+        push(code, arm_movz(10, 8))
+        code[wvp_cge] = arm_b_cond(10, len(code) - wvp_cge)
+        push(code, arm_str_slot(10, 31, 2)) // new_cap
+        push(code, arm_lsl_imm(0, 10, 3))   // new_cap * 8
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))  // v
+        push(code, arm_ldr_slot(10, 9, 0))  // old_data
+        push(code, arm_ldr_slot(11, 9, 1))  // len
+        push(code, arm_movz(12, 0))         // i = 0
+        let wvp_cl = len(code)
+        push(code, arm_cmp_reg(12, 11))
+        let wvp_cd = len(code)
+        push(code, arm_b_cond(10, 0))       // b.ge done
+        push(code, arm_add_lsl_imm(13, 10, 12, 3))
+        push(code, arm_ldr_slot(14, 13, 0))
+        push(code, arm_add_lsl_imm(13, 0, 12, 3))
+        push(code, arm_str_slot(14, 13, 0))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wvp_cl - len(code)))
+        code[wvp_cd] = arm_b_cond(10, len(code) - wvp_cd)
+        push(code, arm_ldr_slot(10, 31, 2)) // new_cap
+        push(code, arm_str_slot(0, 9, 0))   // v->data = new_data
+        push(code, arm_str_slot(10, 9, 2))  // v->cap = new_cap
+        code[wvp_ok] = arm_b_cond(11, len(code) - wvp_ok)
+        push(code, arm_ldr_slot(9, 31, 0))  // v
+        push(code, arm_ldr_slot(10, 9, 0))  // data
+        push(code, arm_ldr_slot(11, 9, 1))  // len
+        push(code, arm_ldr_slot(12, 31, 1)) // val
+        push(code, arm_add_lsl_imm(10, 10, 11, 3))
+        push(code, arm_str_slot(12, 10, 0))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_str_slot(11, 9, 1))
+        code[wvp_z] = arm_cbz(0, len(code) - wvp_z)
+        push(code, arm_movz(0, 0))
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_vec_pop(x0 = v) -> x0
+        map_set_i64(fn_pc, "__rt_vec_pop", len(code))
+        let wvpo_z = len(code)
+        push(code, arm_cbz(0, 0))
+        push(code, arm_ldr_slot(9, 0, 1))  // len
+        push(code, arm_cmp_imm(9, 0))
+        let wvpo_le = len(code)
+        push(code, arm_b_cond(13, 0))      // b.le empty
+        push(code, arm_sub_imm(9, 9, 1))
+        push(code, arm_str_slot(9, 0, 1))
+        push(code, arm_ldr_slot(10, 0, 0)) // data
+        push(code, arm_add_lsl_imm(10, 10, 9, 3))
+        push(code, arm_ldr_slot(0, 10, 0))
+        push(code, arm_ret())
+        let wvpo_e = len(code)
+        code[wvpo_z] = arm_cbz(0, wvpo_e - wvpo_z)
+        code[wvpo_le] = arm_b_cond(13, wvpo_e - wvpo_le)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+
+        // __rt_vec_clone(x0 = src) -> x0
+        map_set_i64(fn_pc, "__rt_vec_clone", len(code))
+        let wvc_nz = len(code)
+        push(code, arm_cbnz(0, 0))
+        push(fxp, len(code)); push(fxt, "__rt_vec_new"); push(code, arm_b(0))
+        code[wvc_nz] = arm_cbnz(0, len(code) - wvc_nz)
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_str_slot(0, 31, 0)) // src
+        push(code, arm_movz(0, 24))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // dst
+        push(code, arm_ldr_slot(9, 31, 0)) // src
+        push(code, arm_ldr_slot(10, 9, 1)) // len
+        push(code, arm_str_slot(10, 0, 1)) // dst->len = len
+        push(code, arm_ldr_slot(11, 9, 2)) // cap
+        push(code, arm_cmp_imm(11, 8))
+        let wvc_cge = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, arm_movz(11, 8))
+        code[wvc_cge] = arm_b_cond(10, len(code) - wvc_cge)
+        push(code, arm_str_slot(11, 0, 2)) // dst->cap = cap
+        push(code, arm_lsl_imm(0, 11, 3))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 1))  // dst
+        push(code, arm_str_slot(0, 9, 0))   // dst->data = buf
+        push(code, arm_ldr_slot(10, 31, 0)) // src
+        push(code, arm_ldr_slot(11, 10, 0)) // src->data
+        push(code, arm_ldr_slot(12, 10, 1)) // len
+        push(code, arm_movz(13, 0))         // i = 0
+        let wvc_lp = len(code)
+        push(code, arm_cmp_reg(13, 12))
+        let wvc_dn = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, arm_add_lsl_imm(14, 11, 13, 3))
+        push(code, arm_ldr_slot(15, 14, 0))
+        push(code, arm_add_lsl_imm(14, 0, 13, 3))
+        push(code, arm_str_slot(15, 14, 0))
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_b(wvc_lp - len(code)))
+        code[wvc_dn] = arm_b_cond(10, len(code) - wvc_dn)
+        push(code, arm_mov_reg(0, 9))
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_i64_to_str(x0 = val) -> x0 (INT64_MIN-safe, NUL-terminated heap str)
+        map_set_i64(fn_pc, "__rt_i64_to_str", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_movz(0, 32))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))  // val
+        push(code, arm_movz(13, 0))         // neg
+        push(code, arm_cmp_imm(9, 0))
+        let wi_ge = len(code)
+        push(code, arm_b_cond(10, 0))       // b.ge
+        push(code, arm_movz(13, 1))
+        push(code, arm_sub_reg(9, 31, 9))   // unsigned magnitude (wraps INT64_MIN cleanly!)
+        code[wi_ge] = arm_b_cond(10, len(code) - wi_ge)
+        push(code, arm_add_imm(10, 31, 47)) // temp buf end @ sp+47
+        push(code, arm_movz(14, 10))        // divisor 10
+        let wi_lp = len(code)
+        push(code, arm_udiv(11, 9, 14))
+        push(code, arm_msub(12, 11, 14, 9))
+        push(code, arm_add_imm(12, 12, 48))
+        push(code, arm_sub_imm(10, 10, 1))
+        push(code, 956301312 + 10 * 32 + 12) // strb w12, [x10]
+        push(code, arm_mov_reg(9, 11))
+        push(code, arm_cbnz(9, wi_lp - len(code)))
+        let wi_np = len(code)
+        push(code, arm_cbz(13, 0))
+        push(code, arm_sub_imm(10, 10, 1))
+        push(code, arm_movz(12, 45))
+        push(code, 956301312 + 10 * 32 + 12) // '-'
+        code[wi_np] = arm_cbz(13, len(code) - wi_np)
+        push(code, arm_add_imm(11, 31, 47))
+        push(code, arm_mov_reg(12, 0))      // dst cursor
+        let wi_cp = len(code)
+        push(code, arm_cmp_reg(10, 11))
+        let wi_dn = len(code)
+        push(code, arm_b_cond(10, 0))       // b.ge
+        push(code, 960495616 + 10 * 32 + 15)
+        push(code, 956301312 + 12 * 32 + 15)
+        push(code, arm_add_imm(10, 10, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wi_cp - len(code)))
+        code[wi_dn] = arm_b_cond(10, len(code) - wi_dn)
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_strslice(x0 = s, x1 = lo, x2 = hi) -> x0 (clamped, NUL-terminated)
+        map_set_i64(fn_pc, "__rt_strslice", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48))
+        push(code, arm_str_slot(0, 31, 0)) // s
+        push(code, arm_str_slot(1, 31, 1)) // lo
+        push(code, arm_str_slot(2, 31, 2)) // hi
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 1))  // lo
+        push(code, arm_ldr_slot(10, 31, 2)) // hi
+        push(code, arm_cmp_imm(9, 0)); push(code, arm_csel(9, 31, 9, 11))
+        push(code, arm_cmp_reg(9, 0)); push(code, arm_csel(9, 0, 9, 12))
+        push(code, arm_cmp_imm(10, 0)); push(code, arm_csel(10, 31, 10, 11))
+        push(code, arm_cmp_reg(10, 0)); push(code, arm_csel(10, 0, 10, 12))
+        push(code, arm_cmp_reg(10, 9)); push(code, arm_csel(10, 9, 10, 11))
+        push(code, arm_sub_reg(11, 10, 9))  // slen
+        push(code, arm_str_slot(9, 31, 3))  // clamped lo
+        push(code, arm_str_slot(11, 31, 4)) // slen
+        push(code, arm_add_imm(0, 11, 1))   // slen + 1
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))  // s
+        push(code, arm_ldr_slot(10, 31, 3)) // lo
+        push(code, arm_add_reg(9, 9, 10))   // src = s + lo
+        push(code, arm_ldr_slot(11, 31, 4)) // slen
+        push(code, arm_mov_reg(12, 0))      // dst
+        push(code, arm_movz(13, 0))         // i
+        let wss_lp = len(code)
+        push(code, arm_cmp_reg(13, 11))
+        let wss_dn = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, 960495616 + 9 * 32 + 14)
+        push(code, 956301312 + 12 * 32 + 14)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_b(wss_lp - len(code)))
+        code[wss_dn] = arm_b_cond(10, len(code) - wss_dn)
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_str_slice_len(x0 = s, x1 = lo, x2 = hi) -> x0 (zero-alloc clamped len)
+        map_set_i64(fn_pc, "__rt_str_slice_len", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(1, 31, 0))
+        push(code, arm_str_slot(2, 31, 1))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, arm_ldr_slot(10, 31, 1))
+        push(code, arm_cmp_imm(9, 0)); push(code, arm_csel(9, 31, 9, 11))
+        push(code, arm_cmp_reg(9, 0)); push(code, arm_csel(9, 0, 9, 12))
+        push(code, arm_cmp_imm(10, 0)); push(code, arm_csel(10, 31, 10, 11))
+        push(code, arm_cmp_reg(10, 0)); push(code, arm_csel(10, 0, 10, 12))
+        push(code, arm_cmp_reg(10, 9)); push(code, arm_csel(10, 9, 10, 11))
+        push(code, arm_sub_reg(0, 10, 9))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_strbyte(x0 = s, x1 = idx) -> x0 (bounds-safe leaf, x18 untouched)
+        map_set_i64(fn_pc, "__rt_strbyte", len(code))
+        let wsb_z0 = len(code); push(code, 0)
+        push(code, arm_cmp_imm(1, 0))
+        let wsb_z1 = len(code); push(code, 0)
+        push(code, arm_movz(9, 0))
+        let wsb_lp = len(code)
+        push(code, arm_ldrb_idx(10, 0, 9))
+        let wsb_z2 = len(code); push(code, 0)
+        push(code, arm_cmp_reg(9, 1))
+        let wsb_ht = len(code); push(code, 0)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wsb_lp - len(code)))
+        let wsb_hit = len(code)
+        push(code, arm_mov_reg(0, 10))
+        push(code, arm_ret())
+        let wsb_zero = len(code)
+        push(code, arm_movz(0, 0))
+        push(code, arm_ret())
+        code[wsb_z0] = arm_cbz(0, wsb_zero - wsb_z0)
+        code[wsb_z1] = arm_b_cond(11, wsb_zero - wsb_z1)
+        code[wsb_z2] = arm_cbz(10, wsb_zero - wsb_z2)
+        code[wsb_ht] = arm_b_cond(0, wsb_hit - wsb_ht)
+
+        // __rt_chr(x0 = byte) -> x0 (1-byte NUL-terminated string)
+        map_set_i64(fn_pc, "__rt_chr", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_movz(0, 2))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, arm_movz(10, 0))
+        push(code, arm_strb_idx(9, 0, 10))
+        push(code, arm_movz(10, 1))
+        push(code, arm_strb_idx(31, 0, 10))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __win_a64_parse_args() -> x0 (vec of NUL-terminated args from GetCommandLineA)
+        map_set_i64(fn_pc, "__win_a64_parse_args", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48))
+        push(iat_pc, len(code)); push(iat_off, 256); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)             // blr x16 (GetCommandLineA)
+        push(code, arm_str_slot(0, 31, 0)) // slot 0 = cursor p
+        push(fxp, len(code)); push(fxt, "__rt_vec_new"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // slot 1 = vec
+        let wpa_skip = len(code)
+        push(code, arm_ldr_slot(9, 31, 0))
+        push(code, 960495616 + 9 * 32 + 10) // ldrb w10, [x9]
+        let wpa_done = len(code)
+        push(code, arm_cbz(10, 0))
+        push(code, arm_cmp_imm(10, 32))
+        let wpa_sp1 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(10, 9))
+        let wpa_sp2 = len(code)
+        push(code, arm_b_cond(0, 0))
+        let wpa_ns = len(code)
+        push(code, arm_b(0))
+        let wpa_incsp = len(code)
+        code[wpa_sp1] = arm_b_cond(0, wpa_incsp - wpa_sp1)
+        code[wpa_sp2] = arm_b_cond(0, wpa_incsp - wpa_sp2)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_str_slot(9, 31, 0))
+        push(code, arm_b(wpa_skip - len(code)))
+        code[wpa_ns] = arm_b(len(code) - wpa_ns)
+        push(code, arm_movz(11, 0)) // in_quote
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_nq = len(code)
+        push(code, arm_b_cond(1, 0))
+        push(code, arm_movz(11, 1))
+        push(code, arm_add_imm(9, 9, 1))
+        code[wpa_nq] = arm_b_cond(1, len(code) - wpa_nq)
+        push(code, arm_str_slot(9, 31, 2)) // slot 2 = tok_start
+        let wpa_scan = len(code)
+        push(code, 960495616 + 9 * 32 + 10)
+        let wpa_e1 = len(code)
+        push(code, arm_cbz(10, 0))
+        let wpa_uq = len(code)
+        push(code, arm_cbz(11, 0))
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_e2 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wpa_scan - len(code)))
+        code[wpa_uq] = arm_cbz(11, len(code) - wpa_uq)
+        push(code, arm_cmp_imm(10, 32))
+        let wpa_e3 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(10, 9))
+        let wpa_e4 = len(code)
+        push(code, arm_b_cond(0, 0))
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_b(wpa_scan - len(code)))
+        let wpa_te = len(code)
+        code[wpa_e1] = arm_cbz(10, wpa_te - wpa_e1)
+        code[wpa_e2] = arm_b_cond(0, wpa_te - wpa_e2)
+        code[wpa_e3] = arm_b_cond(0, wpa_te - wpa_e3)
+        code[wpa_e4] = arm_b_cond(0, wpa_te - wpa_e4)
+        push(code, arm_ldr_slot(12, 31, 2)) // tok_start
+        push(code, arm_sub_reg(13, 9, 12))  // tok_len
+        push(code, arm_cmp_imm(10, 34))
+        let wpa_ncq = len(code)
+        push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(9, 9, 1))    // skip closing '"'
+        code[wpa_ncq] = arm_b_cond(1, len(code) - wpa_ncq)
+        push(code, arm_str_slot(9, 31, 0))  // save updated cursor
+        push(code, arm_str_slot(13, 31, 3)) // slot 3 = tok_len
+        push(code, arm_add_imm(0, 13, 1))   // tok_len + 1
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(9, 31, 2))  // tok_start
+        push(code, arm_ldr_slot(10, 31, 3)) // tok_len
+        push(code, arm_mov_reg(11, 0))      // dst
+        push(code, arm_movz(12, 0))         // i
+        let wpa_cp = len(code)
+        push(code, arm_cmp_reg(12, 10))
+        let wpa_cd = len(code)
+        push(code, arm_b_cond(10, 0))
+        push(code, 960495616 + 9 * 32 + 13)
+        push(code, 956301312 + 11 * 32 + 13)
+        push(code, arm_add_imm(9, 9, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wpa_cp - len(code)))
+        code[wpa_cd] = arm_b_cond(10, len(code) - wpa_cd)
+        push(code, arm_mov_reg(1, 0))
+        push(code, arm_ldr_slot(0, 31, 1))  // vec
+        push(fxp, len(code)); push(fxt, "__rt_vec_push"); push(code, arm_bl(0))
+        push(code, arm_b(wpa_skip - len(code)))
+        code[wpa_done] = arm_cbz(10, len(code) - wpa_done)
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_args_count() -> x0
+        map_set_i64(fn_pc, "__rt_args_count", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(fxp, len(code)); push(fxt, "__win_a64_parse_args"); push(code, arm_bl(0))
+        push(fxp, len(code)); push(fxt, "__rt_vec_len"); push(code, arm_bl(0))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_exists(x0 = path) -> x0 (0/1 via GetFileAttributesA != 0xFFFFFFFF)
+        map_set_i64(fn_pc, "__rt_fs_exists", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(iat_pc, len(code)); push(iat_off, 264); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (GetFileAttributesA)
+        push(code, 822084639)  // cmn w0, #1
+        push(code, arm_cset(0, 1)) // NE
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_remove(x0 = path) -> x0 (0/1 via DeleteFileA || RemoveDirectoryA)
+        map_set_i64(fn_pc, "__rt_fs_remove", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 296); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (DeleteFileA)
+        push(code, 1797193759) // cmp w0, wzr
+        let wfr_ok = len(code); push(code, 0)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 304); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (RemoveDirectoryA)
+        push(code, 1797193759) // cmp w0, wzr
+        push(code, arm_cset(0, 1))
+        let wfr_dn = len(code); push(code, 0)
+        let wfr_hit = len(code)
+        push(code, arm_movz(0, 1))
+        let wfr_ex = len(code)
+        code[wfr_ok] = arm_b_cond(1, wfr_hit - wfr_ok)
+        code[wfr_dn] = arm_b(wfr_ex - wfr_dn)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_write(x0 = path, x1 = data) -> x0 (0/1 via CreateFileA CREATE_ALWAYS + WriteFile + CloseHandle)
+        map_set_i64(fn_pc, "__rt_fs_write", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_str_slot(1, 31, 0)) // data
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 16384, 1)) // GENERIC_WRITE (0x40000000)
+        push(code, arm_movz(2, 0)) // share = 0
+        push(code, arm_movz(3, 0)) // sec = 0
+        push(code, arm_movz(4, 2)) // CREATE_ALWAYS
+        push(code, arm_movz(5, 128)) // FILE_ATTRIBUTE_NORMAL
+        push(code, arm_movz(6, 0)) // tmpl = 0
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287) // cmn x0, #1
+        let wfw_fl = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 1)) // hFile
+        push(code, arm_ldr_slot(0, 31, 0)) // data
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_mov_reg(2, 0))      // len
+        push(code, 3103792127)        // str wzr, [sp, #24]
+        push(code, arm_ldr_slot(0, 31, 1)) // hFile
+        push(code, arm_ldr_slot(1, 31, 0)) // data
+        push(code, arm_add_imm(3, 31, 24)) // &written
+        push(code, arm_movz(4, 0))         // overlapped = 0
+        push(iat_pc, len(code)); push(iat_off, 232); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // WriteFile
+        push(code, arm_str_slot(0, 31, 2)) // ok
+        push(code, arm_ldr_slot(0, 31, 1)) // hFile
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_ldr_slot(0, 31, 2)) // ok
+        push(code, 1797193759)             // cmp w0, wzr
+        push(code, arm_cset(0, 1))
+        let wfw_dn = len(code); push(code, 0)
+        let wfw_fail = len(code)
+        push(code, arm_movz(0, 0))
+        code[wfw_fl] = arm_b_cond(0, wfw_fail - wfw_fl)
+        code[wfw_dn] = arm_b(len(code) - wfw_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_append(x0 = path, x1 = data) -> x0 (0/1 via OPEN_ALWAYS + SetFilePointerEx FILE_END)
+        map_set_i64(fn_pc, "__rt_fs_append", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_str_slot(1, 31, 0)) // data
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 16384, 1)) // GENERIC_WRITE
+        push(code, arm_movz(2, 1)) // FILE_SHARE_READ
+        push(code, arm_movz(3, 0))
+        push(code, arm_movz(4, 4)) // OPEN_ALWAYS
+        push(code, arm_movz(5, 128))
+        push(code, arm_movz(6, 0))
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287) // cmn x0, #1
+        let wfa_fl = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 1)) // hFile
+        push(code, arm_movz(1, 0)); push(code, arm_movz(2, 0)); push(code, arm_movz(3, 2)) // FILE_END
+        push(iat_pc, len(code)); push(iat_off, 320); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // SetFilePointerEx
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_mov_reg(2, 0))
+        push(code, 3103792127) // str wzr, [sp, #24]
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(code, arm_ldr_slot(1, 31, 0))
+        push(code, arm_add_imm(3, 31, 24))
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 232); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // WriteFile
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, 1797193759)
+        push(code, arm_cset(0, 1))
+        let wfa_dn = len(code); push(code, 0)
+        let wfa_fail = len(code)
+        push(code, arm_movz(0, 0))
+        code[wfa_fl] = arm_b_cond(0, wfa_fail - wfa_fl)
+        code[wfa_dn] = arm_b(len(code) - wfa_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_size(x0 = path) -> x0 (-1 if missing)
+        map_set_i64(fn_pc, "__rt_fs_size", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 32768, 1)) // GENERIC_READ
+        push(code, arm_movz(2, 3)) // SHARE_READ|WRITE
+        push(code, arm_movz(3, 0))
+        push(code, arm_movz(4, 3)) // OPEN_EXISTING
+        push(code, arm_movz(5, 128))
+        push(code, arm_movz(6, 0))
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287) // cmn x0, #1
+        let wfs_f1 = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 0)) // hFile
+        push(code, arm_str_slot(31, 31, 1)) // sz = 0
+        push(code, arm_add_imm(1, 31, 8))   // &sz
+        push(iat_pc, len(code)); push(iat_off, 312); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetFileSizeEx
+        push(code, 1797193759) // cmp w0, wzr
+        let wfs_f2 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_ldr_slot(0, 31, 1)) // sz
+        let wfs_dn = len(code); push(code, 0)
+        let wfs_cl = len(code)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        let wfs_fail = len(code)
+        push(code, 2457862144) // mov x0, #-1
+        code[wfs_f1] = arm_b_cond(0, wfs_fail - wfs_f1)
+        code[wfs_f2] = arm_b_cond(0, wfs_cl - wfs_f2)
+        code[wfs_dn] = arm_b(len(code) - wfs_dn)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_read(x0 = path) -> x0 (NUL-terminated string, "" if missing/empty)
+        map_set_i64(fn_pc, "__rt_fs_read", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48)) // slot0=hFile, slot1=sz, slot2=buf, slot3=off, sp+32=got(u32)
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 32768, 1)) // GENERIC_READ
+        push(code, arm_movz(2, 3)); push(code, arm_movz(3, 0)); push(code, arm_movz(4, 3))
+        push(code, arm_movz(5, 128)); push(code, arm_movz(6, 0))
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287)
+        let wfrd_f1 = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(31, 31, 1))
+        push(code, arm_add_imm(1, 31, 8))
+        push(iat_pc, len(code)); push(iat_off, 312); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetFileSizeEx
+        push(code, 1797193759)
+        let wfrd_f2 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(9, 31, 1))
+        push(code, arm_cmp_imm(9, 0))
+        let wfrd_f3 = len(code); push(code, 0)
+        push(code, arm_add_imm(0, 9, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2)) // buf
+        push(code, arm_str_slot(31, 31, 3)) // off = 0
+        let wfrd_lp = len(code)
+        push(code, arm_ldr_slot(9, 31, 3)) // off
+        push(code, arm_ldr_slot(10, 31, 1)) // sz
+        push(code, arm_cmp_reg(9, 10))
+        let wfrd_d1 = len(code); push(code, 0)
+        push(code, arm_sub_reg(2, 10, 9)) // rem = sz - off
+        push(code, 3103794175)        // str wzr, [sp, #32]
+        push(code, arm_ldr_slot(0, 31, 0)) // hFile
+        push(code, arm_ldr_slot(1, 31, 2)) // buf
+        push(code, arm_add_reg(1, 1, 9))   // buf + off
+        push(code, arm_add_imm(3, 31, 32)) // &got
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 280); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // ReadFile
+        push(code, 1797193759)
+        let wfrd_d2 = len(code); push(code, 0)
+        push(code, 3107988457)         // ldr w9, [sp, #32]
+        let wfrd_d3 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(10, 31, 3))
+        push(code, arm_add_reg(10, 10, 9))
+        push(code, arm_str_slot(10, 31, 3))
+        push(code, arm_b(wfrd_lp - len(code)))
+        let wfrd_dr = len(code)
+        push(code, arm_ldr_slot(9, 31, 2)) // buf
+        push(code, arm_ldr_slot(10, 31, 3)) // off
+        push(code, arm_strb_idx(31, 9, 10)) // buf[off] = 0
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_ldr_slot(0, 31, 2))
+        let wfrd_dn = len(code); push(code, 0)
+        let wfrd_cl = len(code)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        let wfrd_e0 = len(code)
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wfrd_f1] = arm_b_cond(0, wfrd_e0 - wfrd_f1)
+        code[wfrd_f2] = arm_b_cond(0, wfrd_cl - wfrd_f2)
+        code[wfrd_f3] = arm_b_cond(13, wfrd_cl - wfrd_f3)
+        code[wfrd_d1] = arm_b_cond(10, wfrd_dr - wfrd_d1)
+        code[wfrd_d2] = arm_b_cond(0, wfrd_dr - wfrd_d2)
+        code[wfrd_d3] = arm_cbz(9, wfrd_dr - wfrd_d3)
+        code[wfrd_dn] = arm_b(len(code) - wfrd_dn)
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_count_lines(x0 = path) -> x0 (streaming 64KB via Win32 ReadFile)
+        map_set_i64(fn_pc, "__rt_fs_count_lines", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(64)) // slot0=hFile, slot1=buf, slot2=lines, slot3=total, slot4=last, sp+40=got
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 32768, 1))
+        push(code, arm_movz(2, 1)); push(code, arm_movz(3, 0)); push(code, arm_movz(4, 3))
+        push(code, arm_movz(5, 128)); push(code, arm_movz(6, 0))
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287)
+        let wcl_f1 = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(31, 31, 2))
+        push(code, arm_str_slot(31, 31, 3))
+        push(code, arm_str_slot(31, 31, 4))
+        push(code, arm_movz(0, 0)); push(code, arm_movk_hw(0, 1, 1)) // 65536
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // buf
+        let wcl_lp = len(code)
+        push(code, 3103796223)        // str wzr, [sp, #40]
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(1, 31, 1))
+        push(code, arm_movz(2, 0)); push(code, arm_movk_hw(2, 1, 1))
+        push(code, arm_add_imm(3, 31, 40))
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 280); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // ReadFile
+        push(code, 1797193759)
+        let wcl_e1 = len(code); push(code, 0)
+        push(code, 3107990505)         // ldr w9, [sp, #40]
+        let wcl_e2 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(10, 31, 3)); push(code, arm_add_reg(10, 10, 9)); push(code, arm_str_slot(10, 31, 3))
+        push(code, arm_ldr_slot(11, 31, 1)) // buf
+        push(code, arm_ldr_slot(12, 31, 2)) // lines
+        push(code, arm_movz(13, 0))         // i
+        let wcl_in = len(code)
+        push(code, arm_ldrb_idx(14, 11, 13))
+        push(code, arm_cmp_imm(14, 10))
+        let wcl_sk = len(code); push(code, 0)
+        push(code, arm_add_imm(12, 12, 1))
+        code[wcl_sk] = arm_b_cond(1, len(code) - wcl_sk)
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_cmp_reg(13, 9))
+        push(code, arm_b_cond(11, wcl_in - len(code)))
+        push(code, arm_str_slot(12, 31, 2))
+        push(code, arm_str_slot(14, 31, 4)) // last byte
+        push(code, arm_b(wcl_lp - len(code)))
+        let wcl_eof = len(code)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_ldr_slot(0, 31, 2)) // lines
+        push(code, arm_ldr_slot(9, 31, 3)) // total
+        let wcl_z = len(code); push(code, 0)
+        push(code, arm_ldr_slot(10, 31, 4)) // last
+        push(code, arm_cmp_imm(10, 10))
+        let wcl_nl = len(code); push(code, 0)
+        push(code, arm_add_imm(0, 0, 1))
+        let wcl_dn = len(code); push(code, 0)
+        let wcl_ms = len(code)
+        push(code, 2457862144) // -1
+        code[wcl_f1] = arm_b_cond(0, wcl_ms - wcl_f1)
+        code[wcl_e1] = arm_b_cond(0, wcl_eof - wcl_e1)
+        code[wcl_e2] = arm_cbz(9, wcl_eof - wcl_e2)
+        code[wcl_z] = arm_cbz(9, wcl_dn - wcl_z)
+        code[wcl_nl] = arm_b_cond(0, wcl_dn - wcl_nl)
+        code[wcl_dn] = arm_b(len(code) - wcl_dn)
+        push(code, arm_add_sp(64))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_time_ms() -> x0 (Unix epoch milliseconds via GetSystemTimeAsFileTime)
+        map_set_i64(fn_pc, "__rt_time_ms", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(31, 31, 0))
+        push(code, arm_add_imm(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 328); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetSystemTimeAsFileTime
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_movz(9, 10000))
+        push(code, arm_udiv(0, 0, 9))
+        push(code, arm_movz(9, 26624)); push(code, arm_movk_hw(9, 12470, 1)); push(code, arm_movk_hw(9, 2711, 2)) // 11644473600000
+        push(code, arm_sub_reg(0, 0, 9))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_read_all_stdin() -> x0 (reads STD_INPUT_HANDLE up to 1MB-1 into NUL-terminated heap buf)
+        map_set_i64(fn_pc, "__rt_read_all_stdin", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(48)) // slot0=hIn, slot1=buf, slot2=off, sp+32=got(u32)
+        push(code, 2457862432) // mov x0, #-10 (STD_INPUT_HANDLE)
+        push(iat_pc, len(code)); push(iat_off, 224); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetStdHandle
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_movz(0, 0)); push(code, arm_movk_hw(0, 16, 1)) // 1048576 (1 MB)
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // buf
+        push(code, arm_str_slot(31, 31, 2)) // off = 0
+        push(code, arm_ldr_slot(9, 31, 0))
+        let wrs_b1 = len(code); push(code, 0) // cbz hIn
+        push(code, arm_cmp_imm(9, 0))
+        let wrs_b2 = len(code); push(code, 0) // b.lt (if -1 signed)
+        let wrs_lp = len(code)
+        push(code, arm_movz(10, 65535)); push(code, arm_movk_hw(10, 15, 1)) // 1048575
+        push(code, arm_ldr_slot(9, 31, 2)) // off
+        push(code, arm_sub_reg(2, 10, 9))  // rem
+        push(code, arm_cmp_imm(2, 0))
+        let wrs_d1 = len(code); push(code, 0) // b.le done
+        push(code, 3103794175)     // got = 0
+        push(code, arm_ldr_slot(0, 31, 0)) // hIn
+        push(code, arm_ldr_slot(1, 31, 1)) // buf
+        push(code, arm_add_reg(1, 1, 9))   // buf + off
+        push(code, arm_add_imm(3, 31, 32)) // &got
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 280); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // ReadFile
+        push(code, 1797193759) // cmp w0, wzr
+        let wrs_d2 = len(code); push(code, 0)
+        push(code, 3107988457)      // w9 = got
+        let wrs_d3 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(10, 31, 2))
+        push(code, arm_add_reg(10, 10, 9))
+        push(code, arm_str_slot(10, 31, 2))
+        push(code, arm_b(wrs_lp - len(code)))
+        let wrs_dn = len(code)
+        push(code, arm_ldr_slot(9, 31, 1))
+        push(code, arm_ldr_slot(10, 31, 2))
+        push(code, arm_strb_idx(31, 9, 10))
+        push(code, arm_mov_reg(0, 9))
+        code[wrs_b1] = arm_cbz(9, wrs_dn - wrs_b1)
+        code[wrs_b2] = arm_b_cond(11, wrs_dn - wrs_b2)
+        code[wrs_d1] = arm_b_cond(13, wrs_dn - wrs_d1)
+        code[wrs_d2] = arm_b_cond(0, wrs_dn - wrs_d2)
+        code[wrs_d3] = arm_cbz(9, wrs_dn - wrs_d3)
+        push(code, arm_add_sp(48))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_env_get(x0 = key) -> x0 (Win32 GetEnvironmentVariableA into 32KB heap buf; "" if missing)
+        map_set_i64(fn_pc, "__rt_env_get", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0)) // key
+        push(code, arm_movz(0, 32768))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 1)) // buf
+        push(code, arm_ldr_slot(9, 31, 0)) // key
+        let weg_dn = len(code); push(code, 0) // cbz key
+        push(code, arm_mov_reg(1, 0))      // lpBuffer
+        push(code, arm_mov_reg(0, 9))      // lpName
+        push(code, arm_movz(2, 32767))     // nSize
+        push(iat_pc, len(code)); push(iat_off, 336); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetEnvironmentVariableA
+        code[weg_dn] = arm_cbz(9, len(code) - weg_dn)
+        push(code, arm_ldr_slot(0, 31, 1))
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_fs_cat(x0 = path) -> x0 (0/1 streaming 64KB to STD_OUTPUT_HANDLE)
+        map_set_i64(fn_pc, "__rt_fs_cat", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(64)) // slot0=hFile, slot1=hOut, slot2=buf, sp+48=got, sp+52=written
+        let wfct_f0 = len(code); push(code, 0) // cbz path
+        push(code, arm_movz(1, 0)); push(code, arm_movk_hw(1, 32768, 1)) // GENERIC_READ
+        push(code, arm_movz(2, 3)); push(code, arm_movz(3, 0)); push(code, arm_movz(4, 3))
+        push(code, arm_movz(5, 128)); push(code, arm_movz(6, 0))
+        push(iat_pc, len(code)); push(iat_off, 272); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateFileA
+        push(code, 2969568287) // cmn x0, #1
+        let wfct_f1 = len(code); push(code, 0)
+        push(code, arm_str_slot(0, 31, 0)) // hFile
+        push(code, 2457862464) // mov x0, #-11 (0x92800140 = movn x0, #10)
+        push(iat_pc, len(code)); push(iat_off, 224); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetStdHandle
+        push(code, arm_str_slot(0, 31, 1)) // hOut
+        push(code, arm_movz(0, 0)); push(code, arm_movk_hw(0, 1, 1)) // 65536
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2)) // buf
+        let wfct_lp = len(code)
+        push(code, 3103798271)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(1, 31, 2))
+        push(code, arm_movz(2, 0)); push(code, arm_movk_hw(2, 1, 1))
+        push(code, arm_add_imm(3, 31, 48))
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 280); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // ReadFile
+        push(code, 1797193759)
+        let wfct_d1 = len(code); push(code, 0)
+        push(code, 3107992553)
+        let wfct_d2 = len(code); push(code, 0)
+        push(code, 3103799295)
+        push(code, arm_ldr_slot(0, 31, 1)) // hOut
+        push(code, arm_ldr_slot(1, 31, 2)) // buf
+        push(code, arm_mov_reg(2, 9))      // len
+        push(code, arm_add_imm(3, 31, 52))
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 232); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // WriteFile
+        push(code, arm_b(wfct_lp - len(code)))
+        let wfct_dn = len(code)
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle
+        push(code, arm_movz(0, 1))
+        let wfct_ex = len(code); push(code, 0)
+        let wfct_fl = len(code)
+        push(code, arm_movz(0, 0))
+        code[wfct_f0] = arm_cbz(0, wfct_fl - wfct_f0)
+        code[wfct_f1] = arm_b_cond(0, wfct_fl - wfct_f1)
+        code[wfct_d1] = arm_b_cond(0, wfct_dn - wfct_d1)
+        code[wfct_d2] = arm_cbz(9, wfct_dn - wfct_d2)
+        code[wfct_ex] = arm_b(len(code) - wfct_ex)
+        push(code, arm_add_sp(64))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_proc_last_code() -> x0 (reads saved exit code @ .idata + 1016)
+        map_set_i64(fn_pc, "__rt_proc_last_code", len(code))
+        push(rc_pc, len(code))
+        push(code, 2415919120) // adrp x16, idata_rva (patched below)
+        push(code, 4181851648) // ldr x0, [x16, #1016]
+        push(code, arm_ret())
+
+        // __rt_proc_run(x0 = cmd) -> x0 (CreatePipe/CreateProcessA "cmd.exe /c"/ReadFile/WaitForSingleObject/GetExitCodeProcess)
+        map_set_i64(fn_pc, "__rt_proc_run", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(112))
+        // sp+0=arg9(si), sp+8=arg10(pi), sp+16=cmd, sp+24=cmdLen, sp+32=cmdLine, sp+40=si, sp+48=pi
+        // sp+56=hRead, sp+64=hWrite, sp+72=buf, sp+80..103=SA, sp+104=got/exitCode(u32), sp+108=off? (use sp+16 slot=off after copy!)
+        let wpr_f0 = len(code); push(code, 0) // cbz cmd
+        push(code, arm_str_slot(0, 31, 2)) // slot2 (sp+16) = cmd
+        // SECURITY_ATTRIBUTES @ sp+80
+        push(code, arm_movz(9, 24)); push(code, 3103806441)
+        push(code, arm_str_slot(31, 31, 11)) // sp+88 = 0
+        push(code, arm_movz(9, 1)); push(code, 3103810537)
+        push(code, arm_str_slot(31, 31, 7)) // hRead = 0
+        push(code, arm_str_slot(31, 31, 8)) // hWrite = 0
+        push(code, arm_add_imm(0, 31, 56))  // &hRead
+        push(code, arm_add_imm(1, 31, 64))  // &hWrite
+        push(code, arm_add_imm(2, 31, 80))  // &sa
+        push(code, arm_movz(3, 0))          // nSize = 0
+        push(iat_pc, len(code)); push(iat_off, 344); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreatePipe
+        push(code, 1797193759) // cmp w0, wzr
+        let wpr_f1 = len(code); push(code, 0)
+        // SetHandleInformation(hRead, 1, 0)
+        push(code, arm_ldr_slot(0, 31, 7))
+        push(code, arm_movz(1, 1))
+        push(code, arm_movz(2, 0))
+        push(iat_pc, len(code)); push(iat_off, 352); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // SetHandleInformation
+        // Build cmdLine = "cmd.exe /c " + cmd + NUL
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 3)) // slot3 = cmdLen
+        push(code, arm_add_imm(0, 0, 12))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 4)) // slot4 = cmdLine
+        push(code, arm_mov_reg(10, 0))
+        push(code, arm_movz(9, 99)); push(code, 956301641) // 'c'
+        push(code, arm_movz(9, 109)); push(code, 956302665) // 'm'
+        push(code, arm_movz(9, 100)); push(code, 956303689) // 'd'
+        push(code, arm_movz(9, 46)); push(code, 956304713) // '.'
+        push(code, arm_movz(9, 101)); push(code, 956305737) // 'e'
+        push(code, arm_movz(9, 120)); push(code, 956306761) // 'x'
+        push(code, arm_movz(9, 101)); push(code, 956307785) // 'e'
+        push(code, arm_movz(9, 32)); push(code, 956308809) // ' '
+        push(code, arm_movz(9, 47)); push(code, 956309833) // '/'
+        push(code, arm_movz(9, 99)); push(code, 956310857) // 'c'
+        push(code, arm_movz(9, 32)); push(code, 956311881) // ' '
+        push(code, arm_ldr_slot(11, 31, 2)) // cmd
+        push(code, arm_ldr_slot(12, 31, 3)) // cmdLen
+        push(code, arm_movz(13, 0))
+        let wpr_cp = len(code)
+        push(code, arm_cmp_reg(13, 12))
+        let wpr_ce = len(code); push(code, 0)
+        push(code, arm_ldrb_idx(14, 11, 13))
+        push(code, arm_add_imm(15, 13, 11))
+        push(code, arm_strb_idx(14, 10, 15))
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_b(wpr_cp - len(code)))
+        code[wpr_ce] = arm_b_cond(10, len(code) - wpr_ce)
+        // Allocate STARTUPINFOA (104B)
+        push(code, arm_movz(0, 104))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 5)) // slot5 = si
+        push(code, arm_mov_reg(9, 0))
+        push(code, arm_movz(10, 104)); push(code, 3103785258)
+        push(code, arm_movz(10, 256)); push(code, 3103800618)
+        push(code, 2457862432) // mov x0, #-10 (STD_INPUT_HANDLE)
+        push(iat_pc, len(code)); push(iat_off, 224); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetStdHandle
+        push(code, arm_ldr_slot(9, 31, 5))
+        push(code, 4177537312) // hStdInput
+        push(code, arm_ldr_slot(10, 31, 8)) // hWrite
+        push(code, 4177538346) // hStdOutput
+        push(code, 2457862496) // mov x0, #-12 (STD_ERROR_HANDLE)
+        push(iat_pc, len(code)); push(iat_off, 224); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetStdHandle
+        push(code, arm_ldr_slot(9, 31, 5))
+        push(code, 4177539360) // hStdError
+        // Allocate PROCESS_INFORMATION (24B)
+        push(code, arm_movz(0, 24))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 6)) // slot6 = pi
+        // CreateProcessA(0, cmdLine, 0, 0, 1, 0, 0, 0, si, pi)
+        push(code, arm_ldr_slot(9, 31, 5)); push(code, 4177527785)   // arg9 = si
+        push(code, arm_ldr_slot(10, 31, 6)); push(code, 4177528810) // arg10 = pi
+        push(code, arm_movz(0, 0))
+        push(code, arm_ldr_slot(1, 31, 4)) // cmdLine
+        push(code, arm_movz(2, 0)); push(code, arm_movz(3, 0))
+        push(code, arm_movz(4, 1)) // bInheritHandles = 1
+        push(code, arm_movz(5, 0)); push(code, arm_movz(6, 0)); push(code, arm_movz(7, 0))
+        push(iat_pc, len(code)); push(iat_off, 360); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CreateProcessA
+        push(code, arm_str_slot(0, 31, 2)) // save ok in slot2
+        push(code, arm_ldr_slot(0, 31, 8)) // hWrite
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle(hWrite)
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, 1797193759)
+        let wpr_fc = len(code); push(code, 0)
+        // Read pipe into 1MB buffer (reuse slot2=off)
+        push(code, arm_movz(0, 0)); push(code, arm_movk_hw(0, 16, 1)) // 1048576
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 9)) // slot9 (sp+72) = buf
+        push(code, arm_str_slot(31, 31, 2)) // slot2 (sp+16) = off = 0
+        let wpr_lp = len(code)
+        push(code, arm_movz(10, 65535)); push(code, arm_movk_hw(10, 15, 1)) // 1048575
+        push(code, arm_ldr_slot(9, 31, 2)) // off
+        push(code, arm_sub_reg(2, 10, 9))
+        push(code, arm_cmp_imm(2, 0))
+        let wpr_d1 = len(code); push(code, 0)
+        push(code, 3103812607)
+        push(code, arm_ldr_slot(0, 31, 7)) // hRead
+        push(code, arm_ldr_slot(1, 31, 9)) // buf
+        push(code, arm_add_reg(1, 1, 9))
+        push(code, arm_add_imm(3, 31, 104))
+        push(code, arm_movz(4, 0))
+        push(iat_pc, len(code)); push(iat_off, 280); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // ReadFile
+        push(code, 1797193759)
+        let wpr_d2 = len(code); push(code, 0)
+        push(code, 3108006889)
+        let wpr_d3 = len(code); push(code, 0)
+        push(code, arm_ldr_slot(10, 31, 2))
+        push(code, arm_add_reg(10, 10, 9))
+        push(code, arm_str_slot(10, 31, 2))
+        push(code, arm_b(wpr_lp - len(code)))
+        let wpr_rd = len(code)
+        push(code, arm_ldr_slot(0, 31, 7))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle(hRead)
+        // WaitForSingleObject(pi->hProcess, INFINITE)
+        push(code, arm_ldr_slot(9, 31, 6))
+        push(code, 4181721376)
+        push(code, 2457862145) // mov x1, #-1
+        push(iat_pc, len(code)); push(iat_off, 368); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // WaitForSingleObject
+        // GetExitCodeProcess(pi->hProcess, &exitCode)
+        push(code, 3103812607)
+        push(code, arm_ldr_slot(9, 31, 6))
+        push(code, 4181721376)
+        push(code, arm_add_imm(1, 31, 104))
+        push(iat_pc, len(code)); push(iat_off, 376); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // GetExitCodeProcess
+        push(code, 3108006889)
+        push(rc_pc, len(code))
+        push(code, 2415919120) // adrp x16, idata_rva (patched below)
+        push(code, 4177657353) // wg_last_rc = x9
+        // CloseHandle(pi->hThread); CloseHandle(pi->hProcess)
+        push(code, arm_ldr_slot(9, 31, 6)); push(code, 4181722400)
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_ldr_slot(9, 31, 6)); push(code, 4181721376)
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        // Strip trailing CR/LF from buf[0..off]
+        push(code, arm_ldr_slot(10, 31, 9)) // buf
+        push(code, arm_ldr_slot(11, 31, 2)) // off
+        let wpr_tr = len(code)
+        let wpr_t0 = len(code); push(code, 0) // cbz off
+        push(code, arm_sub_imm(12, 11, 1))
+        push(code, arm_ldrb_idx(13, 10, 12))
+        push(code, arm_cmp_imm(13, 10))
+        let wpr_td = len(code); push(code, 0) // b.eq dec
+        push(code, arm_cmp_imm(13, 13))
+        let wpr_t1 = len(code); push(code, 0) // b.ne nul
+        code[wpr_td] = arm_b_cond(0, len(code) - wpr_td)
+        push(code, arm_sub_imm(11, 11, 1))
+        push(code, arm_b(wpr_tr - len(code)))
+        let wpr_nl = len(code)
+        push(code, arm_strb_idx(31, 10, 11))
+        push(code, arm_mov_reg(0, 10))
+        let wpr_ex = len(code); push(code, 0)
+        // Error paths
+        let wpr_fcc = len(code)
+        push(code, arm_ldr_slot(0, 31, 7))
+        push(iat_pc, len(code)); push(iat_off, 288); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // CloseHandle(hRead)
+        let wpr_err = len(code)
+        push(code, 2457862144) // mov x0, #-1 -> x9
+        push(code, arm_mov_reg(9, 0))
+        push(rc_pc, len(code))
+        push(code, 2415919120)
+        push(code, 4177657353)
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wpr_f0] = arm_cbz(0, wpr_err - wpr_f0)
+        code[wpr_f1] = arm_b_cond(0, wpr_err - wpr_f1)
+        code[wpr_fc] = arm_b_cond(0, wpr_fcc - wpr_fc)
+        code[wpr_d1] = arm_b_cond(13, wpr_rd - wpr_d1)
+        code[wpr_d2] = arm_b_cond(0, wpr_rd - wpr_d2)
+        code[wpr_d3] = arm_cbz(9, wpr_rd - wpr_d3)
+        code[wpr_t0] = arm_cbz(11, wpr_nl - wpr_t0)
+        code[wpr_t1] = arm_b_cond(1, wpr_nl - wpr_t1)
+        code[wpr_ex] = arm_b(len(code) - wpr_ex)
+        push(code, arm_add_sp(112))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_arg(x0 = idx) -> x0 (returns "" if OOB)
+        map_set_i64(fn_pc, "__rt_arg", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_str_slot(0, 31, 0))
+        push(fxp, len(code)); push(fxt, "__win_a64_parse_args"); push(code, arm_bl(0))
+        push(code, arm_ldr_slot(1, 31, 0))
+        push(fxp, len(code)); push(fxt, "__rt_vec_get"); push(code, arm_bl(0))
+        let wa_nz = len(code)
+        push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wa_nz] = arm_cbnz(0, len(code) - wa_nz)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // Win32 ARM64 HeapAlloc arena stubs (returns 0 safely)
+        map_set_i64(fn_pc, "__rt_arena_mark", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+        map_set_i64(fn_pc, "__rt_arena_reset", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+        map_set_i64(fn_pc, "__rt_arena_used", len(code))
+        push(code, arm_movz(0, 0)); push(code, arm_ret())
+
+        // __rt_net_tcp_connect(x0 = host_ipv4, x1 = port) -> x0 (SOCKET or -1) via ws2_32.dll
+        // IAT slots: 1400=WSAStartup, 1408=socket, 1416=connect, 1424=send, 1432=recv, 1440=closesocket, 1448=bind, 1456=listen, 1464=accept, 1472=setsockopt, 1280=wg_wsa_inited
+        map_set_i64(fn_pc, "__rt_net_tcp_connect", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(464)) // [sp+0..15]=sockaddr_in, [sp+16]=host, [sp+24]=port/fd, [sp+32..447]=WSADATA
+        push(code, arm_str_slot(31, 31, 0))
+        push(code, arm_str_slot(31, 31, 1))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_str_slot(1, 31, 3))
+        let wnc_h0 = len(code); push(code, arm_cbz(0, 0))
+        push(code, arm_cmp_imm(1, 1))
+        let wnc_p1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(9, 65535))
+        push(code, arm_cmp_reg(1, 9))
+        let wnc_p2 = len(code); push(code, arm_b_cond(12, 0))
+        // Lazy WSAStartup(0x0202, sp+32) if [wg_wsa_inited] == 0
+        push(iat_pc, len(code)); push(iat_off, 1280); push(code, 2415919120); push(code, 4181721104)
+        let wnc_wi = len(code); push(code, arm_cbnz(16, 0))
+        push(code, arm_movz(0, 514))          // MAKEWORD(2,2) = 0x0202
+        push(code, arm_add_imm(1, 31, 32))    // &wsaData
+        push(iat_pc, len(code)); push(iat_off, 1400); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)                // blr x16 (WSAStartup)
+        let wnc_wf = len(code); push(code, arm_cbnz(0, 0))
+        // Set wg_wsa_inited (@ +1280) = 1
+        push(code, arm_movz(9, 1))
+        push(rc_pc, len(code)); push(code, 2415919120); push(code, arm_str_slot(9, 16, 160))
+        let wnc_ws_done = len(code)
+        code[wnc_wi] = arm_cbnz(16, wnc_ws_done - wnc_wi)
+        // Reload x0=host, x1=port
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, arm_ldr_slot(1, 31, 3))
+        // sockaddr_in: family=2 LE at [sp+0], port BE at [sp+2..3]
+        push(code, arm_movz(9, 2)); push(code, arm_movz(10, 0)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(15, 8)); push(code, arm_lsrv(9, 1, 15))
+        push(code, arm_movz(10, 2)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(10, 3)); push(code, arm_strb_idx(1, 31, 10))
+        // Parse IPv4 dotted-quad into [sp+4..7]
+        push(code, arm_movz(11, 0)); push(code, arm_movz(12, 0)); push(code, arm_movz(15, 10))
+        let wnc_olp = len(code)
+        push(code, arm_movz(13, 0)); push(code, arm_movz(14, 0))
+        let wnc_dlp = len(code)
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(9, 48))
+        let wnc_d1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 57))
+        let wnc_d2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_sub_imm(9, 9, 48))
+        push(code, arm_mul_reg(13, 13, 15))
+        push(code, arm_add_reg(13, 13, 9))
+        push(code, arm_cmp_imm(13, 255))
+        let wnc_ov = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_add_imm(14, 14, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_b(wnc_dlp - len(code)))
+        let wnc_de = len(code)
+        code[wnc_d1] = arm_b_cond(11, wnc_de - wnc_d1)
+        code[wnc_d2] = arm_b_cond(12, wnc_de - wnc_d2)
+        let wnc_nd = len(code); push(code, arm_cbz(14, 0))
+        push(code, arm_add_imm(10, 12, 4)); push(code, arm_strb_idx(13, 31, 10))
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(12, 3))
+        let wnc_lst = len(code); push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(9, 46))
+        let wnc_dot = len(code); push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(11, 11, 1)); push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wnc_olp - len(code)))
+        let wnc_nul_pc = len(code)
+        code[wnc_lst] = arm_b_cond(0, wnc_nul_pc - wnc_lst)
+        push(code, arm_cmp_imm(9, 0))
+        let wnc_nn = len(code); push(code, arm_b_cond(1, 0))
+        // socket(AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6)
+        push(code, arm_movz(0, 2)); push(code, arm_movz(1, 1)); push(code, arm_movz(2, 6))
+        push(iat_pc, len(code)); push(iat_off, 1408); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_cmp_imm(0, 0))
+        let wnc_sf = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 3))    // save fd
+        push(code, arm_add_imm(1, 31, 0))     // &sockaddr_in
+        push(code, arm_movz(2, 16))
+        push(iat_pc, len(code)); push(iat_off, 1416); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnc_cf = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_ldr_slot(0, 31, 3))
+        let wnc_ok = len(code); push(code, arm_b(0))
+        let wnc_cf_pc = len(code)
+        code[wnc_cf] = arm_cbnz(0, wnc_cf_pc - wnc_cf)
+        push(code, arm_ldr_slot(0, 31, 3))
+        push(iat_pc, len(code)); push(iat_off, 1440); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnc_fail = len(code)
+        code[wnc_h0] = arm_cbz(0, wnc_fail - wnc_h0)
+        code[wnc_p1] = arm_b_cond(11, wnc_fail - wnc_p1)
+        code[wnc_p2] = arm_b_cond(12, wnc_fail - wnc_p2)
+        code[wnc_wf] = arm_cbnz(0, wnc_fail - wnc_wf)
+        code[wnc_ov] = arm_b_cond(12, wnc_fail - wnc_ov)
+        code[wnc_nd] = arm_cbz(14, wnc_fail - wnc_nd)
+        code[wnc_dot] = arm_b_cond(1, wnc_fail - wnc_dot)
+        code[wnc_nn] = arm_b_cond(1, wnc_fail - wnc_nn)
+        code[wnc_sf] = arm_b_cond(11, wnc_fail - wnc_sf)
+        push(code, arm_movn_hw(0, 0, 0)) // -1
+        code[wnc_ok] = arm_b(len(code) - wnc_ok)
+        push(code, arm_add_sp(464))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_send(x0 = fd, x1 = data) -> x0 (bytes or -1)
+        map_set_i64(fn_pc, "__rt_net_tcp_send", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_cmp_reg(0, 31))
+        let wns_f1 = len(code); push(code, arm_b_cond(11, 0))
+        let wns_f2 = len(code); push(code, arm_cbz(1, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(1, 31, 1))
+        push(code, arm_mov_reg(0, 1))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2)) // rem
+        push(code, arm_str_slot(31, 31, 3)) // total
+        let wns_lp = len(code)
+        push(code, arm_ldr_slot(2, 31, 2))
+        let wns_ok = len(code); push(code, arm_cbz(2, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(1, 31, 1))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1424); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        // sign-extend 32-bit int return (w0 -> x0)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_cmp_imm(0, 0))
+        let wns_f3 = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_ldr_slot(9, 31, 1)); push(code, arm_add_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 1))
+        push(code, arm_ldr_slot(9, 31, 2)); push(code, arm_sub_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 2))
+        push(code, arm_ldr_slot(9, 31, 3)); push(code, arm_add_reg(9, 9, 0)); push(code, arm_str_slot(9, 31, 3))
+        push(code, arm_b(wns_lp - len(code)))
+        code[wns_ok] = arm_cbz(2, len(code) - wns_ok)
+        push(code, arm_ldr_slot(0, 31, 3))
+        let wns_dn = len(code); push(code, arm_b(0))
+        let wns_fail = len(code)
+        code[wns_f1] = arm_b_cond(11, wns_fail - wns_f1)
+        code[wns_f2] = arm_cbz(1, wns_fail - wns_f2)
+        code[wns_f3] = arm_b_cond(13, wns_fail - wns_f3)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wns_dn] = arm_b(len(code) - wns_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_recv(x0 = fd, x1 = max_bytes) -> x0 (buf or "")
+        map_set_i64(fn_pc, "__rt_net_tcp_recv", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_cmp_reg(0, 31))
+        let wnr_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_cmp_imm(1, 1))
+        let wnr_lo = len(code); push(code, arm_b_cond(10, 0))
+        push(code, arm_movz(1, 4096))
+        code[wnr_lo] = arm_b_cond(10, len(code) - wnr_lo)
+        push(code, arm_movz(9, 1)); push(code, arm_lsl_imm(9, 9, 16))
+        push(code, arm_cmp_reg(1, 9))
+        let wnr_hi = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_mov_reg(1, 9))
+        code[wnr_hi] = arm_b_cond(13, len(code) - wnr_hi)
+        push(code, arm_str_slot(1, 31, 1))
+        push(code, arm_add_imm(0, 1, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_mov_reg(1, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_ldr_slot(2, 31, 1))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1432); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_cmp_imm(0, 0))
+        let wnr_e2 = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_ldr_slot(9, 31, 2))
+        push(code, arm_strb_idx(31, 9, 0))
+        push(code, arm_mov_reg(0, 9))
+        let wnr_dn = len(code); push(code, arm_b(0))
+        let wnr_emp = len(code)
+        code[wnr_e1] = arm_b_cond(11, wnr_emp - wnr_e1)
+        code[wnr_e2] = arm_b_cond(13, wnr_emp - wnr_e2)
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wnr_dn] = arm_b(len(code) - wnr_dn)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_close(x0 = fd) -> x0 (0 ok, -1 err)
+        map_set_i64(fn_pc, "__rt_net_tcp_close", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_cmp_reg(0, 31))
+        let wsc_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(iat_pc, len(code)); push(iat_off, 1440); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wsc_e2 = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(0, 0))
+        let wsc_dn = len(code); push(code, arm_b(0))
+        let wsc_fail = len(code)
+        code[wsc_e1] = arm_b_cond(11, wsc_fail - wsc_e1)
+        code[wsc_e2] = arm_cbnz(0, wsc_fail - wsc_e2)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wsc_dn] = arm_b(len(code) - wsc_dn)
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_listen(x0 = host_ipv4, x1 = port) -> x0 (SOCKET or -1) via ws2_32.dll
+        map_set_i64(fn_pc, "__rt_net_tcp_listen", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(464)) // [sp+0..15]=sockaddr_in, [sp+16]=host/opt, [sp+24]=port/sfd, [sp+32..447]=WSADATA
+        push(code, arm_str_slot(31, 31, 0))
+        push(code, arm_str_slot(31, 31, 1))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_str_slot(1, 31, 3))
+        push(code, arm_cmp_imm(1, 1))
+        let wnl_p1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(9, 65535))
+        push(code, arm_cmp_reg(1, 9))
+        let wnl_p2 = len(code); push(code, arm_b_cond(12, 0))
+        // Lazy WSAStartup
+        push(iat_pc, len(code)); push(iat_off, 1280); push(code, 2415919120); push(code, 4181721104)
+        let wnl_wi = len(code); push(code, arm_cbnz(16, 0))
+        push(code, arm_movz(0, 514))
+        push(code, arm_add_imm(1, 31, 32))
+        push(iat_pc, len(code)); push(iat_off, 1400); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnl_wf = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(9, 1))
+        push(rc_pc, len(code)); push(code, 2415919120); push(code, arm_str_slot(9, 16, 160))
+        code[wnl_wi] = arm_cbnz(16, len(code) - wnl_wi)
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, arm_ldr_slot(1, 31, 3))
+        push(code, arm_movz(9, 2)); push(code, arm_movz(10, 0)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(15, 8)); push(code, arm_lsrv(9, 1, 15))
+        push(code, arm_movz(10, 2)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(10, 3)); push(code, arm_strb_idx(1, 31, 10))
+        // Empty/null host -> INADDR_ANY (0.0.0.0)
+        let wnl_hn = len(code); push(code, arm_cbz(0, 0))
+        push(code, arm_movz(11, 0)); push(code, arm_ldrb_idx(9, 0, 11))
+        let wnl_he = len(code); push(code, arm_cbz(9, 0))
+        push(code, arm_movz(12, 0)); push(code, arm_movz(15, 10))
+        let wnl_olp = len(code)
+        push(code, arm_movz(13, 0)); push(code, arm_movz(14, 0))
+        let wnl_dlp = len(code)
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(9, 48))
+        let wnl_d1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 57))
+        let wnl_d2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_sub_imm(9, 9, 48))
+        push(code, arm_mul_reg(13, 13, 15))
+        push(code, arm_add_reg(13, 13, 9))
+        push(code, arm_cmp_imm(13, 255))
+        let wnl_ov = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_add_imm(14, 14, 1))
+        push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_b(wnl_dlp - len(code)))
+        let wnl_de = len(code)
+        code[wnl_d1] = arm_b_cond(11, wnl_de - wnl_d1)
+        code[wnl_d2] = arm_b_cond(12, wnl_de - wnl_d2)
+        let wnl_nd = len(code); push(code, arm_cbz(14, 0))
+        push(code, arm_add_imm(10, 12, 4)); push(code, arm_strb_idx(13, 31, 10))
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(12, 3))
+        let wnl_lst = len(code); push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(9, 46))
+        let wnl_dot = len(code); push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(11, 11, 1)); push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wnl_olp - len(code)))
+        code[wnl_lst] = arm_b_cond(0, len(code) - wnl_lst)
+        push(code, arm_cmp_imm(9, 0))
+        let wnl_nn = len(code); push(code, arm_b_cond(1, 0))
+        let wnl_sk = len(code)
+        code[wnl_hn] = arm_cbz(0, wnl_sk - wnl_hn)
+        code[wnl_he] = arm_cbz(9, wnl_sk - wnl_he)
+        // socket(2, 1, 6)
+        push(code, arm_movz(0, 2)); push(code, arm_movz(1, 1)); push(code, arm_movz(2, 6))
+        push(iat_pc, len(code)); push(iat_off, 1408); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_cmp_imm(0, 0))
+        let wnl_sf = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 3)) // sfd
+        // setsockopt(sfd, SOL_SOCKET=0xFFFF, SO_REUSEADDR=4, &opt(=1 at sp+16), 4)
+        push(code, arm_movz(9, 1)); push(code, arm_str_slot(9, 31, 2))
+        push(code, arm_movz(1, 65535)); push(code, arm_movz(2, 4))
+        push(code, arm_add_imm(3, 31, 16)); push(code, arm_movz(4, 4))
+        push(iat_pc, len(code)); push(iat_off, 1472); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        // bind(sfd, sp, 16)
+        push(code, arm_ldr_slot(0, 31, 3))
+        push(code, arm_add_imm(1, 31, 0)); push(code, arm_movz(2, 16))
+        push(iat_pc, len(code)); push(iat_off, 1448); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnl_bf = len(code); push(code, arm_cbnz(0, 0))
+        // listen(sfd, 512)
+        push(code, arm_ldr_slot(0, 31, 3))
+        push(code, arm_movz(1, 512))
+        push(iat_pc, len(code)); push(iat_off, 1456); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnl_lf = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_ldr_slot(0, 31, 3))
+        let wnl_ok = len(code); push(code, arm_b(0))
+        let wnl_cf_pc = len(code)
+        code[wnl_bf] = arm_cbnz(0, wnl_cf_pc - wnl_bf)
+        code[wnl_lf] = arm_cbnz(0, wnl_cf_pc - wnl_lf)
+        push(code, arm_ldr_slot(0, 31, 3))
+        push(iat_pc, len(code)); push(iat_off, 1440); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnl_fail = len(code)
+        code[wnl_p1] = arm_b_cond(11, wnl_fail - wnl_p1)
+        code[wnl_p2] = arm_b_cond(12, wnl_fail - wnl_p2)
+        code[wnl_wf] = arm_cbnz(0, wnl_fail - wnl_wf)
+        code[wnl_ov] = arm_b_cond(12, wnl_fail - wnl_ov)
+        code[wnl_nd] = arm_cbz(14, wnl_fail - wnl_nd)
+        code[wnl_dot] = arm_b_cond(1, wnl_fail - wnl_dot)
+        code[wnl_nn] = arm_b_cond(1, wnl_fail - wnl_nn)
+        code[wnl_sf] = arm_b_cond(11, wnl_fail - wnl_sf)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wnl_ok] = arm_b(len(code) - wnl_ok)
+        push(code, arm_add_sp(464))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_accept(x0 = sfd) -> x0 (cfd or -1) via ws2_32.dll
+        map_set_i64(fn_pc, "__rt_net_tcp_accept", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_cmp_reg(0, 31))
+        let wnac_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(1, 0)); push(code, arm_movz(2, 0))
+        push(iat_pc, len(code)); push(iat_off, 1464); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_cmp_imm(0, 0))
+        let wnac_e2 = len(code); push(code, arm_b_cond(11, 0))
+        let wnac_ok = len(code); push(code, arm_b(0))
+        let wnac_fl = len(code)
+        code[wnac_e1] = arm_b_cond(11, wnac_fl - wnac_e1)
+        code[wnac_e2] = arm_b_cond(11, wnac_fl - wnac_e2)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wnac_ok] = arm_b(len(code) - wnac_ok)
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_tcp_set_timeout(x0 = fd, x1 = ms) -> x0 (0 ok, -1 err; Windows DWORD ms)
+        map_set_i64(fn_pc, "__rt_net_tcp_set_timeout", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(32))
+        push(code, arm_cmp_reg(0, 31))
+        let wnto_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_reg(1, 31))
+        let wnto_e2 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_str_slot(1, 31, 1))
+        push(code, arm_movz(1, 65535)); push(code, arm_movz(2, 4102))
+        push(code, arm_add_imm(3, 31, 8)); push(code, arm_movz(4, 4))
+        push(iat_pc, len(code)); push(iat_off, 1472); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnto_e3 = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_ldr_slot(0, 31, 0))
+        push(code, arm_movz(1, 65535)); push(code, arm_movz(2, 4101))
+        push(code, arm_add_imm(3, 31, 8)); push(code, arm_movz(4, 4))
+        push(iat_pc, len(code)); push(iat_off, 1472); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wnto_e4 = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(0, 0))
+        let wnto_ok = len(code); push(code, arm_b(0))
+        let wnto_fl = len(code)
+        code[wnto_e1] = arm_b_cond(11, wnto_fl - wnto_e1)
+        code[wnto_e2] = arm_b_cond(11, wnto_fl - wnto_e2)
+        code[wnto_e3] = arm_cbnz(0, wnto_fl - wnto_e3)
+        code[wnto_e4] = arm_cbnz(0, wnto_fl - wnto_e4)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wnto_ok] = arm_b(len(code) - wnto_ok)
+        push(code, arm_add_sp(32))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_poll_fd(x0 = fd, x1 = timeout_ms) -> x0 (1 ready, 0 timeout, -1 err) via WSAPoll
+        // WSAPOLLFD (16B): SOCKET fd (+0), SHORT events=POLLRDNORM(0x0100) (+8), SHORT revents=0 (+10)
+        map_set_i64(fn_pc, "__rt_net_poll_fd", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(16))
+        push(code, arm_cmp_reg(0, 31))
+        let wnpf_e1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 0))
+        push(code, arm_movz(9, 256)) // POLLRDNORM (0x0100), revents=0
+        push(code, arm_str_slot(9, 31, 1))
+        push(code, arm_mov_reg(2, 1)) // timeout_ms
+        push(code, arm_add_imm(0, 31, 0)) // fdArray
+        push(code, arm_movz(1, 1)) // fds=1
+        push(iat_pc, len(code)); push(iat_off, 1480); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504) // blr x16 (WSAPoll)
+        push(code, 2470476800) // sxtw x0, w0 (sign-extend 32-bit INT return)
+        push(code, arm_cmp_imm(0, 0))
+        let wnpf_e2 = len(code); push(code, arm_b_cond(11, 0))
+        let wnpf_z = len(code); push(code, arm_cbz(0, 0))
+        push(code, arm_movz(0, 1))
+        let wnpf_ok1 = len(code); push(code, arm_b(0))
+        code[wnpf_z] = arm_cbz(0, len(code) - wnpf_z)
+        push(code, arm_movz(0, 0))
+        let wnpf_ok2 = len(code); push(code, arm_b(0))
+        let wnpf_fl = len(code)
+        code[wnpf_e1] = arm_b_cond(11, wnpf_fl - wnpf_e1)
+        code[wnpf_e2] = arm_b_cond(11, wnpf_fl - wnpf_e2)
+        push(code, arm_movn_hw(0, 0, 0))
+        code[wnpf_ok1] = arm_b(len(code) - wnpf_ok1)
+        code[wnpf_ok2] = arm_b(len(code) - wnpf_ok2)
+        push(code, arm_add_sp(16))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+
+        // __rt_net_udp_query_hex(x0 = ip, x1 = port, x2 = req_hex, x3 = ms) -> x0 (hex str or "") via ws2_32.dll
+        // Reuses existing 11 imports (WSAStartup/socket/setsockopt/connect/send/recv/closesocket). Zero new imports.
+        // Frame (512B): [sp+0..15]=sockaddr_in, [sp+16]=ip, [sp+24]=port, [sp+32]=req_hex, [sp+40]=ms(DWORD),
+        //               [sp+48]=buf, [sp+56]=plen/rn, [sp+64]=fd, [sp+72]=out, [sp+80..495]=WSADATA
+        map_set_i64(fn_pc, "__rt_net_udp_query_hex", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        push(code, arm_sub_sp(512))
+        let wu_h0 = len(code); push(code, arm_cbz(0, 0))
+        let wu_q0 = len(code); push(code, arm_cbz(2, 0))
+        push(code, arm_cmp_imm(1, 1))
+        let wu_p1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(9, 65535))
+        push(code, arm_cmp_reg(1, 9))
+        let wu_p2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_str_slot(0, 31, 2))
+        push(code, arm_str_slot(1, 31, 3))
+        push(code, arm_str_slot(2, 31, 4))
+        push(code, arm_str_slot(3, 31, 5))
+        // Lazy WSAStartup(0x0202, sp+80)
+        push(iat_pc, len(code)); push(iat_off, 1280); push(code, 2415919120); push(code, 4181721104)
+        let wu_wi = len(code); push(code, arm_cbnz(16, 0))
+        push(code, arm_movz(0, 514))
+        push(code, arm_add_imm(1, 31, 80))
+        push(iat_pc, len(code)); push(iat_off, 1400); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wu_wf = len(code); push(code, arm_cbnz(0, 0))
+        push(code, arm_movz(9, 1))
+        push(rc_pc, len(code)); push(code, 2415919120); push(code, arm_str_slot(9, 16, 160))
+        code[wu_wi] = arm_cbnz(16, len(code) - wu_wi)
+        // hn = __rt_strlen(req_hex)
+        push(code, arm_ldr_slot(0, 31, 4))
+        push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+        push(code, arm_cmp_imm(0, 2))
+        let wu_l1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_movz(9, 4096))
+        push(code, arm_cmp_reg(0, 9))
+        let wu_l2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_movz(9, 1))
+        push(code, arm_and_reg(10, 0, 9))
+        let wu_od = len(code); push(code, arm_cbnz(10, 0))
+        push(code, arm_lsrv(10, 0, 9))
+        push(code, arm_str_slot(10, 31, 7)) // plen
+        push(code, arm_movz(0, 2048))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 6)) // buf
+        // Hex decode req_hex -> buf[0..plen-1] (uses x7, NOT reserved x18!)
+        push(code, arm_ldr_slot(11, 31, 4))
+        push(code, arm_ldr_slot(12, 31, 6))
+        push(code, arm_ldr_slot(7, 31, 7))
+        push(code, arm_movz(13, 0))
+        let wu_dlp = len(code)
+        push(code, arm_cmp_reg(13, 7))
+        let wu_dend = len(code); push(code, arm_b_cond(10, 0))
+        push(code, arm_movz(17, 0))
+        push(code, arm_movz(16, 0))
+        push(code, arm_movz(15, 1))
+        push(code, arm_lslv(14, 13, 15))
+        let wu_nlp = len(code)
+        push(code, arm_add_reg(10, 14, 16))
+        push(code, arm_ldrb_idx(9, 11, 10))
+        push(code, arm_cmp_imm(9, 48))
+        let wu_hb1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 57))
+        let wu_hdg = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_cmp_imm(9, 65))
+        let wu_hb2 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 70))
+        let wu_hup = len(code); push(code, arm_b_cond(13, 0))
+        push(code, arm_cmp_imm(9, 97))
+        let wu_hb3 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 102))
+        let wu_hb4 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_sub_imm(9, 9, 87))
+        let wu_hok1 = len(code); push(code, arm_b(0))
+        code[wu_hdg] = arm_b_cond(13, len(code) - wu_hdg)
+        push(code, arm_sub_imm(9, 9, 48))
+        let wu_hok2 = len(code); push(code, arm_b(0))
+        code[wu_hup] = arm_b_cond(13, len(code) - wu_hup)
+        push(code, arm_sub_imm(9, 9, 55))
+        let wu_hok = len(code)
+        code[wu_hok1] = arm_b(wu_hok - wu_hok1)
+        code[wu_hok2] = arm_b(wu_hok - wu_hok2)
+        push(code, arm_movz(15, 4))
+        push(code, arm_lslv(17, 17, 15))
+        push(code, arm_orr_reg(17, 17, 9))
+        push(code, arm_add_imm(16, 16, 1))
+        push(code, arm_cmp_imm(16, 2))
+        push(code, arm_b_cond(11, wu_nlp - len(code)))
+        push(code, arm_strb_idx(17, 12, 13))
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_b(wu_dlp - len(code)))
+        code[wu_dend] = arm_b_cond(10, len(code) - wu_dend)
+        // sockaddr_in at [sp+0..15]: AF_INET=2 LE, port BE, dotted-quad IPv4
+        push(code, arm_str_slot(31, 31, 0))
+        push(code, arm_str_slot(31, 31, 1))
+        push(code, arm_movz(9, 2)); push(code, arm_movz(10, 0)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_ldr_slot(1, 31, 3))
+        push(code, arm_movz(15, 8)); push(code, arm_lsrv(9, 1, 15))
+        push(code, arm_movz(10, 2)); push(code, arm_strb_idx(9, 31, 10))
+        push(code, arm_movz(10, 3)); push(code, arm_strb_idx(1, 31, 10))
+        push(code, arm_ldr_slot(0, 31, 2))
+        push(code, arm_movz(11, 0))
+        push(code, arm_ldrb_idx(9, 0, 11))
+        let wu_ie = len(code); push(code, arm_cbz(9, 0))
+        push(code, arm_movz(12, 0)); push(code, arm_movz(15, 10))
+        let wu_olp = len(code)
+        push(code, arm_movz(13, 0)); push(code, arm_movz(14, 0))
+        let wu_ipl = len(code)
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(9, 48))
+        let wu_nd1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_cmp_imm(9, 57))
+        let wu_nd2 = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_sub_imm(9, 9, 48))
+        push(code, arm_mul_reg(13, 13, 15))
+        push(code, arm_add_reg(13, 13, 9))
+        push(code, arm_cmp_imm(13, 255))
+        let wu_ov = len(code); push(code, arm_b_cond(12, 0))
+        push(code, arm_add_imm(14, 14, 1)); push(code, arm_add_imm(11, 11, 1))
+        push(code, arm_b(wu_ipl - len(code)))
+        let wu_ipe = len(code)
+        code[wu_nd1] = arm_b_cond(11, wu_ipe - wu_nd1)
+        code[wu_nd2] = arm_b_cond(12, wu_ipe - wu_nd2)
+        let wu_nod = len(code); push(code, arm_cbz(14, 0))
+        push(code, arm_add_imm(10, 12, 4)); push(code, arm_strb_idx(13, 31, 10))
+        push(code, arm_ldrb_idx(9, 0, 11))
+        push(code, arm_cmp_imm(12, 3))
+        let wu_lst = len(code); push(code, arm_b_cond(0, 0))
+        push(code, arm_cmp_imm(9, 46))
+        let wu_dot = len(code); push(code, arm_b_cond(1, 0))
+        push(code, arm_add_imm(11, 11, 1)); push(code, arm_add_imm(12, 12, 1))
+        push(code, arm_b(wu_olp - len(code)))
+        code[wu_lst] = arm_b_cond(0, len(code) - wu_lst)
+        push(code, arm_cmp_imm(9, 0))
+        let wu_nnul = len(code); push(code, arm_b_cond(1, 0))
+        // Clamp ms < 0 -> 0 (DWORD at [sp+40])
+        push(code, arm_ldr_slot(1, 31, 5))
+        push(code, arm_cmp_reg(1, 31))
+        let wu_msok = len(code); push(code, arm_b_cond(10, 0))
+        push(code, arm_movz(1, 0))
+        code[wu_msok] = arm_b_cond(10, len(code) - wu_msok)
+        push(code, arm_str_slot(1, 31, 5))
+        // socket(AF_INET=2, SOCK_DGRAM=2, 0)
+        push(code, arm_movz(0, 2)); push(code, arm_movz(1, 2)); push(code, arm_movz(2, 0))
+        push(iat_pc, len(code)); push(iat_off, 1408); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_cmp_reg(0, 31))
+        let wu_ske = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_str_slot(0, 31, 8)) // fd
+        // setsockopt(fd, SOL_SOCKET=65535, SO_RCVTIMEO=4102, sp+40, 4)
+        push(code, arm_movz(1, 65535)); push(code, arm_movz(2, 4102))
+        push(code, arm_add_imm(3, 31, 40)); push(code, arm_movz(4, 4))
+        push(iat_pc, len(code)); push(iat_off, 1472); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        // connect(fd, sp+0, 16)
+        push(code, arm_ldr_slot(0, 31, 8))
+        push(code, arm_add_imm(1, 31, 0))
+        push(code, arm_movz(2, 16))
+        push(iat_pc, len(code)); push(iat_off, 1416); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, 2470476800) // sxtw x0, w0
+        let wu_cne = len(code); push(code, arm_cbnz(0, 0))
+        // send(fd, buf, plen, 0)
+        push(code, arm_ldr_slot(0, 31, 8))
+        push(code, arm_ldr_slot(1, 31, 6))
+        push(code, arm_ldr_slot(2, 31, 7))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1424); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_ldr_slot(9, 31, 7))
+        push(code, arm_cmp_reg(0, 9))
+        let wu_sde = len(code); push(code, arm_b_cond(1, 0))
+        // recv(fd, buf, 2048, 0)
+        push(code, arm_ldr_slot(0, 31, 8))
+        push(code, arm_ldr_slot(1, 31, 6))
+        push(code, arm_movz(2, 2048))
+        push(code, arm_movz(3, 0))
+        push(iat_pc, len(code)); push(iat_off, 1432); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, 2470476800) // sxtw x0, w0
+        push(code, arm_str_slot(0, 31, 7)) // rn
+        // closesocket(fd)
+        push(code, arm_ldr_slot(0, 31, 8))
+        push(iat_pc, len(code)); push(iat_off, 1440); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        push(code, arm_ldr_slot(10, 31, 7))
+        push(code, arm_cmp_imm(10, 0))
+        let wu_rde = len(code); push(code, arm_b_cond(13, 0)) // rn <= 0
+        // out = alloc(rn*2 + 1)
+        push(code, arm_movz(15, 1)); push(code, arm_lslv(0, 10, 15)); push(code, arm_add_imm(0, 0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        push(code, arm_str_slot(0, 31, 9))
+        push(code, arm_ldr_slot(11, 31, 6))
+        push(code, arm_ldr_slot(12, 31, 9))
+        push(code, arm_ldr_slot(7, 31, 7))
+        push(code, arm_movz(13, 0))
+        let wu_elp = len(code)
+        push(code, arm_cmp_reg(13, 7))
+        let wu_eend = len(code); push(code, arm_b_cond(10, 0))
+        push(code, arm_ldrb_idx(14, 11, 13))
+        push(code, arm_movz(15, 4)); push(code, arm_lsrv(9, 14, 15))
+        push(code, arm_cmp_imm(9, 10))
+        let wu_he1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_add_imm(9, 9, 87))
+        let wu_he2 = len(code); push(code, arm_b(0))
+        code[wu_he1] = arm_b_cond(11, len(code) - wu_he1)
+        push(code, arm_add_imm(9, 9, 48))
+        code[wu_he2] = arm_b(len(code) - wu_he2)
+        push(code, arm_movz(15, 1)); push(code, arm_lslv(10, 13, 15))
+        push(code, arm_strb_idx(9, 12, 10))
+        push(code, arm_movz(15, 15)); push(code, arm_and_reg(9, 14, 15))
+        push(code, arm_cmp_imm(9, 10))
+        let wu_le1 = len(code); push(code, arm_b_cond(11, 0))
+        push(code, arm_add_imm(9, 9, 87))
+        let wu_le2 = len(code); push(code, arm_b(0))
+        code[wu_le1] = arm_b_cond(11, len(code) - wu_le1)
+        push(code, arm_add_imm(9, 9, 48))
+        code[wu_le2] = arm_b(len(code) - wu_le2)
+        push(code, arm_add_imm(10, 10, 1))
+        push(code, arm_strb_idx(9, 12, 10))
+        push(code, arm_add_imm(13, 13, 1))
+        push(code, arm_b(wu_elp - len(code)))
+        code[wu_eend] = arm_b_cond(10, len(code) - wu_eend)
+        push(code, arm_movz(15, 1)); push(code, arm_lslv(10, 7, 15))
+        push(code, arm_strb_idx(31, 12, 10))
+        push(code, arm_mov_reg(0, 12))
+        let wu_dn = len(code); push(code, arm_b(0))
+        let wu_cf = len(code)
+        code[wu_cne] = arm_cbnz(0, wu_cf - wu_cne)
+        code[wu_sde] = arm_b_cond(1, wu_cf - wu_sde)
+        push(code, arm_ldr_slot(0, 31, 8))
+        push(iat_pc, len(code)); push(iat_off, 1440); push(code, 2415919120); push(code, 4181721104)
+        push(code, 3594453504)
+        let wu_fl = len(code)
+        code[wu_h0] = arm_cbz(0, wu_fl - wu_h0)
+        code[wu_q0] = arm_cbz(2, wu_fl - wu_q0)
+        code[wu_p1] = arm_b_cond(11, wu_fl - wu_p1)
+        code[wu_p2] = arm_b_cond(12, wu_fl - wu_p2)
+        code[wu_wf] = arm_cbnz(0, wu_fl - wu_wf)
+        code[wu_l1] = arm_b_cond(11, wu_fl - wu_l1)
+        code[wu_l2] = arm_b_cond(12, wu_fl - wu_l2)
+        code[wu_od] = arm_cbnz(10, wu_fl - wu_od)
+        code[wu_hb1] = arm_b_cond(11, wu_fl - wu_hb1)
+        code[wu_hb2] = arm_b_cond(11, wu_fl - wu_hb2)
+        code[wu_hb3] = arm_b_cond(11, wu_fl - wu_hb3)
+        code[wu_hb4] = arm_b_cond(12, wu_fl - wu_hb4)
+        code[wu_ie] = arm_cbz(9, wu_fl - wu_ie)
+        code[wu_ov] = arm_b_cond(12, wu_fl - wu_ov)
+        code[wu_nod] = arm_cbz(14, wu_fl - wu_nod)
+        code[wu_dot] = arm_b_cond(1, wu_fl - wu_dot)
+        code[wu_nnul] = arm_b_cond(1, wu_fl - wu_nnul)
+        code[wu_ske] = arm_b_cond(11, wu_fl - wu_ske)
+        code[wu_rde] = arm_b_cond(13, wu_fl - wu_rde)
+        push(code, arm_movz(0, 1))
+        push(fxp, len(code)); push(fxt, "__win_a64_alloc"); push(code, arm_bl(0))
+        code[wu_dn] = arm_b(len(code) - wu_dn)
+        push(code, arm_add_sp(512))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+    }
+    let sc = map_get_i64(ir, "str_cnt")
+    if use_rt == 1 && sc > 0 {
+        map_set_i64(fn_pc, "__win_a64_get_str", len(code))
+        str_adr_pc = len(code)
+        push(code, 2415919113) // adrp x9, str_table_page
+        push(code, arm_add_imm(9, 9, 0))
+        push(code, arm_lsl_imm(10, 0, 4))
+        push(code, arm_add_reg(10, 9, 10))
+        push(code, arm_ldr_slot(11, 10, 0))
+        push(code, arm_add_reg(0, 9, 11))
+        push(code, arm_ret())
+    } else if sc > 0 {
+        map_set_i64(fn_pc, "__win_a64_print_str", len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        str_adr_pc = len(code)
+        push(code, 2415919113) // adrp x9, str_table_page (patched below)
+        push(code, arm_add_imm(9, 9, 0)) // add x9, x9, #page_off (patched below)
+        push(code, arm_lsl_imm(10, 0, 4))
+        push(code, arm_add_reg(10, 9, 10))
+        push(code, arm_ldr_slot(11, 10, 0)) // rel_off
+        push(code, arm_ldr_slot(1, 10, 1))  // len
+        push(code, arm_add_reg(0, 9, 11))   // ptr
+        push(fxp, len(code)); push(fxt, "__win_a64_write"); push(code, arm_bl(0))
+        push(code, arm_ldp_fp_lr_post())
+        push(code, arm_ret())
+    }
+
+    // Compile each IR function (full multi-page PE32+, AAPCS64/WinARM64 ABI, x18 untouched)
+    let fc = map_get_i64(ir, "fn_cnt")
+    var fi: i64 = 0
+    while fi < fc {
+        let f = map_get_i64(ir, "fn_" + i64_to_str(fi))
+        let fname = map_get_str(f, "name")
+        let np = map_get_i64(f, "nparams")
+        let nregs = map_get_i64(f, "nregs")
+        let icnt = map_get_i64(f, "icnt")
+        var max_call_argc: i64 = 0
+        var ka: i64 = 0
+        while ka < icnt {
+            let opa = f_op(f, ka)
+            if opa == "CALL" || opa == "CALL_IND" {
+                let ac = f_ac(f, ka)
+                if ac > max_call_argc { max_call_argc = ac }
+            }
+            ka = ka + 1
+        }
+        var extra_stk: i64 = 0
+        if max_call_argc > 8 { extra_stk = align_up((max_call_argc - 8) * 8, 16) }
+        var slots_n = nregs
+        if np > slots_n { slots_n = np }
+        if slots_n < 1 { slots_n = 1 }
+        let frame = align_up(extra_stk + slots_n * 8, 16)
+        let base_slot = extra_stk / 8
+
+        map_set_i64(fn_pc, fname, len(code))
+        push(code, arm_stp_fp_lr_pre())
+        push(code, arm_mov_fp_sp())
+        code = wa64_emit_sub_sp(code, frame)
+
+        // Spill incoming params into [sp + (base_slot + pi) * 8]
+        var pi: i64 = 0
+        while pi < np {
+            if pi < 8 {
+                push(code, arm_str_slot(pi, 31, base_slot + pi))
+            } else {
+                push(code, arm_ldr_slot(9, 29, 2 + (pi - 8)))
+                push(code, arm_str_slot(9, 31, base_slot + pi))
+            }
+            pi = pi + 1
+        }
+
+        let lbl_pc = map_new()
+        var j_pc: [i64] = []
+        var j_lbl: [i64] = []
+        var j_kind: [i64] = [] // 0 = B, 1 = CBZ x9
+        var k: i64 = 0
+        while k < icnt {
+            let op = f_op(f, k)
+            let d = f_d(f, k)
+            let a = f_a(f, k)
+            let b = f_b(f, k)
+            if op == "LABEL" {
+                map_set_i64(lbl_pc, i64_to_str(d), len(code))
+            } else if op == "CONST_I64" {
+                code = wa64_emit_i64(code, 9, a)
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "CONST_STR" {
+                code = wa64_emit_i64(code, 0, a)
+                if use_rt == 1 {
+                    push(fxp, len(code)); push(fxt, "__win_a64_get_str"); push(code, arm_bl(0))
+                }
+                push(code, arm_str_slot(0, 31, base_slot + d))
+            } else if op == "STR_LEN" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(fxp, len(code)); push(fxt, "__rt_strlen"); push(code, arm_bl(0))
+                push(code, arm_str_slot(0, 31, base_slot + d))
+            } else if op == "STR_EQ" || op == "STR_CAT" || op == "STR_CONTAINS" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(code, arm_ldr_slot(1, 31, base_slot + b))
+                push(fxp, len(code))
+                if op == "STR_EQ" { push(fxt, "__rt_streq") }
+                else if op == "STR_CAT" { push(fxt, "__rt_strcat") }
+                else { push(fxt, "__rt_str_contains") }
+                push(code, arm_bl(0))
+                push(code, arm_str_slot(0, 31, base_slot + d))
+            } else if op == "COPY" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "NEG" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_sub_reg(9, 31, 9))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "NOT" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_cmp_imm(9, 0))
+                push(code, arm_cset(9, 0)) // eq
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "BNOT" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_mvn_reg(9, 9))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD" || op == "BAND" || op == "BOR" || op == "BXOR" || op == "SHL" || op == "SHR" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                if op == "ADD" { push(code, arm_add_reg(9, 9, 10)) }
+                else if op == "SUB" { push(code, arm_sub_reg(9, 9, 10)) }
+                else if op == "MUL" { push(code, arm_mul_reg(9, 9, 10)) }
+                else if op == "DIV" { push(code, arm_sdiv(9, 9, 10)) }
+                else if op == "MOD" {
+                    push(code, arm_sdiv(11, 9, 10))
+                    push(code, arm_msub(9, 11, 10, 9))
+                } else if op == "BAND" { push(code, arm_and_reg(9, 9, 10)) }
+                else if op == "BOR" { push(code, 2852126720 + 10 * 65536 + 9 * 32 + 9) }
+                else if op == "BXOR" { push(code, arm_eor_reg(9, 9, 10)) }
+                else if op == "SHL" { push(code, arm_lslv(9, 9, 10)) }
+                else { push(code, arm_asrv(9, 9, 10)) }
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "CMP_EQ" || op == "CMP_NE" || op == "CMP_LT" || op == "CMP_LE" || op == "CMP_GT" || op == "CMP_GE" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_cmp_reg(9, 10))
+                push(code, arm_cset(9, arm_cmp_op_cond(op)))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_fmov_dx(0, 9))
+                push(code, arm_fmov_dx(1, 10))
+                if op == "FADD" { push(code, arm_fadd_d(2, 0, 1)) }
+                else if op == "FSUB" { push(code, arm_fsub_d(2, 0, 1)) }
+                else if op == "FMUL" { push(code, arm_fmul_d(2, 0, 1)) }
+                else { push(code, arm_fdiv_d(2, 0, 1)) }
+                push(code, arm_fmov_xd(9, 2))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "FCMP_EQ" || op == "FCMP_NE" || op == "FCMP_LT" || op == "FCMP_LE" || op == "FCMP_GT" || op == "FCMP_GE" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(code, arm_ldr_slot(10, 31, base_slot + b))
+                push(code, arm_fmov_dx(0, 9))
+                push(code, arm_fmov_dx(1, 10))
+                push(code, arm_fcmp_d(0, 1))
+                var wfc_cond: i64 = 0
+                if op == "FCMP_NE" { wfc_cond = 1 }
+                else if op == "FCMP_LT" { wfc_cond = 4 }
+                else if op == "FCMP_LE" { wfc_cond = 9 }
+                else if op == "FCMP_GT" { wfc_cond = 12 }
+                else if op == "FCMP_GE" { wfc_cond = 10 }
+                push(code, arm_cset(9, wfc_cond))
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "JMP" {
+                push(j_pc, len(code)); push(j_lbl, d); push(j_kind, 0)
+                push(code, arm_b(0))
+            } else if op == "JMP_Z" {
+                push(code, arm_ldr_slot(9, 31, base_slot + a))
+                push(j_pc, len(code)); push(j_lbl, b); push(j_kind, 1)
+                push(code, arm_cbz(9, 0))
+            } else if op == "FN_ADDR" {
+                let target_fn = f_s(f, k)
+                push(fa_pc, len(code)); push(fa_tgt, target_fn); push(fa_rd, 9)
+                push(code, 2415919113) // adrp x9, fn_page (patched below)
+                push(code, arm_add_imm(9, 9, 0)) // add x9, x9, #fn_page_off (patched below)
+                push(code, arm_str_slot(9, 31, base_slot + d))
+            } else if op == "CALL" || op == "CALL_IND" {
+                let argc = f_ac(f, k)
+                if op == "CALL_IND" {
+                    push(code, arm_ldr_slot(16, 31, base_slot + a))
+                }
+                var ej: i64 = 8
+                while ej < argc {
+                    push(code, arm_ldr_slot(9, 31, base_slot + f_arg(f, k, ej)))
+                    push(code, arm_str_slot(9, 31, ej - 8))
+                    ej = ej + 1
+                }
+                var j: i64 = 0
+                while j < argc && j < 8 {
+                    push(code, arm_ldr_slot(j, 31, base_slot + f_arg(f, k, j)))
+                    j = j + 1
+                }
+                if op == "CALL_IND" {
+                    push(code, 3594453504) // blr x16
+                } else {
+                    let callee = f_s(f, k)
+                    push(fxp, len(code)); push(fxt, callee); push(code, arm_bl(0))
+                }
+                push(code, arm_str_slot(0, 31, base_slot + d))
+            } else if op == "PRINT_I64" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(fxp, len(code)); push(fxt, "__win_a64_print_i64"); push(code, arm_bl(0))
+            } else if op == "PRINT_STR" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                if use_rt == 1 {
+                    push(fxp, len(code)); push(fxt, "__win_a64_print_cstr"); push(code, arm_bl(0))
+                } else {
+                    push(fxp, len(code)); push(fxt, "__win_a64_print_str"); push(code, arm_bl(0))
+                }
+            } else if op == "EXIT" {
+                push(code, arm_ldr_slot(0, 31, base_slot + a))
+                push(iat_pc, len(code)); push(iat_off, 216); push(code, 2415919120); push(code, 4181721104)
+                push(code, 3592356352) // br x16
+            } else if op == "RET" {
+                push(code, arm_ldr_slot(0, 31, base_slot + d))
+                code = wa64_emit_add_sp(code, frame)
+                push(code, arm_ldp_fp_lr_post())
+                push(code, arm_ret())
+            } else if op == "ARENA_MARK" {
+                push(code, arm_str_slot(31, 31, base_slot + d))
+            } else if op == "ARENA_RESET" {
+                // HeapAlloc-backed backend: loop scratch reset is a no-op
+            } else {
+                fail_msg("windows-arm64 backend: unsupported IR op '" + op + "'")
+            }
+            k = k + 1
+        }
+        var ji: i64 = 0
+        while ji < len(j_pc) {
+            let pc_j = j_pc[ji]
+            let target_j = map_get_i64(lbl_pc, i64_to_str(j_lbl[ji]))
+            if j_kind[ji] == 0 { code[pc_j] = arm_b(target_j - pc_j) }
+            else { code[pc_j] = arm_cbz(9, target_j - pc_j) }
+            ji = ji + 1
+        }
+        fi = fi + 1
+    }
+
+    // Patch BL targets
+    var gi: i64 = 0
+    while gi < len(fxp) {
+        let pc_c = fxp[gi]
+        let tgt = fxt[gi]
+        if !map_has(fn_pc, tgt) {
+            fail_msg("windows-arm64 backend: undefined function '" + tgt + "'")
+        }
+        code[pc_c] = arm_bl(map_get_i64(fn_pc, tgt) - pc_c)
+        gi = gi + 1
+    }
+
+    // Patch FN_ADDR (ADRP + ADD)
+    var fai: i64 = 0
+    while fai < len(fa_pc) {
+        let pc_f = fa_pc[fai]
+        let tgt_f = fa_tgt[fai]
+        let rd_f = fa_rd[fai]
+        if !map_has(fn_pc, tgt_f) {
+            fail_msg("windows-arm64 backend: undefined function '" + tgt_f + "' in FN_ADDR")
+        }
+        let tgt_rva = 4096 + map_get_i64(fn_pc, tgt_f) * 4
+        let cur_rva = 4096 + pc_f * 4
+        var pd = (tgt_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[pc_f] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + rd_f
+        code[pc_f + 1] = arm_add_imm(rd_f, rd_f, tgt_rva % 4096)
+        fai = fai + 1
+    }
+
+    // Build string table + bytes right after code (8-byte aligned)
+    while sc > 0 && (len(code) * 4) % 8 != 0 { push(code, 3573751839) } // nop
+    var sdata: [i64] = []
+    if sc > 0 {
+        var rel_off = sc * 16
+        var si: i64 = 0
+        while si < sc {
+            let s = map_get_str(ir, "str_" + i64_to_str(si))
+            let slen = str_len(s) + 1
+            sdata = emit_u64_le(sdata, rel_off, 0)
+            sdata = emit_u64_le(sdata, slen, 0)
+            rel_off = rel_off + slen
+            si = si + 1
+        }
+        si = 0
+        while si < sc {
+            sdata = emit_ascii(sdata, map_get_str(ir, "str_" + i64_to_str(si)))
+            if use_rt == 1 { push(sdata, 0) }
+            else { push(sdata, 10) }
+            si = si + 1
+        }
+    }
+
+    let code_bytes = len(code) * 4
+    let text_used = code_bytes + len(sdata)
+    let text_raw_sz = pe_align_up(text_used, 512)
+    let text_vsz = pe_align_up(text_used, 4096)
+    let idata_rva = 4096 + text_vsz
+    let idata_raw_off = 512 + text_raw_sz
+    let reloc_rva = idata_rva + 4096
+    let reloc_raw_off = idata_raw_off + 2048
+    let size_of_image = reloc_rva + 4096
+
+    // Patch string table ADRP + ADD
+    if str_adr_pc >= 0 {
+        let tbl_rva = 4096 + code_bytes
+        let cur_rva = 4096 + str_adr_pc * 4
+        var pd = (tbl_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[str_adr_pc] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + 9
+        code[str_adr_pc + 1] = arm_add_imm(9, 9, tbl_rva % 4096)
+    }
+
+    // Patch IAT ADRP + LDR
+    var ii: i64 = 0
+    while ii < len(iat_pc) {
+        let pc_i = iat_pc[ii]
+        let cur_rva = 4096 + pc_i * 4
+        var pd = (idata_rva / 4096) - (cur_rva / 4096)
+        if pd < 0 { pd = pd + 2097152 }
+        code[pc_i] = 2415919104 + (pd & 3) * 536870912 + ((pd >> 2) & 524287) * 32 + 16
+        code[pc_i + 1] = arm_ldr_slot(16, 16, iat_off[ii] / 8)
+        ii = ii + 1
+    }
+    var rci: i64 = 0
+    while rci < len(rc_pc) {
+        let pc_r = rc_pc[rci]
+        let cur_rva_r = 4096 + pc_r * 4
+        var pdr = (idata_rva / 4096) - (cur_rva_r / 4096)
+        if pdr < 0 { pdr = pdr + 2097152 }
+        code[pc_r] = 2415919104 + (pdr & 3) * 536870912 + ((pdr >> 2) & 524287) * 32 + 16
+        rci = rci + 1
+    }
+
+    var wb: [i64] = []
+    // DOS header + PE signature + COFF header (ARM64 0xAA64, 3 sections: .text, .idata, .reloc)
+    push(wb, 77); push(wb, 90)
+    wb = emit_zeros(wb, 58)
+    wb = emit_u32_le(wb, 64)
+    push(wb, 80); push(wb, 69); push(wb, 0); push(wb, 0)
+    wb = emit_u16_le(wb, 43620) // IMAGE_FILE_MACHINE_ARM64
+    wb = emit_u16_le(wb, 3)     // .text, .idata, .reloc
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 240)
+    wb = emit_u16_le(wb, 34)
+    // Optional header PE32+ (0x020B)
+    wb = emit_u16_le(wb, 523)
+    push(wb, 14); push(wb, 0)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 2048)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, 4096)          // AddressOfEntryPoint
+    wb = emit_u32_le(wb, 4096)          // BaseOfCode
+    wb = emit_u64_le(wb, 1073741824, 1) // ImageBase = 0x140000000
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 2) // OS 6.2 (required on Win11 ARM64 without LoadConfig)
+    wb = emit_u16_le(wb, 0); wb = emit_u16_le(wb, 0)
+    wb = emit_u16_le(wb, 6); wb = emit_u16_le(wb, 2) // Subsystem 6.2
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, size_of_image)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, 0)
+    wb = emit_u16_le(wb, 3)     // IMAGE_SUBSYSTEM_WINDOWS_CUI
+    wb = emit_u16_le(wb, 33088) // DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE (0x8140)
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u64_le(wb, 1048576, 0); wb = emit_u64_le(wb, 4096, 0)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 16)
+    wb = emit_zeros(wb, 8)              // Dir 0: Export
+    wb = emit_u32_le(wb, idata_rva + 1024) // Dir 1: Import (kernel32.dll + ws2_32.dll + null = 60B)
+    wb = emit_u32_le(wb, 60)
+    wb = emit_zeros(wb, 8 * 3)          // Dir 2..4
+    wb = emit_u32_le(wb, reloc_rva)     // Dir 5: Base Relocation Table
+    wb = emit_u32_le(wb, 12)
+    wb = emit_zeros(wb, 8 * 6)          // Dir 6..11
+    wb = emit_u32_le(wb, idata_rva + 216) // Dir 12: IAT (21 entries + null = 176B)
+    wb = emit_u32_le(wb, 176)
+    wb = emit_zeros(wb, 8 * 3)          // Dir 13..15
+    // Section 1: .text
+    wb = emit_ascii_pad(wb, ".text", 8)
+    wb = emit_u32_le(wb, text_vsz)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, text_raw_sz)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 1610612768)
+    // Section 2: .idata
+    wb = emit_ascii_pad(wb, ".idata", 8)
+    wb = emit_u32_le(wb, 2048)
+    wb = emit_u32_le(wb, idata_rva)
+    wb = emit_u32_le(wb, 2048)
+    wb = emit_u32_le(wb, idata_raw_off)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 3221225536)
+    // Section 3: .reloc
+    wb = emit_ascii_pad(wb, ".reloc", 8)
+    wb = emit_u32_le(wb, 12)
+    wb = emit_u32_le(wb, reloc_rva)
+    wb = emit_u32_le(wb, 512)
+    wb = emit_u32_le(wb, reloc_raw_off)
+    wb = emit_zeros(wb, 12)
+    wb = emit_u32_le(wb, 1107296320)    // DISCARDABLE | MEM_READ | INITIALIZED_DATA (0x42000040)
+    wb = emit_zeros(wb, 512 - len(wb))
+    // .text payload
+    for insn in code { wb = emit_u32_le(wb, insn) }
+    for b in sdata { push(wb, b) }
+    wb = emit_zeros(wb, text_raw_sz - text_used)
+    // .idata payload (21 kernel32.dll imports, 782/1024 B; wg_last_rc @ +1016)
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 392)
+    wb = emit_u32_le(wb, idata_rva + 216)
+    wb = emit_zeros(wb, 20)
+    // ILT @ +40 (176B)
+    wb = emit_u64_le(wb, idata_rva + 408, 0)
+    wb = emit_u64_le(wb, idata_rva + 422, 0)
+    wb = emit_u64_le(wb, idata_rva + 438, 0)
+    wb = emit_u64_le(wb, idata_rva + 450, 0)
+    wb = emit_u64_le(wb, idata_rva + 468, 0)
+    wb = emit_u64_le(wb, idata_rva + 480, 0)
+    wb = emit_u64_le(wb, idata_rva + 498, 0)
+    wb = emit_u64_le(wb, idata_rva + 520, 0)
+    wb = emit_u64_le(wb, idata_rva + 534, 0)
+    wb = emit_u64_le(wb, idata_rva + 546, 0)
+    wb = emit_u64_le(wb, idata_rva + 560, 0)
+    wb = emit_u64_le(wb, idata_rva + 574, 0)
+    wb = emit_u64_le(wb, idata_rva + 594, 0)
+    wb = emit_u64_le(wb, idata_rva + 610, 0)
+    wb = emit_u64_le(wb, idata_rva + 630, 0)
+    wb = emit_u64_le(wb, idata_rva + 656, 0)
+    wb = emit_u64_le(wb, idata_rva + 682, 0)
+    wb = emit_u64_le(wb, idata_rva + 696, 0)
+    wb = emit_u64_le(wb, idata_rva + 720, 0)
+    wb = emit_u64_le(wb, idata_rva + 738, 0)
+    wb = emit_u64_le(wb, idata_rva + 760, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    // IAT @ +216 (176B)
+    wb = emit_u64_le(wb, idata_rva + 408, 0)
+    wb = emit_u64_le(wb, idata_rva + 422, 0)
+    wb = emit_u64_le(wb, idata_rva + 438, 0)
+    wb = emit_u64_le(wb, idata_rva + 450, 0)
+    wb = emit_u64_le(wb, idata_rva + 468, 0)
+    wb = emit_u64_le(wb, idata_rva + 480, 0)
+    wb = emit_u64_le(wb, idata_rva + 498, 0)
+    wb = emit_u64_le(wb, idata_rva + 520, 0)
+    wb = emit_u64_le(wb, idata_rva + 534, 0)
+    wb = emit_u64_le(wb, idata_rva + 546, 0)
+    wb = emit_u64_le(wb, idata_rva + 560, 0)
+    wb = emit_u64_le(wb, idata_rva + 574, 0)
+    wb = emit_u64_le(wb, idata_rva + 594, 0)
+    wb = emit_u64_le(wb, idata_rva + 610, 0)
+    wb = emit_u64_le(wb, idata_rva + 630, 0)
+    wb = emit_u64_le(wb, idata_rva + 656, 0)
+    wb = emit_u64_le(wb, idata_rva + 682, 0)
+    wb = emit_u64_le(wb, idata_rva + 696, 0)
+    wb = emit_u64_le(wb, idata_rva + 720, 0)
+    wb = emit_u64_le(wb, idata_rva + 738, 0)
+    wb = emit_u64_le(wb, idata_rva + 760, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_ascii_pad(wb, "kernel32.dll", 16) // +392..+407
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ExitProcess", 12) // +408
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetStdHandle", 14) // +422
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WriteFile", 10) // +438
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetProcessHeap", 16) // +450
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "HeapAlloc", 10) // +468
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetCommandLineA", 16) // +480
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetFileAttributesA", 20) // +498
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CreateFileA", 12) // +520
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "ReadFile", 10) // +534
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CloseHandle", 12) // +546
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "DeleteFileA", 12) // +560
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "RemoveDirectoryA", 18) // +574
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetFileSizeEx", 14) // +594
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "SetFilePointerEx", 18) // +610
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetSystemTimeAsFileTime", 24) // +630
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetEnvironmentVariableA", 24) // +656
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CreatePipe", 12) // +682
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "SetHandleInformation", 22) // +696
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "CreateProcessA", 16) // +720
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WaitForSingleObject", 20) // +738
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "GetExitCodeProcess", 20) // +760
+    wb = emit_zeros(wb, 1024 - (len(wb) - idata_raw_off))
+    // +1024: IMAGE_IMPORT_DESCRIPTOR array (kernel32.dll, ws2_32.dll, NULL = 60B)
+    wb = emit_u32_le(wb, idata_rva + 40)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 392)
+    wb = emit_u32_le(wb, idata_rva + 216)
+    wb = emit_u32_le(wb, idata_rva + 1560)
+    wb = emit_u32_le(wb, 0); wb = emit_u32_le(wb, 0)
+    wb = emit_u32_le(wb, idata_rva + 1200)
+    wb = emit_u32_le(wb, idata_rva + 1400)
+    wb = emit_zeros(wb, 24)
+    // +1088..+1199: reserved
+    wb = emit_zeros(wb, 112)
+    wb = emit_ascii_pad(wb, "ws2_32.dll", 16) // +1200..+1215
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WSAStartup", 12) // +1216
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "socket", 8) // +1230
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "connect", 8) // +1240
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "send", 6) // +1250
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "recv", 6) // +1258
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "closesocket", 12) // +1266
+    wb = emit_zeros(wb, 1400 - (len(wb) - idata_raw_off))
+    // +1400: ws2_32.dll IAT (11 entries + NULL = 96B; +1280 = wg_wsa_inited)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, idata_rva + 1500, 0)
+    wb = emit_u64_le(wb, idata_rva + 1508, 0)
+    wb = emit_u64_le(wb, idata_rva + 1518, 0)
+    wb = emit_u64_le(wb, idata_rva + 1528, 0)
+    wb = emit_u64_le(wb, idata_rva + 1542, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_zeros(wb, 1500 - (len(wb) - idata_raw_off))
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "bind", 6) // +1500
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "listen", 8) // +1508
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "accept", 8) // +1518
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "setsockopt", 12) // +1528
+    wb = emit_u16_le(wb, 0); wb = emit_ascii_pad(wb, "WSAPoll", 8) // +1542
+    wb = emit_zeros(wb, 1560 - (len(wb) - idata_raw_off))
+    // +1560: ws2_32.dll ILT (11 entries + NULL = 96B)
+    wb = emit_u64_le(wb, idata_rva + 1216, 0)
+    wb = emit_u64_le(wb, idata_rva + 1230, 0)
+    wb = emit_u64_le(wb, idata_rva + 1240, 0)
+    wb = emit_u64_le(wb, idata_rva + 1250, 0)
+    wb = emit_u64_le(wb, idata_rva + 1258, 0)
+    wb = emit_u64_le(wb, idata_rva + 1266, 0)
+    wb = emit_u64_le(wb, idata_rva + 1500, 0)
+    wb = emit_u64_le(wb, idata_rva + 1508, 0)
+    wb = emit_u64_le(wb, idata_rva + 1518, 0)
+    wb = emit_u64_le(wb, idata_rva + 1528, 0)
+    wb = emit_u64_le(wb, idata_rva + 1542, 0)
+    wb = emit_u64_le(wb, 0, 0)
+    wb = emit_zeros(wb, 2048 - (len(wb) - idata_raw_off))
+    // .reloc payload (empty 12B block: PageRVA=0x1000, BlockSize=12, 2x IMAGE_REL_BASED_ABSOLUTE)
+    wb = emit_u32_le(wb, 4096)
+    wb = emit_u32_le(wb, 12)
+    wb = emit_zeros(wb, 504)
+    if !fs_write_bytes(out_path, wb) {
+        fail_msg("failed to write " + out_path)
+    }
+    print("Built Windows ARM64 PE32+ (.exe) from Wang IR: " + out_path + " (" + i64_to_str(len(wb)) + "B total, " + i64_to_str(code_bytes) + "B code, " + i64_to_str(len(sdata)) + "B data)")
+}
