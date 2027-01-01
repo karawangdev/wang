@@ -917,6 +917,67 @@ fn _lsp_publish_diag_buffer(uri: str, text: str) -> void {
     }
 }
 
+fn _lsp_code_actions(uri: str, text: str, start_line: i64, end_line: i64, ctx_raw: str) -> str {
+    let lines = str_split(text, "\n")
+    let n = len(lines)
+    var actions: [str] = []
+    var li = start_line
+    if li < 0 { li = 0 }
+    var hi = end_line
+    if hi >= n { hi = n - 1 }
+    while li <= hi {
+        let ln = lines[li]
+        let ex_idx = str_index_of(ln, "exit(")
+        if ex_idx >= 0 {
+            let is_os_exit = ex_idx >= 3 && str_sub(ln, ex_idx - 3, ex_idx) == "os_"
+            if !is_os_exit {
+                let edit = "{\"range\":{\"start\":{\"line\":" + i64_to_str(li) + ",\"character\":" + i64_to_str(ex_idx) + "},\"end\":{\"line\":" + i64_to_str(li) + ",\"character\":" + i64_to_str(ex_idx + 5) + "}},\"newText\":\"os_exit(\"}"
+                push(actions, "{\"title\":\"Replace 'exit(' with 'os_exit('\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{" + json_quote(uri) + ":[" + edit + "]}}}")
+            }
+        }
+        li = li + 1
+    }
+    if str_contains(ctx_raw, "A0504") || str_contains(ctx_raw, "immutable") {
+        let target_ln = lines[start_line]
+        let eq = str_index_of(target_ln, "=")
+        if eq > 0 && start_line >= 0 && start_line < n {
+            var vname = str_trim(str_sub(target_ln, 0, eq))
+            let sp = str_index_of(vname, " ")
+            if sp >= 0 { vname = str_trim(str_sub(vname, sp + 1, str_len(vname))) }
+            if str_len(vname) > 0 {
+                var up = start_line - 1
+                while up >= 0 {
+                    let uln = lines[up]
+                    let let_pos = str_index_of(uln, "let " + vname)
+                    if let_pos >= 0 {
+                        let edit = "{\"range\":{\"start\":{\"line\":" + i64_to_str(up) + ",\"character\":" + i64_to_str(let_pos) + "},\"end\":{\"line\":" + i64_to_str(up) + ",\"character\":" + i64_to_str(let_pos + 3) + "}},\"newText\":\"var\"}"
+                        push(actions, "{\"title\":\"Change 'let " + vname + "' to 'var'\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{" + json_quote(uri) + ":[" + edit + "]}}}")
+                        break
+                    }
+                    up = up - 1
+                }
+            }
+        }
+    }
+    if str_contains(ctx_raw, "A0403") || str_contains(ctx_raw, "unused") {
+        if start_line >= 0 && start_line < n {
+            let uln = lines[start_line]
+            let lp = str_index_of(uln, "let ")
+            if lp >= 0 {
+                let ns = lp + 4
+                var ne = ns
+                while ne < str_len(uln) && _lsp_is_ident(str_byte(uln, ne)) { ne = ne + 1 }
+                if ne > ns && str_byte(uln, ns) != 95 {
+                    let nm = str_sub(uln, ns, ne)
+                    let edit = "{\"range\":{\"start\":{\"line\":" + i64_to_str(start_line) + ",\"character\":" + i64_to_str(ns) + "},\"end\":{\"line\":" + i64_to_str(start_line) + ",\"character\":" + i64_to_str(ns) + "}},\"newText\":\"_\"}"
+                    push(actions, "{\"title\":\"Prefix unused variable '" + nm + "' with '_'\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{" + json_quote(uri) + ":[" + edit + "]}}}")
+                }
+            }
+        }
+    }
+    return "[" + str_join(actions, ",") + "]"
+}
+
 fn main() -> i64 {
     let docs = map_new()
     var running = true
@@ -932,8 +993,8 @@ fn main() -> i64 {
         if id_node >= 0 { id_json = json_stringify(msg, id_node) }
 
         if method == "initialize" {
-            let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
-            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.211\"}}}")
+            let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.212\"}}}")
         } else if method == "shutdown" {
             shutting_down = true
             _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")
@@ -1077,6 +1138,15 @@ fn main() -> i64 {
                 }
                 _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"changes\":{" + json_quote(uri) + ":[" + str_join(edits, ",") + "]}}}")
             }
+        } else if method == "textDocument/codeAction" {
+            let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
+            let sl = json_as_i64(msg, json_path(msg, "params.range.start.line"))
+            let el = json_as_i64(msg, json_path(msg, "params.range.end.line"))
+            let text = map_get_str(docs, uri)
+            let cn = json_path(msg, "params.context")
+            var craw = ""
+            if cn >= 0 { craw = json_stringify(msg, cn) }
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":" + _lsp_code_actions(uri, text, sl, el, craw) + "}")
         } else if method == "textDocument/formatting" {
             let uri = json_as_str(msg, json_path(msg, "params.textDocument.uri"))
             let text = map_get_str(docs, uri)

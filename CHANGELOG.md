@@ -7,6 +7,12 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and 1 micro API (`examples/api_starter.wg` or `apps/notes_api.wg` behind Caddy / Cloudflare Tunnel).
 
+## [0.1.212] - 2027-01-02
+### LSP `codeAction` Quick-Fixes & `tools_test.sh` Idempotency Gate
+- Added **`textDocument/codeAction`** quick-fixes to `tools/wang_lsp.wg` (`codeActionProvider: true`): **`A0504`** (`let` → `var`), **`exit(` → `os_exit(`**, and **`A0403`** (prefix unused variable with `_`).
+- Locked all 3 quick-fixes inside `tests/lsp_test.sh`.
+- Locked **`wang_fmt` idempotency** across all 43 `std/*.wg` files, **`wang_test --list`**, and **`wang_pkg audit`** inside `tests/tools_test.sh`.
+
 ## [0.1.211] - 2027-01-02
 ### Recursive `fs_mkdir` Parity, Zero-Shell `wang_pkg audit`, `wang_test --backend=ast-ir` & `wang_fmt` Idempotency
 - Fixed **`fs_mkdir`** to be recursive (`mkdir -p` semantics) in both **`bootstrap/wangc_mini.wg`** and **`compiler/backend_c99.wg`**, matching `compiler/desugar.wg` (ARM64/x86_64 native).

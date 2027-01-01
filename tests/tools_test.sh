@@ -37,6 +37,12 @@ EOF
 grep -q '^    let x = 1$' "$TMPD/dirty.wg"
 grep -q '^        print(x)$' "$TMPD/dirty.wg"
 printf 'fn s() {\nlet a = 1\n}\n' | "$FMT" --stdin | grep -q '^    let a = 1$'
+# Idempotency check across all std/*.wg
+for sf in std/*.wg; do
+    "$FMT" "$sf" > "$TMPD/f1.wg"
+    "$FMT" "$TMPD/f1.wg" > "$TMPD/f2.wg"
+    cmp "$TMPD/f1.wg" "$TMPD/f2.wg" || { echo "FAIL wang_fmt not idempotent: $sf" >&2; exit 1; }
+done
 
 # 2. wang_test: pass + --json + --filter + fail non-zero exit
 mkdir -p "$TMPD/suite"
@@ -55,6 +61,7 @@ fn main() {
     assert(3 * 3 == 9, "mul")
 }
 EOF
+"$WTEST" "$TMPD/suite" --list --filter alpha | grep -q 'alpha_test.wg'
 "$WTEST" "$TMPD/suite" --filter alpha --json | grep -q '"passed":1'
 "$WTEST" "$TMPD/suite" --filter gamma --json | grep -q '"passed":1'
 ! "$WTEST" "$TMPD/suite" --filter beta >/dev/null 2>&1
@@ -76,6 +83,7 @@ fn kopi_num() -> i64 {
 }
 EOF
 "$WPKG" init "$TMPD/app" >/dev/null
+"$WPKG" audit "$TMPD/app" | grep -q "audit: OK"
 "$WPKG" add kopi "$TMPD/silo" "$TMPD/app" --req "^0.2.0" >/dev/null
 "$WPKG" install "$TMPD/app" >/dev/null
 "$WPKG" verify "$TMPD/app" | grep -qi "ok\|verified\|pass"
