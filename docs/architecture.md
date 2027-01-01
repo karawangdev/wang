@@ -1,6 +1,6 @@
 # Wang Architecture
 
-This document maps the actual repository layout as of `v0.1.201`.
+This document maps the actual repository layout as of `v0.1.213`.
 
 ## Directory Overview
 
@@ -24,7 +24,7 @@ This document maps the actual repository layout as of `v0.1.201`.
 | Frontend | `lexer.wg` | Lexer and token-stream cursor helpers |
 | Frontend | `ast.wg` | Structured flat-arena AST builder, `--dump-ast`, and `--dump-ast-json` |
 | Frontend | `typeck.wg` | Static checker (`A0303`–`A0306`, `A0401`–`A0402`, `A0501`–`A0504`) for `--check-ast [--json] [--strict]` |
-| Frontend | `lower.wg` | Structured AST → Linear IR lowering pass (`--ast-ir`) |
+| Frontend | `lower.wg` | Structured AST → Linear IR lowering pass (`--ast-ir`, reuses `desugar.wg` + `ir_map_rt()`, `40/40` offline stdlib tests PASS) |
 | Frontend | `desugar.wg` | Import loader, shim injector (`ir_has_fn_def`), lambdas, generics mono, `impl` & test synthesis |
 | Frontend | `parser.wg` | Recursive-descent parser, lexical scopes, `defer`, `parse_program()` |
 | IR | `ir_core.wg` | Linear IR container, string interning, vreg/label builders |
@@ -46,8 +46,8 @@ This document maps the actual repository layout as of `v0.1.201`.
 ## Verification Gates
 
 - `make verify-selfhost` — `bootstrap/seed.c == s2.c == s3.c` fixed point.
-- `make verify-native-selfhost` — `wang_ir` compiles `tools/wang_ir.wg` + all 22 `compiler/*.wg` modules to a byte-identical ARM64 Mach-O binary (`0` diffs before `LC_CODE_SIGNATURE`).
-- `make test-ast` — structured AST + static checker (`A0303`–`A0504`) + `--ast-ir` lowering across all `std/*.wg`, `examples/w*.wg`, and `compiler/*.wg`.
+- `make verify-native-selfhost` — `wang_ir` compiles `tools/wang_ir.wg` + all 23 `compiler/*.wg` modules to a byte-identical ARM64 Mach-O binary (`0` diffs before `LC_CODE_SIGNATURE`).
+- `make test-ast` — structured AST + static checker (`A0303`–`A0504`) + `--ast-ir` lowering & 7 real stdlib E2E tests across 104 files (`std/*.wg`, `examples/w*.wg`, `api_starter.wg`, `compiler/*.wg`, `tools/*.wg`, `apps/*.wg`).
 - `make test-std-all` — `41/41` offline stdlib suites.
 - `make test-arm64` — `41/41` zero-`cc` ARM64 tests.
 - `make test-ir` — `85/85` multi-backend parity tests.

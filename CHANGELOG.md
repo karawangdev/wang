@@ -7,6 +7,12 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and 1 micro API (`examples/api_starter.wg` or `apps/notes_api.wg` behind Caddy / Cloudflare Tunnel).
 
+## [0.1.213] - 2027-01-02
+### Refreshed Architecture & Benchmarks + 50-Program Multi-Backend Fuzz
+- Refreshed **`docs/architecture.md`** (`23` modules, `lower.wg` `--ast-ir` + `desugar.wg` + `ir_map_rt()`, `40/40` offline stdlib tests PASS, `104`-file AST gate).
+- Refreshed **`docs/benchmarks.md`** (`Darwin arm64`, `wang_ir` `583.0 ms` vs `cc -O3` `628.0 ms` vs `wangc` `633.8 ms` vs `node` `1079.0 ms`; `16,688 B` stripped `hello`).
+- Verified **50-program `scripts/diff_fuzz.sh`** across `[wangc, arm64_opt, arm64_noopt, ast_ir, wasm]` (`0` mismatches).
+
 ## [0.1.212] - 2027-01-02
 ### LSP `codeAction` Quick-Fixes & `tools_test.sh` Idempotency Gate
 - Added **`textDocument/codeAction`** quick-fixes to `tools/wang_lsp.wg` (`codeActionProvider: true`): **`A0504`** (`let` → `var`), **`exit(` → `os_exit(`**, and **`A0403`** (prefix unused variable with `_`).
