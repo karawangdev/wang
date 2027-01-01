@@ -275,6 +275,19 @@ fn _low_emit_defers(ast: i64, ir: i64, f: i64, ctx: i64) -> void {
     }
 }
 
+fn _low_trace_enabled() -> bool {
+    if !ir_arg_has("--bounds-check") { return false }
+    let t = ir_arg_val("--target", "macos-arm64")
+    return t == "macos-arm64" || t == "linux-arm64" || t == "c"
+}
+
+fn _low_emit_trace_pop(f: i64) -> void {
+    if !_low_trace_enabled() { return }
+    let _dr = fn_new_reg(f)
+    var ea: [i64] = []
+    let _tp = fn_emit_call(f, _dr, "__rt_trace_pop", ea)
+}
+
 fn _low_emit_bounds_check(ir: i64, f: i64, base: i64, idx: i64, line: i64) -> void {
     if !ir_arg_has("--bounds-check") { return }
     let l_oob = fn_new_lbl(f)
@@ -296,6 +309,11 @@ fn _low_emit_bounds_check(ir: i64, f: i64, base: i64, idx: i64, line: i64) -> vo
     let ms = fn_new_reg(f)
     let _cm = fn_emit(f, "CONST_STR", ms, ir_intern_str(ir, "wang panic: index out of bounds at line " + i64_to_str(line)), 0)
     let _pm = fn_emit(f, "PRINT_STR", 0, ms, 1)
+    if _low_trace_enabled() {
+        let _dr = fn_new_reg(f)
+        var ea: [i64] = []
+        let _td = fn_emit_call(f, _dr, "__rt_trace_dump", ea)
+    }
     let ec = fn_new_reg(f)
     let _ce = fn_emit(f, "CONST_I64", ec, 1, 0)
     let _ex = fn_emit(f, "EXIT", 0, ec, 0)
@@ -805,6 +823,7 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
             let _c = fn_emit(f, "CONST_I64", r, 0, 0)
         }
         _low_emit_defers(ast, ir, f, ctx)
+        _low_emit_trace_pop(f)
         let _rt = fn_emit(f, "RET", r, 0, 0)
         return
     }
@@ -1014,6 +1033,7 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
         let r = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
         if is_tail && map_get_str(f, "name") != "main" {
             _low_emit_defers(ast, ir, f, ctx)
+            _low_emit_trace_pop(f)
             let _rt = fn_emit(f, "RET", r, 0, 0)
         }
         return
@@ -1131,10 +1151,21 @@ fn lower_ast_to_ir(ast: i64) -> i64 {
                 if pty != "" && map_has(enum_boxed, pty) { map_set_str(enum_vars, pnm, pty) }
                 pi = pi + 1
             }
+            if _low_trace_enabled() {
+                map_set_i64(ir, "needs_rt", 1)
+                map_set_i64(ir, "needs_str_rt", 1)
+                let fr = fn_new_reg(f)
+                let _cf = fn_emit(f, "CONST_STR", fr, ir_intern_str(ir, fname + " (line " + i64_to_str(ast_nl(ast, item)) + ")"), 0)
+                let _dr = fn_new_reg(f)
+                var tpa: [i64] = []
+                push(tpa, fr)
+                let _tp = fn_emit_call(f, _dr, "__rt_trace_push", tpa)
+            }
             let rty = ast_nt(ast, item)
             let want_tail = fname != "main" && rty != "" && rty != "void"
             _low_stmt(ast, ir, f, ctx, ast_na(ast, item), want_tail)
             _low_emit_defers(ast, ir, f, ctx)
+            _low_emit_trace_pop(f)
             let z = fn_new_reg(f)
             let _cz = fn_emit(f, "CONST_I64", z, 0, 0)
             let _rt = fn_emit(f, "RET", z, 0, 0)

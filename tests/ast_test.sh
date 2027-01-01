@@ -249,11 +249,14 @@ if command -v cc >/dev/null 2>&1; then
 fi
 echo "[PASS] --ast-ir lowering v4 (fib, while, for ..=/arr, arrays, str_eq, struct, defer, const, enum, match, f-string, C99)"
 
-# 12b. Native --bounds-check catches OOB read with line number and exits 1
+# 12b. Native --bounds-check catches OOB read with line number & call stack trace
 cat <<'EOF' > "$TMP/oob_ast.wg"
+fn pick(xs: [i64], idx: i64) -> i64 {
+    return xs[idx]
+}
 fn main() -> i64 {
     let xs = [10, 20, 30]
-    print_num(xs[5])
+    print_num(pick(xs, 5))
     return 0
 }
 EOF
@@ -263,8 +266,23 @@ if "$TMP/oob_ir" > "$TMP/oob.out" 2>&1; then
     echo "FAIL --bounds-check should exit non-zero on OOB" >&2
     exit 1
 fi
-grep -q "index out of bounds at line 3" "$TMP/oob.out" || { echo "FAIL --bounds-check msg: $(cat "$TMP/oob.out")" >&2; exit 1; }
-echo "[PASS] --bounds-check detects OOB index with line number"
+grep -q "index out of bounds at line 2" "$TMP/oob.out" || { echo "FAIL --bounds-check msg: $(cat "$TMP/oob.out")" >&2; exit 1; }
+if [ -z "$AST_TGT" ] || [ "$AST_TGT" = "--target=linux-arm64" ]; then
+    grep -q "at pick (line 1)" "$TMP/oob.out" || { echo "FAIL --bounds-check trace pick: $(cat "$TMP/oob.out")" >&2; exit 1; }
+    grep -q "at main (line 4)" "$TMP/oob.out" || { echo "FAIL --bounds-check trace main: $(cat "$TMP/oob.out")" >&2; exit 1; }
+fi
+if command -v cc >/dev/null 2>&1; then
+    "$WANG_IR" "$TMP/oob_ast.wg" --ast-ir --bounds-check --target=c -o "$TMP/oob_c.c" >/dev/null
+    cc -O2 "$TMP/oob_c.c" -o "$TMP/oob_c_bin"
+    if "$TMP/oob_c_bin" > "$TMP/oob_c.out" 2>&1; then
+        echo "FAIL --bounds-check --target=c should exit non-zero on OOB" >&2
+        exit 1
+    fi
+    grep -q "index out of bounds at line 2" "$TMP/oob_c.out" || { echo "FAIL c99 oob: $(cat "$TMP/oob_c.out")" >&2; exit 1; }
+    grep -q "at pick (line 1)" "$TMP/oob_c.out" || { echo "FAIL c99 trace pick: $(cat "$TMP/oob_c.out")" >&2; exit 1; }
+    grep -q "at main (line 4)" "$TMP/oob_c.out" || { echo "FAIL c99 trace main: $(cat "$TMP/oob_c.out")" >&2; exit 1; }
+fi
+echo "[PASS] --bounds-check detects OOB index with line number & stack trace"
 
 # 13. Negative test: call argument type mismatch (A0503) & expr type propagation
 cat <<'EOF' > "$TMP/arg_ty.wg"

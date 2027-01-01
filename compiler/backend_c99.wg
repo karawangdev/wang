@@ -30,7 +30,7 @@ fn emit_c99(ir: i64, out_path: str) -> void {
     var use_c_rt: i64 = 0
     if needs_str_rt == 1 || needs_rt_c == 1 { use_c_rt = 1 }
     var out = "/* Generated from Wang Linear IR (tools/wang_ir.wg) */\n"
-    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <sys/socket.h>\n#include <poll.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\n#include <netdb.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
+    out = out + "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\n#include <ctype.h>\n#include <dirent.h>\n#include <signal.h>\n#include <sys/ioctl.h>\n#include <sys/stat.h>\n#include <sys/time.h>\n#include <sys/socket.h>\n#include <poll.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\n#include <netdb.h>\n#include <unistd.h>\n#include <fcntl.h>\n"
     out = out + "static int wg_argc = 0;\nstatic char **wg_argv = NULL;\n"
     out = out + "\n"
     out = out + "static double wg_i2d(long long x) { double d; memcpy(&d, &x, 8); return d; }\n"
@@ -143,6 +143,21 @@ fn emit_c99(ir: i64, out_path: str) -> void {
         out = out + "static long long wg_fn___rt_bytes_from_str(long long s) { const char *p = s ? (const char *)s : \"\"; size_t l = strlen(p); long long b = wg_fn___rt_bytes_new((long long)l); if (l > 0) memcpy((unsigned char *)(uintptr_t)b, p, l); return b; }\n"
         out = out + "static long long wg_fn___rt_bytes_to_str(long long b, long long n) { if (!b || n <= 0) return (long long)\"\"; long long cap = wg_fn___rt_bytes_len(b); if (n > cap) n = cap; char *o = (char *)malloc((size_t)n + 1); memcpy(o, (const void *)(uintptr_t)b, (size_t)n); o[n] = '\\0'; return (long long)o; }\n"
         out = out + "static long long wg_fn___rt_rand_bytes(long long n) { if (n < 0) n = 0; if (n > 1048576) n = 1048576; long long b = wg_fn___rt_bytes_new(n); if (n <= 0) return b; unsigned char *dst = (unsigned char *)(uintptr_t)b; int fd = open(\"/dev/urandom\", O_RDONLY); if (fd >= 0) { long long got = 0; while (got < n) { ssize_t r = read(fd, dst + got, (size_t)(n - got)); if (r <= 0) break; got += (long long)r; } close(fd); } return b; }\n"
+        out = out + "static long long wg_fn___rt_is_tty_stdout(void) { return isatty(STDOUT_FILENO) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_is_tty_stdin(void) { return isatty(STDIN_FILENO) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_is_dir(long long p) { struct stat st; return (p && stat((const char *)p, &st) == 0 && S_ISDIR(st.st_mode)) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_mkdir(long long p) { if (!p) return 0LL; const char *s = (const char *)p; return (mkdir(s, 0755) == 0 || wg_fn___rt_fs_is_dir(p)) ? 1LL : 0LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_cwd(void) { char *b = (char *)malloc(4096); if (!getcwd(b, 4096)) { free(b); return (long long)\"\"; } return (long long)b; }\n"
+        out = out + "static long long wg_fn___rt_term_width(void) { struct winsize ws; memset(&ws, 0, sizeof(ws)); return (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) ? (long long)ws.ws_col : 80LL; }\n"
+        out = out + "static long long wg_fn___rt_fs_list_dir(long long p) { long long v = wg_fn___rt_vec_new(); if (!p) return v; DIR *d = opendir((const char *)p); if (!d) return v; struct dirent *e; while ((e = readdir(d)) != NULL) { const char *nm = e->d_name; if (nm[0] == '.' && (nm[1] == '\\0' || (nm[1] == '.' && nm[2] == '\\0'))) continue; wg_fn___rt_vec_push(v, (long long)strdup(nm)); } closedir(d); return v; }\n"
+        out = out + "static volatile sig_atomic_t wg_stop_flag = 0;\n"
+        out = out + "static void wg_stop_sig(int s) { (void)s; wg_stop_flag = 1; }\n"
+        out = out + "static long long wg_fn_os_install_stop_handler(void) { signal(SIGTERM, wg_stop_sig); signal(SIGINT, wg_stop_sig); return 0LL; }\n"
+        out = out + "static long long wg_fn_os_should_stop(void) { return wg_stop_flag ? 1LL : 0LL; }\n"
+        out = out + "static const char *wg_trace_stk[256]; static int wg_trace_sp = 0;\n"
+        out = out + "static long long wg_fn___rt_trace_push(long long s) { if (wg_trace_sp < 256) wg_trace_stk[wg_trace_sp++] = (const char *)s; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_trace_pop(void) { if (wg_trace_sp > 0) wg_trace_sp--; return 0LL; }\n"
+        out = out + "static long long wg_fn___rt_trace_dump(void) { for (int i = wg_trace_sp - 1; i >= 0; i--) printf(\"  at %s\\n\", wg_trace_stk[i]); return 0LL; }\n"
         var use_c_jdoc: i64 = 0
         let jfc = map_get_i64(ir, "fn_cnt")
         var jfi: i64 = 0
