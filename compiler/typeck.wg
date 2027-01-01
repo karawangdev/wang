@@ -1,6 +1,7 @@
 // compiler/typeck.wg — AST-based static checker (symbols, duplicate declarations,
-// duplicate params, loop-control checks, call arity, unreachable code, and
-// control-flow return-path soundness) with human & JSON diagnostics.
+// duplicate params, loop-control checks, call arity, unreachable code,
+// return-path & return-type soundness, arg type checking A0503, and immutable
+// let reassignment A0504) with human & JSON diagnostics.
 
 fn tck_add_err(tck: i64, line: i64, code: str, msg: str) -> void {
     buf_push(map_get_i64(tck, "elines"), line)
@@ -12,6 +13,17 @@ fn tck_add_warn(tck: i64, line: i64, code: str, msg: str) -> void {
     buf_push(map_get_i64(tck, "wlines"), line)
     sbuf_push(map_get_i64(tck, "wcodes"), code)
     sbuf_push(map_get_i64(tck, "wmsgs"), msg)
+}
+
+fn tck_norm_ty(ty: str) -> str {
+    if ty == "int" || ty == "map" { return "i64" }
+    if ty == "float" { return "f64" }
+    return ty
+}
+
+fn tck_is_prim(ty: str) -> bool {
+    let t = tck_norm_ty(ty)
+    return t == "i64" || t == "f64" || t == "str" || t == "bool"
 }
 
 fn tck_stmt_always_returns(ast: i64, id: i64) -> bool {
@@ -57,55 +69,7 @@ fn tck_block_has_tail_expr(ast: i64, block_id: i64) -> bool {
     return false
 }
 
-fn tck_check_expr(ast: i64, tck: i64, fn_arity: i64, id: i64) -> void {
-    if id < 0 { return }
-    let k = ast_nk(ast, id)
-    if k == 25 {
-        let callee = ast_na(ast, id)
-        if callee >= 0 && ast_nk(ast, callee) == 32 {
-            let cname = ast_ns(ast, callee)
-            if map_has(fn_arity, cname) {
-                let want = map_get_i64(fn_arity, cname)
-                let got = ast_child_count(ast, id)
-                if want >= 0 && got != want {
-                    tck_add_err(tck, ast_nl(ast, id), "A0501", "call to '" + cname + "' expects " + i64_to_str(want) + " arg(s), got " + i64_to_str(got))
-                }
-            }
-        }
-        let cc = ast_child_count(ast, id)
-        var i: i64 = 0
-        while i < cc {
-            tck_check_expr(ast, tck, fn_arity, ast_child_at(ast, id, i))
-            i = i + 1
-        }
-        if callee >= 0 && ast_nk(ast, callee) != 32 {
-            tck_check_expr(ast, tck, fn_arity, callee)
-        }
-        return
-    }
-    let a = ast_na(ast, id)
-    let b = ast_nb(ast, id)
-    if a >= 0 && (k == 23 || k == 24 || k == 26 || k == 27 || k == 4) {
-        tck_check_expr(ast, tck, fn_arity, a)
-    }
-    if b >= 0 && (k == 23 || k == 26) {
-        tck_check_expr(ast, tck, fn_arity, b)
-    }
-    if k == 33 || k == 34 {
-        let cc = ast_child_count(ast, id)
-        var i: i64 = 0
-        while i < cc {
-            tck_check_expr(ast, tck, fn_arity, ast_child_at(ast, id, i))
-            i = i + 1
-        }
-    }
-}
-
-fn tck_is_prim(ty: str) -> bool {
-    return ty == "i64" || ty == "f64" || ty == "str" || ty == "bool"
-}
-
-fn tck_expr_known_type(ast: i64, env: i64, id: i64) -> str {
+fn tck_expr_known_type(ast: i64, env: i64, fn_ret: i64, id: i64) -> str {
     if id < 0 { return "" }
     let k = ast_nk(ast, id)
     if k == 28 { return "i64" }
@@ -117,10 +81,104 @@ fn tck_expr_known_type(ast: i64, env: i64, id: i64) -> str {
         if map_has(env, nm) { return map_get_str(env, nm) }
         return ""
     }
+    if k == 24 {
+        let op = ast_ns(ast, id)
+        if op == "!" { return "bool" }
+        if op == "-" || op == "~" {
+            return tck_expr_known_type(ast, env, fn_ret, ast_na(ast, id))
+        }
+        return ""
+    }
+    if k == 23 {
+        let op = ast_ns(ast, id)
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+            return "bool"
+        }
+        let lt = tck_expr_known_type(ast, env, fn_ret, ast_na(ast, id))
+        let rt = tck_expr_known_type(ast, env, fn_ret, ast_nb(ast, id))
+        if op == "+" && (lt == "str" || rt == "str") {
+            return "str"
+        }
+        if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+            if lt == "i64" && rt == "i64" { return "i64" }
+            if lt == "f64" && rt == "f64" { return "f64" }
+        }
+        if op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
+            if lt == "i64" && rt == "i64" { return "i64" }
+        }
+        return ""
+    }
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 && ast_nk(ast, callee) == 32 {
+            let cname = ast_ns(ast, callee)
+            if map_has(fn_ret, cname) {
+                return map_get_str(fn_ret, cname)
+            }
+        }
+        return ""
+    }
     return ""
 }
 
-fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, env: i64, ret_ty: str, fname: str, id: i64, loop_depth: i64) -> void {
+fn tck_check_expr(ast: i64, tck: i64, fn_arity: i64, fn_ptys: i64, fn_ret: i64, env: i64, id: i64) -> void {
+    if id < 0 { return }
+    let k = ast_nk(ast, id)
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 && ast_nk(ast, callee) == 32 {
+            let cname = ast_ns(ast, callee)
+            if map_has(fn_arity, cname) {
+                let want = map_get_i64(fn_arity, cname)
+                let got = ast_child_count(ast, id)
+                if want >= 0 && got != want {
+                    tck_add_err(tck, ast_nl(ast, id), "A0501", "call to '" + cname + "' expects " + i64_to_str(want) + " arg(s), got " + i64_to_str(got))
+                } else if want > 0 {
+                    var ai: i64 = 0
+                    while ai < got {
+                        let pkey = cname + "#" + i64_to_str(ai)
+                        if map_has(fn_ptys, pkey) {
+                            let want_ty = map_get_str(fn_ptys, pkey)
+                            let got_ty = tck_expr_known_type(ast, env, fn_ret, ast_child_at(ast, id, ai))
+                            if tck_is_prim(want_ty) && tck_is_prim(got_ty) && tck_norm_ty(want_ty) != tck_norm_ty(got_ty) {
+                                tck_add_err(tck, ast_nl(ast, id), "A0503", "arg " + i64_to_str(ai + 1) + " of '" + cname + "': expected " + tck_norm_ty(want_ty) + ", got " + tck_norm_ty(got_ty))
+                            }
+                        }
+                        ai = ai + 1
+                    }
+                }
+            }
+        }
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_child_at(ast, id, i))
+            i = i + 1
+        }
+        if callee >= 0 && ast_nk(ast, callee) != 32 {
+            tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, callee)
+        }
+        return
+    }
+    let a = ast_na(ast, id)
+    let b = ast_nb(ast, id)
+    if a >= 0 && (k == 23 || k == 24 || k == 26 || k == 27 || k == 4) {
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, a)
+    }
+    if b >= 0 && (k == 23 || k == 26) {
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, b)
+    }
+    if k == 33 || k == 34 {
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_child_at(ast, id, i))
+            i = i + 1
+        }
+    }
+}
+
+fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, fn_ptys: i64, fn_ret: i64, env: i64, mut_map: i64, ret_ty: str, fname: str, id: i64, loop_depth: i64) -> void {
     if id < 0 { return }
     let k = ast_nk(ast, id)
     let ln = ast_nl(ast, id)
@@ -135,7 +193,7 @@ fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, env: i64, ret_ty: str, fnam
                 tck_add_warn(tck, ast_nl(ast, st), "A0402", "unreachable statement after terminator")
                 warned_dead = true
             }
-            tck_check_stmt(ast, tck, fn_arity, env, ret_ty, fname, st, loop_depth)
+            tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, ret_ty, fname, st, loop_depth)
             if tck_stmt_terminates(ast, st) {
                 terminated = true
             }
@@ -157,55 +215,70 @@ fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, env: i64, ret_ty: str, fnam
     }
     if k == 11 || k == 12 {
         let init_id = ast_na(ast, id)
-        tck_check_expr(ast, tck, fn_arity, init_id)
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, init_id)
         let nm = ast_ns(ast, id)
-        var bty = ast_nt(ast, id)
-        if bty == "" { bty = tck_expr_known_type(ast, env, init_id) }
-        if nm != "" && nm != "_" && tck_is_prim(bty) {
-            map_set_str(env, nm, bty)
+        var bty = tck_norm_ty(ast_nt(ast, id))
+        if bty == "" { bty = tck_expr_known_type(ast, env, fn_ret, init_id) }
+        if nm != "" && nm != "_" {
+            if tck_is_prim(bty) {
+                map_set_str(env, nm, tck_norm_ty(bty))
+            }
+            if k == 12 {
+                map_set_i64(mut_map, nm, 1)
+            } else {
+                map_set_i64(mut_map, nm, 0)
+            }
         }
         return
     }
     if k == 13 {
         let val_id = ast_na(ast, id)
-        tck_check_expr(ast, tck, fn_arity, val_id)
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, val_id)
         if val_id >= 0 && tck_is_prim(ret_ty) {
-            let got_ty = tck_expr_known_type(ast, env, val_id)
-            if tck_is_prim(got_ty) && got_ty != ret_ty {
-                tck_add_err(tck, ln, "A0502", "return type mismatch in '" + fname + "': expected " + ret_ty + ", got " + got_ty)
+            let want_rt = tck_norm_ty(ret_ty)
+            let got_ty = tck_expr_known_type(ast, env, fn_ret, val_id)
+            if tck_is_prim(got_ty) && tck_norm_ty(got_ty) != want_rt {
+                tck_add_err(tck, ln, "A0502", "return type mismatch in '" + fname + "': expected " + want_rt + ", got " + tck_norm_ty(got_ty))
             }
         }
         return
     }
     if k == 17 || k == 21 {
-        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_na(ast, id))
         return
     }
     if k == 22 {
-        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
-        tck_check_expr(ast, tck, fn_arity, ast_nb(ast, id))
+        let lhs = ast_na(ast, id)
+        if lhs >= 0 && ast_nk(ast, lhs) == 32 {
+            let lnm = ast_ns(ast, lhs)
+            if map_has(mut_map, lnm) && map_get_i64(mut_map, lnm) == 0 {
+                tck_add_err(tck, ln, "A0504", "cannot assign to immutable 'let' variable '" + lnm + "'")
+            }
+        }
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, lhs)
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_nb(ast, id))
         return
     }
     if k == 14 {
-        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_na(ast, id))
         let cc = ast_child_count(ast, id)
         var i: i64 = 0
         while i < cc {
-            tck_check_stmt(ast, tck, fn_arity, env, ret_ty, fname, ast_child_at(ast, id, i), loop_depth)
+            tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, ret_ty, fname, ast_child_at(ast, id, i), loop_depth)
             i = i + 1
         }
         return
     }
     if k == 15 || k == 16 {
-        tck_check_expr(ast, tck, fn_arity, ast_na(ast, id))
-        tck_check_stmt(ast, tck, fn_arity, env, ret_ty, fname, ast_nb(ast, id), loop_depth + 1)
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_na(ast, id))
+        tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, ret_ty, fname, ast_nb(ast, id), loop_depth + 1)
         return
     }
 }
 
-fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fid: i64) -> void {
+fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fn_ptys: i64, fn_ret: i64, fid: i64) -> void {
     let fname = ast_ns(ast, fid)
-    let rty = ast_nt(ast, fid)
+    let rty = tck_norm_ty(ast_nt(ast, fid))
     let fln = ast_nl(ast, fid)
     let body = ast_na(ast, fid)
     map_set_i64(tck, "fns", map_get_i64(tck, "fns") + 1)
@@ -213,12 +286,13 @@ fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fid: i64) -> void {
     // Check duplicate parameter names (A0305) & seed local type env
     let seen_p = map_new()
     let env = map_new()
+    let mut_map = map_new()
     let pc = ast_child_count(ast, fid)
     var pi: i64 = 0
     while pi < pc {
         let p = ast_child_at(ast, fid, pi)
         let pnm = ast_ns(ast, p)
-        let pty = ast_nt(ast, p)
+        let pty = tck_norm_ty(ast_nt(ast, p))
         if pnm != "" && pnm != "_" {
             if map_has(seen_p, pnm) {
                 tck_add_err(tck, ast_nl(ast, p), "A0305", "duplicate parameter '" + pnm + "' in function '" + fname + "'")
@@ -234,7 +308,7 @@ fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fid: i64) -> void {
 
     if body >= 0 && ast_nk(ast, body) == 10 {
         map_set_i64(tck, "stmts", map_get_i64(tck, "stmts") + ast_child_count(ast, body))
-        tck_check_stmt(ast, tck, fn_arity, env, rty, fname, body, 0)
+        tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, rty, fname, body, 0)
     }
     if fname != "main" && rty != "" && rty != "void" && body >= 0 {
         if !tck_stmt_always_returns(ast, body) && !tck_block_has_tail_expr(ast, body) {
@@ -269,9 +343,11 @@ fn tck_check_ast(ast: i64) -> i64 {
     let seen_fn = map_new()
     let seen_ty = map_new()
     let fn_arity = map_new()
+    let fn_ptys = map_new()
+    let fn_ret = map_new()
     let cc = ast_child_count(ast, root)
 
-    // Pass 1: collect top-level declarations and function arities
+    // Pass 1: collect top-level declarations, arities, param types & return types
     var i: i64 = 0
     while i < cc {
         let item = ast_child_at(ast, root, i)
@@ -284,7 +360,21 @@ fn tck_check_ast(ast: i64) -> i64 {
                 map_set_i64(fn_arity, nm, -1)
             } else {
                 map_set_i64(seen_fn, nm, ln)
-                map_set_i64(fn_arity, nm, ast_child_count(ast, item))
+                let pc = ast_child_count(ast, item)
+                map_set_i64(fn_arity, nm, pc)
+                let rty = tck_norm_ty(ast_nt(ast, item))
+                if tck_is_prim(rty) {
+                    map_set_str(fn_ret, nm, rty)
+                }
+                var j: i64 = 0
+                while j < pc {
+                    let p = ast_child_at(ast, item, j)
+                    let pty = tck_norm_ty(ast_nt(ast, p))
+                    if tck_is_prim(pty) {
+                        map_set_str(fn_ptys, nm + "#" + i64_to_str(j), pty)
+                    }
+                    j = j + 1
+                }
             }
         } else if k == 3 {
             map_set_i64(tck, "structs", map_get_i64(tck, "structs") + 1)
@@ -317,18 +407,18 @@ fn tck_check_ast(ast: i64) -> i64 {
         i = i + 1
     }
 
-    // Pass 2: check function bodies with full arity table
+    // Pass 2: check function bodies with full arity + type tables
     i = 0
     while i < cc {
         let item = ast_child_at(ast, root, i)
         let k = ast_nk(ast, item)
         if k == 8 {
-            tck_check_fn(ast, tck, fn_arity, item)
+            tck_check_fn(ast, tck, fn_arity, fn_ptys, fn_ret, item)
         } else if k == 7 {
             let mc = ast_child_count(ast, item)
             var j: i64 = 0
             while j < mc {
-                tck_check_fn(ast, tck, fn_arity, ast_child_at(ast, item, j))
+                tck_check_fn(ast, tck, fn_arity, fn_ptys, fn_ret, ast_child_at(ast, item, j))
                 j = j + 1
             }
         }

@@ -151,4 +151,34 @@ command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/cf_ast_ir
 test "$("$TMP/cf_ast_ir")" = "30" || { echo "FAIL --ast-ir control flow" >&2; exit 1; }
 echo "[PASS] --ast-ir lowering (AST -> Linear IR -> Opt -> ARM64)"
 
+# 13. Negative test: call argument type mismatch (A0503) & expr type propagation
+cat <<'EOF' > "$TMP/arg_ty.wg"
+fn take_num(x: i64) -> i64 { return x + 1 }
+fn main() -> i64 { return take_num("nope") }
+EOF
+ATOUT="$("$WANG_IR" "$TMP/arg_ty.wg" --check-ast --json || true)"
+echo "$ATOUT" | grep -q '"code":"A0503"' || { echo "FAIL expected A0503: $ATOUT" >&2; exit 1; }
+echo "[PASS] negative A0503 call arg type mismatch"
+
+# 14. Negative test: immutable let reassignment (A0504)
+cat <<'EOF' > "$TMP/mut_let.wg"
+fn main() -> i64 {
+    let x: i64 = 1
+    x = 2
+    return x
+}
+EOF
+MLOUT="$("$WANG_IR" "$TMP/mut_let.wg" --check-ast --json || true)"
+echo "$MLOUT" | grep -q '"code":"A0504"' || { echo "FAIL expected A0504: $MLOUT" >&2; exit 1; }
+echo "[PASS] negative A0504 immutable let reassignment"
+
+# 15. Propagated call return type mismatch (A0502)
+cat <<'EOF' > "$TMP/prop_ret.wg"
+fn greet() -> str { return "hi" }
+fn bad() -> i64 { return greet() }
+EOF
+PROUT="$("$WANG_IR" "$TMP/prop_ret.wg" --check-ast --json || true)"
+echo "$PROUT" | grep -q '"code":"A0502"' || { echo "FAIL expected propagated A0502: $PROUT" >&2; exit 1; }
+echo "[PASS] negative A0502 propagated call return type mismatch"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"
