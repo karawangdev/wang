@@ -274,6 +274,20 @@ fn tck_check_stmt(ast: i64, tck: i64, fn_arity: i64, fn_ptys: i64, fn_ret: i64, 
         tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, ret_ty, fname, ast_nb(ast, id), loop_depth + 1)
         return
     }
+    if k == 20 {
+        tck_check_expr(ast, tck, fn_arity, fn_ptys, fn_ret, env, ast_na(ast, id))
+        let cc = ast_child_count(ast, id)
+        var i: i64 = 0
+        while i < cc {
+            let arm = ast_child_at(ast, id, i)
+            let b_id = ast_nb(ast, arm)
+            if b_id >= 0 {
+                tck_check_stmt(ast, tck, fn_arity, fn_ptys, fn_ret, env, mut_map, ret_ty, fname, b_id, loop_depth)
+            }
+            i = i + 1
+        }
+        return
+    }
 }
 
 fn tck_check_fn(ast: i64, tck: i64, fn_arity: i64, fn_ptys: i64, fn_ret: i64, fid: i64) -> void {

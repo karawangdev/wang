@@ -209,7 +209,40 @@ EOF
 "$WANG_IR" "$TMP/struct_defer_ast.wg" --ast-ir $AST_TGT -o "$TMP/struct_defer_ir" >/dev/null
 command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/struct_defer_ir" >/dev/null 2>&1 || true
 test "$("$TMP/struct_defer_ir" | tr '\n' ',')" = "35,done," || { echo "FAIL --ast-ir struct/defer" >&2; exit 1; }
-echo "[PASS] --ast-ir lowering v3 (fib, while, for ..=/arr, arrays, str_eq, struct, defer)"
+cat <<'EOF' > "$TMP/enum_match_fstr_ast.wg"
+const BASE: i64 = 10
+enum Color { Red, Green, Blue }
+enum Res { Ok(i64), Err(str) }
+fn add_tail(a: i64, b: i64) -> i64 {
+    return a + b
+}
+fn div_pos(a: i64, b: i64) -> Res {
+    if b == 0 { return Res::Err("zero") }
+    return Res::Ok(a / b)
+}
+fn main() -> i64 {
+    let c = Color::Green
+    match c {
+        Color::Red => print("r"),
+        Color::Green => print("g"),
+        _ => print("x"),
+    }
+    match div_pos(20, 4) {
+        Res::Ok(v) => print(f"ok={v + BASE}"),
+        Res::Err(e) => print(f"err={e}"),
+    }
+    match div_pos(20, 0) {
+        Res::Ok(v) => print(f"ok={v}"),
+        Res::Err(e) => print(f"err={e}"),
+    }
+    print(f"sum={add_tail(2, 3)}")
+    return 0
+}
+EOF
+"$WANG_IR" "$TMP/enum_match_fstr_ast.wg" --ast-ir $AST_TGT -o "$TMP/emf_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/emf_ir" >/dev/null 2>&1 || true
+test "$("$TMP/emf_ir" | tr '\n' ',')" = "g,ok=15,err=zero,sum=5," || { echo "FAIL --ast-ir enum/match/fstr: $("$TMP/emf_ir" | tr '\n' ',')" >&2; exit 1; }
+echo "[PASS] --ast-ir lowering v4 (fib, while, for ..=/arr, arrays, str_eq, struct, defer, const, enum, match, f-string)"
 
 # 13. Negative test: call argument type mismatch (A0503) & expr type propagation
 cat <<'EOF' > "$TMP/arg_ty.wg"

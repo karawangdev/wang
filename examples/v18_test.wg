@@ -7,7 +7,8 @@ fn test_str_case_and_index() {
 }
 
 fn test_fs_mkdir_and_remove() {
-    let dir = "/tmp/wang_v18_dir"
+    let dir = fs_temp_path("wang_v18_dir")
+    let _rm0 = fs_remove(dir)
     let file = f"{dir}/note.txt"
     assert(fs_mkdir(dir), "fs_mkdir failed")
     assert(fs_mkdir(dir), "fs_mkdir existing dir should succeed")

@@ -27,10 +27,11 @@ fn test_pop_array() {
 }
 
 fn test_fs_write_and_read_lines() {
-    let p = "/tmp/wang_v17_lines.txt"
+    let p = fs_temp_path("wang_v17_lines")
     let ok = fs_write_lines(p, ["alpha", "beta", "gamma"])
     assert(ok, "fs_write_lines returned false")
     let back = fs_read_lines(p)
     assert(len(back) == 3, f"expected 3 lines, got {len(back)}")
     assert(str_join(back, "|") == "alpha|beta|gamma", "round-trip mismatch")
+    let _rm = fs_remove(p)
 }

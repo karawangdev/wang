@@ -7,6 +7,7 @@
 //   15=while   16=for    17=defer   18=break   19=cont   20=match   21=expr_stmt
 //   22=assign  23=binop  24=unary   25=call    26=index  27=member  28=lit_int
 //   29=lit_flt 30=lit_str 31=lit_fstr 32=ident 33=array  34=struct_lit 35=const
+//   36=match_arm
 
 fn ast_kind_name(k: i64) -> str {
     if k == 1 { return "Program" }
@@ -44,6 +45,7 @@ fn ast_kind_name(k: i64) -> str {
     if k == 33 { return "ArrayLit" }
     if k == 34 { return "StructLit" }
     if k == 35 { return "Const" }
+    if k == 36 { return "MatchArm" }
     return "Unknown"
 }
 
@@ -506,16 +508,57 @@ fn ast_parse_stmt(lx: i64, ast: i64) -> i64 {
         var arms: [i64] = []
         if tk_is_op(lx, "{") {
             tk_adv(lx)
-            var d: i64 = 1
-            while tk_kind(lx) != 0 && d > 0 {
-                if tk_is_op(lx, "{") { d = d + 1; tk_adv(lx); continue }
-                if tk_is_op(lx, "}") {
-                    d = d - 1
+            while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+                if tk_is_op(lx, ",") || tk_is_op(lx, ";") { tk_adv(lx); continue }
+                let aln = tk_line(lx)
+                var pkind = "expr"
+                var bind_nm = ""
+                var pat_id: i64 = -1
+                if tk_kind(lx) == 3 && tk_str(lx) == "_" && tk_peek_str(lx, 1) == "=>" {
+                    pkind = "_"
                     tk_adv(lx)
-                    continue
+                } else {
+                    pat_id = ast_parse_expr(lx, ast, 1)
+                    let pk = ast_nk(ast, pat_id)
+                    if pk == 25 {
+                        pkind = "enum_call"
+                        if ast_child_count(ast, pat_id) >= 1 {
+                            let b0 = ast_child_at(ast, pat_id, 0)
+                            if ast_nk(ast, b0) == 32 { bind_nm = ast_ns(ast, b0) }
+                        }
+                    } else if pk == 32 {
+                        let pnm = ast_ns(ast, pat_id)
+                        if pnm == "true" || pnm == "false" {
+                            pkind = "bool"
+                        } else if str_contains(pnm, "::") {
+                            pkind = "enum"
+                        } else {
+                            pkind = "ident"
+                            bind_nm = pnm
+                        }
+                    } else if pk == 28 || pk == 24 {
+                        pkind = "int"
+                    } else if pk == 30 {
+                        pkind = "str"
+                    }
                 }
-                tk_adv(lx)
+                if tk_is_op(lx, "=>") { tk_adv(lx) }
+                var body_id: i64 = -1
+                if tk_is_op(lx, "{") {
+                    body_id = ast_parse_block(lx, ast)
+                } else {
+                    let ex = ast_parse_expr(lx, ast, 1)
+                    let es = ast_node(ast, 21, ast_nl(ast, ex), "expr", "")
+                    ast_set_na(ast, es, ex)
+                    body_id = es
+                }
+                let arm = ast_node(ast, 36, aln, pkind, bind_nm)
+                ast_set_na(ast, arm, pat_id)
+                ast_set_nb(ast, arm, body_id)
+                push(arms, arm)
+                if tk_is_op(lx, ",") { tk_adv(lx) }
             }
+            if tk_is_op(lx, "}") { tk_adv(lx) }
         }
         let mid = ast_node(ast, 20, ln, "match", "")
         ast_set_na(ast, mid, scrut)
@@ -642,13 +685,15 @@ fn ast_parse_source(src: str) -> i64 {
                 while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
                     let vln = tk_line(lx)
                     var vnm = ""
+                    var vpay = ""
                     if tk_kind(lx) == 3 { vnm = tk_str(lx); tk_adv(lx) }
                     if tk_is_op(lx, "(") {
                         tk_adv(lx)
+                        vpay = ast_parse_type_str(lx)
                         while tk_kind(lx) != 0 && !tk_is_op(lx, ")") { tk_adv(lx) }
                         if tk_is_op(lx, ")") { tk_adv(lx) }
                     }
-                    push(vars, ast_node(ast, 6, vln, vnm, ""))
+                    push(vars, ast_node(ast, 6, vln, vnm, vpay))
                     if tk_is_op(lx, ",") { tk_adv(lx) }
                 }
                 if tk_is_op(lx, "}") { tk_adv(lx) }
@@ -712,10 +757,10 @@ fn ast_dump_rec(ast: i64, id: i64, depth: i64) -> void {
     print(line)
     let a = ast_na(ast, id)
     let b = ast_nb(ast, id)
-    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35) {
+    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35 || k == 36) {
         ast_dump_rec(ast, a, depth + 1)
     }
-    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26) {
+    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26 || k == 36) {
         ast_dump_rec(ast, b, depth + 1)
     }
     let cc = ast_child_count(ast, id)
@@ -759,10 +804,10 @@ fn ast_json_rec(ast: i64, id: i64) -> str {
     var kids: [str] = []
     let a = ast_na(ast, id)
     let b = ast_nb(ast, id)
-    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35) {
+    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35 || k == 36) {
         push(kids, ast_json_rec(ast, a))
     }
-    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26) {
+    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26 || k == 36) {
         push(kids, ast_json_rec(ast, b))
     }
     let cc = ast_child_count(ast, id)
