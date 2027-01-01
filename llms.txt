@@ -1,11 +1,11 @@
-# Wang (.wg) v0.1.201 — AI Reference
+# Wang (.wg) v0.1.202 — AI Reference
 
 > Offline-first compiled language: Wang -> C99 -> native binary via `wangc`.
 > Token-efficient by design: minimal syntax, type inference, selective runtime, JSON diagnostics.
 
 ## Unified CLI (`wang`) & Core Tools
 - `wang run|build|check|ast|ir|fmt|test|pkg|lsp|watch|bench|fuzz|doctor|version` — unified entrypoint (`wang build` auto-picks zero-`cc` `wang_ir` for pure code; `wang check --strict` runs `wangc` + AST `typeck.wg`; `wang watch` hot-reloads on change)
-- `wang_ir <file.wg> [--check-ast [--json] [--strict]] [--dump-ast|--dump-ast-json] [--ast-ir] [--target=arm64|linux-arm64|win-arm64|x64|win-x64|wasm|c] -o <out>` — modular zero-`cc` Linear IR compiler (`22` modules in `compiler/`)
+- `wang_ir <file.wg> [--check-ast [--json] [--strict]] [--dump-ast|--dump-ast-json] [--ast-ir] [--target=macos-arm64|linux-arm64|windows-arm64|linux-x86_64|windows-x86_64|wasm|wasi|c] -o <out>` — modular zero-`cc` Linear IR compiler (`22` modules in `compiler/`)
 - `wang_pkg sync|search|add|remove|update|tree|verify|check` — static Git registry client (`karawangdev/silo`, SHA-256 `wang.lock`, lockfile drift check)
 
 ## Official Silo Domain Packs (`karawangdev/silo`, zero-dep)

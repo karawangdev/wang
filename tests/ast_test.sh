@@ -134,7 +134,7 @@ if [ "$OS_NAME" = "Linux" ]; then
     if [ "$ARCH_NAME" = "aarch64" ] || [ "$ARCH_NAME" = "arm64" ]; then
         AST_TGT="--target=linux-arm64"
     else
-        AST_TGT="--target=x64"
+        AST_TGT="--target=linux-x86_64"
     fi
 fi
 
