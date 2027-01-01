@@ -1,12 +1,12 @@
 # Wang Architecture
 
-This document maps the actual repository layout as of `v0.1.198`.
+This document maps the actual repository layout as of `v0.1.201`.
 
 ## Directory Overview
 
 | Path | Responsibility |
 | :--- | :--- |
-| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**21 focused modules**, incl. `lower.wg`). |
+| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**22 focused modules**, incl. `lower.wg` & `arm64_rt.wg`). |
 | `tools/` | Thin CLI entrypoints: `wang.wg` (unified CLI), `wang_ir.wg`, `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
 | `bootstrap/` | Reproducible self-hosted C99 bootstrap compiler (`wangc_mini.wg` + `seed.c` + `verify.sh`). |
 | `std/` | 43 pure-Wang standard library modules (`41/41` offline & ARM64, `30/30` WASM). |
@@ -23,7 +23,8 @@ This document maps the actual repository layout as of `v0.1.198`.
 | Shared | `bytes.wg` | Binary LE/LEB128 encoders, alignment, and fatal error helper |
 | Frontend | `lexer.wg` | Lexer and token-stream cursor helpers |
 | Frontend | `ast.wg` | Structured flat-arena AST builder, `--dump-ast`, and `--dump-ast-json` |
-| Frontend | `typeck.wg` | Static checker (`A0303`/`A0304`/`A0305`/`A0306`/`A0401`/`A0402`/`A0501`) for `--check-ast [--json]` |
+| Frontend | `typeck.wg` | Static checker (`A0303`–`A0306`, `A0401`–`A0402`, `A0501`–`A0504`) for `--check-ast [--json] [--strict]` |
+| Frontend | `lower.wg` | Structured AST → Linear IR lowering pass (`--ast-ir`) |
 | Frontend | `desugar.wg` | Import loader, shim injector (`ir_has_fn_def`), lambdas, generics mono, `impl` & test synthesis |
 | Frontend | `parser.wg` | Recursive-descent parser, lexical scopes, `defer`, `parse_program()` |
 | IR | `ir_core.wg` | Linear IR container, string interning, vreg/label builders |
@@ -31,7 +32,8 @@ This document maps the actual repository layout as of `v0.1.198`.
 | Optimizer | `opt_loops.wg` | SCEV, loop unroll, LICM, dead write elimination |
 | Optimizer | `opt_ctfe.wg` | CTFE mini-VM, `opt_program()` driver, `dump_ir()` |
 | ARM64 | `arm64_enc.wg` | ARM64 encoder, NEON-128, shift-reduce, RCE matchers |
-| ARM64 | `arm64_ra.wg` | Linear-scan register allocator and codegen runtime helpers |
+| ARM64 | `arm64_ra.wg` | Linear-scan register allocator, spill/reload, shrink-wrap (570 lines) |
+| ARM64 | `arm64_rt.wg` | ARM64 macOS/Linux runtime syscalls & built-in helpers |
 | ARM64 | `arm64_emit.wg` | `emit_arm64_code`, Mach-O, Linux ELF64, JIT & REPL |
 | WinARM64 | `backend_win_arm64.wg` | Windows ARM64 PE32+ (`.exe`) backend |
 | WASM | `backend_wasm.wg` | WebAssembly & WASI Preview 1 binary backend |
@@ -44,8 +46,8 @@ This document maps the actual repository layout as of `v0.1.198`.
 ## Verification Gates
 
 - `make verify-selfhost` — `bootstrap/seed.c == s2.c == s3.c` fixed point.
-- `make verify-native-selfhost` — `wang_ir` compiles `tools/wang_ir.wg` + all 20 `compiler/*.wg` modules to a byte-identical ARM64 Mach-O binary (`0` diffs before `LC_CODE_SIGNATURE`).
-- `make test-ast` — structured AST + static checker (`A0303`/`A0304`/`A0305`/`A0306`/`A0401`/`A0402`/`A0501`) across all `std/*.wg`, `examples/w*.wg`, and `compiler/*.wg`.
+- `make verify-native-selfhost` — `wang_ir` compiles `tools/wang_ir.wg` + all 22 `compiler/*.wg` modules to a byte-identical ARM64 Mach-O binary (`0` diffs before `LC_CODE_SIGNATURE`).
+- `make test-ast` — structured AST + static checker (`A0303`–`A0504`) + `--ast-ir` lowering across all `std/*.wg`, `examples/w*.wg`, and `compiler/*.wg`.
 - `make test-std-all` — `41/41` offline stdlib suites.
 - `make test-arm64` — `41/41` zero-`cc` ARM64 tests.
 - `make test-ir` — `85/85` multi-backend parity tests.
