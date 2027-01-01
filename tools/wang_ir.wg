@@ -181,7 +181,7 @@ fn hex_val(c: i64) -> i64 {
 }
 
 fn ir_byte_str(b: i64) -> str {
-    let tf = "/tmp/wg_hb_" + i64_to_str(b) + ".bin"
+    let tf = fs_temp_path("wg_hb")
     var bs: [i64] = []
     push(bs, b)
     let _w = fs_write_bytes(tf, bs)
@@ -3043,7 +3043,7 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn shell_quote(s: str) -> str {\n    let sl = str_len(s)\n    var out = \"'\"\n    var i: i64 = 0\n    while i < sl {\n        if str_byte(s, i) == 39 { out = out + \"'\\\\''\" }\n        else { out = out + str_sub(s, i, i + 1) }\n        i = i + 1\n    }\n    return out + \"'\"\n}\n"
         }
         if str_contains(cur, "proc_capture(") && !str_contains(cur, "fn proc_capture(") {
-            extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = \"/tmp/wg_pc_\" + i64_to_str(time_ms()) + \".out\"\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+            extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = fs_temp_path(\"wg_pc\")\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
         }
         if str_contains(cur, "is_tty_stdout(") && !str_contains(cur, "fn is_tty_stdout(") {
             extra = extra + "\nfn is_tty_stdout() -> bool {\n    let _o = proc_run(\"test -t 1\")\n    return proc_last_code() == 0\n}\n"
@@ -3052,10 +3052,10 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn is_tty_stdin() -> bool {\n    let _o = proc_run(\"test -t 0\")\n    return proc_last_code() == 0\n}\n"
         }
         if str_contains(cur, "term_width(") && !str_contains(cur, "fn term_width(") {
-            extra = extra + "\nfn term_width() -> i64 {\n    let tf = \"/tmp/wg_tw_\" + i64_to_str(time_ms()) + \".out\"\n    let _o = proc_run(\"tput cols > \" + tf + \" 2>/dev/null || echo 80 > \" + tf)\n    let s = str_trim(fs_read(tf))\n    let _rm = fs_remove(tf)\n    if str_is_i64(s) {\n        let w = str_to_i64(s)\n        if w > 0 { return w }\n    }\n    return 80\n}\n"
+            extra = extra + "\nfn term_width() -> i64 {\n    let tf = fs_temp_path(\"wg_tw\")\n    let _o = proc_run(\"tput cols > \" + tf + \" 2>/dev/null || echo 80 > \" + tf)\n    let s = str_trim(fs_read(tf))\n    let _rm = fs_remove(tf)\n    if str_is_i64(s) {\n        let w = str_to_i64(s)\n        if w > 0 { return w }\n    }\n    return 80\n}\n"
         }
         if str_contains(cur, "fs_find_files(") && !str_contains(cur, "fn fs_find_files(") {
-            extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    let tf = \"/tmp/wg_ff_\" + i64_to_str(time_ms()) + \".out\"\n    let _o = proc_run(\"find \" + shell_quote(dir) + \" -type f 2>/dev/null > \" + tf)\n    let res = fs_read_lines(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
+            extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    let tf = fs_temp_path(\"wg_ff\")\n    let _o = proc_run(\"find \" + shell_quote(dir) + \" -type f 2>/dev/null > \" + tf)\n    let res = fs_read_lines(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
         }
         if str_contains(cur, "fs_tail(") && !str_contains(cur, "fn fs_tail(") {
             extra = extra + "\nfn fs_tail(path: str, n: i64) -> bool {\n    if !fs_exists(path) { return false }\n    let ls = fs_read_lines(path)\n    var st = len(ls) - n\n    if st < 0 { st = 0 }\n    while st < len(ls) { print(ls[st]); st = st + 1 }\n    return true\n}\n"
@@ -3208,7 +3208,7 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "\nfn f64_to_str(bits: i64) -> str {\n    let neg = (bits >> 63) & 1\n    let exp = ((bits >> 52) & 2047) - 1023\n    let mant = bits & 4503599627370495\n    if exp == -1023 && mant == 0 { if neg == 1 { return \"-0\" }; return \"0\" }\n    if exp == 1024 { if mant != 0 { return \"nan\" }; if neg == 1 { return \"-inf\" }; return \"inf\" }\n    var sig = mant | 4503599627370496\n    var e2 = exp - 52\n    var intp: i64 = 0\n    var frac_n: i64 = 0\n    var frac_d: i64 = 1\n    if e2 >= 0 {\n        if e2 < 10 { intp = sig << e2 }\n        else { intp = sig }\n    } else {\n        let sh = -e2\n        if sh <= 52 {\n            intp = sig >> sh\n            let mask = (1 << sh) - 1\n            frac_n = sig & mask\n            frac_d = 1 << sh\n        } else {\n            intp = 0\n            frac_n = sig\n            frac_d = 1 << 52\n            var rsh = sh - 52\n            while rsh > 0 && frac_n > 0 { frac_n = frac_n >> 1; rsh = rsh - 1 }\n        }\n    }\n    // Extract 6 rounded decimal fractional digits\n    var scaled: i64 = 0\n    var di: i64 = 0\n    while di < 6 {\n        let rem_hi = frac_n >> 32\n        if rem_hi > 0 && frac_d > 1000000 {\n            frac_n = frac_n >> 10\n            frac_d = frac_d >> 10\n        }\n        frac_n = frac_n * 10\n        let dig = frac_n / frac_d\n        frac_n = frac_n - dig * frac_d\n        scaled = scaled * 10 + dig\n        di = di + 1\n    }\n    if frac_n * 2 >= frac_d {\n        scaled = scaled + 1\n        if scaled == 1000000 { scaled = 0; intp = intp + 1 }\n    }\n    var out = i64_to_str(intp)\n    if scaled > 0 {\n        var fs = i64_to_str(scaled)\n        while str_len(fs) < 6 { fs = \"0\" + fs }\n        var fl = str_len(fs)\n        while fl > 0 && str_byte(fs, fl - 1) == 48 { fl = fl - 1 }\n        if fl > 0 { out = out + \".\" + str_sub(fs, 0, fl) }\n    }\n    if neg == 1 { return \"-\" + out }\n    return out\n}\n"
         }
         if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
-            extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = \"/tmp/wg_pe_\" + i64_to_str(time_ms()) + \".out\"\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
+            extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = fs_temp_path(\"wg_pe\")\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
         if use_str_shims {
             if (str_contains(cur, "str_join(") || str_contains(cur, "|> str_join")) && !str_contains(cur, "fn str_join(") {

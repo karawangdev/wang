@@ -105,7 +105,65 @@ build_bin examples/wrepo.wg "$TMP/wrepo"
 "$TMP/wrepo" "$TMP/cli" --json | grep -q '"files":' || { echo "FAIL wrepo --json" >&2; exit 1; }
 build_bin examples/wtree.wg "$TMP/wtree"
 "$TMP/wtree" "$TMP/cli" --glob '**/*.wg' | grep -q "three.wg" || { echo "FAIL wtree --glob" >&2; exit 1; }
-echo "[PASS] examples/w* daily CLIs (wfind/wtask/wtodo/wenv/wstat/wdu/wrepo/wtree)"
+# Remaining examples/w* CLIs (locking all 19 w* CLIs)
+build_bin examples/wcat.wg "$TMP/wcat"
+"$TMP/wcat" "$TMP/cli/one.wg" | grep -q "alpha" || { echo "FAIL wcat" >&2; exit 1; }
+build_bin examples/wcp.wg "$TMP/wcp"
+"$TMP/wcp" "$TMP/cli/one.wg" "$TMP/cli/one_copy.wg"
+cmp -s "$TMP/cli/one.wg" "$TMP/cli/one_copy.wg" || { echo "FAIL wcp" >&2; exit 1; }
+build_bin examples/wcsv.wg "$TMP/wcsv"
+printf 'name,val\na,10\nb,20\n' > "$TMP/cli/data.csv"
+"$TMP/wcsv" table "$TMP/cli/data.csv" | grep -q "20" || { echo "FAIL wcsv table" >&2; exit 1; }
+build_bin examples/wdiff.wg "$TMP/wdiff"
+printf 'line1\nline2\n' > "$TMP/cli/a.txt"
+printf 'line1\nline3\n' > "$TMP/cli/b.txt"
+"$TMP/wdiff" "$TMP/cli/a.txt" "$TMP/cli/b.txt" | grep -q "line3" || { echo "FAIL wdiff" >&2; exit 1; }
+build_bin examples/whex.wg "$TMP/whex"
+"$TMP/whex" "$TMP/cli/one.wg" --limit 16 | grep -q "61 6c 70 68 61" || { echo "FAIL whex" >&2; exit 1; }
+build_bin examples/wjq.wg "$TMP/wjq"
+printf '{"app":{"name":"wang"}}\n' > "$TMP/cli/sample.json"
+"$TMP/wjq" app.name "$TMP/cli/sample.json" | grep -q "wang" || { echo "FAIL wjq" >&2; exit 1; }
+build_bin examples/wjson_lint.wg "$TMP/wjson_lint"
+"$TMP/wjson_lint" "$TMP/cli/sample.json" >/dev/null || { echo "FAIL wjson_lint" >&2; exit 1; }
+build_bin examples/wlog.wg "$TMP/wlog"
+printf '127.0.0.1 - - [01/Jan/2027:00:00:00 +0000] "GET /ok HTTP/1.1" 200 12\n{"status":500,"path":"/boom"}\n' > "$TMP/cli/access.log"
+"$TMP/wlog" "$TMP/cli/access.log" --json | grep -q '"5xx":1' || { echo "FAIL wlog --json" >&2; exit 1; }
+build_bin examples/wtail.wg "$TMP/wtail"
+printf 'l1\nl2\nl3\n' > "$TMP/cli/lines.txt"
+"$TMP/wtail" "$TMP/cli/lines.txt" -n 1 | grep -q "l3" || { echo "FAIL wtail" >&2; exit 1; }
+build_bin examples/wuniq.wg "$TMP/wuniq"
+printf 'dup\ndup\nuni\n' > "$TMP/cli/dup.txt"
+"$TMP/wuniq" "$TMP/cli/dup.txt" --count | grep -q "dup" || { echo "FAIL wuniq" >&2; exit 1; }
+build_bin examples/wwhich.wg "$TMP/wwhich"
+"$TMP/wwhich" sh | grep -q "/sh" || { echo "FAIL wwhich" >&2; exit 1; }
+echo "[PASS] examples/w* daily CLIs (19/19 CLIs)"
+
+# 2c. Implicit tail return + -Werror=return-type guard
+cat <<'EOF' > "$TMP/ret_ok.wg"
+fn add_tail(a: i64, b: i64) -> i64 {
+    let s = a + b
+    s
+}
+fn greet(name: str) -> str { "hi " + name }
+fn main() {
+    let n = add_tail(2, 3)
+    let g = greet("wang")
+    print(f"{n}|{g}")
+}
+EOF
+build_bin "$TMP/ret_ok.wg" "$TMP/ret_ok"
+test "$("$TMP/ret_ok")" = "5|hi wang" || { echo "FAIL implicit return" >&2; exit 1; }
+cat <<'EOF' > "$TMP/ret_bad.wg"
+fn broken(x: i64) -> i64 {
+    if x > 0 { return 1 }
+}
+fn main() { print(broken(1)) }
+EOF
+if "$WANGC" build "$TMP/ret_bad.wg" -o "$TMP/ret_bad" >/dev/null 2>&1; then
+    echo "FAIL -Werror=return-type did not reject broken non-void fn" >&2
+    exit 1
+fi
+echo "[PASS] implicit tail return + -Werror=return-type guard"
 
 # 3. Check SQLite3 availability for sqlite_test & notes_api
 if ! printf '#include <sqlite3.h>\nint main(void){return 0;}\n' | cc -x c - -lsqlite3 -o "$TMP/sq_chk" >/dev/null 2>&1; then

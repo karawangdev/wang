@@ -186,7 +186,7 @@ fn print_top_paths(paths_map: i64, top_n: i64, as_json: bool) -> str {
         }
         rank += 1
     }
-    str_join(json_items, ",")
+    return str_join(json_items, ",")
 }
 
 fn main() {

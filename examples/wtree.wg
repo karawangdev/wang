@@ -12,7 +12,7 @@ fn indent_prefix(depth: i64) -> str {
         out += "│   "
         i += 1
     }
-    out
+    return out
 }
 
 fn main() {

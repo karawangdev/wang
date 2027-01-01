@@ -382,6 +382,50 @@ fn c_builtin_name(name: str) -> str {
     return ""
 }
 
+fn is_tail_return_expr(raw: str) -> bool {
+    if raw == "" { return false }
+    if str_contains(raw, ";") { return false }
+    if str_starts_with(raw, "return ") || raw == "return" { return false }
+    if str_starts_with(raw, "if ") || str_starts_with(raw, "if(") { return false }
+    if str_starts_with(raw, "else") || str_starts_with(raw, "while ") || str_starts_with(raw, "while(") { return false }
+    if str_starts_with(raw, "for ") || str_starts_with(raw, "for(") || str_starts_with(raw, "do ") { return false }
+    if str_starts_with(raw, "switch ") || str_starts_with(raw, "goto ") { return false }
+    if str_starts_with(raw, "break") || str_starts_with(raw, "continue") { return false }
+    if str_starts_with(raw, "}") || str_starts_with(raw, "{") { return false }
+    if str_starts_with(raw, "long long ") || str_starts_with(raw, "double ") || str_starts_with(raw, "bool ") { return false }
+    if str_starts_with(raw, "Wg") || str_starts_with(raw, "const ") || str_starts_with(raw, "struct ") || str_starts_with(raw, "static ") { return false }
+    if str_starts_with(raw, "wg_arena_") || str_starts_with(raw, "wg_print") || str_starts_with(raw, "wg_eprint") { return false }
+    if str_starts_with(raw, "wg_vec_") || str_starts_with(raw, "wg_map_set") || str_starts_with(raw, "wg_map_del") { return false }
+    if str_ends_with(raw, "{") || str_ends_with(raw, "}") || str_ends_with(raw, ":") { return false }
+    let n = str_len(raw)
+    var i: i64 = 0
+    var pd: i64 = 0
+    var in_s = false
+    while i < n {
+        let c = str_byte(raw, i)
+        if in_s {
+            if c == 92 && i + 1 < n { i = i + 2; continue }
+            if c == 34 { in_s = false }
+            i = i + 1
+            continue
+        }
+        if c == 34 { in_s = true; i = i + 1; continue }
+        if c == 40 || c == 91 { pd = pd + 1 }
+        else if (c == 41 || c == 93) && pd > 0 { pd = pd - 1 }
+        else if pd == 0 && c == 61 {
+            var prev: i64 = 0
+            if i > 0 { prev = str_byte(raw, i - 1) }
+            var next: i64 = 0
+            if i + 1 < n { next = str_byte(raw, i + 1) }
+            if next != 61 && prev != 61 && prev != 33 && prev != 60 && prev != 62 {
+                return false
+            }
+        }
+        i = i + 1
+    }
+    return true
+}
+
 fn find_lhs_start(toks: [str], op_idx: i64) -> i64 {
     var i = op_idx - 1
     var pd: i64 = 0
@@ -2757,6 +2801,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         var arena_reset_depths: [i64] = []
         var do_depths: [i64] = []
         var tup_tmp_id: i64 = 0
+        var last_top_idx: i64 = -1
+        var last_top_ret_ok = false
+        var last_top_expr = ""
 
         while p < nt && depth > 0 {
             let tk = tk_kind[p]
@@ -2769,8 +2816,20 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     let lc = str_sub(raw, str_len(raw) - 1, str_len(raw))
                     if need_semi && ((lc != "{" && lc != "}" && lc != ";") || str_ends_with(raw, "{0}") || str_ends_with(raw, " }")) {
                         push(body_out, ind_str(depth) + raw + ";")
+                        if depth == 1 && !stmt_is_decl && is_tail_return_expr(raw) {
+                            last_top_idx = len(body_out) - 1
+                            last_top_ret_ok = true
+                            last_top_expr = raw
+                        } else if depth == 1 {
+                            last_top_idx = -1
+                            last_top_ret_ok = false
+                        }
                     } else {
                         push(body_out, ind_str(depth) + raw)
+                        if depth == 1 {
+                            last_top_idx = -1
+                            last_top_ret_ok = false
+                        }
                     }
                 }
                 buf = empty_buf
@@ -4321,11 +4380,17 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let rem = str_trim(rewrite_str_expr(buf, buf_ty))
             if rem != "" {
                 if need_semi {
-                    push(body_out, "    " + rem + ";")
+                    if fname != "main" && rty != "void" && len(defers) == 0 && !stmt_is_decl && is_tail_return_expr(rem) {
+                        push(body_out, "    return " + rem + ";")
+                    } else {
+                        push(body_out, "    " + rem + ";")
+                    }
                 } else {
                     push(body_out, "    " + rem)
                 }
             }
+        } else if fname != "main" && rty != "void" && len(defers) == 0 && last_top_ret_ok && last_top_idx == len(body_out) - 1 && last_top_expr != "" {
+            body_out[last_top_idx] = "    return " + last_top_expr + ";"
         }
         // Emit deferred statements in LIFO order at function exit
         var di = len(defers) - 1
@@ -5123,7 +5188,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let tmp_tc = fs_temp_path("wang_test") + ".c"
         let tmp_tb = fs_temp_path("wang_test_bin")
         let _okt = fs_write(tmp_tc, test_c)
-        let _ot1 = proc_run("cc -O3 " + shell_quote(tmp_tc) + " -o " + shell_quote(tmp_tb))
+        let _ot1 = proc_run("cc -O3 -Werror=return-type " + shell_quote(tmp_tc) + " -o " + shell_quote(tmp_tb))
         if proc_last_code() != 0 {
             let _rmt1 = fs_remove(tmp_tc)
             let _rmt1b = fs_remove(tmp_tb)
@@ -5179,7 +5244,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         let tmp_fc = fs_temp_path("wang_fuzz") + ".c"
         let tmp_fb = fs_temp_path("wang_fuzz_bin")
         let _okf = fs_write(tmp_fc, fz_c)
-        let _of1 = proc_run("cc -O3 " + shell_quote(tmp_fc) + " -o " + shell_quote(tmp_fb))
+        let _of1 = proc_run("cc -O3 -Werror=return-type " + shell_quote(tmp_fc) + " -o " + shell_quote(tmp_fb))
         if proc_last_code() != 0 {
             let _rmf1 = fs_remove(tmp_fc)
             let _rmf1b = fs_remove(tmp_fb)
@@ -5220,7 +5285,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             }
         }
         let err_log = fs_temp_path("wang_cc_err")
-        var cc_cmd = "cc " + cc_flags + " " + shell_quote(tmp_c) + " -o " + shell_quote(bin) + " 2>" + shell_quote(err_log)
+        var cc_cmd = "cc " + cc_flags + " -Werror=return-type " + shell_quote(tmp_c) + " -o " + shell_quote(bin) + " 2>" + shell_quote(err_log)
         if u_grep {
             cc_cmd = cc_cmd + " -lpthread"
         }
@@ -5295,7 +5360,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
             let _rm_base = fs_remove(tmp_base)
             let _ok = fs_write(tmp_c, c_code)
             let err_log = fs_temp_path("wang_cc_err")
-            var rcc = "cc -O3 " + shell_quote(tmp_c) + " -o " + shell_quote(cache_bin) + " 2>" + shell_quote(err_log)
+            var rcc = "cc -O3 -Werror=return-type " + shell_quote(tmp_c) + " -o " + shell_quote(cache_bin) + " 2>" + shell_quote(err_log)
             if u_grep { rcc = rcc + " -lpthread" }
             if u_sqlite { rcc = rcc + " -lsqlite3" }
             if u_tls { rcc = rcc + " $(pkg-config --cflags --libs openssl 2>/dev/null || ([ -d /opt/homebrew/opt/openssl@3 ] && echo '-I/opt/homebrew/opt/openssl@3/include -L/opt/homebrew/opt/openssl@3/lib -lssl -lcrypto' || echo '-lssl -lcrypto'))" }
@@ -5536,7 +5601,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.187 (pure-Wang self-hosted)")
+        print("wangc 0.1.191 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()
