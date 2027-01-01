@@ -53,7 +53,7 @@ fn _w_mtime_sig(path: str) -> str {
 }
 
 fn _w_usage() -> void {
-    print("wang 0.1.202 — Unified Wang CLI")
+    print("wang 0.1.203 — Unified Wang CLI")
     print("Usage: wang <command> [args...]")
     print("")
     print("Commands:")
@@ -151,7 +151,7 @@ fn main() -> i64 {
         return 0
     }
     if cmd == "version" || cmd == "--version" || cmd == "-v" {
-        print("wang 0.1.202 (unified CLI)")
+        print("wang 0.1.203 (unified CLI)")
         return 0
     }
     if cmd == "doctor" {

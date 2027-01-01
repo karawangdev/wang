@@ -1,10 +1,11 @@
-// compiler/lower.wg — Structured AST -> Wang Linear IR lowering pass (v2).
+// compiler/lower.wg — Structured AST -> Wang Linear IR lowering pass (v3).
 // Runs directly off compiler/ast.wg into compiler/ir_core.wg, feeding the
 // existing optimizer and all native/WASM/C99 backends.
-// Supports: i64/str/bool literals, unary/binary ops, short-circuit &&/||,
-// STR_CAT/STR_EQ/STR_LEN, array literals/indexing/index-assign, len/push/pop,
-// if/else, while/loop, for (.. / ..= / arr), break/continue, return/implicit
-// tail return, and user/runtime calls.
+// Supports: i64/f64/str/bool literals, unary/binary ops (incl. FADD/FSUB/FMUL/FDIV),
+// short-circuit &&/||, STR_CAT/STR_EQ/STR_LEN, struct decl/literal/field read & write,
+// array literals/indexing/index-assign, len/push/pop, if/else, while/loop,
+// for (.. / ..= / arr), break/continue, defer (LIFO on return/exit),
+// return/implicit tail return, and user/runtime calls.
 
 fn _low_binop_name(op: str) -> str {
     if op == "+" { return "ADD" }
@@ -26,18 +27,71 @@ fn _low_binop_name(op: str) -> str {
     return ""
 }
 
+fn _low_fbinop_name(op: str) -> str {
+    if op == "+" { return "FADD" }
+    if op == "-" { return "FSUB" }
+    if op == "*" { return "FMUL" }
+    if op == "/" { return "FDIV" }
+    return ""
+}
+
 fn _low_is_str_expr(ast: i64, ctx: i64, id: i64) -> bool {
     if id < 0 { return false }
     let k = ast_nk(ast, id)
     if k == 30 || k == 31 { return true }
     if k == 32 {
-        let nm = ast_ns(ast, id)
-        return map_has(map_get_i64(ctx, "str_vars"), nm)
+        return map_has(map_get_i64(ctx, "str_vars"), ast_ns(ast, id))
     }
     if k == 23 && ast_ns(ast, id) == "+" {
         return _low_is_str_expr(ast, ctx, ast_na(ast, id)) || _low_is_str_expr(ast, ctx, ast_nb(ast, id))
     }
     return false
+}
+
+fn _low_is_f64_expr(ast: i64, ctx: i64, id: i64) -> bool {
+    if id < 0 { return false }
+    let k = ast_nk(ast, id)
+    if k == 29 { return true }
+    if k == 32 {
+        return map_has(map_get_i64(ctx, "f64_vars"), ast_ns(ast, id))
+    }
+    if k == 23 {
+        let op = ast_ns(ast, id)
+        if op == "+" || op == "-" || op == "*" || op == "/" {
+            return _low_is_f64_expr(ast, ctx, ast_na(ast, id)) || _low_is_f64_expr(ast, ctx, ast_nb(ast, id))
+        }
+    }
+    return false
+}
+
+fn _low_field_idx(ctx: i64, sname: str, fname: str) -> i64 {
+    let fidx = map_get_i64(ctx, "field_idx")
+    let key = sname + "." + fname
+    if map_has(fidx, key) { return map_get_i64(fidx, key) }
+    fail_msg("ast-ir: unknown struct field '" + key + "'")
+    return 0
+}
+
+fn _low_struct_of(ast: i64, ctx: i64, id: i64) -> str {
+    if id < 0 { return "" }
+    let k = ast_nk(ast, id)
+    if k == 34 { return ast_ns(ast, id) }
+    if k == 32 {
+        let sv = map_get_i64(ctx, "struct_vars")
+        let nm = ast_ns(ast, id)
+        if map_has(sv, nm) { return map_get_str(sv, nm) }
+    }
+    return ""
+}
+
+fn _low_emit_defers(ast: i64, ir: i64, f: i64, ctx: i64) -> void {
+    let defs = map_get_i64(ctx, "defers")
+    var i = buf_len(defs) - 1
+    while i >= 0 {
+        let did = buf_get(defs, i)
+        let _r = _low_expr(ast, ir, f, ctx, did)
+        i = i - 1
+    }
 }
 
 fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
@@ -51,6 +105,12 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
     if k == 28 {
         let r = fn_new_reg(f)
         let _c = fn_emit(f, "CONST_I64", r, str_to_i64(ast_ns(ast, id)), 0)
+        return r
+    }
+    if k == 29 {
+        let r = fn_new_reg(f)
+        let bits = ir_f64_str_to_bits(ast_ns(ast, id))
+        let _c = fn_emit(f, "CONST_I64", r, bits, 0)
         return r
     }
     if k == 30 || k == 31 {
@@ -96,6 +156,70 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
             i = i + 1
         }
         return arr
+    }
+    if k == 34 {
+        let sname = ast_ns(ast, id)
+        let scnt_m = map_get_i64(ctx, "struct_cnt")
+        if !map_has(scnt_m, sname) {
+            fail_msg("ast-ir: unknown struct '" + sname + "' at line " + i64_to_str(ast_nl(ast, id)))
+            return 0
+        }
+        map_set_i64(ir, "needs_rt", 1)
+        map_set_i64(ir, "needs_str_rt", 1)
+        let fcount = map_get_i64(scnt_m, sname)
+        let sv = fn_new_reg(f)
+        var ea: [i64] = []
+        let _vn = fn_emit_call(f, sv, "__rt_vec_new", ea)
+        let z = fn_new_reg(f)
+        let _cz = fn_emit(f, "CONST_I64", z, 0, 0)
+        var fi: i64 = 0
+        while fi < fcount {
+            var pa: [i64] = []
+            push(pa, sv)
+            push(pa, z)
+            let _dp = fn_new_reg(f)
+            let _pp = fn_emit_call(f, _dp, "__rt_vec_push", pa)
+            fi = fi + 1
+        }
+        let cc = ast_child_count(ast, id)
+        var ci: i64 = 0
+        while ci < cc {
+            let fn_node = ast_child_at(ast, id, ci)
+            let fname = ast_ns(ast, fn_node)
+            let slot = _low_field_idx(ctx, sname, fname)
+            let fv = _low_expr(ast, ir, f, ctx, ast_na(ast, fn_node))
+            let ir_r = fn_new_reg(f)
+            let _ci = fn_emit(f, "CONST_I64", ir_r, slot, 0)
+            var sa: [i64] = []
+            push(sa, sv)
+            push(sa, ir_r)
+            push(sa, fv)
+            let _sd = fn_new_reg(f)
+            let _st = fn_emit_call(f, _sd, "__rt_vec_set", sa)
+            ci = ci + 1
+        }
+        return sv
+    }
+    if k == 27 {
+        let base_id = ast_na(ast, id)
+        let fname = ast_ns(ast, id)
+        let sname = _low_struct_of(ast, ctx, base_id)
+        if sname == "" {
+            fail_msg("ast-ir: cannot resolve struct type for '." + fname + "' at line " + i64_to_str(ast_nl(ast, id)))
+            return 0
+        }
+        map_set_i64(ir, "needs_rt", 1)
+        map_set_i64(ir, "needs_str_rt", 1)
+        let slot = _low_field_idx(ctx, sname, fname)
+        let base_r = _low_expr(ast, ir, f, ctx, base_id)
+        let ir_r = fn_new_reg(f)
+        let _ci = fn_emit(f, "CONST_I64", ir_r, slot, 0)
+        var ga: [i64] = []
+        push(ga, base_r)
+        push(ga, ir_r)
+        let dst = fn_new_reg(f)
+        let _g = fn_emit_call(f, dst, "__rt_vec_get", ga)
+        return dst
     }
     if k == 26 {
         map_set_i64(ir, "needs_rt", 1)
@@ -177,6 +301,12 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
             let _n = fn_emit(f, "CMP_EQ", dst, eq, z)
             return dst
         }
+        let is_f64 = _low_is_f64_expr(ast, ctx, ast_na(ast, id)) || _low_is_f64_expr(ast, ctx, ast_nb(ast, id))
+        let fop = _low_fbinop_name(op)
+        if is_f64 && fop != "" {
+            let _fe = fn_emit(f, fop, dst, lhs, rhs)
+            return dst
+        }
         let ir_op = _low_binop_name(op)
         if ir_op == "" {
             fail_msg("ast-ir: unsupported binary op '" + op + "' at line " + i64_to_str(ast_nl(ast, id)))
@@ -208,6 +338,11 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
             }
             let dst = fn_new_reg(f)
             let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
+            return dst
+        }
+        if cname == "f64_to_i64" && cc == 1 {
+            let dst = fn_new_reg(f)
+            let _e = fn_emit_call(f, dst, "f64_to_i64", args)
             return dst
         }
         if cname == "len" && cc == 1 {
@@ -249,6 +384,8 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
     let k = ast_nk(ast, id)
     let vars = map_get_i64(ctx, "vars")
     let str_vars = map_get_i64(ctx, "str_vars")
+    let f64_vars = map_get_i64(ctx, "f64_vars")
+    let struct_vars = map_get_i64(ctx, "struct_vars")
     if k == 10 {
         let cc = ast_child_count(ast, id)
         var i: i64 = 0
@@ -258,15 +395,29 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
         }
         return
     }
+    if k == 17 {
+        buf_push(map_get_i64(ctx, "defers"), ast_na(ast, id))
+        return
+    }
     if k == 11 || k == 12 {
         let nm = ast_ns(ast, id)
         let init_id = ast_na(ast, id)
+        let ty = ast_nt(ast, id)
         let val = _low_expr(ast, ir, f, ctx, init_id)
         let slot = fn_new_reg(f)
         let _cp = fn_emit(f, "COPY", slot, val, 0)
         map_set_i64(vars, nm, slot)
-        if ast_nt(ast, id) == "str" || _low_is_str_expr(ast, ctx, init_id) {
+        if ty == "str" || _low_is_str_expr(ast, ctx, init_id) {
             map_set_i64(str_vars, nm, 1)
+        }
+        if ty == "f64" || ty == "float" || _low_is_f64_expr(ast, ctx, init_id) {
+            map_set_i64(f64_vars, nm, 1)
+        }
+        let sname = _low_struct_of(ast, ctx, init_id)
+        if sname != "" {
+            map_set_str(struct_vars, nm, sname)
+        } else if ty != "" && map_has(map_get_i64(ctx, "struct_cnt"), ty) {
+            map_set_str(struct_vars, nm, ty)
         }
         return
     }
@@ -299,6 +450,41 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
             let _st = fn_emit_call(f, _sd, "__rt_vec_set", sa)
             return
         }
+        if ast_nk(ast, lhs) == 27 {
+            let base_id = ast_na(ast, lhs)
+            let fname = ast_ns(ast, lhs)
+            let sname = _low_struct_of(ast, ctx, base_id)
+            if sname == "" {
+                fail_msg("ast-ir: cannot resolve struct type for assign '." + fname + "' at line " + i64_to_str(ast_nl(ast, id)))
+                return
+            }
+            map_set_i64(ir, "needs_rt", 1)
+            map_set_i64(ir, "needs_str_rt", 1)
+            let slot = _low_field_idx(ctx, sname, fname)
+            let base_r = _low_expr(ast, ir, f, ctx, base_id)
+            let ir_r = fn_new_reg(f)
+            let _ci = fn_emit(f, "CONST_I64", ir_r, slot, 0)
+            let rhs = _low_expr(ast, ir, f, ctx, ast_nb(ast, id))
+            var val_r = rhs
+            if op != "=" {
+                let cur_v = fn_new_reg(f)
+                var ga: [i64] = []
+                push(ga, base_r)
+                push(ga, ir_r)
+                let _gv = fn_emit_call(f, cur_v, "__rt_vec_get", ga)
+                let base_op = str_sub(op, 0, str_len(op) - 1)
+                let ir_op = _low_binop_name(base_op)
+                val_r = fn_new_reg(f)
+                let _e = fn_emit(f, ir_op, val_r, cur_v, rhs)
+            }
+            var sa: [i64] = []
+            push(sa, base_r)
+            push(sa, ir_r)
+            push(sa, val_r)
+            let _sd = fn_new_reg(f)
+            let _st = fn_emit_call(f, _sd, "__rt_vec_set", sa)
+            return
+        }
         let nm = ast_ns(ast, lhs)
         if !map_has(vars, nm) {
             fail_msg("ast-ir: assignment to undefined variable '" + nm + "' at line " + i64_to_str(ast_nl(ast, id)))
@@ -319,14 +505,15 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
     }
     if k == 13 {
         let vid = ast_na(ast, id)
+        var r: i64 = 0
         if vid >= 0 {
-            let r = _low_expr(ast, ir, f, ctx, vid)
-            let _rt = fn_emit(f, "RET", r, 0, 0)
+            r = _low_expr(ast, ir, f, ctx, vid)
         } else {
-            let z = fn_new_reg(f)
-            let _c = fn_emit(f, "CONST_I64", z, 0, 0)
-            let _rt = fn_emit(f, "RET", z, 0, 0)
+            r = fn_new_reg(f)
+            let _c = fn_emit(f, "CONST_I64", r, 0, 0)
         }
+        _low_emit_defers(ast, ir, f, ctx)
+        let _rt = fn_emit(f, "RET", r, 0, 0)
         return
     }
     if k == 14 {
@@ -442,6 +629,7 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
     if k == 21 {
         let r = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
         if is_tail && map_get_str(f, "name") != "main" {
+            _low_emit_defers(ast, ir, f, ctx)
             let _rt = fn_emit(f, "RET", r, 0, 0)
         }
         return
@@ -454,7 +642,29 @@ fn lower_ast_to_ir(ast: i64) -> i64 {
     let root = map_get_i64(ast, "root")
     if root < 0 { return ir }
     let cc = ast_child_count(ast, root)
+
+    // Pass 1: collect struct layouts
+    let field_idx = map_new()
+    let struct_cnt = map_new()
     var i: i64 = 0
+    while i < cc {
+        let item = ast_child_at(ast, root, i)
+        if ast_nk(ast, item) == 3 {
+            let sname = ast_ns(ast, item)
+            let fc = ast_child_count(ast, item)
+            map_set_i64(struct_cnt, sname, fc)
+            var fi: i64 = 0
+            while fi < fc {
+                let fld = ast_child_at(ast, item, fi)
+                map_set_i64(field_idx, sname + "." + ast_ns(ast, fld), fi)
+                fi = fi + 1
+            }
+        }
+        i = i + 1
+    }
+
+    // Pass 2: lower functions
+    i = 0
     while i < cc {
         let item = ast_child_at(ast, root, i)
         if ast_nk(ast, item) == 8 {
@@ -465,22 +675,33 @@ fn lower_ast_to_ir(ast: i64) -> i64 {
             let ctx = map_new()
             let vars = map_new()
             let str_vars = map_new()
+            let f64_vars = map_new()
+            let struct_vars = map_new()
             map_set_i64(ctx, "vars", vars)
             map_set_i64(ctx, "str_vars", str_vars)
+            map_set_i64(ctx, "f64_vars", f64_vars)
+            map_set_i64(ctx, "struct_vars", struct_vars)
+            map_set_i64(ctx, "field_idx", field_idx)
+            map_set_i64(ctx, "struct_cnt", struct_cnt)
+            map_set_i64(ctx, "defers", buf_new())
             map_set_i64(ctx, "brk", -1)
             map_set_i64(ctx, "cont", -1)
             var pi: i64 = 0
             while pi < pc {
                 let p = ast_child_at(ast, item, pi)
                 let pnm = ast_ns(ast, p)
+                let pty = ast_nt(ast, p)
                 let pr = fn_new_reg(f)
                 map_set_i64(vars, pnm, pr)
-                if ast_nt(ast, p) == "str" { map_set_i64(str_vars, pnm, 1) }
+                if pty == "str" { map_set_i64(str_vars, pnm, 1) }
+                if pty == "f64" || pty == "float" { map_set_i64(f64_vars, pnm, 1) }
+                if pty != "" && map_has(struct_cnt, pty) { map_set_str(struct_vars, pnm, pty) }
                 pi = pi + 1
             }
             let rty = ast_nt(ast, item)
             let want_tail = fname != "main" && rty != "" && rty != "void"
             _low_stmt(ast, ir, f, ctx, ast_na(ast, item), want_tail)
+            _low_emit_defers(ast, ir, f, ctx)
             let z = fn_new_reg(f)
             let _cz = fn_emit(f, "CONST_I64", z, 0, 0)
             let _rt = fn_emit(f, "RET", z, 0, 0)

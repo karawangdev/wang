@@ -20,11 +20,24 @@
       ]
     },
     "strings": {
-      "name": "string.quoted.double.wang",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.wang", "match": "\\\\(x[0-9A-Fa-f]{2}|[\"\\\\ntr0])" }
+        {
+          "name": "string.quoted.double.wang",
+          "begin": "f\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.wang", "match": "\\\\(x[0-9A-Fa-f]{2}|[\"\\\\ntr0])" },
+            { "name": "meta.interpolation.wang", "match": "\\{[^}]*\\}" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.wang",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.wang", "match": "\\\\(x[0-9A-Fa-f]{2}|[\"\\\\ntr0])" }
+          ]
+        }
       ]
     },
     "numbers": {
@@ -35,21 +48,21 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.wang", "match": "\\b(if|else|while|for|in|match|return|defer|break|continue|import)\\b" },
-        { "name": "keyword.declaration.wang", "match": "\\b(fn|struct|enum|impl|let|var)\\b" },
+        { "name": "keyword.control.wang", "match": "\\b(if|else|while|loop|for|in|match|return|defer|break|continue|import)\\b" },
+        { "name": "keyword.declaration.wang", "match": "\\b(fn|struct|enum|impl|const|let|var)\\b" },
         { "name": "constant.language.boolean.wang", "match": "\\b(true|false)\\b" }
       ]
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.primitive.wang", "match": "\\b(i64|f64|int|float|bool|str|void)\\b" }
+        { "name": "storage.type.primitive.wang", "match": "\\b(i64|f64|int|float|bool|str|void|map)\\b" }
       ]
     },
     "builtins": {
       "patterns": [
         {
           "name": "support.function.builtin.wang",
-          "match": "\\b(print|eprint|print_num|assert|len|push|pop|read_line|input|input_chat|read_key|sleep_ms|embed_file|embed_bytes|args_count|arg|env_get|os_exit|time_ms|time_now_ts|time_today|time_yesterday|proc_run|proc_exec|proc_status|proc_capture|proc_system|path_base|fs_temp_path|fs_cwd|fs_size|fs_read|fs_read_lines|fs_write|fs_write_lines|fs_append|fs_exists|fs_is_dir|fs_mkdir|fs_remove|fs_count_lines|fs_find_dir|fs_find_files|str_len|str_byte|str_contains|str_index_of|str_starts_with|str_ends_with|str_trim|str_upper|str_lower|str_replace|str_split|str_join|str_sub|str_slice|str_repeat|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|strip_ansi|sort_str|sort_i64|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_has|map_del|map_len|map_keys|json_get|json_get_path|json_extract_list|json_escape|pty_open|pty_read|pty_write|pty_close|wgrep_file|wgrep_dir|wgrep_auto)\\b"
+          "match": "\\b(print|eprint|print_num|assert|len|push|pop|read_line|read_all_stdin|input|input_chat|read_key|sleep_ms|embed_file|embed_bytes|args_count|arg|arg_has|arg_val|args_pos|is_tty_stdout|is_tty_stdin|term_width|env_get|env_set|os_exit|os_should_stop|os_install_stop_handler|time_ms|time_now_ts|time_today|time_yesterday|proc_run|proc_exec|proc_status|proc_capture|proc_system|proc_last_code|shell_quote|path_join|path_dir|path_base|path_ext|glob_match|fs_home|fs_temp_path|fs_cwd|fs_size|fs_read|fs_read_bytes|fs_read_lines|fs_write|fs_write_bytes|fs_write_lines|fs_append|fs_exists|fs_is_dir|fs_mkdir|fs_remove|fs_count_lines|fs_find_dir|fs_find_files|str_len|str_byte|str_contains|str_index_of|str_starts_with|str_ends_with|str_trim|str_upper|str_lower|str_replace|str_split|str_join|str_sub|str_slice|str_repeat|str_pad_left|str_pad_right|str_to_i64|str_to_f64|str_is_i64|str_is_f64|i64_to_str|f64_to_str|i64_to_f64|f64_to_i64|strip_ansi|sort_str|sort_i64|map_new|map_set_str|map_get_str|map_set_i64|map_get_i64|map_get_or|map_inc|map_has|map_del|map_len|map_keys|bytes_new|bytes_len|bytes_get|bytes_set|bytes_fill|bytes_copy|bytes_find|bytes_eq|bytes_from_str|bytes_to_str|rand_bytes|jparse|jparse_file|jok|jerr|jroot|jkind|jlen|jat|jget|jkey|ji64|jbool|jstr|jpath|json_get|json_get_path|json_extract_list|json_escape|json_quote|arena_mark|arena_reset|arena_used|sqlite_open|sqlite_close|sqlite_exec|sqlite_exec_params|sqlite_query_json|sqlite_query_params_json|net_tcp_connect|net_tcp_listen|net_tcp_accept|net_tcp_set_timeout|net_tcp_send|net_tcp_recv|net_tcp_close|net_poll_fd|net_tls_connect|net_tls_send|net_tls_recv|net_tls_close|pty_open|pty_read|pty_write|pty_close|wgrep_file|wgrep_dir|wgrep_auto)\\b"
         }
       ]
     },
@@ -60,7 +73,7 @@
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\|>|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[=+\\-*/%<>!?])" }
+        { "name": "keyword.operator.wang", "match": "(->|=>|::|\\|>|\\.\\.=|\\.\\.|<<=|>>=|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|[=+\\-*/%&|^~<>!?])" }
       ]
     }
   }

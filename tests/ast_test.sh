@@ -190,7 +190,26 @@ EOF
 "$WANG_IR" "$TMP/arr_for_ast.wg" --ast-ir $AST_TGT -o "$TMP/arr_for_ast_ir" >/dev/null
 command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/arr_for_ast_ir" >/dev/null 2>&1 || true
 test "$("$TMP/arr_for_ast_ir" | tr '\n' ',')" = "12,95,40,3,1," || { echo "FAIL --ast-ir for/array/str_eq" >&2; exit 1; }
-echo "[PASS] --ast-ir lowering v2 (fib, while, for ..=/arr, arrays, push/pop/len, str_eq)"
+cat <<'EOF' > "$TMP/struct_defer_ast.wg"
+struct Point {
+    x: i64,
+    y: i64,
+}
+fn sum_p(p: Point) -> i64 {
+    return p.x + p.y
+}
+fn main() -> i64 {
+    defer print("done")
+    var p = Point { x: 10, y: 20 }
+    p.x += 5
+    print_num(sum_p(p))
+    return 0
+}
+EOF
+"$WANG_IR" "$TMP/struct_defer_ast.wg" --ast-ir $AST_TGT -o "$TMP/struct_defer_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/struct_defer_ir" >/dev/null 2>&1 || true
+test "$("$TMP/struct_defer_ir" | tr '\n' ',')" = "35,done," || { echo "FAIL --ast-ir struct/defer" >&2; exit 1; }
+echo "[PASS] --ast-ir lowering v3 (fib, while, for ..=/arr, arrays, str_eq, struct, defer)"
 
 # 13. Negative test: call argument type mismatch (A0503) & expr type propagation
 cat <<'EOF' > "$TMP/arg_ty.wg"

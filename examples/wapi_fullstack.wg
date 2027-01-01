@@ -33,7 +33,7 @@ fn _fs_extract_token(raw: str) -> str {
 fn main() -> i64 {
     var port: i64 = 8080
     var max_reqs: i64 = 0
-    var db_path = "/tmp/wapi_fullstack.wal"
+    var db_path = fs_temp_path("wapi_fullstack") + ".wal"
     if args_count() >= 2 { port = str_to_i64(arg(1)) }
     if args_count() >= 3 { max_reqs = str_to_i64(arg(2)) }
     if args_count() >= 4 { db_path = arg(3) }

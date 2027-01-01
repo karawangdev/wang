@@ -2,7 +2,7 @@
   "name": "wang-lang",
   "displayName": "Wang Language (.wg)",
   "description": "Syntax highlighting and language support for the Wang (.wg) programming language by KarawangDev.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "karawangdev",
   "icon": "icon.png",
   "license": "AGPL-3.0",

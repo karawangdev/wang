@@ -2,7 +2,7 @@
 
 Wang uses **slow pre-1.0 SemVer** (`0.1.PATCH` on `main` only):
 
-- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (current: **`v0.1.202`**).
+- Every meaningful verified release promoted via **`nekat` → `racik` → `main`** bumps `PATCH` by **`+1`** (current: **`v0.1.203`**).
 - Version strings are synchronized across `bootstrap/wangc_mini.wg`, `bootstrap/seed.c`, `bootstrap/verify.sh`, `CHANGELOG.md`, `llms.txt`, and `SKILL.md`.
 - Every release is gated by:
   - `make bootstrap` (`s1 == s2`)
