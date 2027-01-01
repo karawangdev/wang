@@ -126,7 +126,7 @@ playground/
 
 ### Multi-Target Backend Matrix (`tools/wang_ir.wg` — `82/82` IR parity)
 
-See [`docs/architecture.md`](docs/architecture.md) for the modular `compiler/` layout, [`docs/support-matrix.md`](docs/support-matrix.md) for the full evidence-backed capability matrix, and [`docs/stability.md`](docs/stability.md) for the versioning & stability policy.
+See [`docs/architecture.md`](docs/architecture.md) for the 20-module `compiler/` layout, [`docs/silo-spec.md`](docs/silo-spec.md) for the silo package contract, [`docs/benchmarks.md`](docs/benchmarks.md) for reproducible benchmarks, [`docs/support-matrix.md`](docs/support-matrix.md) for the verified capability matrix, and [`docs/stability.md`](docs/stability.md) for the versioning & stability policy.
 
 | Target | Format | `examples/` | Status & Verified Capabilities |
 | :--- | :--- | :---: | :--- |

@@ -822,10 +822,21 @@ fn _lsp_format_text(text: str) -> str {
 }
 
 fn _lsp_find_wangc() -> str {
+    let dir = path_dir(arg(0))
+    if str_len(dir) > 0 && fs_exists(path_join(dir, "wangc")) { return path_join(dir, "wangc") }
     let home = env_get("HOME")
     if fs_exists("./wangc") { return "./wangc" }
     if str_len(home) > 0 && fs_exists(home + "/.local/bin/wangc") { return home + "/.local/bin/wangc" }
     return "wangc"
+}
+
+fn _lsp_find_wang_ir() -> str {
+    let dir = path_dir(arg(0))
+    if str_len(dir) > 0 && fs_exists(path_join(dir, "wang_ir")) { return path_join(dir, "wang_ir") }
+    let home = env_get("HOME")
+    if fs_exists("./wang_ir") { return "./wang_ir" }
+    if str_len(home) > 0 && fs_exists(home + "/.local/bin/wang_ir") { return home + "/.local/bin/wang_ir" }
+    return ""
 }
 
 fn _lsp_publish_diag_file(uri: str, check_path: str) -> void {
@@ -849,6 +860,42 @@ fn _lsp_publish_diag_file(uri: str, check_path: str) -> void {
                 let msg = json_as_str(doc, json_get_node(doc, e, "msg"))
                 push(diags, "{\"range\":{\"start\":{\"line\":" + i64_to_str(line) + ",\"character\":" + i64_to_str(col) + "},\"end\":{\"line\":" + i64_to_str(line) + ",\"character\":" + i64_to_str(col + 1) + "}},\"severity\":1,\"code\":" + json_quote(code) + ",\"source\":\"wangc\",\"message\":" + json_quote(msg) + "}")
                 i = i + 1
+            }
+        }
+    }
+    // Also surface structured AST/typeck diagnostics from wang_ir --check-ast --json when available
+    let wir = _lsp_find_wang_ir()
+    if str_len(wir) > 0 && len(diags) == 0 {
+        let aout = proc_capture(shell_quote(wir) + " " + shell_quote(check_path) + " --check-ast --json 2>/dev/null")
+        let adoc = json_parse(aout)
+        if json_ok(adoc) {
+            let aerrs = json_path(adoc, "errors")
+            if aerrs >= 0 {
+                let acnt = json_len(adoc, aerrs)
+                var ai: i64 = 0
+                while ai < acnt {
+                    let ae = json_at(adoc, aerrs, ai)
+                    var aline = json_as_i64(adoc, json_get_node(adoc, ae, "line")) - 1
+                    if aline < 0 { aline = 0 }
+                    let acode = json_as_str(adoc, json_get_node(adoc, ae, "code"))
+                    let amsg = json_as_str(adoc, json_get_node(adoc, ae, "msg"))
+                    push(diags, "{\"range\":{\"start\":{\"line\":" + i64_to_str(aline) + ",\"character\":0},\"end\":{\"line\":" + i64_to_str(aline) + ",\"character\":1}},\"severity\":1,\"code\":" + json_quote(acode) + ",\"source\":\"wang_ast\",\"message\":" + json_quote(amsg) + "}")
+                    ai = ai + 1
+                }
+            }
+            let awarns = json_path(adoc, "warnings")
+            if awarns >= 0 {
+                let wcnt = json_len(adoc, awarns)
+                var wi: i64 = 0
+                while wi < wcnt {
+                    let we = json_at(adoc, awarns, wi)
+                    var wline = json_as_i64(adoc, json_get_node(adoc, we, "line")) - 1
+                    if wline < 0 { wline = 0 }
+                    let wcode = json_as_str(adoc, json_get_node(adoc, we, "code"))
+                    let wmsg = json_as_str(adoc, json_get_node(adoc, we, "msg"))
+                    push(diags, "{\"range\":{\"start\":{\"line\":" + i64_to_str(wline) + ",\"character\":0},\"end\":{\"line\":" + i64_to_str(wline) + ",\"character\":1}},\"severity\":2,\"code\":" + json_quote(wcode) + ",\"source\":\"wang_ast\",\"message\":" + json_quote(wmsg) + "}")
+                    wi = wi + 1
+                }
             }
         }
     }
