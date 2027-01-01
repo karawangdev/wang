@@ -1,0 +1,167 @@
+// compiler/typeck.wg — AST-based static checker (symbols, duplicate declarations,
+// and control-flow return-path soundness) with human & JSON diagnostics.
+
+fn tck_add_err(tck: i64, line: i64, code: str, msg: str) -> void {
+    buf_push(map_get_i64(tck, "elines"), line)
+    sbuf_push(map_get_i64(tck, "ecodes"), code)
+    sbuf_push(map_get_i64(tck, "emsgs"), msg)
+}
+
+fn tck_stmt_always_returns(ast: i64, id: i64) -> bool {
+    if id < 0 { return false }
+    let k = ast_nk(ast, id)
+    if k == 13 { return true }
+    if k == 10 {
+        let cc = ast_child_count(ast, id)
+        if cc == 0 { return false }
+        var i: i64 = 0
+        while i < cc {
+            if tck_stmt_always_returns(ast, ast_child_at(ast, id, i)) { return true }
+            i = i + 1
+        }
+        return false
+    }
+    if k == 14 {
+        let cc = ast_child_count(ast, id)
+        if cc < 2 { return false }
+        return tck_stmt_always_returns(ast, ast_child_at(ast, id, 0)) && tck_stmt_always_returns(ast, ast_child_at(ast, id, 1))
+    }
+    return false
+}
+
+fn tck_block_has_tail_expr(ast: i64, block_id: i64) -> bool {
+    if block_id < 0 { return false }
+    let cc = ast_child_count(ast, block_id)
+    if cc == 0 { return false }
+    let last = ast_child_at(ast, block_id, cc - 1)
+    let lk = ast_nk(ast, last)
+    if lk == 21 { return true }
+    if lk == 13 { return true }
+    if lk == 14 {
+        return tck_stmt_always_returns(ast, last)
+    }
+    return false
+}
+
+fn tck_check_fn(ast: i64, tck: i64, fid: i64) -> void {
+    let fname = ast_ns(ast, fid)
+    let rty = ast_nt(ast, fid)
+    let fln = ast_nl(ast, fid)
+    let body = ast_na(ast, fid)
+    let fns_cnt = map_get_i64(tck, "fns")
+    map_set_i64(tck, "fns", fns_cnt + 1)
+    if body >= 0 && ast_nk(ast, body) == 10 {
+        let stmts_cnt = map_get_i64(tck, "stmts")
+        map_set_i64(tck, "stmts", stmts_cnt + ast_child_count(ast, body))
+    }
+    if fname != "main" && rty != "" && rty != "void" && body >= 0 {
+        if !tck_stmt_always_returns(ast, body) && !tck_block_has_tail_expr(ast, body) {
+            tck_add_err(tck, fln, "A0401", "function '" + fname + "' (" + rty + ") may exit without returning a value")
+        }
+    }
+}
+
+fn tck_check_ast(ast: i64) -> i64 {
+    let tck = map_new()
+    map_set_i64(tck, "elines", buf_new())
+    map_set_i64(tck, "ecodes", sbuf_new())
+    map_set_i64(tck, "emsgs", sbuf_new())
+    map_set_i64(tck, "fns", 0)
+    map_set_i64(tck, "structs", 0)
+    map_set_i64(tck, "enums", 0)
+    map_set_i64(tck, "stmts", 0)
+
+    let pe_lines = map_get_i64(ast, "err_lines")
+    let pe_msgs = map_get_i64(ast, "err_msgs")
+    var pi: i64 = 0
+    while pi < buf_len(pe_lines) {
+        tck_add_err(tck, buf_get(pe_lines, pi), "A0201", sbuf_get(pe_msgs, pi))
+        pi = pi + 1
+    }
+
+    let root = map_get_i64(ast, "root")
+    if root < 0 { return tck }
+    let seen_fn = map_new()
+    let seen_ty = map_new()
+    let cc = ast_child_count(ast, root)
+    var i: i64 = 0
+    while i < cc {
+        let item = ast_child_at(ast, root, i)
+        let k = ast_nk(ast, item)
+        let nm = ast_ns(ast, item)
+        let ln = ast_nl(ast, item)
+        if k == 8 {
+            if map_has(seen_fn, nm) {
+                tck_add_err(tck, ln, "A0303", "duplicate function declaration: " + nm)
+            } else {
+                map_set_i64(seen_fn, nm, ln)
+            }
+            tck_check_fn(ast, tck, item)
+        } else if k == 3 {
+            map_set_i64(tck, "structs", map_get_i64(tck, "structs") + 1)
+            if map_has(seen_ty, nm) {
+                tck_add_err(tck, ln, "A0304", "duplicate type declaration: " + nm)
+            } else {
+                map_set_i64(seen_ty, nm, ln)
+            }
+        } else if k == 5 {
+            map_set_i64(tck, "enums", map_get_i64(tck, "enums") + 1)
+            if map_has(seen_ty, nm) {
+                tck_add_err(tck, ln, "A0304", "duplicate type declaration: " + nm)
+            } else {
+                map_set_i64(seen_ty, nm, ln)
+            }
+        } else if k == 7 {
+            let mc = ast_child_count(ast, item)
+            var j: i64 = 0
+            while j < mc {
+                let m = ast_child_at(ast, item, j)
+                let mnm = ast_ns(ast, m)
+                if map_has(seen_fn, mnm) {
+                    tck_add_err(tck, ast_nl(ast, m), "A0303", "duplicate method declaration: " + mnm)
+                } else {
+                    map_set_i64(seen_fn, mnm, ast_nl(ast, m))
+                }
+                tck_check_fn(ast, tck, m)
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    return tck
+}
+
+fn tck_err_count(tck: i64) -> i64 {
+    return buf_len(map_get_i64(tck, "elines"))
+}
+
+fn tck_report(tck: i64, path: str, as_json: bool) -> i64 {
+    let elines = map_get_i64(tck, "elines")
+    let ecodes = map_get_i64(tck, "ecodes")
+    let emsgs = map_get_i64(tck, "emsgs")
+    let ec = buf_len(elines)
+    if as_json {
+        var rows: [str] = []
+        var i: i64 = 0
+        while i < ec {
+            let r = "{\"line\":" + i64_to_str(buf_get(elines, i)) + ",\"code\":" + ast_json_esc(sbuf_get(ecodes, i)) + ",\"msg\":" + ast_json_esc(sbuf_get(emsgs, i)) + "}"
+            push(rows, r)
+            i = i + 1
+        }
+        var ok_s = "false"
+        if ec == 0 { ok_s = "true" }
+        let stats = "{\"fns\":" + i64_to_str(map_get_i64(tck, "fns")) + ",\"structs\":" + i64_to_str(map_get_i64(tck, "structs")) + ",\"enums\":" + i64_to_str(map_get_i64(tck, "enums")) + ",\"stmts\":" + i64_to_str(map_get_i64(tck, "stmts")) + "}"
+        print("{\"ok\":" + ok_s + ",\"file\":" + ast_json_esc(path) + ",\"stats\":" + stats + ",\"errors\":[" + str_join(rows, ",") + "]}")
+        return ec
+    }
+    if ec == 0 {
+        print("AST check OK: " + path + " (" + i64_to_str(map_get_i64(tck, "fns")) + " fn, " + i64_to_str(map_get_i64(tck, "structs")) + " struct, " + i64_to_str(map_get_i64(tck, "enums")) + " enum)")
+        return 0
+    }
+    var i: i64 = 0
+    while i < ec {
+        eprint(path + ":" + i64_to_str(buf_get(elines, i)) + ": error[" + sbuf_get(ecodes, i) + "]: " + sbuf_get(emsgs, i))
+        i = i + 1
+    }
+    return ec
+}

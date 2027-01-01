@@ -1,0 +1,780 @@
+// compiler/ast.wg — Structured AST representation, recursive-descent AST builder,
+// and human/JSON dumpers backed by compiler/lexer.wg tokens.
+//
+// Node kind IDs:
+//   1=program  2=import  3=struct   4=field    5=enum    6=variant  7=impl
+//   8=fn       9=param   10=block   11=let     12=var    13=return  14=if
+//   15=while   16=for    17=defer   18=break   19=cont   20=match   21=expr_stmt
+//   22=assign  23=binop  24=unary   25=call    26=index  27=member  28=lit_int
+//   29=lit_flt 30=lit_str 31=lit_fstr 32=ident 33=array  34=struct_lit 35=const
+
+fn ast_kind_name(k: i64) -> str {
+    if k == 1 { return "Program" }
+    if k == 2 { return "Import" }
+    if k == 3 { return "Struct" }
+    if k == 4 { return "Field" }
+    if k == 5 { return "Enum" }
+    if k == 6 { return "Variant" }
+    if k == 7 { return "Impl" }
+    if k == 8 { return "Fn" }
+    if k == 9 { return "Param" }
+    if k == 10 { return "Block" }
+    if k == 11 { return "Let" }
+    if k == 12 { return "Var" }
+    if k == 13 { return "Return" }
+    if k == 14 { return "If" }
+    if k == 15 { return "While" }
+    if k == 16 { return "For" }
+    if k == 17 { return "Defer" }
+    if k == 18 { return "Break" }
+    if k == 19 { return "Continue" }
+    if k == 20 { return "Match" }
+    if k == 21 { return "ExprStmt" }
+    if k == 22 { return "Assign" }
+    if k == 23 { return "BinOp" }
+    if k == 24 { return "Unary" }
+    if k == 25 { return "Call" }
+    if k == 26 { return "Index" }
+    if k == 27 { return "Member" }
+    if k == 28 { return "IntLit" }
+    if k == 29 { return "FloatLit" }
+    if k == 30 { return "StrLit" }
+    if k == 31 { return "FStrLit" }
+    if k == 32 { return "Ident" }
+    if k == 33 { return "ArrayLit" }
+    if k == 34 { return "StructLit" }
+    if k == 35 { return "Const" }
+    return "Unknown"
+}
+
+fn ast_new() -> i64 {
+    let a = map_new()
+    map_set_i64(a, "nk", buf_new())
+    map_set_i64(a, "nl", buf_new())
+    map_set_i64(a, "ns", sbuf_new())
+    map_set_i64(a, "nt", sbuf_new())
+    map_set_i64(a, "na", buf_new())
+    map_set_i64(a, "nb", buf_new())
+    map_set_i64(a, "nc_off", buf_new())
+    map_set_i64(a, "nc_len", buf_new())
+    map_set_i64(a, "ch", buf_new())
+    map_set_i64(a, "err_lines", buf_new())
+    map_set_i64(a, "err_msgs", sbuf_new())
+    map_set_i64(a, "root", -1)
+    return a
+}
+
+fn ast_node(ast: i64, kind: i64, line: i64, name: str, ty: str) -> i64 {
+    let nk = map_get_i64(ast, "nk")
+    let id = buf_len(nk)
+    buf_push(nk, kind)
+    buf_push(map_get_i64(ast, "nl"), line)
+    sbuf_push(map_get_i64(ast, "ns"), name)
+    sbuf_push(map_get_i64(ast, "nt"), ty)
+    buf_push(map_get_i64(ast, "na"), -1)
+    buf_push(map_get_i64(ast, "nb"), -1)
+    buf_push(map_get_i64(ast, "nc_off"), 0)
+    buf_push(map_get_i64(ast, "nc_len"), 0)
+    return id
+}
+
+fn ast_nk(ast: i64, id: i64) -> i64 { return buf_get(map_get_i64(ast, "nk"), id) }
+fn ast_nl(ast: i64, id: i64) -> i64 { return buf_get(map_get_i64(ast, "nl"), id) }
+fn ast_ns(ast: i64, id: i64) -> str { return sbuf_get(map_get_i64(ast, "ns"), id) }
+fn ast_nt(ast: i64, id: i64) -> str { return sbuf_get(map_get_i64(ast, "nt"), id) }
+fn ast_na(ast: i64, id: i64) -> i64 { return buf_get(map_get_i64(ast, "na"), id) }
+fn ast_nb(ast: i64, id: i64) -> i64 { return buf_get(map_get_i64(ast, "nb"), id) }
+fn ast_set_na(ast: i64, id: i64, v: i64) -> void { buf_set(map_get_i64(ast, "na"), id, v) }
+fn ast_set_nb(ast: i64, id: i64, v: i64) -> void { buf_set(map_get_i64(ast, "nb"), id, v) }
+fn ast_set_nt(ast: i64, id: i64, s: str) -> void { sbuf_set(map_get_i64(ast, "nt"), id, s) }
+fn ast_child_count(ast: i64, id: i64) -> i64 { return buf_get(map_get_i64(ast, "nc_len"), id) }
+fn ast_child_at(ast: i64, id: i64, i: i64) -> i64 {
+    let off = buf_get(map_get_i64(ast, "nc_off"), id)
+    return buf_get(map_get_i64(ast, "ch"), off + i)
+}
+
+fn ast_set_children(ast: i64, id: i64, items: [i64]) -> void {
+    let ch = map_get_i64(ast, "ch")
+    let off = buf_len(ch)
+    var i: i64 = 0
+    while i < len(items) {
+        buf_push(ch, items[i])
+        i = i + 1
+    }
+    buf_set(map_get_i64(ast, "nc_off"), id, off)
+    buf_set(map_get_i64(ast, "nc_len"), id, len(items))
+}
+
+fn ast_err(ast: i64, line: i64, msg: str) -> void {
+    buf_push(map_get_i64(ast, "err_lines"), line)
+    sbuf_push(map_get_i64(ast, "err_msgs"), msg)
+}
+
+fn ast_err_count(ast: i64) -> i64 {
+    return buf_len(map_get_i64(ast, "err_lines"))
+}
+
+fn ast_parse_type_str(lx: i64) -> str {
+    if tk_is_op(lx, "[") {
+        tk_adv(lx)
+        let inner = ast_parse_type_str(lx)
+        if tk_is_op(lx, "]") { tk_adv(lx) }
+        return "[" + inner + "]"
+    }
+    if tk_is_op(lx, "(") {
+        tk_adv(lx)
+        var parts: [str] = []
+        while tk_kind(lx) != 0 && !tk_is_op(lx, ")") {
+            push(parts, ast_parse_type_str(lx))
+            if tk_is_op(lx, ",") { tk_adv(lx) }
+        }
+        if tk_is_op(lx, ")") { tk_adv(lx) }
+        return "(" + str_join(parts, ", ") + ")"
+    }
+    if tk_kind(lx) == 3 {
+        var t = tk_str(lx)
+        tk_adv(lx)
+        if tk_is_op(lx, "<") {
+            tk_adv(lx)
+            var gargs: [str] = []
+            while tk_kind(lx) != 0 && !tk_is_op(lx, ">") {
+                push(gargs, ast_parse_type_str(lx))
+                if tk_is_op(lx, ",") { tk_adv(lx) }
+            }
+            if tk_is_op(lx, ">") { tk_adv(lx) }
+            t = t + "<" + str_join(gargs, ", ") + ">"
+        }
+        return t
+    }
+    return ""
+}
+
+fn ast_prec(op: str) -> i64 {
+    if op == "|>" { return 1 }
+    if op == "||" { return 2 }
+    if op == "&&" { return 3 }
+    if op == "|" { return 4 }
+    if op == "^" { return 5 }
+    if op == "&" { return 6 }
+    if op == "==" || op == "!=" { return 7 }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" { return 8 }
+    if op == "<<" || op == ">>" { return 9 }
+    if op == ".." || op == "..=" { return 10 }
+    if op == "+" || op == "-" { return 11 }
+    if op == "*" || op == "/" || op == "%" { return 12 }
+    if op == "**" { return 13 }
+    return 0
+}
+
+fn ast_is_assign_op(op: str) -> bool {
+    return op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>="
+}
+
+fn ast_parse_primary(lx: i64, ast: i64) -> i64 {
+    let k = tk_kind(lx)
+    let ln = tk_line(lx)
+    if k == 1 {
+        let v = tk_int(lx)
+        tk_adv(lx)
+        let id = ast_node(ast, 28, ln, i64_to_str(v), "i64")
+        return id
+    }
+    if k == 6 {
+        let s = tk_str(lx)
+        tk_adv(lx)
+        return ast_node(ast, 29, ln, s, "f64")
+    }
+    if k == 2 {
+        let s = tk_str(lx)
+        tk_adv(lx)
+        return ast_node(ast, 30, ln, s, "str")
+    }
+    if k == 5 {
+        let s = tk_str(lx)
+        tk_adv(lx)
+        return ast_node(ast, 31, ln, s, "str")
+    }
+    if k == 3 {
+        let nm = tk_str(lx)
+        tk_adv(lx)
+        if nm == "true" || nm == "false" {
+            return ast_node(ast, 32, ln, nm, "bool")
+        }
+        var full = nm
+        if tk_is_op(lx, "::") {
+            tk_adv(lx)
+            if tk_kind(lx) == 3 {
+                full = nm + "::" + tk_str(lx)
+                tk_adv(lx)
+            }
+        }
+        // Handle struct literal `Name { field: expr, ... }` when uppercase name
+        if tk_is_op(lx, "{") && str_len(full) > 0 && str_byte(full, 0) >= 65 && str_byte(full, 0) <= 90 {
+            let p1k = tk_peek_kind(lx, 1)
+            let p2s = tk_peek_str(lx, 2)
+            if tk_peek_str(lx, 1) == "}" || (p1k == 3 && p2s == ":") {
+                tk_adv(lx)
+                var flds: [i64] = []
+                while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+                    let fln = tk_line(lx)
+                    let fnm = tk_str(lx)
+                    if tk_kind(lx) == 3 { tk_adv(lx) }
+                    if tk_is_op(lx, ":") { tk_adv(lx) }
+                    let fval = ast_parse_expr(lx, ast, 1)
+                    let fn_id = ast_node(ast, 4, fln, fnm, "")
+                    ast_set_na(ast, fn_id, fval)
+                    push(flds, fn_id)
+                    if tk_is_op(lx, ",") { tk_adv(lx) }
+                }
+                if tk_is_op(lx, "}") { tk_adv(lx) }
+                let sid = ast_node(ast, 34, ln, full, full)
+                ast_set_children(ast, sid, flds)
+                return sid
+            }
+        }
+        return ast_node(ast, 32, ln, full, "")
+    }
+    if tk_is_op(lx, "(") {
+        tk_adv(lx)
+        let inner = ast_parse_expr(lx, ast, 1)
+        if tk_is_op(lx, ",") {
+            var elems: [i64] = []
+            push(elems, inner)
+            while tk_is_op(lx, ",") {
+                tk_adv(lx)
+                if tk_is_op(lx, ")") { break }
+                push(elems, ast_parse_expr(lx, ast, 1))
+            }
+            if tk_is_op(lx, ")") { tk_adv(lx) }
+            let tup = ast_node(ast, 33, ln, "tuple", "")
+            ast_set_children(ast, tup, elems)
+            return tup
+        }
+        if tk_is_op(lx, ")") { tk_adv(lx) }
+        return inner
+    }
+    if tk_is_op(lx, "[") {
+        tk_adv(lx)
+        var elems: [i64] = []
+        while tk_kind(lx) != 0 && !tk_is_op(lx, "]") {
+            push(elems, ast_parse_expr(lx, ast, 1))
+            if tk_is_op(lx, ",") { tk_adv(lx) }
+        }
+        if tk_is_op(lx, "]") { tk_adv(lx) }
+        let arr = ast_node(ast, 33, ln, "array", "")
+        ast_set_children(ast, arr, elems)
+        return arr
+    }
+    if tk_is_op(lx, "-") || tk_is_op(lx, "!") || tk_is_op(lx, "~") {
+        let op = tk_str(lx)
+        tk_adv(lx)
+        let sub = ast_parse_postfix(lx, ast, ast_parse_primary(lx, ast))
+        let un = ast_node(ast, 24, ln, op, "")
+        ast_set_na(ast, un, sub)
+        return un
+    }
+    if tk_is_op(lx, "|") {
+        // Minimal lambda skip/capture as ident node so parsing stays clean
+        tk_adv(lx)
+        var params: [str] = []
+        while tk_kind(lx) != 0 && !tk_is_op(lx, "|") {
+            if tk_kind(lx) == 3 { push(params, tk_str(lx)) }
+            tk_adv(lx)
+        }
+        if tk_is_op(lx, "|") { tk_adv(lx) }
+        let body = ast_parse_expr(lx, ast, 1)
+        let lam = ast_node(ast, 8, ln, "<lambda>", "")
+        ast_set_na(ast, lam, body)
+        return lam
+    }
+    if k != 0 {
+        let bad = tk_str(lx)
+        tk_adv(lx)
+        return ast_node(ast, 32, ln, bad, "")
+    }
+    return ast_node(ast, 32, ln, "", "")
+}
+
+fn ast_parse_postfix(lx: i64, ast: i64, base_in: i64) -> i64 {
+    var cur = base_in
+    while tk_kind(lx) != 0 {
+        if tk_is_op(lx, "(") {
+            let ln = tk_line(lx)
+            tk_adv(lx)
+            var args: [i64] = []
+            while tk_kind(lx) != 0 && !tk_is_op(lx, ")") {
+                push(args, ast_parse_expr(lx, ast, 1))
+                if tk_is_op(lx, ",") { tk_adv(lx) }
+            }
+            if tk_is_op(lx, ")") { tk_adv(lx) }
+            let cid = ast_node(ast, 25, ln, ast_ns(ast, cur), "")
+            ast_set_na(ast, cid, cur)
+            ast_set_children(ast, cid, args)
+            cur = cid
+            continue
+        }
+        if tk_is_op(lx, "[") {
+            let ln = tk_line(lx)
+            tk_adv(lx)
+            let idx = ast_parse_expr(lx, ast, 1)
+            if tk_is_op(lx, "]") { tk_adv(lx) }
+            let iid = ast_node(ast, 26, ln, "[]", "")
+            ast_set_na(ast, iid, cur)
+            ast_set_nb(ast, iid, idx)
+            cur = iid
+            continue
+        }
+        if tk_is_op(lx, ".") {
+            let ln = tk_line(lx)
+            tk_adv(lx)
+            var mnm = ""
+            if tk_kind(lx) == 3 || tk_kind(lx) == 1 {
+                if tk_kind(lx) == 1 { mnm = i64_to_str(tk_int(lx)) } else { mnm = tk_str(lx) }
+                tk_adv(lx)
+            }
+            let mid = ast_node(ast, 27, ln, mnm, "")
+            ast_set_na(ast, mid, cur)
+            cur = mid
+            continue
+        }
+        if tk_is_op(lx, "?") {
+            let ln = tk_line(lx)
+            tk_adv(lx)
+            let qid = ast_node(ast, 24, ln, "?", "")
+            ast_set_na(ast, qid, cur)
+            cur = qid
+            continue
+        }
+        if tk_is_kw(lx, "as") {
+            tk_adv(lx)
+            let cty = ast_parse_type_str(lx)
+            ast_set_nt(ast, cur, cty)
+            continue
+        }
+        break
+    }
+    return cur
+}
+
+fn ast_parse_expr(lx: i64, ast: i64, min_prec: i64) -> i64 {
+    var lhs = ast_parse_postfix(lx, ast, ast_parse_primary(lx, ast))
+    while tk_kind(lx) == 4 {
+        let op = tk_str(lx)
+        let pr = ast_prec(op)
+        if pr < min_prec || pr == 0 { break }
+        let ln = tk_line(lx)
+        tk_adv(lx)
+        var next_p = pr + 1
+        if op == "**" { next_p = pr }
+        let rhs = ast_parse_expr(lx, ast, next_p)
+        let bid = ast_node(ast, 23, ln, op, "")
+        ast_set_na(ast, bid, lhs)
+        ast_set_nb(ast, bid, rhs)
+        lhs = bid
+    }
+    return lhs
+}
+
+fn ast_parse_block(lx: i64, ast: i64) -> i64 {
+    let bln = tk_line(lx)
+    var stmts: [i64] = []
+    if tk_is_op(lx, "{") { tk_adv(lx) } else { ast_err(ast, bln, "expected '{'"); return ast_node(ast, 10, bln, "block", "") }
+    while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+        if tk_is_op(lx, ";") { tk_adv(lx); continue }
+        push(stmts, ast_parse_stmt(lx, ast))
+    }
+    if tk_is_op(lx, "}") { tk_adv(lx) } else { ast_err(ast, tk_line(lx), "unterminated block, expected '}'") }
+    let bid = ast_node(ast, 10, bln, "block", "")
+    ast_set_children(ast, bid, stmts)
+    return bid
+}
+
+fn ast_parse_if(lx: i64, ast: i64) -> i64 {
+    let ln = tk_line(lx)
+    tk_adv(lx)
+    let cond = ast_parse_expr(lx, ast, 1)
+    let then_b = ast_parse_block(lx, ast)
+    var else_b: i64 = -1
+    if tk_is_kw(lx, "else") {
+        tk_adv(lx)
+        if tk_is_kw(lx, "if") {
+            else_b = ast_parse_if(lx, ast)
+        } else {
+            else_b = ast_parse_block(lx, ast)
+        }
+    }
+    let id = ast_node(ast, 14, ln, "if", "")
+    ast_set_na(ast, id, cond)
+    if else_b >= 0 {
+        var ch: [i64] = []
+        push(ch, then_b)
+        push(ch, else_b)
+        ast_set_children(ast, id, ch)
+    } else {
+        var ch: [i64] = []
+        push(ch, then_b)
+        ast_set_children(ast, id, ch)
+    }
+    return id
+}
+
+fn ast_parse_stmt(lx: i64, ast: i64) -> i64 {
+    let ln = tk_line(lx)
+    if tk_is_kw(lx, "let") || tk_is_kw(lx, "var") {
+        var kind: i64 = 11
+        if tk_is_kw(lx, "var") { kind = 12 }
+        tk_adv(lx)
+        var nm = ""
+        if tk_is_op(lx, "(") {
+            tk_adv(lx)
+            var tparts: [str] = []
+            while tk_kind(lx) != 0 && !tk_is_op(lx, ")") {
+                if tk_kind(lx) == 3 { push(tparts, tk_str(lx)) }
+                tk_adv(lx)
+            }
+            if tk_is_op(lx, ")") { tk_adv(lx) }
+            nm = "(" + str_join(tparts, ",") + ")"
+        } else if tk_kind(lx) == 3 {
+            nm = tk_str(lx)
+            tk_adv(lx)
+        }
+        var ty = ""
+        if tk_is_op(lx, ":") {
+            tk_adv(lx)
+            ty = ast_parse_type_str(lx)
+        }
+        var init: i64 = -1
+        if tk_is_op(lx, "=") {
+            tk_adv(lx)
+            init = ast_parse_expr(lx, ast, 1)
+        }
+        let sid = ast_node(ast, kind, ln, nm, ty)
+        ast_set_na(ast, sid, init)
+        return sid
+    }
+    if tk_is_kw(lx, "return") {
+        tk_adv(lx)
+        var val: i64 = -1
+        if tk_kind(lx) != 0 && tk_line(lx) == ln && !tk_is_op(lx, "}") && !tk_is_op(lx, ";") {
+            val = ast_parse_expr(lx, ast, 1)
+        }
+        let rid = ast_node(ast, 13, ln, "return", "")
+        ast_set_na(ast, rid, val)
+        return rid
+    }
+    if tk_is_kw(lx, "if") { return ast_parse_if(lx, ast) }
+    if tk_is_kw(lx, "while") {
+        tk_adv(lx)
+        let cond = ast_parse_expr(lx, ast, 1)
+        let body = ast_parse_block(lx, ast)
+        let wid = ast_node(ast, 15, ln, "while", "")
+        ast_set_na(ast, wid, cond)
+        ast_set_nb(ast, wid, body)
+        return wid
+    }
+    if tk_is_kw(lx, "loop") {
+        tk_adv(lx)
+        let body = ast_parse_block(lx, ast)
+        let wid = ast_node(ast, 15, ln, "loop", "")
+        ast_set_nb(ast, wid, body)
+        return wid
+    }
+    if tk_is_kw(lx, "for") {
+        tk_adv(lx)
+        var nm = ""
+        if tk_kind(lx) == 3 { nm = tk_str(lx); tk_adv(lx) }
+        if tk_is_kw(lx, "in") { tk_adv(lx) }
+        let iter = ast_parse_expr(lx, ast, 1)
+        let body = ast_parse_block(lx, ast)
+        let fid = ast_node(ast, 16, ln, nm, "")
+        ast_set_na(ast, fid, iter)
+        ast_set_nb(ast, fid, body)
+        return fid
+    }
+    if tk_is_kw(lx, "defer") {
+        tk_adv(lx)
+        let inner = ast_parse_expr(lx, ast, 1)
+        let did = ast_node(ast, 17, ln, "defer", "")
+        ast_set_na(ast, did, inner)
+        return did
+    }
+    if tk_is_kw(lx, "break") { tk_adv(lx); return ast_node(ast, 18, ln, "break", "") }
+    if tk_is_kw(lx, "continue") { tk_adv(lx); return ast_node(ast, 19, ln, "continue", "") }
+    if tk_is_kw(lx, "match") {
+        tk_adv(lx)
+        let scrut = ast_parse_expr(lx, ast, 1)
+        var arms: [i64] = []
+        if tk_is_op(lx, "{") {
+            tk_adv(lx)
+            var d: i64 = 1
+            while tk_kind(lx) != 0 && d > 0 {
+                if tk_is_op(lx, "{") { d = d + 1; tk_adv(lx); continue }
+                if tk_is_op(lx, "}") {
+                    d = d - 1
+                    tk_adv(lx)
+                    continue
+                }
+                tk_adv(lx)
+            }
+        }
+        let mid = ast_node(ast, 20, ln, "match", "")
+        ast_set_na(ast, mid, scrut)
+        ast_set_children(ast, mid, arms)
+        return mid
+    }
+    let lhs = ast_parse_expr(lx, ast, 1)
+    if tk_kind(lx) == 4 && ast_is_assign_op(tk_str(lx)) {
+        let op = tk_str(lx)
+        tk_adv(lx)
+        let rhs = ast_parse_expr(lx, ast, 1)
+        let aid = ast_node(ast, 22, ln, op, "")
+        ast_set_na(ast, aid, lhs)
+        ast_set_nb(ast, aid, rhs)
+        return aid
+    }
+    let es = ast_node(ast, 21, ln, "expr", "")
+    ast_set_na(ast, es, lhs)
+    return es
+}
+
+fn ast_parse_fn(lx: i64, ast: i64, prefix: str) -> i64 {
+    let ln = tk_line(lx)
+    tk_adv(lx)
+    var nm = ""
+    if tk_kind(lx) == 3 { nm = tk_str(lx); tk_adv(lx) }
+    if prefix != "" { nm = prefix + "__" + nm }
+    if tk_is_op(lx, "<") {
+        var gd: i64 = 1
+        tk_adv(lx)
+        while tk_kind(lx) != 0 && gd > 0 {
+            if tk_is_op(lx, "<") { gd = gd + 1 }
+            else if tk_is_op(lx, ">") { gd = gd - 1 }
+            tk_adv(lx)
+        }
+    }
+    var params: [i64] = []
+    if tk_is_op(lx, "(") {
+        tk_adv(lx)
+        while tk_kind(lx) != 0 && !tk_is_op(lx, ")") {
+            let pln = tk_line(lx)
+            var pnm = ""
+            if tk_kind(lx) == 3 { pnm = tk_str(lx); tk_adv(lx) }
+            var pty = ""
+            if tk_is_op(lx, ":") { tk_adv(lx); pty = ast_parse_type_str(lx) }
+            push(params, ast_node(ast, 9, pln, pnm, pty))
+            if tk_is_op(lx, ",") { tk_adv(lx) }
+        }
+        if tk_is_op(lx, ")") { tk_adv(lx) }
+    }
+    var rty = "void"
+    if tk_is_op(lx, "->") {
+        tk_adv(lx)
+        rty = ast_parse_type_str(lx)
+    }
+    let body = ast_parse_block(lx, ast)
+    let fid = ast_node(ast, 8, ln, nm, rty)
+    ast_set_na(ast, fid, body)
+    ast_set_children(ast, fid, params)
+    return fid
+}
+
+fn ast_parse_source(src: str) -> i64 {
+    let lx = lex_source(src)
+    let ast = ast_new()
+    var items: [i64] = []
+    while tk_kind(lx) != 0 {
+        let ln = tk_line(lx)
+        if tk_is_kw(lx, "import") {
+            tk_adv(lx)
+            var p = ""
+            if tk_kind(lx) == 2 { p = tk_str(lx); tk_adv(lx) }
+            push(items, ast_node(ast, 2, ln, p, ""))
+            continue
+        }
+        if tk_is_kw(lx, "const") {
+            tk_adv(lx)
+            var nm = ""
+            if tk_kind(lx) == 3 { nm = tk_str(lx); tk_adv(lx) }
+            var ty = ""
+            if tk_is_op(lx, ":") { tk_adv(lx); ty = ast_parse_type_str(lx) }
+            var val: i64 = -1
+            if tk_is_op(lx, "=") { tk_adv(lx); val = ast_parse_expr(lx, ast, 1) }
+            let cid = ast_node(ast, 35, ln, nm, ty)
+            ast_set_na(ast, cid, val)
+            push(items, cid)
+            continue
+        }
+        if tk_is_kw(lx, "struct") {
+            tk_adv(lx)
+            var nm = ""
+            if tk_kind(lx) == 3 { nm = tk_str(lx); tk_adv(lx) }
+            if tk_is_op(lx, "<") {
+                tk_adv(lx)
+                while tk_kind(lx) != 0 && !tk_is_op(lx, ">") { tk_adv(lx) }
+                if tk_is_op(lx, ">") { tk_adv(lx) }
+            }
+            var flds: [i64] = []
+            if tk_is_op(lx, "{") {
+                tk_adv(lx)
+                while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+                    let fln = tk_line(lx)
+                    var fnm = ""
+                    if tk_kind(lx) == 3 { fnm = tk_str(lx); tk_adv(lx) }
+                    var fty = ""
+                    if tk_is_op(lx, ":") { tk_adv(lx); fty = ast_parse_type_str(lx) }
+                    push(flds, ast_node(ast, 4, fln, fnm, fty))
+                    if tk_is_op(lx, ",") { tk_adv(lx) }
+                }
+                if tk_is_op(lx, "}") { tk_adv(lx) }
+            }
+            let sid = ast_node(ast, 3, ln, nm, nm)
+            ast_set_children(ast, sid, flds)
+            push(items, sid)
+            continue
+        }
+        if tk_is_kw(lx, "enum") {
+            tk_adv(lx)
+            var nm = ""
+            if tk_kind(lx) == 3 { nm = tk_str(lx); tk_adv(lx) }
+            var vars: [i64] = []
+            if tk_is_op(lx, "{") {
+                tk_adv(lx)
+                while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+                    let vln = tk_line(lx)
+                    var vnm = ""
+                    if tk_kind(lx) == 3 { vnm = tk_str(lx); tk_adv(lx) }
+                    if tk_is_op(lx, "(") {
+                        tk_adv(lx)
+                        while tk_kind(lx) != 0 && !tk_is_op(lx, ")") { tk_adv(lx) }
+                        if tk_is_op(lx, ")") { tk_adv(lx) }
+                    }
+                    push(vars, ast_node(ast, 6, vln, vnm, ""))
+                    if tk_is_op(lx, ",") { tk_adv(lx) }
+                }
+                if tk_is_op(lx, "}") { tk_adv(lx) }
+            }
+            let eid = ast_node(ast, 5, ln, nm, nm)
+            ast_set_children(ast, eid, vars)
+            push(items, eid)
+            continue
+        }
+        if tk_is_kw(lx, "impl") {
+            tk_adv(lx)
+            var tnm = ""
+            if tk_kind(lx) == 3 { tnm = tk_str(lx); tk_adv(lx) }
+            var methods: [i64] = []
+            if tk_is_op(lx, "{") {
+                tk_adv(lx)
+                while tk_kind(lx) != 0 && !tk_is_op(lx, "}") {
+                    if tk_is_kw(lx, "fn") {
+                        push(methods, ast_parse_fn(lx, ast, tnm))
+                    } else {
+                        tk_adv(lx)
+                    }
+                }
+                if tk_is_op(lx, "}") { tk_adv(lx) }
+            }
+            let iid = ast_node(ast, 7, ln, tnm, tnm)
+            ast_set_children(ast, iid, methods)
+            push(items, iid)
+            continue
+        }
+        if tk_is_kw(lx, "fn") {
+            push(items, ast_parse_fn(lx, ast, ""))
+            continue
+        }
+        ast_err(ast, ln, "unexpected top-level token: " + tk_str(lx))
+        tk_adv(lx)
+    }
+    let root = ast_node(ast, 1, 1, "module", "")
+    ast_set_children(ast, root, items)
+    map_set_i64(ast, "root", root)
+    return ast
+}
+
+fn ast_indent(n: i64) -> str {
+    var s = ""
+    var i: i64 = 0
+    while i < n { s = s + "  "; i = i + 1 }
+    return s
+}
+
+fn ast_dump_rec(ast: i64, id: i64, depth: i64) -> void {
+    if id < 0 { return }
+    let k = ast_nk(ast, id)
+    let nm = ast_ns(ast, id)
+    let ty = ast_nt(ast, id)
+    let ln = ast_nl(ast, id)
+    var line = ast_indent(depth) + ast_kind_name(k)
+    if nm != "" { line = line + " " + nm }
+    if ty != "" { line = line + " : " + ty }
+    line = line + " @" + i64_to_str(ln)
+    print(line)
+    let a = ast_na(ast, id)
+    let b = ast_nb(ast, id)
+    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35) {
+        ast_dump_rec(ast, a, depth + 1)
+    }
+    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26) {
+        ast_dump_rec(ast, b, depth + 1)
+    }
+    let cc = ast_child_count(ast, id)
+    var i: i64 = 0
+    while i < cc {
+        ast_dump_rec(ast, ast_child_at(ast, id, i), depth + 1)
+        i = i + 1
+    }
+}
+
+fn ast_dump(ast: i64) -> void {
+    ast_dump_rec(ast, map_get_i64(ast, "root"), 0)
+}
+
+fn ast_json_esc(s: str) -> str {
+    var out = "\""
+    let n = str_len(s)
+    var i: i64 = 0
+    while i < n {
+        let c = str_byte(s, i)
+        if c == 34 { out = out + "\\\"" }
+        else if c == 92 { out = out + "\\\\" }
+        else if c == 10 { out = out + "\\n" }
+        else if c == 13 { out = out + "\\r" }
+        else if c == 9 { out = out + "\\t" }
+        else { out = out + str_sub(s, i, i + 1) }
+        i = i + 1
+    }
+    return out + "\""
+}
+
+fn ast_json_rec(ast: i64, id: i64) -> str {
+    if id < 0 { return "null" }
+    let k = ast_nk(ast, id)
+    var s = "{\"kind\":" + ast_json_esc(ast_kind_name(k))
+    s = s + ",\"line\":" + i64_to_str(ast_nl(ast, id))
+    let nm = ast_ns(ast, id)
+    if nm != "" { s = s + ",\"name\":" + ast_json_esc(nm) }
+    let ty = ast_nt(ast, id)
+    if ty != "" { s = s + ",\"type\":" + ast_json_esc(ty) }
+    var kids: [str] = []
+    let a = ast_na(ast, id)
+    let b = ast_nb(ast, id)
+    if a >= 0 && (k == 4 || k == 8 || k == 11 || k == 12 || k == 13 || k == 14 || k == 15 || k == 16 || k == 17 || k == 20 || k == 21 || k == 22 || k == 23 || k == 24 || k == 26 || k == 27 || k == 35) {
+        push(kids, ast_json_rec(ast, a))
+    }
+    if b >= 0 && (k == 15 || k == 16 || k == 22 || k == 23 || k == 26) {
+        push(kids, ast_json_rec(ast, b))
+    }
+    let cc = ast_child_count(ast, id)
+    var i: i64 = 0
+    while i < cc {
+        push(kids, ast_json_rec(ast, ast_child_at(ast, id, i)))
+        i = i + 1
+    }
+    if len(kids) > 0 { s = s + ",\"children\":[" + str_join(kids, ",") + "]" }
+    return s + "}"
+}
+
+fn ast_dump_json(ast: i64) -> str {
+    return ast_json_rec(ast, map_get_i64(ast, "root"))
+}

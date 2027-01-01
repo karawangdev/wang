@@ -14,6 +14,10 @@ fn _ir_has_f64_lit(s: str) -> bool {
     return false
 }
 
+fn ir_has_fn_def(src: str, sig: str) -> bool {
+    return str_starts_with(src, "fn " + sig) || str_contains(src, "\nfn " + sig)
+}
+
 fn ir_append_needed_shims(src: str) -> str {
     let tgt_arg = ir_arg_val("--target", "macos-arm64")
     let is_wasm_t: bool = tgt_arg == "wasm" || tgt_arg == "wasi"
@@ -24,109 +28,109 @@ fn ir_append_needed_shims(src: str) -> str {
     var round: i64 = 0
     while round < 6 {
         var extra = ""
-        if str_contains(cur, "arg_has(") && !str_contains(cur, "fn arg_has(") {
+        if str_contains(cur, "arg_has(") && !ir_has_fn_def(cur, "arg_has(") {
             extra = extra + "\nfn arg_has(flag: str) -> bool {\n    let n = args_count()\n    var i: i64 = 1\n    while i < n {\n        if arg(i) == flag { return true }\n        i = i + 1\n    }\n    return false\n}\n"
         }
-        if str_contains(cur, "arg_val(") && !str_contains(cur, "fn arg_val(") {
+        if str_contains(cur, "arg_val(") && !ir_has_fn_def(cur, "arg_val(") {
             extra = extra + "\nfn arg_val(flag: str, def_val: str) -> str {\n    let n = args_count()\n    let pfx = flag + \"=\"\n    var i: i64 = 1\n    while i < n {\n        let s = arg(i)\n        if str_starts_with(s, pfx) { return str_sub(s, str_len(pfx), str_len(s)) }\n        if s == flag && i + 1 < n { return arg(i + 1) }\n        i = i + 1\n    }\n    return def_val\n}\n"
         }
-        if str_contains(cur, "args_pos(") && !str_contains(cur, "fn args_pos(") {
+        if str_contains(cur, "args_pos(") && !ir_has_fn_def(cur, "args_pos(") {
             extra = extra + "\nfn args_pos() -> [str] {\n    var out: [str] = []\n    let n = args_count()\n    var raw = false\n    var i: i64 = 1\n    while i < n {\n        let s = arg(i)\n        if !raw && s == \"--\" { raw = true; i = i + 1; continue }\n        if !raw && str_len(s) > 0 && str_byte(s, 0) == 45 {\n            if (s == \"-o\" || s == \"--target\" || s == \"--backend\" || s == \"--out\") && i + 1 < n { i = i + 2; continue }\n            i = i + 1\n            continue\n        }\n        push(out, s)\n        i = i + 1\n    }\n    return out\n}\n"
         }
-        if str_contains(cur, "str_replace(") && !str_contains(cur, "fn str_replace(") {
+        if str_contains(cur, "str_replace(") && !ir_has_fn_def(cur, "str_replace(") {
             extra = extra + "\nfn str_replace(s: str, from: str, to: str) -> str {\n    let fl = str_len(from)\n    if fl == 0 { return s }\n    let sl = str_len(s)\n    var out = \"\"\n    var i: i64 = 0\n    while i < sl {\n        var hit: i64 = 0\n        if i + fl <= sl {\n            if str_sub(s, i, i + fl) == from { hit = 1 }\n        }\n        if hit == 1 {\n            out = out + to\n            i = i + fl\n        } else {\n            out = out + str_sub(s, i, i + 1)\n            i = i + 1\n        }\n    }\n    return out\n}\n"
         }
-        if str_contains(cur, "json_escape(") && !str_contains(cur, "fn json_escape(") {
+        if str_contains(cur, "json_escape(") && !ir_has_fn_def(cur, "json_escape(") {
             extra = extra + "\nfn json_escape(s: str) -> str {\n    let sl = str_len(s)\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < sl {\n        let c = str_byte(s, i)\n        if c == 34 { push(parts, \"\\\\\\\"\") }\n        else if c == 92 { push(parts, \"\\\\\\\\\") }\n        else if c == 10 { push(parts, \"\\\\n\") }\n        else if c == 13 { push(parts, \"\\\\r\") }\n        else if c == 9 { push(parts, \"\\\\t\") }\n        else { push(parts, str_sub(s, i, i + 1)) }\n        i = i + 1\n    }\n    return str_join(parts, \"\")\n}\n"
         }
-        if str_contains(cur, "json_quote(") && !str_contains(cur, "fn json_quote(") {
+        if str_contains(cur, "json_quote(") && !ir_has_fn_def(cur, "json_quote(") {
             extra = extra + "\nfn json_quote(s: str) -> str {\n    return \"\\\"\" + json_escape(s) + \"\\\"\"\n}\n"
         }
-        if str_contains(cur, "json_get(") && !str_contains(cur, "fn json_get(") {
+        if str_contains(cur, "json_get(") && !ir_has_fn_def(cur, "json_get(") {
             extra = extra + "\nfn json_get(json: str, key: str) -> str {\n    let jn = str_len(json)\n    let kn = str_len(key)\n    if jn == 0 || kn == 0 { return \"\" }\n    var depth: i64 = 0\n    var i: i64 = 0\n    while i < jn {\n        let c = str_byte(json, i)\n        if c == 123 || c == 91 { depth = depth + 1; i = i + 1; continue }\n        if c == 125 || c == 93 { depth = depth - 1; i = i + 1; continue }\n        if c == 34 {\n            let ks = i + 1\n            i = ks\n            while i < jn && str_byte(json, i) != 34 {\n                if str_byte(json, i) == 92 && i + 1 < jn { i = i + 2 } else { i = i + 1 }\n            }\n            let ke = i\n            if i < jn { i = i + 1 }\n            if depth == 1 {\n                var q = i\n                while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n                if q < jn && str_byte(json, q) == 58 {\n                    q = q + 1\n                    while q < jn && (str_byte(json, q) == 32 || str_byte(json, q) == 9 || str_byte(json, q) == 10 || str_byte(json, q) == 13) { q = q + 1 }\n                    if str_sub(json, ks, ke) == key {\n                        if q >= jn { return \"\" }\n                        let fc = str_byte(json, q)\n                        if fc == 34 {\n                            q = q + 1\n                            var out = \"\"\n                            var rs = q\n                            while q < jn && str_byte(json, q) != 34 {\n                                if str_byte(json, q) == 92 && q + 1 < jn {\n                                    if q > rs { out = out + str_sub(json, rs, q) }\n                                    let e = str_byte(json, q + 1)\n                                    if e == 110 { out = out + \"\\n\" }\n                                    else if e == 116 { out = out + \"\\t\" }\n                                    else if e == 114 { out = out + \"\\r\" }\n                                    else if e == 34 { out = out + \"\\\"\" }\n                                    else if e == 92 { out = out + \"\\\\\" }\n                                    else { out = out + str_sub(json, q + 1, q + 2) }\n                                    q = q + 2\n                                    rs = q\n                                } else { q = q + 1 }\n                            }\n                            if q > rs { out = out + str_sub(json, rs, q) }\n                            return out\n                        }\n                        if fc == 123 || fc == 91 {\n                            var cl: i64 = 125\n                            if fc == 91 { cl = 93 }\n                            let vs = q\n                            var d: i64 = 1\n                            q = q + 1\n                            while q < jn && d > 0 {\n                                let ec = str_byte(json, q)\n                                if ec == 34 {\n                                    q = q + 1\n                                    while q < jn && str_byte(json, q) != 34 {\n                                        if str_byte(json, q) == 92 && q + 1 < jn { q = q + 2 } else { q = q + 1 }\n                                    }\n                                    if q < jn { q = q + 1 }\n                                    continue\n                                }\n                                if ec == fc { d = d + 1 }\n                                else if ec == cl { d = d - 1 }\n                                q = q + 1\n                            }\n                            return str_sub(json, vs, q)\n                        }\n                        let vs = q\n                        while q < jn && str_byte(json, q) != 44 && str_byte(json, q) != 125 && str_byte(json, q) != 93 && str_byte(json, q) != 32 && str_byte(json, q) != 10 && str_byte(json, q) != 13 && str_byte(json, q) != 9 { q = q + 1 }\n                        return str_sub(json, vs, q)\n                    }\n                    i = q\n                    continue\n                }\n            }\n            continue\n        }\n        i = i + 1\n    }\n    return \"\"\n}\n"
         }
-        if str_contains(cur, "shell_quote(") && !str_contains(cur, "fn shell_quote(") {
+        if str_contains(cur, "shell_quote(") && !ir_has_fn_def(cur, "shell_quote(") {
             extra = extra + "\nfn shell_quote(s: str) -> str {\n    let sl = str_len(s)\n    var out = \"'\"\n    var i: i64 = 0\n    while i < sl {\n        if str_byte(s, i) == 39 { out = out + \"'\\\\''\" }\n        else { out = out + str_sub(s, i, i + 1) }\n        i = i + 1\n    }\n    return out + \"'\"\n}\n"
         }
-        if str_contains(cur, "proc_capture(") && !str_contains(cur, "fn proc_capture(") {
+        if str_contains(cur, "proc_capture(") && !ir_has_fn_def(cur, "proc_capture(") {
             extra = extra + "\nfn proc_capture(cmd: str) -> str {\n    let tf = fs_temp_path(\"wg_pc\")\n    let _o = proc_run(\"(\" + cmd + \") > \" + tf + \" 2>&1\")\n    let res = fs_read(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
         }
-        if str_contains(cur, "is_tty_stdout(") && !str_contains(cur, "fn is_tty_stdout(") {
+        if str_contains(cur, "is_tty_stdout(") && !ir_has_fn_def(cur, "is_tty_stdout(") {
             extra = extra + "\nfn is_tty_stdout() -> bool {\n    let _o = proc_run(\"test -t 1\")\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "is_tty_stdin(") && !str_contains(cur, "fn is_tty_stdin(") {
+        if str_contains(cur, "is_tty_stdin(") && !ir_has_fn_def(cur, "is_tty_stdin(") {
             extra = extra + "\nfn is_tty_stdin() -> bool {\n    let _o = proc_run(\"test -t 0\")\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "term_width(") && !str_contains(cur, "fn term_width(") {
+        if str_contains(cur, "term_width(") && !ir_has_fn_def(cur, "term_width(") {
             extra = extra + "\nfn term_width() -> i64 {\n    let tf = fs_temp_path(\"wg_tw\")\n    let _o = proc_run(\"tput cols > \" + tf + \" 2>/dev/null || echo 80 > \" + tf)\n    let s = str_trim(fs_read(tf))\n    let _rm = fs_remove(tf)\n    if str_is_i64(s) {\n        let w = str_to_i64(s)\n        if w > 0 { return w }\n    }\n    return 80\n}\n"
         }
-        if str_contains(cur, "fs_find_files(") && !str_contains(cur, "fn fs_find_files(") {
+        if str_contains(cur, "fs_find_files(") && !ir_has_fn_def(cur, "fs_find_files(") {
             extra = extra + "\nfn fs_find_files(dir: str) -> [str] {\n    let tf = fs_temp_path(\"wg_ff\")\n    let _o = proc_run(\"find \" + shell_quote(dir) + \" -type f 2>/dev/null > \" + tf)\n    let res = fs_read_lines(tf)\n    let _rm = fs_remove(tf)\n    return res\n}\n"
         }
-        if str_contains(cur, "fs_tail(") && !str_contains(cur, "fn fs_tail(") {
+        if str_contains(cur, "fs_tail(") && !ir_has_fn_def(cur, "fs_tail(") {
             extra = extra + "\nfn fs_tail(path: str, n: i64) -> bool {\n    if !fs_exists(path) { return false }\n    let ls = fs_read_lines(path)\n    var st = len(ls) - n\n    if st < 0 { st = 0 }\n    while st < len(ls) { print(ls[st]); st = st + 1 }\n    return true\n}\n"
         }
-        if str_contains(cur, "fs_is_dir(") && !str_contains(cur, "fn fs_is_dir(") {
+        if str_contains(cur, "fs_is_dir(") && !ir_has_fn_def(cur, "fs_is_dir(") {
             extra = extra + "\nfn fs_is_dir(p: str) -> bool {\n    let _o = proc_run(\"test -d \" + shell_quote(p))\n    return proc_last_code() == 0\n}\n"
         }
-        if str_contains(cur, "fs_cwd(") && !str_contains(cur, "fn fs_cwd(") {
+        if str_contains(cur, "fs_cwd(") && !ir_has_fn_def(cur, "fs_cwd(") {
             extra = extra + "\nfn fs_cwd() -> str {\n    return str_trim(proc_capture(\"pwd\"))\n}\n"
         }
-        if str_contains(cur, "time_now_ts(") && !str_contains(cur, "fn time_now_ts(") {
+        if str_contains(cur, "time_now_ts(") && !ir_has_fn_def(cur, "time_now_ts(") {
             extra = extra + "\nfn time_now_ts() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d %H:%M:%S'\"))\n}\n"
         }
-        if str_contains(cur, "time_today(") && !str_contains(cur, "fn time_today(") {
+        if str_contains(cur, "time_today(") && !ir_has_fn_def(cur, "time_today(") {
             extra = extra + "\nfn time_today() -> str {\n    return str_trim(proc_capture(\"date '+%Y-%m-%d'\"))\n}\n"
         }
-        if str_contains(cur, "time_yesterday(") && !str_contains(cur, "fn time_yesterday(") {
+        if str_contains(cur, "time_yesterday(") && !ir_has_fn_def(cur, "time_yesterday(") {
             extra = extra + "\nfn time_yesterday() -> str {\n    return str_trim(proc_capture(\"date -v-1d '+%Y-%m-%d' 2>/dev/null || date -d yesterday '+%Y-%m-%d'\"))\n}\n"
         }
-        if str_contains(cur, "strip_ansi(") && !str_contains(cur, "fn strip_ansi(") {
+        if str_contains(cur, "strip_ansi(") && !ir_has_fn_def(cur, "strip_ansi(") {
             extra = extra + "\nfn strip_ansi(s: str) -> str {\n    let n = str_len(s)\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < n {\n        if str_byte(s, i) == 27 && i + 1 < n && str_byte(s, i + 1) == 91 {\n            i = i + 2\n            while i < n {\n                let cc = str_byte(s, i)\n                i = i + 1\n                if (cc >= 64 && cc <= 126) { break }\n            }\n            continue\n        }\n        push(parts, str_sub(s, i, i + 1))\n        i = i + 1\n    }\n    return str_join(parts, \"\")\n}\n"
         }
-        if str_contains(cur, "wgrep_file(") && !str_contains(cur, "fn wgrep_file(") {
+        if str_contains(cur, "wgrep_file(") && !ir_has_fn_def(cur, "wgrep_file(") {
             extra = extra + "\nfn wgrep_file(path: str, pat: str) -> i64 {\n    if !fs_exists(path) { return 0 }\n    let ls = fs_read_lines(path)\n    var hits: i64 = 0\n    var i: i64 = 0\n    while i < len(ls) {\n        if str_contains(ls[i], pat) {\n            print(path + \":\" + i64_to_str(i + 1) + \":\" + ls[i])\n            hits = hits + 1\n        }\n        i = i + 1\n    }\n    return hits\n}\n"
         }
-        if str_contains(cur, "wgrep_dir(") && !str_contains(cur, "fn wgrep_dir(") {
+        if str_contains(cur, "wgrep_dir(") && !ir_has_fn_def(cur, "wgrep_dir(") {
             extra = extra + "\nfn wgrep_dir(dir: str, pat: str) -> i64 {\n    let files = fs_find_files(dir)\n    var tot: i64 = 0\n    var i: i64 = 0\n    while i < len(files) {\n        tot = tot + wgrep_file(files[i], pat)\n        i = i + 1\n    }\n    return tot\n}\n"
         }
-        if str_contains(cur, "wgrep_auto(") && !str_contains(cur, "fn wgrep_auto(") {
+        if str_contains(cur, "wgrep_auto(") && !ir_has_fn_def(cur, "wgrep_auto(") {
             extra = extra + "\nfn wgrep_auto(path: str, pat: str) -> i64 {\n    if fs_is_dir(path) { return wgrep_dir(path, pat) }\n    return wgrep_file(path, pat)\n}\n"
         }
-        if str_contains(cur, "fs_read_bytes(") && !str_contains(cur, "fn fs_read_bytes(") {
+        if str_contains(cur, "fs_read_bytes(") && !ir_has_fn_def(cur, "fs_read_bytes(") {
             extra = extra + "\nfn fs_read_bytes(path: str) -> [i64] {\n    var out: [i64] = []\n    if !fs_exists(path) { return out }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    var i: i64 = 0\n    while i < n { push(out, str_byte(raw, i)); i = i + 1 }\n    return out\n}\n"
         }
-        if str_contains(cur, "**") && !str_contains(cur, "fn __wg_pow_i64(") {
+        if str_contains(cur, "**") && !ir_has_fn_def(cur, "__wg_pow_i64(") {
             extra = extra + "\nfn __wg_pow_i64(base: i64, exp: i64) -> i64 {\n    if exp < 0 { return 0 }\n    var r: i64 = 1\n    var b: i64 = base\n    var e: i64 = exp\n    while e > 0 {\n        if (e & 1) == 1 { r = r * b }\n        b = b * b\n        e = e >> 1\n    }\n    return r\n}\n"
         }
-        if str_contains(cur, "..") && !str_contains(cur, "fn __wg_vec_slice(") {
+        if str_contains(cur, "..") && !ir_has_fn_def(cur, "__wg_vec_slice(") {
             extra = extra + "\nfn __wg_vec_slice(v: [i64], lo: i64, hi: i64) -> [i64] {\n    let n = len(v)\n    var s: i64 = lo\n    var e: i64 = hi\n    if s < 0 { s = 0 }\n    if s > n { s = n }\n    if e < 0 { e = 0 }\n    if e > n { e = n }\n    var out: [i64] = []\n    var i: i64 = s\n    while i < e {\n        push(out, v[i])\n        i = i + 1\n    }\n    return out\n}\n"
         }
-        if str_contains(cur, "assert(") && !str_contains(cur, "fn assert(") {
+        if str_contains(cur, "assert(") && !ir_has_fn_def(cur, "assert(") {
             extra = extra + "\nfn assert(cond: bool, msg: str) -> void {\n    if !cond {\n        eprint(\"ASSERT FAILED: \" + msg)\n        os_exit(1)\n    }\n}\n"
         }
-        if str_contains(cur, "str_is_i64(") && !str_contains(cur, "fn str_is_i64(") {
+        if str_contains(cur, "str_is_i64(") && !ir_has_fn_def(cur, "str_is_i64(") {
             extra = extra + "\nfn str_is_i64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 {\n        i = i + 1\n        if i >= end { return false }\n    }\n    while i < end {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return false }\n        i = i + 1\n    }\n    return true\n}\n"
         }
-        if str_contains(cur, "str_to_i64(") && !str_contains(cur, "fn str_to_i64(") {
+        if str_contains(cur, "str_to_i64(") && !ir_has_fn_def(cur, "str_to_i64(") {
             extra = extra + "\nfn str_to_i64(s: str) -> i64 {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return 0 }\n    var neg: i64 = 0\n    if str_byte(s, i) == 45 { neg = 1; i = i + 1 }\n    else if str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return 0 }\n    var acc: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c < 48 || c > 57 { return 0 }\n        acc = acc * 10 + (c - 48)\n        i = i + 1\n    }\n    if neg == 1 { return 0 - acc }\n    return acc\n}\n"
         }
-        if str_contains(cur, "str_repeat(") && !str_contains(cur, "fn str_repeat(") {
+        if str_contains(cur, "str_repeat(") && !ir_has_fn_def(cur, "str_repeat(") {
             extra = extra + "\nfn str_repeat(s: str, count: i64) -> str {\n    if count <= 0 { return \"\" }\n    var parts: [str] = []\n    var i: i64 = 0\n    while i < count { push(parts, s); i = i + 1 }\n    return str_join(parts, \"\")\n}\n"
         }
-        if str_contains(cur, "fs_read_lines(") && !str_contains(cur, "fn fs_read_lines(") {
+        if str_contains(cur, "fs_read_lines(") && !ir_has_fn_def(cur, "fs_read_lines(") {
             extra = extra + "\nfn fs_read_lines(path: str) -> [str] {\n    let raw = fs_read(path)\n    if raw == \"\" { var empty: [str] = []; return empty }\n    let parts = str_split(raw, \"\\n\")\n    var n = len(parts)\n    if n > 0 && parts[n - 1] == \"\" { n = n - 1 }\n    var out: [str] = []\n    var i: i64 = 0\n    while i < n {\n        var ln = parts[i]\n        let l = str_len(ln)\n        if l > 0 && str_byte(ln, l - 1) == 13 { ln = str_sub(ln, 0, l - 1) }\n        push(out, ln)\n        i = i + 1\n    }\n    return out\n}\n"
         }
-        if str_contains(cur, "fs_write_lines(") && !str_contains(cur, "fn fs_write_lines(") {
+        if str_contains(cur, "fs_write_lines(") && !ir_has_fn_def(cur, "fs_write_lines(") {
             extra = extra + "\nfn fs_write_lines(path: str, lines: [str]) -> bool {\n    if len(lines) == 0 { return fs_write(path, \"\") }\n    return fs_write(path, str_join(lines, \"\\n\") + \"\\n\")\n}\n"
         }
-        if str_contains(cur, "fs_copy(") && !str_contains(cur, "fn fs_copy(") {
+        if str_contains(cur, "fs_copy(") && !ir_has_fn_def(cur, "fs_copy(") {
             extra = extra + "\nfn fs_copy(src: str, dst: str) -> i64 {\n    if !fs_exists(src) { return -1 }\n    let data = fs_read(src)\n    if !fs_write(dst, data) { return -1 }\n    return str_len(data)\n}\n"
         }
-        if str_contains(cur, "fs_temp_path(") && !str_contains(cur, "\nfn fs_temp_path(") && !str_starts_with(cur, "fn fs_temp_path(") {
+        if str_contains(cur, "fs_temp_path(") && !ir_has_fn_def(cur, "fs_temp_path(") {
             extra = extra + "\nfn fs_temp_path(prefix: str) -> str {\n    var clean = \"\"\n    let n = str_len(prefix)\n    var i: i64 = 0\n    while i < n && str_len(clean) < 32 {\n        let c = str_byte(prefix, i)\n        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45 {\n            clean = clean + str_sub(prefix, i, i + 1)\n        }\n        i = i + 1\n    }\n    if clean == \"\" { clean = \"wang\" }\n    let salt = time_ms()\n    var k: i64 = 0\n    while k < 64 {\n        let p = \"/tmp/\" + clean + \"_\" + i64_to_str(salt + k)\n        if !fs_exists(p) {\n            let _w = fs_write(p, \"\")\n            return p\n        }\n        k = k + 1\n    }\n    let p_fb = \"/tmp/\" + clean + \"_\" + i64_to_str(salt)\n    let _w2 = fs_write(p_fb, \"\")\n    return p_fb\n}\n"
         }
-        if tgt_arg != "c" && !str_contains(cur, "fn jparse(") && (str_contains(cur, "jparse(") || str_contains(cur, "jparse_file(") || str_contains(cur, "jok(") || str_contains(cur, "jerr(") || str_contains(cur, "jroot(") || str_contains(cur, "jkind(") || str_contains(cur, "jlen(") || str_contains(cur, "jat(") || str_contains(cur, "jget(") || str_contains(cur, "jkey(") || str_contains(cur, "ji64(") || str_contains(cur, "jbool(") || str_contains(cur, "jstr(") || str_contains(cur, "jpath(")) {
+        if tgt_arg != "c" && !ir_has_fn_def(cur, "jparse(") && (str_contains(cur, "jparse(") || str_contains(cur, "jparse_file(") || str_contains(cur, "jok(") || str_contains(cur, "jerr(") || str_contains(cur, "jroot(") || str_contains(cur, "jkind(") || str_contains(cur, "jlen(") || str_contains(cur, "jat(") || str_contains(cur, "jget(") || str_contains(cur, "jkey(") || str_contains(cur, "ji64(") || str_contains(cur, "jbool(") || str_contains(cur, "jstr(") || str_contains(cur, "jpath(")) {
             extra = extra + "\nfn __wgj_hex(c: i64) -> i64 { if c >= 48 && c <= 57 { return c - 48 }; if c >= 97 && c <= 102 { return c - 87 }; if c >= 65 && c <= 70 { return c - 55 }; return -1 }\n"
             extra = extra + "fn __wgj_utf8(cp: i64) -> str { if cp < 128 { return chr(cp) }; if cp < 2048 { return chr(192 + (cp / 64)) + chr(128 + (cp % 64)) }; if cp < 65536 { return chr(224 + (cp / 4096)) + chr(128 + ((cp / 64) % 64)) + chr(128 + (cp % 64)) }; if cp <= 1114111 { return chr(240 + (cp / 262144)) + chr(128 + ((cp / 4096) % 64)) + chr(128 + ((cp / 64) % 64)) + chr(128 + (cp % 64)) }; return \"\" }\n"
             extra = extra + "fn __wgj_ws(src: str, pos: i64, n: i64) -> i64 { var i = pos; while i < n { let c = str_byte(src, i); if c == 32 || c == 9 || c == 10 || c == 13 { i = i + 1 } else { return i } }; return i }\n"
@@ -153,19 +157,19 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "fn jstr(d: i64, id: i64) -> str { if id < 0 { return \"\" }; let m = buf_get(d, 4); if id >= buf_len(m) { return \"\" }; let v = buf_get(m, id); let k = v & 15; if k == 4 { return sbuf_get(buf_get(d, 6), buf_get(buf_get(d, 5), id)) }; if k == 3 { if ((v >> 4) & 15) == 1 { return i64_to_str(buf_get(buf_get(d, 5), id)) }; return sbuf_get(buf_get(d, 6), buf_get(buf_get(d, 5), id)) }; return \"\" }\n"
             extra = extra + "fn jpath(d: i64, path: str) -> i64 { var cur = jroot(d); if cur < 0 { return -1 }; let pl = str_len(path); if pl == 0 { return cur }; var p: i64 = 0; while p < pl && cur >= 0 { var end = p; while end < pl && str_byte(path, end) != 46 { end = end + 1 }; let k = jkind(d, cur); if k == 6 { cur = jget(d, cur, str_sub(path, p, end)) } else if k == 5 && end > p { var idx: i64 = 0; var q = p; while q < end { let c = str_byte(path, q); if c < 48 || c > 57 { return -1 }; idx = idx * 10 + (c - 48); q = q + 1 }; cur = jat(d, cur, idx) } else { return -1 }; p = end + 1 }; return cur }\n"
         }
-        if str_contains(cur, "path_join(") && !str_contains(cur, "fn path_join(") {
+        if str_contains(cur, "path_join(") && !ir_has_fn_def(cur, "path_join(") {
             extra = extra + "\nfn path_join(a: str, b: str) -> str {\n    if a == \"\" { return b }\n    if b == \"\" { return a }\n    if str_ends_with(a, \"/\") { return a + b }\n    return a + \"/\" + b\n}\n"
         }
-        if str_contains(cur, "path_ext(") && !str_contains(cur, "fn path_ext(") {
+        if str_contains(cur, "path_ext(") && !ir_has_fn_def(cur, "path_ext(") {
             extra = extra + "\nfn path_ext(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        let c = str_byte(p, i)\n        if c == 47 { return \"\" }\n        if c == 46 { return str_sub(p, i, n) }\n        i = i - 1\n    }\n    return \"\"\n}\n"
         }
-        if str_contains(cur, "path_dir(") && !str_contains(cur, "fn path_dir(") {
+        if str_contains(cur, "path_dir(") && !ir_has_fn_def(cur, "path_dir(") {
             extra = extra + "\nfn path_dir(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 {\n            if i == 0 { return \"/\" }\n            return str_sub(p, 0, i)\n        }\n        i = i - 1\n    }\n    return \".\"\n}\n"
         }
-        if str_contains(cur, "path_base(") && !str_contains(cur, "fn path_base(") {
+        if str_contains(cur, "path_base(") && !ir_has_fn_def(cur, "path_base(") {
             extra = extra + "\nfn path_base(p: str) -> str {\n    let n = str_len(p)\n    var i = n - 1\n    while i >= 0 {\n        if str_byte(p, i) == 47 { return str_sub(p, i + 1, n) }\n        i = i - 1\n    }\n    return p\n}\n"
         }
-        if (is_wasm_t || is_x64_t) && !str_contains(cur, "fn bytes_new(") && str_contains(cur, "bytes_") {
+        if (is_wasm_t || is_x64_t) && !ir_has_fn_def(cur, "bytes_new(") && str_contains(cur, "bytes_") {
             extra = extra + "\nfn bytes_new(n: i64) -> i64 { let b = buf_new(); var m = n; if m < 0 { m = 0 }; var i: i64 = 0; while i < m { buf_push(b, 0); i = i + 1 }; return b }\n"
             extra = extra + "fn bytes_len(b: i64) -> i64 { return buf_len(b) }\n"
             extra = extra + "fn bytes_get(b: i64, idx: i64) -> i64 { if idx < 0 || idx >= buf_len(b) { return 0 }; return buf_get(b, idx) & 255 }\n"
@@ -189,63 +193,63 @@ fn ir_append_needed_shims(src: str) -> str {
             extra = extra + "fn bytes_from_str(s: str) -> i64 { let n = str_len(s); let b = buf_new(); var i: i64 = 0; while i < n { buf_push(b, str_byte(s, i) & 255); i = i + 1 }; return b }\n"
             extra = extra + "fn bytes_to_str(b: i64, n: i64) -> str { var m = n; if m <= 0 { return \"\" }; let cap = buf_len(b); if m > cap { m = cap }; var out = \"\"; var i: i64 = 0; while i < m { out = out + chr(buf_get(b, i) & 255); i = i + 1 }; return out }\n"
         }
-        if is_wasm_t && str_contains(cur, "fs_count_lines(") && !str_contains(cur, "fn fs_count_lines(") {
+        if is_wasm_t && str_contains(cur, "fs_count_lines(") && !ir_has_fn_def(cur, "fs_count_lines(") {
             extra = extra + "\nfn fs_count_lines(path: str) -> i64 {\n    if !fs_exists(path) { return -1 }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n == 0 { return 0 }\n    var lines: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        if str_byte(raw, i) == 10 { lines = lines + 1 }\n        i = i + 1\n    }\n    if str_byte(raw, n - 1) != 10 { lines = lines + 1 }\n    return lines\n}\n"
         }
-        if is_wasm_t && str_contains(cur, "fs_cat(") && !str_contains(cur, "fn fs_cat(") {
+        if is_wasm_t && str_contains(cur, "fs_cat(") && !ir_has_fn_def(cur, "fs_cat(") {
             extra = extra + "\nfn fs_cat(path: str) -> bool {\n    if !fs_exists(path) { return false }\n    let raw = fs_read(path)\n    let n = str_len(raw)\n    if n > 0 {\n        if str_byte(raw, n - 1) == 10 { print(str_sub(raw, 0, n - 1)) }\n        else { print(raw) }\n    }\n    return true\n}\n"
         }
-        if str_contains(cur, "fs_mkdir(") && !str_contains(cur, "fn fs_mkdir(") {
+        if str_contains(cur, "fs_mkdir(") && !ir_has_fn_def(cur, "fs_mkdir(") {
             extra = extra + "\nfn fs_mkdir(p: str) -> bool {\n    if p == \"\" { return false }\n    if fs_is_dir(p) { return true }\n    let _o = proc_run(\"mkdir -p '\" + str_replace(p, \"'\", \"'\\\\''\") + \"'\")\n    return fs_is_dir(p)\n}\n"
         }
-        if str_contains(cur, "str_is_f64(") && !str_contains(cur, "fn str_is_f64(") {
+        if str_contains(cur, "str_is_f64(") && !ir_has_fn_def(cur, "str_is_f64(") {
             extra = extra + "\nfn str_is_f64(s: str) -> bool {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    var end = n\n    while end > i && (str_byte(s, end - 1) == 32 || str_byte(s, end - 1) == 9 || str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13) { end = end - 1 }\n    if i >= end { return false }\n    if str_byte(s, i) == 45 || str_byte(s, i) == 43 { i = i + 1 }\n    if i >= end { return false }\n    var saw_dot: i64 = 0\n    var saw_dig: i64 = 0\n    while i < end {\n        let c = str_byte(s, i)\n        if c >= 48 && c <= 57 { saw_dig = 1 }\n        else if c == 46 && saw_dot == 0 { saw_dot = 1 }\n        else if (c == 101 || c == 69) && saw_dig == 1 {\n            i = i + 1\n            if i < end && (str_byte(s, i) == 45 || str_byte(s, i) == 43) { i = i + 1 }\n            var edig: i64 = 0\n            while i < end {\n                let ec = str_byte(s, i)\n                if ec < 48 || ec > 57 { return false }\n                edig = 1\n                i = i + 1\n            }\n            return edig == 1\n        } else { return false }\n        i = i + 1\n    }\n    return saw_dig == 1\n}\n"
         }
-        if !str_contains(cur, "fn i64_to_f64(") && !str_contains(cur, "fn ir_f64_str_to_bits(") && (str_contains(cur, "i64_to_f64(") || str_contains(cur, "f64") || _ir_has_f64_lit(cur)) {
+        if !ir_has_fn_def(cur, "i64_to_f64(") && !ir_has_fn_def(cur, "ir_f64_str_to_bits(") && (str_contains(cur, "i64_to_f64(") || str_contains(cur, "f64") || _ir_has_f64_lit(cur)) {
             extra = extra + "\nfn i64_to_f64(n: i64) -> f64 {\n    if n == 0 { return 0.0 }\n    var neg: i64 = 0\n    var v = n\n    if v < 0 { neg = 1; v = 0 - v }\n    var msb: i64 = 0\n    var t = v\n    while t > 1 { t = t >> 1; msb = msb + 1 }\n    var mant: i64 = 0\n    if msb <= 52 {\n        mant = (v - (1 << msb)) << (52 - msb)\n    } else {\n        let sh = msb - 52\n        let half = 1 << (sh - 1)\n        var rounded = (v >> sh)\n        let rem = v & ((1 << sh) - 1)\n        if rem > half || (rem == half && (rounded & 1) == 1) { rounded = rounded + 1 }\n        if rounded >= 9007199254740992 { rounded = rounded >> 1; msb = msb + 1 }\n        mant = rounded & 4503599627370495\n    }\n    return (neg << 63) | ((msb + 1023) << 52) | mant\n}\n"
         }
-        if str_contains(cur, "f64_to_i64(") && !str_contains(cur, "fn f64_to_i64(") {
+        if str_contains(cur, "f64_to_i64(") && !ir_has_fn_def(cur, "f64_to_i64(") {
             extra = extra + "\nfn f64_to_i64(bits: i64) -> i64 {\n    let neg = (bits >> 63) & 1\n    let exp = ((bits >> 52) & 2047) - 1023\n    let mant = bits & 4503599627370495\n    if exp < 0 || exp >= 63 { return 0 }\n    let sig = mant | 4503599627370496\n    var mag: i64 = 0\n    if exp >= 52 { mag = sig << (exp - 52) } else { mag = sig >> (52 - exp) }\n    if neg == 1 { return 0 - mag }\n    return mag\n}\n"
         }
-        if str_contains(cur, "str_to_f64(") && !str_contains(cur, "fn str_to_f64(") {
+        if str_contains(cur, "str_to_f64(") && !ir_has_fn_def(cur, "str_to_f64(") {
             extra = extra + "\nfn str_to_f64(s: str) -> f64 {\n    let n = str_len(s)\n    var i: i64 = 0\n    while i < n && (str_byte(s, i) == 32 || str_byte(s, i) == 9 || str_byte(s, i) == 10 || str_byte(s, i) == 13) { i = i + 1 }\n    if i >= n { return 0.0 }\n    var neg: i64 = 0\n    if str_byte(s, i) == 45 { neg = 1; i = i + 1 }\n    else if str_byte(s, i) == 43 { i = i + 1 }\n    var num: i64 = 0\n    var den: i64 = 1\n    var saw_dot: i64 = 0\n    var fdigs: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c == 46 && saw_dot == 0 { saw_dot = 1; i = i + 1; continue }\n        if c < 48 || c > 57 { break }\n        if saw_dot == 0 { if num < 90000000000000000 { num = num * 10 + (c - 48) } }\n        else if fdigs < 12 && den < 1000000000000 && num < 90000000000000000 { num = num * 10 + (c - 48); den = den * 10; fdigs = fdigs + 1 }\n        i = i + 1\n    }\n    if num == 0 { if neg == 1 { return -0.0 }; return 0.0 }\n    var exp: i64 = 0\n    while num >= den * 2 { den = den * 2; exp = exp + 1 }\n    while num < den { num = num * 2; exp = exp - 1 }\n    num = num - den\n    var mant: i64 = 0\n    var bi: i64 = 0\n    while bi < 52 { num = num * 2; mant = mant * 2; if num >= den { mant = mant + 1; num = num - den }; bi = bi + 1 }\n    num = num * 2\n    if num > den || (num == den && (mant & 1) == 1) { mant = mant + 1; if mant == 4503599627370496 { mant = 0; exp = exp + 1 } }\n    return (neg << 63) | ((exp + 1023) << 52) | mant\n}\n"
         }
-        if !str_contains(cur, "fn f64_to_str(") && !str_contains(cur, "fn ir_f64_str_to_bits(") && (str_contains(cur, "f64_to_str(") || (str_contains(cur, "print(") && str_contains(cur, ".")) || (str_contains(cur, "f\"") && str_contains(cur, "."))) {
+        if !ir_has_fn_def(cur, "f64_to_str(") && !ir_has_fn_def(cur, "ir_f64_str_to_bits(") && (str_contains(cur, "f64_to_str(") || (str_contains(cur, "print(") && str_contains(cur, ".")) || (str_contains(cur, "f\"") && str_contains(cur, "."))) {
             extra = extra + "\nfn f64_to_str(bits: i64) -> str {\n    let neg = (bits >> 63) & 1\n    let exp = ((bits >> 52) & 2047) - 1023\n    let mant = bits & 4503599627370495\n    if exp == -1023 && mant == 0 { if neg == 1 { return \"-0\" }; return \"0\" }\n    if exp == 1024 { if mant != 0 { return \"nan\" }; if neg == 1 { return \"-inf\" }; return \"inf\" }\n    var sig = mant | 4503599627370496\n    var e2 = exp - 52\n    var intp: i64 = 0\n    var frac_n: i64 = 0\n    var frac_d: i64 = 1\n    if e2 >= 0 {\n        if e2 < 10 { intp = sig << e2 }\n        else { intp = sig }\n    } else {\n        let sh = -e2\n        if sh <= 52 {\n            intp = sig >> sh\n            let mask = (1 << sh) - 1\n            frac_n = sig & mask\n            frac_d = 1 << sh\n        } else {\n            intp = 0\n            frac_n = sig\n            frac_d = 1 << 52\n            var rsh = sh - 52\n            while rsh > 0 && frac_n > 0 { frac_n = frac_n >> 1; rsh = rsh - 1 }\n        }\n    }\n    // Extract 6 rounded decimal fractional digits\n    var scaled: i64 = 0\n    var di: i64 = 0\n    while di < 6 {\n        let rem_hi = frac_n >> 32\n        if rem_hi > 0 && frac_d > 1000000 {\n            frac_n = frac_n >> 10\n            frac_d = frac_d >> 10\n        }\n        frac_n = frac_n * 10\n        let dig = frac_n / frac_d\n        frac_n = frac_n - dig * frac_d\n        scaled = scaled * 10 + dig\n        di = di + 1\n    }\n    if frac_n * 2 >= frac_d {\n        scaled = scaled + 1\n        if scaled == 1000000 { scaled = 0; intp = intp + 1 }\n    }\n    var out = i64_to_str(intp)\n    if scaled > 0 {\n        var fs = i64_to_str(scaled)\n        while str_len(fs) < 6 { fs = \"0\" + fs }\n        var fl = str_len(fs)\n        while fl > 0 && str_byte(fs, fl - 1) == 48 { fl = fl - 1 }\n        if fl > 0 { out = out + \".\" + str_sub(fs, 0, fl) }\n    }\n    if neg == 1 { return \"-\" + out }\n    return out\n}\n"
         }
-        if str_contains(cur, "proc_exec(") && !str_contains(cur, "fn proc_exec(") {
+        if str_contains(cur, "proc_exec(") && !ir_has_fn_def(cur, "proc_exec(") {
             extra = extra + "\nfn proc_exec(argv: [str]) -> str {\n    let n = len(argv)\n    if n == 0 { return \"\" }\n    var cmd = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { cmd = cmd + \" \" }\n        cmd = cmd + \"'\" + str_replace(argv[i], \"'\", \"'\\\\''\") + \"'\"\n        i = i + 1\n    }\n    let tf = fs_temp_path(\"wg_pe\")\n    let _rc = proc_run(cmd + \" > \" + tf)\n    let out = fs_read(tf)\n    let _rm = fs_remove(tf)\n    let ol = str_len(out)\n    if ol > 0 && str_byte(out, ol - 1) == 10 { return str_sub(out, 0, ol - 1) }\n    return out\n}\n"
         }
         if use_str_shims {
-            if (str_contains(cur, "str_join(") || str_contains(cur, "|> str_join")) && !str_contains(cur, "fn str_join(") {
+            if (str_contains(cur, "str_join(") || str_contains(cur, "|> str_join")) && !ir_has_fn_def(cur, "str_join(") {
                 extra = extra + "\nfn str_join(parts: [str], sep: str) -> str {\n    let n = len(parts)\n    var out = \"\"\n    var i: i64 = 0\n    while i < n {\n        if i > 0 { out = out + sep }\n        out = out + parts[i]\n        i = i + 1\n    }\n    return out\n}\n"
             }
-            if (str_contains(cur, "str_index_of(") || str_contains(cur, "|> str_index_of")) && !str_contains(cur, "fn str_index_of(") {
+            if (str_contains(cur, "str_index_of(") || str_contains(cur, "|> str_index_of")) && !ir_has_fn_def(cur, "str_index_of(") {
                 extra = extra + "\nfn str_index_of(hay: str, ndl: str) -> i64 {\n    let hn = str_len(hay)\n    let nn = str_len(ndl)\n    if nn == 0 { return 0 }\n    if nn > hn { return -1 }\n    var i: i64 = 0\n    while i <= hn - nn {\n        var j: i64 = 0\n        while j < nn && str_byte(hay, i + j) == str_byte(ndl, j) { j = j + 1 }\n        if j == nn { return i }\n        i = i + 1\n    }\n    return -1\n}\n"
             }
-            if (str_contains(cur, "str_upper(") || str_contains(cur, "|> str_upper")) && !str_contains(cur, "fn str_upper(") {
+            if (str_contains(cur, "str_upper(") || str_contains(cur, "|> str_upper")) && !ir_has_fn_def(cur, "str_upper(") {
                 extra = extra + "\nfn str_upper(s: str) -> str {\n    let up = \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 97 && c <= 122 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(up, c - 97, c - 96)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
             }
-            if (str_contains(cur, "str_lower(") || str_contains(cur, "|> str_lower")) && !str_contains(cur, "fn str_lower(") {
+            if (str_contains(cur, "str_lower(") || str_contains(cur, "|> str_lower")) && !ir_has_fn_def(cur, "str_lower(") {
                 extra = extra + "\nfn str_lower(s: str) -> str {\n    let lo = \"abcdefghijklmnopqrstuvwxyz\"\n    let n = str_len(s)\n    var out = \"\"\n    var run: i64 = 0\n    var i: i64 = 0\n    while i < n {\n        let c = str_byte(s, i)\n        if c >= 65 && c <= 90 {\n            if i > run { out = out + str_sub(s, run, i) }\n            out = out + str_sub(lo, c - 65, c - 64)\n            run = i + 1\n        }\n        i = i + 1\n    }\n    if n > run { out = out + str_sub(s, run, n) }\n    return out\n}\n"
             }
         }
         if is_wa64_t {
-            if str_contains(cur, "str_starts_with(") && !str_contains(cur, "fn str_starts_with(") {
+            if str_contains(cur, "str_starts_with(") && !ir_has_fn_def(cur, "str_starts_with(") {
                 extra = extra + "\nfn str_starts_with(s: str, pfx: str) -> bool {\n    let pn = str_len(pfx)\n    if pn > str_len(s) { return false }\n    var i: i64 = 0\n    while i < pn {\n        if str_byte(s, i) != str_byte(pfx, i) { return false }\n        i = i + 1\n    }\n    return true\n}\n"
             }
-            if str_contains(cur, "str_ends_with(") && !str_contains(cur, "fn str_ends_with(") {
+            if str_contains(cur, "str_ends_with(") && !ir_has_fn_def(cur, "str_ends_with(") {
                 extra = extra + "\nfn str_ends_with(s: str, sfx: str) -> bool {\n    let sn = str_len(s)\n    let pn = str_len(sfx)\n    if pn > sn { return false }\n    let off = sn - pn\n    var i: i64 = 0\n    while i < pn {\n        if str_byte(s, off + i) != str_byte(sfx, i) { return false }\n        i = i + 1\n    }\n    return true\n}\n"
             }
         }
         if is_x64_t {
-            if (str_contains(cur, "str_trim(") || str_contains(cur, "|> str_trim")) && !str_contains(cur, "fn str_trim(") {
+            if (str_contains(cur, "str_trim(") || str_contains(cur, "|> str_trim")) && !ir_has_fn_def(cur, "str_trim(") {
                 extra = extra + "\nfn str_trim(s: str) -> str {\n    let n = str_len(s)\n    var lo: i64 = 0\n    while lo < n && (str_byte(s, lo) == 32 || str_byte(s, lo) == 9 || str_byte(s, lo) == 10 || str_byte(s, lo) == 13) { lo = lo + 1 }\n    var hi = n\n    while hi > lo && (str_byte(s, hi - 1) == 32 || str_byte(s, hi - 1) == 9 || str_byte(s, hi - 1) == 10 || str_byte(s, hi - 1) == 13) { hi = hi - 1 }\n    return str_sub(s, lo, hi)\n}\n"
             }
-            if (str_contains(cur, "str_split(") || str_contains(cur, "|> str_split")) && !str_contains(cur, "fn str_split(") {
+            if (str_contains(cur, "str_split(") || str_contains(cur, "|> str_split")) && !ir_has_fn_def(cur, "str_split(") {
                 extra = extra + "\nfn str_split(s: str, sep: str) -> [str] {\n    var out: [str] = []\n    let sn = str_len(s)\n    let dn = str_len(sep)\n    if dn == 0 {\n        var i: i64 = 0\n        while i < sn { push(out, str_sub(s, i, i + 1)); i = i + 1 }\n        return out\n    }\n    var st: i64 = 0\n    var i: i64 = 0\n    while i <= sn - dn {\n        if str_sub(s, i, i + dn) == sep {\n            push(out, str_sub(s, st, i))\n            i = i + dn\n            st = i\n        } else {\n            i = i + 1\n        }\n    }\n    push(out, str_sub(s, st, sn))\n    return out\n}\n"
             }
-            if !str_contains(cur, "fn map_new(") && (str_contains(cur, "map_new(") || str_contains(cur, "map_len(") || str_contains(cur, "map_has(") || str_contains(cur, "map_get_i64(") || str_contains(cur, "map_get_or(") || str_contains(cur, "map_set_i64(") || str_contains(cur, "map_inc(") || str_contains(cur, "map_del(") || str_contains(cur, "map_set_str(") || str_contains(cur, "map_get_str(") || str_contains(cur, "map_keys(")) {
+            if !ir_has_fn_def(cur, "map_new(") && (str_contains(cur, "map_new(") || str_contains(cur, "map_len(") || str_contains(cur, "map_has(") || str_contains(cur, "map_get_i64(") || str_contains(cur, "map_get_or(") || str_contains(cur, "map_set_i64(") || str_contains(cur, "map_inc(") || str_contains(cur, "map_del(") || str_contains(cur, "map_set_str(") || str_contains(cur, "map_get_str(") || str_contains(cur, "map_keys(")) {
                 extra = extra + "\nfn __wg_map_hash(k: str) -> i64 {\n    let n = str_len(k)\n    var h: i64 = 5381\n    var i: i64 = 0\n    while i < n {\n        h = ((h * 33) ^ str_byte(k, i)) & 9223372036854775807\n        i = i + 1\n    }\n    return h\n}\n"
                 extra = extra + "\nfn map_new() -> i64 {\n    let cap: i64 = 16\n    let m = buf_new()\n    let ks = sbuf_new()\n    let ivs = buf_new()\n    let svs = sbuf_new()\n    let st = buf_new()\n    var i: i64 = 0\n    while i < cap {\n        sbuf_push(ks, \"\")\n        buf_push(ivs, 0)\n        sbuf_push(svs, \"\")\n        buf_push(st, 0)\n        i = i + 1\n    }\n    buf_push(m, cap)\n    buf_push(m, 0)\n    buf_push(m, ks)\n    buf_push(m, ivs)\n    buf_push(m, svs)\n    buf_push(m, st)\n    buf_push(m, 0)\n    return m\n}\n"
                 extra = extra + "\nfn __wg_map_grow(m: i64) -> void {\n    let cap = buf_get(m, 0)\n    let ks = buf_get(m, 2)\n    let ivs = buf_get(m, 3)\n    let svs = buf_get(m, 4)\n    let st = buf_get(m, 5)\n    let ncap = cap * 2\n    let nks = sbuf_new()\n    let nivs = buf_new()\n    let nsvs = sbuf_new()\n    let nst = buf_new()\n    var i: i64 = 0\n    while i < ncap {\n        sbuf_push(nks, \"\")\n        buf_push(nivs, 0)\n        sbuf_push(nsvs, \"\")\n        buf_push(nst, 0)\n        i = i + 1\n    }\n    let mask = ncap - 1\n    var used: i64 = 0\n    i = 0\n    while i < cap {\n        if buf_get(st, i) == 1 {\n            let k = sbuf_get(ks, i)\n            var idx = __wg_map_hash(k) & mask\n            while buf_get(nst, idx) == 1 { idx = (idx + 1) & mask }\n            sbuf_set(nks, idx, k)\n            buf_set(nivs, idx, buf_get(ivs, i))\n            sbuf_set(nsvs, idx, sbuf_get(svs, i))\n            buf_set(nst, idx, 1)\n            used = used + 1\n        }\n        i = i + 1\n    }\n    buf_set(m, 0, ncap)\n    buf_set(m, 2, nks)\n    buf_set(m, 3, nivs)\n    buf_set(m, 4, nsvs)\n    buf_set(m, 5, nst)\n    buf_set(m, 6, used)\n}\n"
@@ -262,11 +266,11 @@ fn ir_append_needed_shims(src: str) -> str {
                 extra = extra + "\nfn map_get_str(m: i64, k: str) -> str {\n    let idx = __wg_map_find(m, k)\n    if idx < 0 { return \"\" }\n    return sbuf_get(buf_get(m, 4), idx)\n}\n"
                 extra = extra + "\nfn map_keys(m: i64) -> [str] {\n    var out: [str] = []\n    let cap = buf_get(m, 0)\n    let ks = buf_get(m, 2)\n    let st = buf_get(m, 5)\n    var i: i64 = 0\n    while i < cap {\n        if buf_get(st, i) == 1 { push(out, sbuf_get(ks, i)) }\n        i = i + 1\n    }\n    return out\n}\n"
             }
-            if str_contains(cur, "sort_str") && !str_contains(cur, "fn sort_str(") {
+            if str_contains(cur, "sort_str") && !ir_has_fn_def(cur, "sort_str(") {
                 extra = extra + "\nfn __wg_str_lt(a: str, b: str) -> bool {\n    let na = str_len(a)\n    let nb = str_len(b)\n    var lim = na\n    if nb < lim { lim = nb }\n    var i: i64 = 0\n    while i < lim {\n        let ca = str_byte(a, i)\n        let cb = str_byte(b, i)\n        if ca != cb { return ca < cb }\n        i = i + 1\n    }\n    return na < nb\n}\n"
                 extra = extra + "\nfn sort_str(xs: [str]) -> [str] {\n    let n = len(xs)\n    var out: [str] = []\n    var i: i64 = 0\n    while i < n { push(out, xs[i]); i = i + 1 }\n    var gap = n / 2\n    while gap > 0 {\n        i = gap\n        while i < n {\n            let tmp = out[i]\n            var j = i\n            while j >= gap && __wg_str_lt(tmp, out[j - gap]) {\n                out[j] = out[j - gap]\n                j = j - gap\n            }\n            out[j] = tmp\n            i = i + 1\n        }\n        gap = gap / 2\n    }\n    return out\n}\n"
             }
-            if str_contains(cur, "sort_i64") && !str_contains(cur, "fn sort_i64(") {
+            if str_contains(cur, "sort_i64") && !ir_has_fn_def(cur, "sort_i64(") {
                 extra = extra + "\nfn sort_i64(xs: [i64]) -> [i64] {\n    let n = len(xs)\n    var out: [i64] = []\n    var i: i64 = 0\n    while i < n { push(out, xs[i]); i = i + 1 }\n    var gap = n / 2\n    while gap > 0 {\n        i = gap\n        while i < n {\n            let tmp = out[i]\n            var j = i\n            while j >= gap && tmp < out[j - gap] {\n                out[j] = out[j - gap]\n                j = j - gap\n            }\n            out[j] = tmp\n            i = i + 1\n        }\n        gap = gap / 2\n    }\n    return out\n}\n"
             }
         }

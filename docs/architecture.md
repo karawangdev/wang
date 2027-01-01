@@ -6,7 +6,7 @@ This document maps the actual repository layout as of `v0.1.192`.
 
 | Path | Responsibility |
 | :--- | :--- |
-| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (11 focused modules). |
+| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (13 focused modules, incl. `ast.wg` & `typeck.wg`). |
 | `tools/` | Thin CLI entrypoints: `wang_ir.wg` (~209 lines), `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
 | `bootstrap/` | Reproducible self-hosted C99 bootstrap compiler (`wangc_mini.wg` + `seed.c` + `verify.sh`). |
 | `std/` | 43 pure-Wang standard library modules (`41/41` offline & ARM64, `30/30` WASM). |
@@ -32,6 +32,8 @@ source (.wg)
 | :--- | :--- |
 | `compiler/bytes.wg` | Binary LE/LEB128 encoders, alignment, and fatal error helper |
 | `compiler/lexer.wg` | Lexer and token-stream cursor helpers |
+| `compiler/ast.wg` | Structured flat-arena AST builder, `--dump-ast`, and `--dump-ast-json` |
+| `compiler/typeck.wg` | AST static checker (`A0303`/`A0304`/`A0401`) for `--check-ast [--json]` |
 | `compiler/ir_core.wg` | Linear IR container, string interning, vreg/label builders |
 | `compiler/desugar.wg` | Import loader, shim injector, lambdas, generics monomorphization, `impl` & test synthesis |
 | `compiler/parser.wg` | Recursive-descent parser, lexical scopes, `defer`, `parse_program()` |
@@ -47,6 +49,7 @@ source (.wg)
 - `make verify-selfhost` — `bootstrap/seed.c == s2.c == s3.c` fixed point.
 - `make verify-native-selfhost` — `wang_ir` compiles `tools/wang_ir.wg` + `compiler/*.wg` to a byte-identical ARM64 Mach-O binary (`0` diffs before `LC_CODE_SIGNATURE`).
 - `make test-std-all` — `41/41` offline stdlib suites.
+- `make test-ast` — structured AST + static checker across **84 files** (`std/*.wg`, `examples/w*.wg`, `compiler/*.wg`) + negative `A0303`/`A0401` checks.
 - `make test-arm64` — `41/41` zero-`cc` ARM64 tests.
 - `make test-ir` — `85/85` multi-backend parity tests.
 - `make test-apps` — `tap_lint`, `wang_site`, `19/19` `w*` CLIs, implicit return + `-Werror=return-type`, `sqlite_test`, `notes_api` 5k soak + 200 WAL cycles + `PRAGMA integrity_check`.

@@ -20,6 +20,8 @@
 
 import "../compiler/bytes.wg"
 import "../compiler/lexer.wg"
+import "../compiler/ast.wg"
+import "../compiler/typeck.wg"
 import "../compiler/ir_core.wg"
 import "../compiler/desugar.wg"
 import "../compiler/parser.wg"
@@ -103,12 +105,28 @@ fn main() -> i64 {
     }
     let pos = ir_args_pos()
     if len(pos) < 1 {
-        eprint("usage: wang_ir <file.wg> [--jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|windows-x86_64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
+        eprint("usage: wang_ir <file.wg> [--dump-ast | --dump-ast-json | --check-ast [--json] | --jit | --repl | --eval EXPR | --dump-ir | --dump-regalloc] [--target=macos-arm64|linux-arm64|windows-arm64|windows-x86_64|wasm|linux-x86_64|c] [-o <out>] [--no-opt]")
         os_exit(1)
     }
     let in_path = pos[0]
     if !fs_exists(in_path) {
         fail_msg("file not found: " + in_path)
+    }
+    if ir_arg_has("--dump-ast") || ir_arg_has("--dump-ast-json") || ir_arg_has("--check-ast") {
+        let raw_src = fs_read(in_path)
+        let ast = ast_parse_source(raw_src)
+        if ir_arg_has("--dump-ast") {
+            ast_dump(ast)
+            return 0
+        }
+        if ir_arg_has("--dump-ast-json") {
+            print(ast_dump_json(ast))
+            return 0
+        }
+        let tck = tck_check_ast(ast)
+        let errs = tck_report(tck, in_path, ir_arg_has("--json"))
+        if errs > 0 { os_exit(1) }
+        return 0
     }
     let src = ir_load_with_imports(in_path)
     let ir = parse_program(src)

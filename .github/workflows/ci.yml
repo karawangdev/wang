@@ -52,6 +52,7 @@ jobs:
         run: |
           ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test
           codesign --force --sign - /tmp/wang_ir_test >/dev/null 2>&1 || true
+          sh tests/ast_test.sh /tmp/wang_ir_test
           sh tests/arm64_test.sh /tmp/wang_ir_test
           sh tests/ir_test.sh /tmp/wang_ir_test
           rm -f /tmp/wang_ir_test
