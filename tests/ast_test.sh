@@ -314,4 +314,13 @@ PROUT="$("$WANG_IR" "$TMP/prop_ret.wg" --check-ast --json || true)"
 echo "$PROUT" | grep -q '"code":"A0502"' || { echo "FAIL expected propagated A0502: $PROUT" >&2; exit 1; }
 echo "[PASS] negative A0502 propagated call return type mismatch"
 
+# 16. Real stdlib end-to-end verification through --ast-ir (desugar + ir_map_rt + lower v4)
+STD_AST_TESTS="http_server_test math_test stats_test ini_test jparse_test regex_test table_test"
+for st in $STD_AST_TESTS; do
+    "$WANG_IR" "tests/${st}.wg" --ast-ir $AST_TGT -o "$TMP/${st}_ast" >/dev/null
+    command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/${st}_ast" >/dev/null 2>&1 || true
+    "$TMP/${st}_ast" >/dev/null || { echo "FAIL --ast-ir stdlib runtime: $st" >&2; exit 1; }
+done
+echo "[PASS] --ast-ir real stdlib E2E (7/7: http_server, math, stats, ini, jparse, regex, table)"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"

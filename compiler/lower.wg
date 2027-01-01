@@ -34,6 +34,43 @@ fn _low_fbinop_name(op: str) -> str {
     if op == "-" { return "FSUB" }
     if op == "*" { return "FMUL" }
     if op == "/" { return "FDIV" }
+    if op == "==" { return "FCMP_EQ" }
+    if op == "!=" { return "FCMP_NE" }
+    if op == "<" { return "FCMP_LT" }
+    if op == "<=" { return "FCMP_LE" }
+    if op == ">" { return "FCMP_GT" }
+    if op == ">=" { return "FCMP_GE" }
+    return ""
+}
+
+fn _low_arr_elem_ty(ast: i64, ctx: i64, id: i64) -> str {
+    if id < 0 { return "" }
+    let k = ast_nk(ast, id)
+    if k == 32 {
+        let nm = ast_ns(ast, id)
+        if map_has(map_get_i64(ctx, "str_arr_vars"), nm) { return "str" }
+        if map_has(map_get_i64(ctx, "f64_arr_vars"), nm) { return "f64" }
+        return ""
+    }
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 {
+            let cn = ast_ns(ast, callee)
+            if ir_builtin_ret_arr(cn) == 2 { return "str" }
+            let fr = map_get_i64(ctx, "fn_ret")
+            if map_has(fr, cn) {
+                let rt = map_get_str(fr, cn)
+                if rt == "[str]" { return "str" }
+                if rt == "[f64]" || rt == "[float]" { return "f64" }
+            }
+        }
+        return ""
+    }
+    if k == 33 && ast_child_count(ast, id) > 0 {
+        let e0 = ast_child_at(ast, id, 0)
+        if _low_is_str_expr(ast, ctx, e0) { return "str" }
+        if _low_is_f64_expr(ast, ctx, e0) { return "f64" }
+    }
     return ""
 }
 
@@ -53,10 +90,13 @@ fn _low_is_str_expr(ast: i64, ctx: i64, id: i64) -> bool {
         let callee = ast_na(ast, id)
         if callee >= 0 {
             let cn = ast_ns(ast, callee)
-            if cn == "i64_to_str" { return true }
+            if ir_builtin_ret_str(cn) == 1 { return true }
             let fr = map_get_i64(ctx, "fn_ret")
             if map_has(fr, cn) && map_get_str(fr, cn) == "str" { return true }
         }
+    }
+    if k == 26 {
+        return _low_arr_elem_ty(ast, ctx, ast_na(ast, id)) == "str"
     }
     if k == 23 && ast_ns(ast, id) == "+" {
         return _low_is_str_expr(ast, ctx, ast_na(ast, id)) || _low_is_str_expr(ast, ctx, ast_nb(ast, id))
@@ -74,6 +114,25 @@ fn _low_is_f64_expr(ast: i64, ctx: i64, id: i64) -> bool {
         let cty = map_get_i64(ctx, "const_ty")
         if map_has(cty, nm) && map_get_str(cty, nm) == "f64" { return true }
         return false
+    }
+    if k == 24 && ast_ns(ast, id) == "-" {
+        return _low_is_f64_expr(ast, ctx, ast_na(ast, id))
+    }
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 {
+            let cn = ast_ns(ast, callee)
+            if cn == "i64_to_f64" || cn == "str_to_f64" { return true }
+            let fr = map_get_i64(ctx, "fn_ret")
+            if map_has(fr, cn) {
+                let rt = map_get_str(fr, cn)
+                if rt == "f64" || rt == "float" { return true }
+            }
+        }
+        return false
+    }
+    if k == 26 {
+        return _low_arr_elem_ty(ast, ctx, ast_na(ast, id)) == "f64"
     }
     if k == 23 {
         let op = ast_ns(ast, id)
@@ -500,7 +559,16 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
         let op = ast_ns(ast, id)
         let sub = _low_expr(ast, ir, f, ctx, ast_na(ast, id))
         let dst = fn_new_reg(f)
-        if op == "-" { let _e = fn_emit(f, "NEG", dst, sub, 0); return dst }
+        if op == "-" {
+            if _low_is_f64_expr(ast, ctx, ast_na(ast, id)) {
+                let zr = fn_new_reg(f)
+                let _cz = fn_emit(f, "CONST_I64", zr, 0, 0)
+                let _fe = fn_emit(f, "FSUB", dst, zr, sub)
+                return dst
+            }
+            let _e = fn_emit(f, "NEG", dst, sub, 0)
+            return dst
+        }
         if op == "!" { let _e = fn_emit(f, "NOT", dst, sub, 0); return dst }
         if op == "~" { let _e = fn_emit(f, "BNOT", dst, sub, 0); return dst }
         return sub
@@ -674,6 +742,45 @@ fn _low_expr(ast: i64, ir: i64, f: i64, ctx: i64, id: i64) -> i64 {
             let _p = fn_emit_call(f, dst, "__rt_vec_pop", args)
             return dst
         }
+        if cname == "eprint" && cc == 1 {
+            map_set_i64(ir, "needs_str_rt", 1)
+            let _p = fn_emit(f, "PRINT_STR", 0, args[0], 2)
+            let dst = fn_new_reg(f)
+            let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
+            return dst
+        }
+        if (cname == "os_exit" || cname == "exit") && cc == 1 {
+            let _ex = fn_emit(f, "EXIT", 0, args[0], 0)
+            let dst = fn_new_reg(f)
+            let _z = fn_emit(f, "CONST_I64", dst, 0, 0)
+            return dst
+        }
+        if cname == "str_eq" && cc == 2 {
+            map_set_i64(ir, "needs_str_rt", 1)
+            let dst = fn_new_reg(f)
+            let _e = fn_emit(f, "STR_EQ", dst, args[0], args[1])
+            return dst
+        }
+        if cname == "str_cat" && cc == 2 {
+            map_set_i64(ir, "needs_str_rt", 1)
+            let dst = fn_new_reg(f)
+            let _e = fn_emit(f, "STR_CAT", dst, args[0], args[1])
+            return dst
+        }
+        if cname == "str_contains" && cc == 2 {
+            map_set_i64(ir, "needs_str_rt", 1)
+            let dst = fn_new_reg(f)
+            let _e = fn_emit(f, "STR_CONTAINS", dst, args[0], args[1])
+            return dst
+        }
+        let rt_name = ir_map_rt(cname)
+        if rt_name != "" {
+            map_set_i64(ir, "needs_rt", 1)
+            map_set_i64(ir, "needs_str_rt", 1)
+            let dst = fn_new_reg(f)
+            let _c = fn_emit_call(f, dst, rt_name, args)
+            return dst
+        }
         let dst = fn_new_reg(f)
         let _c = fn_emit_call(f, dst, cname, args)
         return dst
@@ -715,6 +822,13 @@ fn _low_stmt(ast: i64, ir: i64, f: i64, ctx: i64, id: i64, is_tail: bool) -> voi
         }
         if ty == "f64" || ty == "float" || _low_is_f64_expr(ast, ctx, init_id) {
             map_set_i64(f64_vars, nm, 1)
+        }
+        let aet = _low_arr_elem_ty(ast, ctx, init_id)
+        if ty == "[str]" || aet == "str" {
+            map_set_i64(map_get_i64(ctx, "str_arr_vars"), nm, 1)
+        }
+        if ty == "[f64]" || ty == "[float]" || aet == "f64" {
+            map_set_i64(map_get_i64(ctx, "f64_arr_vars"), nm, 1)
         }
         let sname = _low_struct_of(ast, ctx, init_id)
         if sname != "" {
@@ -1119,11 +1233,15 @@ fn lower_ast_to_ir(ast: i64) -> i64 {
             let vars = map_new()
             let str_vars = map_new()
             let f64_vars = map_new()
+            let str_arr_vars = map_new()
+            let f64_arr_vars = map_new()
             let struct_vars = map_new()
             let enum_vars = map_new()
             map_set_i64(ctx, "vars", vars)
             map_set_i64(ctx, "str_vars", str_vars)
             map_set_i64(ctx, "f64_vars", f64_vars)
+            map_set_i64(ctx, "str_arr_vars", str_arr_vars)
+            map_set_i64(ctx, "f64_arr_vars", f64_arr_vars)
             map_set_i64(ctx, "struct_vars", struct_vars)
             map_set_i64(ctx, "enum_vars", enum_vars)
             map_set_i64(ctx, "field_idx", field_idx)
@@ -1147,6 +1265,8 @@ fn lower_ast_to_ir(ast: i64) -> i64 {
                 map_set_i64(vars, pnm, pr)
                 if pty == "str" { map_set_i64(str_vars, pnm, 1) }
                 if pty == "f64" || pty == "float" { map_set_i64(f64_vars, pnm, 1) }
+                if pty == "[str]" { map_set_i64(str_arr_vars, pnm, 1) }
+                if pty == "[f64]" || pty == "[float]" { map_set_i64(f64_arr_vars, pnm, 1) }
                 if pty != "" && map_has(struct_cnt, pty) { map_set_str(struct_vars, pnm, pty) }
                 if pty != "" && map_has(enum_boxed, pty) { map_set_str(enum_vars, pnm, pty) }
                 pi = pi + 1

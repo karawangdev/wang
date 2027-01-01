@@ -7,6 +7,13 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and 1 micro API (`examples/api_starter.wg` or `apps/notes_api.wg` behind Caddy / Cloudflare Tunnel).
 
+## [0.1.210] - 2027-01-02
+### `--ast-ir` Frontend Unification (`1/43` → `40/40` Offline Stdlib Tests PASS)
+- Wired **`compiler/desugar.wg`** (`ir_synthesize_test_main` → `ir_monomorphize_generics` → `ir_desugar_impl` → `ir_desugar_lambdas` → `ir_append_needed_shims`) into `tools/wang_ir.wg --ast-ir` while keeping `tck_check_ast` on raw source before desugaring (accurate user line numbers & zero false positive `A0502` on raw-bit `i64_to_f64` shim).
+- Reused **`ir_map_rt()`** & **`ir_builtin_ret_str()`** from `compiler/parser.wg` inside `compiler/lower.wg` (plus `eprint`, `os_exit`/`exit`, `str_eq`, `str_cat`, `str_contains`, and automatic `needs_rt`/`needs_str_rt`).
+- Added **`FCMP_EQ`/`FCMP_NE`/`FCMP_LT`/`FCMP_LE`/`FCMP_GT`/`FCMP_GE`**, **`f64` unary `-x`** (`FSUB 0.0, x`), **`f64` call-return propagation**, and **`[str]` / `[f64]` array-element type tracking** (`str_arr_vars`/`f64_arr_vars`) in `compiler/lower.wg`.
+- Locked **7 real stdlib tests** (`http_server_test`, `math_test`, `stats_test`, `ini_test`, `jparse_test`, `regex_test`, `table_test`) end-to-end inside `tests/ast_test.sh`. All **`40/40`** offline ARM64 stdlib tests now compile & pass via `--ast-ir`.
+
 ## [0.1.209] - 2027-01-01
 ### Pre-`v0.2.0` Gate Expansion & Changelog Backfill
 - Expanded `tests/ast_test.sh` `--check-ast` gate to cover **`tools/*.wg`**, **`apps/*.wg`**, and **`examples/api_starter.wg`** (**`104` files** total on Linux & macOS CI).

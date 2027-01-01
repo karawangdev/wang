@@ -142,12 +142,14 @@ fn main() -> i64 {
     var ir: i64 = 0
     if ir_arg_has("--ast-ir") {
         let raw_src2 = ir_load_with_imports(in_path)
-        let ast2 = ast_parse_source(raw_src2)
-        let tck2 = tck_check_ast(ast2)
+        let ast_chk2 = ast_parse_source(raw_src2)
+        let tck2 = tck_check_ast(ast_chk2)
         if tck_err_count(tck2) > 0 {
             let _re = tck_report(tck2, in_path, false)
             os_exit(1)
         }
+        let ds_src2 = ir_append_needed_shims(ir_desugar_lambdas(ir_desugar_impl(ir_monomorphize_generics(ir_synthesize_test_main(raw_src2)))))
+        let ast2 = ast_parse_source(ds_src2)
         ir = lower_ast_to_ir(ast2)
     } else {
         let src = ir_load_with_imports(in_path)
