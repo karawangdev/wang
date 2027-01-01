@@ -126,8 +126,19 @@ if "$WANG_IR" "$TMP/dead.wg" --check-ast --strict >/dev/null 2>&1; then
 fi
 echo "[PASS] --strict fails closed on warnings"
 
-# 12. Real AST -> Linear IR lowering (--ast-ir) parity on fib & control flow
-"$WANG_IR" examples/fib.wg --ast-ir -o "$TMP/fib_ast_ir" >/dev/null
+# 12. Real AST -> Linear IR lowering (--ast-ir) parity on fib, control flow, for, arrays & str_eq
+OS_NAME="$(uname -s)"
+ARCH_NAME="$(uname -m)"
+AST_TGT=""
+if [ "$OS_NAME" = "Linux" ]; then
+    if [ "$ARCH_NAME" = "aarch64" ] || [ "$ARCH_NAME" = "arm64" ]; then
+        AST_TGT="--target=linux-arm64"
+    else
+        AST_TGT="--target=x64"
+    fi
+fi
+
+"$WANG_IR" examples/fib.wg --ast-ir $AST_TGT -o "$TMP/fib_ast_ir" >/dev/null
 command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/fib_ast_ir" >/dev/null 2>&1 || true
 test "$("$TMP/fib_ast_ir")" = "102334155" || { echo "FAIL --ast-ir fib" >&2; exit 1; }
 cat <<'EOF' > "$TMP/cf_ast.wg"
@@ -146,10 +157,40 @@ fn main() -> i64 {
     return 0
 }
 EOF
-"$WANG_IR" "$TMP/cf_ast.wg" --ast-ir -o "$TMP/cf_ast_ir" >/dev/null
+"$WANG_IR" "$TMP/cf_ast.wg" --ast-ir $AST_TGT -o "$TMP/cf_ast_ir" >/dev/null
 command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/cf_ast_ir" >/dev/null 2>&1 || true
 test "$("$TMP/cf_ast_ir")" = "30" || { echo "FAIL --ast-ir control flow" >&2; exit 1; }
-echo "[PASS] --ast-ir lowering (AST -> Linear IR -> Opt -> ARM64)"
+
+cat <<'EOF' > "$TMP/arr_for_ast.wg"
+fn main() -> i64 {
+    var sum: i64 = 0
+    for i in 1..=5 {
+        if i == 3 { continue }
+        sum += i
+    }
+    var xs = [10, 20, 30]
+    push(xs, 40)
+    xs[0] = 5
+    var total: i64 = 0
+    for x in xs {
+        total += x
+    }
+    let popped = pop(xs)
+    let ok = "wang" == "wang" && "a" != "b"
+    var s_flag: i64 = 0
+    if ok { s_flag = 1 }
+    print_num(sum)
+    print_num(total)
+    print_num(popped)
+    print_num(len(xs))
+    print_num(s_flag)
+    return 0
+}
+EOF
+"$WANG_IR" "$TMP/arr_for_ast.wg" --ast-ir $AST_TGT -o "$TMP/arr_for_ast_ir" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/arr_for_ast_ir" >/dev/null 2>&1 || true
+test "$("$TMP/arr_for_ast_ir" | tr '\n' ',')" = "12,95,40,3,1," || { echo "FAIL --ast-ir for/array/str_eq" >&2; exit 1; }
+echo "[PASS] --ast-ir lowering v2 (fib, while, for ..=/arr, arrays, push/pop/len, str_eq)"
 
 # 13. Negative test: call argument type mismatch (A0503) & expr type propagation
 cat <<'EOF' > "$TMP/arg_ty.wg"
