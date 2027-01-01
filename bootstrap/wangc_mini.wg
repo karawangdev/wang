@@ -4974,7 +4974,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_fs_cwd(void) { char buf[4096]; if (!getcwd(buf, sizeof(buf))) return \"\"; size_t l = strlen(buf); char *o = (char *)wg_alloc(l + 1); memcpy(o, buf, l + 1); return o; }")
         push(out, "static long long wg_fs_size(const char *p) { struct stat st; return (p && stat(p, &st) == 0) ? (long long)st.st_size : -1; }")
         push(out, "static bool wg_fs_is_dir(const char *p) { struct stat st; return p && stat(p, &st) == 0 && S_ISDIR(st.st_mode); }")
-        push(out, "static bool wg_fs_mkdir(const char *p) { return p && (mkdir(p, 0755) == 0 || wg_fs_is_dir(p)); }")
+        push(out, "static bool wg_fs_mkdir(const char *p) { if (!p || !p[0]) return false; if (wg_fs_is_dir(p)) return true; char buf[4096]; size_t n = strlen(p); if (n >= sizeof(buf)) return false; memcpy(buf, p, n + 1); for (size_t i = 1; i < n; i++) { if (buf[i] == '/') { buf[i] = '\\0'; if (!wg_fs_is_dir(buf)) mkdir(buf, 0755); buf[i] = '/'; } } return mkdir(buf, 0755) == 0 || wg_fs_is_dir(buf); }")
         push(out, "static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : \"\"; }")
         push(out, "static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }")
         push(out, "static bool wg_is_tty_stdin(void) { return isatty(STDIN_FILENO) != 0; }")
@@ -5601,7 +5601,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.210 (pure-Wang self-hosted)")
+        print("wangc 0.1.211 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

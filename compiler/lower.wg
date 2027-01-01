@@ -155,6 +155,17 @@ fn _low_struct_of(ast: i64, ctx: i64, id: i64) -> str {
     if id < 0 { return "" }
     let k = ast_nk(ast, id)
     if k == 34 { return ast_ns(ast, id) }
+    if k == 25 {
+        let callee = ast_na(ast, id)
+        if callee >= 0 {
+            let cn = ast_ns(ast, callee)
+            let fr = map_get_i64(ctx, "fn_ret")
+            if map_has(fr, cn) {
+                let rt = map_get_str(fr, cn)
+                if map_has(map_get_i64(ctx, "struct_cnt"), rt) { return rt }
+            }
+        }
+    }
     if k == 32 {
         let sv = map_get_i64(ctx, "struct_vars")
         let nm = ast_ns(ast, id)

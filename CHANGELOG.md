@@ -7,6 +7,14 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and 1 micro API (`examples/api_starter.wg` or `apps/notes_api.wg` behind Caddy / Cloudflare Tunnel).
 
+## [0.1.211] - 2027-01-02
+### Recursive `fs_mkdir` Parity, Zero-Shell `wang_pkg audit`, `wang_test --backend=ast-ir` & `wang_fmt` Idempotency
+- Fixed **`fs_mkdir`** to be recursive (`mkdir -p` semantics) in both **`bootstrap/wangc_mini.wg`** and **`compiler/backend_c99.wg`**, matching `compiler/desugar.wg` (ARM64/x86_64 native).
+- Migrated `tools/wang_pkg.wg` directory creation (`init`, git cache, Silo index parent) to zero-shell **`fs_mkdir`**, and added **`wang_pkg audit [dir]`** (unpinned git deps + `wang.lock` verification).
+- Upgraded `tools/wang_test.wg`: added **`--list`**, **`--backend=<wangc|ir|ast-ir>`**, sibling-first binary resolution (`path_dir(arg(0))` before `./`), and normalized exit codes (`code / 256`).
+- Upgraded `tools/wang.wg`: added **`--zero-cc`** / **`--c`** build flags and `wang doctor` version + local `./wang_ir` shadow warning.
+- Added struct-returning function propagation in `compiler/lower.wg` `_low_struct_of()` (unblocks `examples/wlog.wg` under `--ast-ir`).
+
 ## [0.1.210] - 2027-01-02
 ### `--ast-ir` Frontend Unification (`1/43` → `40/40` Offline Stdlib Tests PASS)
 - Wired **`compiler/desugar.wg`** (`ir_synthesize_test_main` → `ir_monomorphize_generics` → `ir_desugar_impl` → `ir_desugar_lambdas` → `ir_append_needed_shims`) into `tools/wang_ir.wg --ast-ir` while keeping `tck_check_ast` on raw source before desugaring (accurate user line numbers & zero false positive `A0502` on raw-bit `i64_to_f64` shim).
