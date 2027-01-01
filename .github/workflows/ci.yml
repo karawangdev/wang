@@ -39,7 +39,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
 
       - name: Build pure-Wang compiler from seed.c and verify fixed point
-        run: make && make verify-selfhost && make test-stdlib && make test-deep && make test-std-all && make test-lsp && make test-tools && make test-apps
+        run: |
+          sh scripts/check_version_sync.sh
+          make && make verify-selfhost && make test-stdlib && make test-deep && make test-std-all && make test-lsp && make test-tools && make test-apps
+          ./wangc build --strip tools/wang.wg -o /tmp/wang_cli_smoke
+          codesign --force --sign - /tmp/wang_cli_smoke >/dev/null 2>&1 || true
+          /tmp/wang_cli_smoke version | grep -q "wang "
+          rm -f /tmp/wang_cli_smoke
+
+      - name: Verify Wang AST checker (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./wangc build --strip tools/wang_ir.wg -o /tmp/wang_ir_test
+          sh tests/ast_test.sh /tmp/wang_ir_test
+          rm -f /tmp/wang_ir_test
 
       - name: Setup Node.js for WASM parity tests (macOS)
         if: runner.os == 'macOS'
@@ -55,6 +68,7 @@ jobs:
           sh tests/ast_test.sh /tmp/wang_ir_test
           sh tests/arm64_test.sh /tmp/wang_ir_test
           sh tests/ir_test.sh /tmp/wang_ir_test
+          sh scripts/diff_fuzz.sh ./wangc 25 20270101
           rm -f /tmp/wang_ir_test
 
   wasm-parity:

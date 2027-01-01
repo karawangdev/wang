@@ -1,13 +1,13 @@
 # Wang Architecture
 
-This document maps the actual repository layout as of `v0.1.194`.
+This document maps the actual repository layout as of `v0.1.198`.
 
 ## Directory Overview
 
 | Path | Responsibility |
 | :--- | :--- |
-| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**20 focused modules**). |
-| `tools/` | Thin CLI entrypoints: `wang_ir.wg` (~234 lines), `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
+| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**21 focused modules**, incl. `lower.wg`). |
+| `tools/` | Thin CLI entrypoints: `wang.wg` (unified CLI), `wang_ir.wg`, `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
 | `bootstrap/` | Reproducible self-hosted C99 bootstrap compiler (`wangc_mini.wg` + `seed.c` + `verify.sh`). |
 | `std/` | 43 pure-Wang standard library modules (`41/41` offline & ARM64, `30/30` WASM). |
 | `apps/` | Reference production applications (`tap_lint.wg`, `wang_site.wg`, `notes_api.wg`). |

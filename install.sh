@@ -60,7 +60,7 @@ install_prebuilt() {
     bin_dir="$TMP_DIR/wang-${target}/bin"
     [ -x "$bin_dir/wangc" ] || return 1
     mkdir -p "$PREFIX"
-    for b in wangc wang_ir wang_lsp wang_fmt wang_pkg wang_test; do
+    for b in wang wangc wang_ir wang_lsp wang_fmt wang_pkg wang_test; do
         if [ -f "$bin_dir/$b" ]; then
             cp "$bin_dir/$b" "$PREFIX/$b"
             chmod +x "$PREFIX/$b"

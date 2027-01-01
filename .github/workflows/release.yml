@@ -35,7 +35,7 @@ jobs:
           make wangc
           mkdir -p "dist/wang-${{ matrix.target }}/bin"
           cp wangc "dist/wang-${{ matrix.target }}/bin/wangc"
-          for tool in wang_ir wang_lsp wang_fmt wang_pkg wang_test; do
+          for tool in wang wang_ir wang_lsp wang_fmt wang_pkg wang_test; do
             ./wangc build --strip "tools/${tool}.wg" -o "dist/wang-${{ matrix.target }}/bin/${tool}"
           done
           if command -v codesign >/dev/null 2>&1; then

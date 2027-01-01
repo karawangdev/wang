@@ -2022,7 +2022,8 @@ fn emit_arm64_macho(ir: i64, out_path: str) -> void {
     if !fs_write_bytes(out_path, b) {
         fail_msg("failed to write " + out_path)
     }
-    let _o = proc_run("chmod +x " + out_path + " && codesign -s - -f " + out_path + " 2>/dev/null")
+    let qout = shell_quote(out_path)
+    let _o = proc_run("chmod +x " + qout + " && codesign -s - -f " + qout + " 2>/dev/null")
     print("Built ARM64 Mach-O from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(pool_len) + "B data)")
 }
 
@@ -2148,6 +2149,6 @@ fn emit_arm64_linux_elf(ir: i64, out_path: str) -> void {
     if !fs_write_bytes(out_path, eb) {
         fail_msg("failed to write " + out_path)
     }
-    let _ch = proc_run("chmod +x " + out_path)
+    let _ch = proc_run("chmod +x " + shell_quote(out_path))
     print("Built Linux ARM64 ELF64 from Wang IR: " + out_path + " (" + i64_to_str(code_bytes) + "B code, " + i64_to_str(pool_len) + "B data)")
 }
