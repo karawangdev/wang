@@ -131,10 +131,29 @@ fn _pkg_write_lock(dir: str, lock: i64) -> bool {
     return fs_atomic_write(dir + "/wang.lock", out)
 }
 
+fn _pkg_copy_rec(src: str, dst: str) -> bool {
+    if !fs_mkdir(dst) { return false }
+    let entries = fs_list_dir(src)
+    var i: i64 = 0
+    while i < len(entries) {
+        let nm = entries[i]
+        let sp = src + "/" + nm
+        let dp = dst + "/" + nm
+        if fs_is_dir(sp) {
+            if !_pkg_copy_rec(sp, dp) { return false }
+        } else {
+            if fs_copy(sp, dp) < 0 { return false }
+        }
+        i = i + 1
+    }
+    return true
+}
+
 fn _pkg_copy_dir(src: str, dst: str) -> bool {
-    let _rm = proc_run("rm -rf " + shell_quote(dst) + " && mkdir -p " + shell_quote(dst))
-    let _cp = proc_run("cp -R " + shell_quote(src) + "/. " + shell_quote(dst) + "/")
-    return proc_last_code() == 0
+    if fs_exists(dst) {
+        let _rm = fs_remove_all(dst)
+    }
+    return _pkg_copy_rec(src, dst)
 }
 
 fn _pkg_resolve_git(spec: str, name: str) -> str {
@@ -309,7 +328,7 @@ fn cmd_remove(dir: str, name: str) -> i64 {
         li = li + 1
     }
     let _wl = _pkg_write_lock(dir, lock)
-    let _rm = proc_run("rm -rf " + shell_quote(dir + "/.wang/deps/" + name))
+    let _rm = fs_remove_all(dir + "/.wang/deps/" + name)
     if !removed {
         eprint("wang_pkg: dependency '" + name + "' not found in wang.toml")
         return 1
@@ -741,6 +760,36 @@ fn main() -> i64 {
         var d = "."
         if len(pos) >= 2 { d = pos[1] }
         return cmd_audit(d)
+    }
+    if sub == "outdated" {
+        var d = "."
+        if len(pos) >= 2 { d = pos[1] }
+        let lock = _pkg_read_lock(d)
+        let deps = _pkg_parse_deps(d + "/wang.toml")
+        var found: i64 = 0
+        var i: i64 = 0
+        while i < len(deps) {
+            let parts = str_split(deps[i], "\t")
+            let name = parts[0]
+            let spec = parts[2]
+            let mp = _pkg_silo_manifest(name)
+            if str_len(mp) > 0 && fs_exists(mp) {
+                let sdoc = toml_parse(fs_read(mp))
+                let latest_tag = toml_get_str(sdoc, "package.tag", "")
+                var cur_tag = ""
+                let hp = str_index_of(spec, "#")
+                if hp >= 0 { cur_tag = str_sub(spec, hp + 1, str_len(spec)) }
+                if str_len(latest_tag) > 0 && str_len(cur_tag) > 0 && latest_tag != cur_tag {
+                    print(name + ": " + cur_tag + " -> " + latest_tag)
+                    found = found + 1
+                }
+            }
+            i = i + 1
+        }
+        if found == 0 {
+            print("All Silo dependencies are up to date (local index).")
+        }
+        return 0
     }
     if sub == "check" {
         if len(pos) < 3 {

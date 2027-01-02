@@ -7,6 +7,14 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and existing projects (`krwg-tap`, `karawang-mcp`, `social-scheduler`).
 
+## [0.1.216] - 2027-01-02
+### AST `match` Arms, Zero-Shell `wang_pkg`, Smart `wang` CLI & `backend_c99.wg` Parity
+- **AST `match` statement arms (`compiler/ast.wg`)**: arm bodies without braces now route through `ast_parse_stmt()` (and bare `return,` stops before `,`), enabling `=> return ...`, `=> var = ...`, `=> break/continue` — unblocking `examples/v09_demo.wg` & `examples/v09_test.wg` (`37/37` portable examples pass `--ast-ir`). Locked in `tests/ast_test.sh`.
+- **New runtime primitives (`bootstrap/wangc_mini.wg`, `compiler/backend_c99.wg`)**: added `fs_mtime(path) -> i64`, `fs_remove_all(path) -> bool`, and `fs_list_dir(path) -> [str]` (bringing `wangc` to parity with `wang_ir` & `backend_c99.wg`).
+- **Smart unified `wang` CLI (`tools/wang.wg`)**: eliminated `stat` shell spawns in `_w_mtime_sig()` via `fs_mtime()`, and upgraded `_w_needs_c_backend()` into a recursive import-graph scanner resolving relative + global `std/` paths.
+- **Zero-shell `wang_pkg` (`tools/wang_pkg.wg`)**: replaced `rm -rf` and `cp -R` shell invocations with recursive pure-Wang `fs_remove_all` + `fs_list_dir` + `fs_copy` (uses APFS `clonefile()` on macOS), plus added `wang_pkg outdated [dir]`.
+- **`backend_c99.wg` parity (`compiler/backend_c99.wg`, `scripts/check_c99_parity.sh`)**: added missing `__rt_fs_mkdir_one`, `__rt_fs_write_bytes`, `__rt_input`, `__rt_fs_mtime`, and real mark/reset/used tracking; verified **0 missing portable `__rt_*` helpers**.
+
 ## [0.1.215] - 2027-01-02
 ### Pipe Operator (`|>`) Desugaring in `compiler/ast.wg`
 - Added **`|>` pipe operator desugaring** directly inside `ast_parse_expr()` in **`compiler/ast.wg`** (`x |> f` → `f(x)`, `x |> f(a, b)` → `f(x, a, b)`), so `typeck.wg`, `lower.wg`, `--dump-ast`, and `backend_c99.wg` all inherit full pipe support.

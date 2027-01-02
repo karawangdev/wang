@@ -178,11 +178,11 @@ fn is_str_builtin(name: str) -> bool {
 }
 
 fn is_bool_builtin(name: str) -> bool {
-    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_atomic_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "os_should_stop" || name == "str_is_i64" || name == "str_is_f64" || name == "map_has" || name == "map_del" || name == "jok" || name == "jbool" || name == "bytes_eq"
+    return name == "str_contains" || name == "str_starts_with" || name == "str_ends_with" || name == "fs_exists" || name == "fs_write" || name == "fs_atomic_write" || name == "fs_write_bytes" || name == "fs_remove" || name == "fs_remove_all" || name == "fs_mkdir" || name == "fs_append" || name == "fs_write_lines" || name == "fs_is_dir" || name == "fs_cat" || name == "fs_tail" || name == "http_download" || name == "is_tty_stdout" || name == "is_tty_stdin" || name == "arg_has" || name == "os_should_stop" || name == "str_is_i64" || name == "str_is_f64" || name == "map_has" || name == "map_del" || name == "jok" || name == "jbool" || name == "bytes_eq"
 }
 
 fn is_arr_str_builtin(name: str) -> bool {
-    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "fs_find_files" || name == "map_keys" || name == "sort_str"
+    return name == "args_pos" || name == "str_split" || name == "fs_read_lines" || name == "fs_find_files" || name == "fs_list_dir" || name == "map_keys" || name == "sort_str"
 }
 
 fn is_arr_i64_builtin(name: str) -> bool {
@@ -364,12 +364,15 @@ fn c_builtin_name(name: str) -> str {
     if name == "path_ext" { return "wgs_path_ext" }
     if name == "fs_cwd" { return "wgs_fs_cwd" }
     if name == "fs_size" { return "wgs_fs_size" }
+    if name == "fs_mtime" { return "wgs_fs_mtime" }
     if name == "fs_is_dir" { return "wgs_fs_is_dir" }
+    if name == "fs_remove_all" { return "wgs_fs_remove_all" }
     if name == "env_get" { return "wgs_env_get" }
     if name == "is_tty_stdout" { return "wg_is_tty_stdout" }
     if name == "is_tty_stdin" { return "wg_is_tty_stdin" }
     if name == "term_width" { return "wg_term_width" }
     if name == "fs_find_files" { return "wg_fs_find_files" }
+    if name == "fs_list_dir" { return "wg_fs_list_dir" }
     if name == "time_ms" { return "wg_time_ms" }
     if name == "time_now_ts" { return "wgs_time_now_ts" }
     if name == "time_today" { return "wgs_time_today" }
@@ -3511,7 +3514,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         }
                         if tx_ == "str_split" { u_str_extra = true; u_vec_str = true }
                         if tx_ == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
-                        if tx_ == "fs_find_files" || tx_ == "sort_str" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                        if tx_ == "fs_find_files" || tx_ == "fs_list_dir" || tx_ == "sort_str" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                         if tx_ == "map_keys" { u_map = true; u_vec_str = true }
                         if tx_ == "args_pos" { u_args = true; u_vec_str = true }
                         piece = c_fn_name(tx_)
@@ -3679,7 +3682,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if str_starts_with(ct, "map_") || str_starts_with(ct, "buf_") || str_starts_with(ct, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "jparse" || ct == "jparse_file" || ct == "jpath" || ct == "jok" || ct == "jerr" || ct == "jroot" || ct == "jkind" || ct == "jlen" || ct == "jat" || ct == "jget" || ct == "jkey" || ct == "ji64" || ct == "jbool" || ct == "jstr" { u_jdoc = true; u_fs = true; u_vec_i64 = true }
                             if ct == "fs_append" || ct == "fs_read_lines" || ct == "fs_write_lines" || ct == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
-                            if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if ct == "path_join" || ct == "path_dir" || ct == "path_base" || ct == "path_ext" || ct == "fs_cwd" || ct == "fs_size" || ct == "fs_mtime" || ct == "fs_is_dir" || ct == "fs_mkdir" || ct == "fs_remove_all" || ct == "fs_list_dir" || ct == "env_get" || ct == "is_tty_stdout" || ct == "is_tty_stdin" || ct == "term_width" || ct == "fs_find_files" || ct == "time_ms" || ct == "time_now_ts" || ct == "time_today" || ct == "time_yesterday" || ct == "sort_str" || ct == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "wgrep_file" || ct == "wgrep_dir" || ct == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if ct == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
                             if ct == "sqlite_open" || ct == "sqlite_exec" || ct == "sqlite_exec_params" || ct == "sqlite_query_json" || ct == "sqlite_query_params_json" || ct == "sqlite_close" { u_sqlite = true; u_vec_str = true }
@@ -3963,7 +3966,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                         if ppq < nt && tk_text[ppq] == ")" {
                             let pc = tk_text[p + 2]
                             var pcty = "str"
-                            if pc == "len" || pc == "str_len" || pc == "str_byte" || pc == "str_index_of" || pc == "str_to_i64" || pc == "time_ms" || pc == "map_get_i64" || pc == "map_len" || pc == "fs_size" || pc == "fs_count_lines" { pcty = "i64" }
+                            if pc == "len" || pc == "str_len" || pc == "str_byte" || pc == "str_index_of" || pc == "str_to_i64" || pc == "time_ms" || pc == "map_get_i64" || pc == "map_len" || pc == "fs_size" || pc == "fs_mtime" || pc == "fs_count_lines" { pcty = "i64" }
                             else if pc == "str_to_f64" || pc == "i64_to_f64" { pcty = "f64" }
                             else if pc == "f64_to_i64" { pcty = "i64" }
                             else if is_bool_builtin(pc) { pcty = "bool" }
@@ -3993,7 +3996,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 if str_starts_with(tt, "map_") || str_starts_with(tt, "buf_") || str_starts_with(tt, "sbuf_") { u_map = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "jparse" || tt == "jparse_file" || tt == "jpath" || tt == "jok" || tt == "jerr" || tt == "jroot" || tt == "jkind" || tt == "jlen" || tt == "jat" || tt == "jget" || tt == "jkey" || tt == "ji64" || tt == "jbool" || tt == "jstr" { u_jdoc = true; u_fs = true; u_vec_i64 = true }
                 if tt == "fs_append" || tt == "fs_read_lines" || tt == "fs_write_lines" || tt == "fs_count_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
-                if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                if tt == "path_join" || tt == "path_dir" || tt == "path_base" || tt == "path_ext" || tt == "fs_cwd" || tt == "fs_size" || tt == "fs_mtime" || tt == "fs_is_dir" || tt == "fs_mkdir" || tt == "fs_remove_all" || tt == "fs_list_dir" || tt == "env_get" || tt == "is_tty_stdout" || tt == "is_tty_stdin" || tt == "term_width" || tt == "fs_find_files" || tt == "time_ms" || tt == "time_now_ts" || tt == "time_today" || tt == "time_yesterday" || tt == "sort_str" || tt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "wgrep_file" || tt == "wgrep_dir" || tt == "wgrep_auto" { u_grep = true; u_sys = true; u_vec_str = true; u_vec_i64 = true }
                 if tt == "jit_exec_arm64" { u_jit = true; u_vec_i64 = true }
                 if tt == "sqlite_open" || tt == "sqlite_exec" || tt == "sqlite_exec_params" || tt == "sqlite_query_json" || tt == "sqlite_query_params_json" || tt == "sqlite_close" { u_sqlite = true; u_vec_str = true }
@@ -4077,7 +4080,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if lt == "str_trim" || lt == "str_slice" || lt == "i64_to_str" || lt == "f64_to_str" { u_str_ops = true }
                             if lt == "str_join" { u_str_join = true; u_vec_str = true }
                             if lt == "fs_read_lines" { u_fs = true; u_fs_lines = true; u_vec_str = true; u_vec_i64 = true }
-                            if lt == "fs_find_files" || lt == "sort_str" || lt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
+                            if lt == "fs_find_files" || lt == "fs_list_dir" || lt == "sort_str" || lt == "sort_i64" { u_sys = true; u_vec_str = true; u_vec_i64 = true }
                             if lt == "args_pos" { u_args = true; u_vec_str = true }
                             push(lbuf, c_fn_name(lt))
                         } else if lk == 15 && p + 1 < nt && tk_text[p + 1] == "[" {
@@ -5023,7 +5026,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static const char *wg_path_ext(const char *p) { const char *b = wg_path_base(p); const char *d = strrchr(b, '.'); return d ? d : \"\"; }")
         push(out, "static const char *wg_fs_cwd(void) { char buf[4096]; if (!getcwd(buf, sizeof(buf))) return \"\"; size_t l = strlen(buf); char *o = (char *)wg_alloc(l + 1); memcpy(o, buf, l + 1); return o; }")
         push(out, "static long long wg_fs_size(const char *p) { struct stat st; return (p && stat(p, &st) == 0) ? (long long)st.st_size : -1; }")
+        push(out, "static long long wg_fs_mtime(const char *p) { struct stat st; return (p && stat(p, &st) == 0) ? (long long)st.st_mtime : 0; }")
         push(out, "static bool wg_fs_is_dir(const char *p) { struct stat st; return p && stat(p, &st) == 0 && S_ISDIR(st.st_mode); }")
+        push(out, "static bool wg_fs_remove_all(const char *p) { if (!p || !p[0]) return false; struct stat st; if (lstat(p, &st) != 0) return false; if (!S_ISDIR(st.st_mode)) return unlink(p) == 0; DIR *d = opendir(p); if (!d) return false; struct dirent *e; bool ok = true; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' && (nm[1] == '\\0' || (nm[1] == '.' && nm[2] == '\\0'))) continue; const char *child = wg_path_join(p, nm); if (!wg_fs_remove_all(child)) ok = false; } closedir(d); return rmdir(p) == 0 && ok; }")
         push(out, "static bool wg_fs_mkdir(const char *p) { if (!p || !p[0]) return false; if (wg_fs_is_dir(p)) return true; char buf[4096]; size_t n = strlen(p); if (n >= sizeof(buf)) return false; memcpy(buf, p, n + 1); for (size_t i = 1; i < n; i++) { if (buf[i] == '/') { buf[i] = '\\0'; if (!wg_fs_is_dir(buf)) mkdir(buf, 0755); buf[i] = '/'; } } return mkdir(buf, 0755) == 0 || wg_fs_is_dir(buf); }")
         push(out, "static const char *wg_env_get(const char *k) { const char *v = k ? getenv(k) : NULL; return v ? v : \"\"; }")
         push(out, "static bool wg_is_tty_stdout(void) { return isatty(STDOUT_FILENO) != 0; }")
@@ -5031,6 +5036,7 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "static long long wg_term_width(void) { struct winsize ws; if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return (long long)ws.ws_col; return 80; }")
         push(out, "static void wg_ff_rec(const char *dir, WgVecStr *out) { DIR *d = opendir(dir); if (!d) return; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' || strcmp(nm, \"node_modules\") == 0 || strcmp(nm, \"target\") == 0) continue; const char *p = wg_path_join(dir, nm); if (wg_fs_is_dir(p)) wg_ff_rec(p, out); else wg_vec_str_push(out, wg_from_cstr(p)); } closedir(d); }")
         push(out, "static WgVecStr wg_fs_find_files(WgStr dir) { WgVecStr v = {0}; const char *d = wg_cstr(dir); wg_ff_rec(d && *d ? d : \".\", &v); return v; }")
+        push(out, "static WgVecStr wg_fs_list_dir(WgStr dir) { WgVecStr v = {0}; const char *dp = wg_cstr(dir); if (!dp || !*dp) dp = \".\"; DIR *d = opendir(dp); if (!d) return v; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' && (nm[1] == '\\0' || (nm[1] == '.' && nm[2] == '\\0'))) continue; wg_vec_str_push(&v, wg_from_cstr(nm)); } closedir(d); return v; }")
         push(out, "static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }")
         push(out, "static const char *wg_time_fmt(int day_off, const char *fmt) { time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); if (day_off != 0) { tm.tm_mday += day_off; mktime(&tm); } char buf[64]; size_t n = strftime(buf, sizeof(buf), fmt, &tm); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }")
         push(out, "static const char *wg_time_now_ts(void) { return wg_time_fmt(0, \"%Y-%m-%d %H:%M\"); }")
@@ -5045,7 +5051,9 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE WgStr wgs_path_ext(WgStr p) { return wg_from_cstr(wg_path_ext(wg_cstr(p))); }")
         push(out, "WG_INLINE WgStr wgs_fs_cwd(void) { return wg_from_cstr(wg_fs_cwd()); }")
         push(out, "WG_INLINE long long wgs_fs_size(WgStr p) { return wg_fs_size(wg_cstr(p)); }")
+        push(out, "WG_INLINE long long wgs_fs_mtime(WgStr p) { return wg_fs_mtime(wg_cstr(p)); }")
         push(out, "WG_INLINE bool wgs_fs_is_dir(WgStr p) { return wg_fs_is_dir(wg_cstr(p)); }")
+        push(out, "WG_INLINE bool wgs_fs_remove_all(WgStr p) { return wg_fs_remove_all(wg_cstr(p)); }")
         push(out, "WG_INLINE bool wgs_fs_mkdir(WgStr p) { return wg_fs_mkdir(wg_cstr(p)); }")
         push(out, "WG_INLINE WgStr wgs_env_get(WgStr k) { return wg_from_cstr(wg_env_get(wg_cstr(k))); }")
         push(out, "WG_INLINE WgStr wgs_time_now_ts(void) { return wg_from_cstr(wg_time_now_ts()); }")
@@ -5651,7 +5659,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.215 (pure-Wang self-hosted)")
+        print("wangc 0.1.216 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

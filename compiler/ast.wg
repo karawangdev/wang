@@ -482,7 +482,7 @@ fn ast_parse_stmt(lx: i64, ast: i64) -> i64 {
     if tk_is_kw(lx, "return") {
         tk_adv(lx)
         var val: i64 = -1
-        if tk_kind(lx) != 0 && tk_line(lx) == ln && !tk_is_op(lx, "}") && !tk_is_op(lx, ";") {
+        if tk_kind(lx) != 0 && tk_line(lx) == ln && !tk_is_op(lx, "}") && !tk_is_op(lx, ";") && !tk_is_op(lx, ",") {
             val = ast_parse_expr(lx, ast, 1)
         }
         let rid = ast_node(ast, 13, ln, "return", "")
@@ -572,10 +572,7 @@ fn ast_parse_stmt(lx: i64, ast: i64) -> i64 {
                 if tk_is_op(lx, "{") {
                     body_id = ast_parse_block(lx, ast)
                 } else {
-                    let ex = ast_parse_expr(lx, ast, 1)
-                    let es = ast_node(ast, 21, ast_nl(ast, ex), "expr", "")
-                    ast_set_na(ast, es, ex)
-                    body_id = es
+                    body_id = ast_parse_stmt(lx, ast)
                 }
                 let arm = ast_node(ast, 36, aln, pkind, bind_nm)
                 ast_set_na(ast, arm, pat_id)

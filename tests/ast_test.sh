@@ -323,4 +323,12 @@ for st in $STD_AST_TESTS; do
 done
 echo "[PASS] --ast-ir real stdlib E2E (7/7: http_server, math, stats, ini, jparse, regex, table)"
 
+# 17. Match statement arms (=> return ..., => var = ...) in v09_demo.wg & v09_test.wg
+"$WANG_IR" examples/v09_demo.wg --ast-ir $AST_TGT -o "$TMP/v09_demo_ast" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/v09_demo_ast" >/dev/null 2>&1 || true
+test "$("$TMP/v09_demo_ast" | head -n 1)" = "status=OK" || { echo "FAIL --ast-ir v09_demo.wg" >&2; exit 1; }
+"$WANG_IR" examples/v09_test.wg --ast-ir $AST_TGT -o "$TMP/v09_test_ast" >/dev/null
+command -v codesign >/dev/null 2>&1 && codesign --force --sign - "$TMP/v09_test_ast" >/dev/null 2>&1 || true
+echo "[PASS] --ast-ir match statement arms (v09_demo, v09_test)"
+
 echo "AST_TEST_ALL_PASS ($cnt files)"
