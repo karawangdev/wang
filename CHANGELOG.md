@@ -7,6 +7,11 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and existing projects (`krwg-tap`, `karawang-mcp`, `social-scheduler`).
 
+## [0.1.215] - 2027-01-02
+### Pipe Operator (`|>`) Desugaring in `compiler/ast.wg`
+- Added **`|>` pipe operator desugaring** directly inside `ast_parse_expr()` in **`compiler/ast.wg`** (`x |> f` → `f(x)`, `x |> f(a, b)` → `f(x, a, b)`), so `typeck.wg`, `lower.wg`, `--dump-ast`, and `backend_c99.wg` all inherit full pipe support.
+- Unblocks the remaining `examples/w*.wg` CLIs (`wenv`, `wrepo`, `wstat`, `wtask`, `wtodo`, `wtree`) under `wang_ir --ast-ir`.
+
 ## [0.1.214] - 2027-01-02
 ### Dogfood Friction Fixes: Global `std/` Imports, Dynamic `stdin_read_line`, Clean C Errors & HTTPS Headers
 - Added global **`import "std/..."`** resolution in **`bootstrap/wangc_mini.wg`**, **`compiler/desugar.wg`**, and **`tools/wang_lsp.wg`** (`WANG_STD_DIR` → `<bin_dir>/../share/wang/std/` → `<bin_dir>/std/` → `~/.local/share/wang/std/`), and updated `Makefile` `install` to install `std/*.wg` to `$(PREFIX)/../share/wang/std`.

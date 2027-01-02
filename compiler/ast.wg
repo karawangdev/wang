@@ -369,6 +369,31 @@ fn ast_parse_expr(lx: i64, ast: i64, min_prec: i64) -> i64 {
         var next_p = pr + 1
         if op == "**" { next_p = pr }
         let rhs = ast_parse_expr(lx, ast, next_p)
+        if op == "|>" {
+            let rk = ast_nk(ast, rhs)
+            if rk == 32 {
+                let cid = ast_node(ast, 25, ln, "call", "")
+                ast_set_na(ast, cid, rhs)
+                var pargs: [i64] = []
+                push(pargs, lhs)
+                ast_set_children(ast, cid, pargs)
+                lhs = cid
+                continue
+            }
+            if rk == 25 {
+                let old_n = ast_child_count(ast, rhs)
+                var new_args: [i64] = []
+                push(new_args, lhs)
+                var ai: i64 = 0
+                while ai < old_n {
+                    push(new_args, ast_child_at(ast, rhs, ai))
+                    ai = ai + 1
+                }
+                ast_set_children(ast, rhs, new_args)
+                lhs = rhs
+                continue
+            }
+        }
         let bid = ast_node(ast, 23, ln, op, "")
         ast_set_na(ast, bid, lhs)
         ast_set_nb(ast, bid, rhs)
