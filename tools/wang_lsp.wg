@@ -1019,7 +1019,7 @@ fn main() -> i64 {
 
         if method == "initialize" {
             let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
-            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.218\"}}}")
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.219\"}}}")
         } else if method == "shutdown" {
             shutting_down = true
             _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")

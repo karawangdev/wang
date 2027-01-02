@@ -420,6 +420,7 @@ static void wg_ff_rec(const char *dir, WgVecStr *out) { DIR *d = opendir(dir); i
 static WgVecStr wg_fs_find_files(WgStr dir) { WgVecStr v = {0}; const char *d = wg_cstr(dir); wg_ff_rec(d && *d ? d : ".", &v); return v; }
 static WgVecStr wg_fs_list_dir(WgStr dir) { WgVecStr v = {0}; const char *dp = wg_cstr(dir); if (!dp || !*dp) dp = "."; DIR *d = opendir(dp); if (!d) return v; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' && (nm[1] == '\0' || (nm[1] == '.' && nm[2] == '\0'))) continue; wg_vec_str_push(&v, wg_from_cstr(nm)); } closedir(d); return v; }
 static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }
+static long long wg_time_us(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000000LL + (long long)tv.tv_usec; }
 static const char *wg_time_fmt(int day_off, const char *fmt) { time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); if (day_off != 0) { tm.tm_mday += day_off; mktime(&tm); } char buf[64]; size_t n = strftime(buf, sizeof(buf), fmt, &tm); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }
 static const char *wg_time_now_ts(void) { return wg_time_fmt(0, "%Y-%m-%d %H:%M"); }
 static const char *wg_time_today(void) { return wg_time_fmt(0, "%Y-%m-%d"); }
@@ -1080,6 +1081,8 @@ static WgStr wg_fn_c_builtin_name(WgStr wg_v_name) {
         if (wg_str_eq(wg_v_name, WG_S("fs_list_dir"))) {return WG_S("wg_fs_list_dir");
     }
         if (wg_str_eq(wg_v_name, WG_S("time_ms"))) {return WG_S("wg_time_ms");
+    }
+        if (wg_str_eq(wg_v_name, WG_S("time_us"))) {return WG_S("wg_time_us");
     }
         if (wg_str_eq(wg_v_name, WG_S("time_now_ts"))) {return WG_S("wgs_time_now_ts");
     }
@@ -4074,6 +4077,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         if (wg_str_eq(wg_v_nt_, WG_S("("))||wg_str_eq(wg_v_nt_, WG_S("-"))||wg_v_nk==15LL||wg_v_nk==16LL) {
                         long long wg_v_sc_f=wg_v_p+1LL;
                         bool wg_v_saw_f64=false;
+                        bool wg_v_saw_str=false;
                         bool wg_v_saw_cmp=false;
                         long long wg_v_f_pd=0LL;
                             while (wg_v_sc_f<wg_v_nt&&wg_v_tk_line.data[wg_v_sc_f]==wg_v_tl&&(!wg_str_eq(wg_v_tk_text.data[wg_v_sc_f], WG_S(";")))) {
@@ -4085,13 +4089,19 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_v_f_pd==0LL&&wg_v_fk_s==18LL&&(wg_str_eq(wg_v_ft_s, WG_S("=="))||wg_str_eq(wg_v_ft_s, WG_S("!="))||wg_str_eq(wg_v_ft_s, WG_S("<"))||wg_str_eq(wg_v_ft_s, WG_S(">"))||wg_str_eq(wg_v_ft_s, WG_S("<="))||wg_str_eq(wg_v_ft_s, WG_S(">="))||wg_str_eq(wg_v_ft_s, WG_S("&&"))||wg_str_eq(wg_v_ft_s, WG_S("||")))) {wg_v_saw_cmp=true;
                             }
-                                if (wg_v_fk_s==16LL&&wg_str_contains(wg_v_ft_s,WG_S("."))) {wg_v_saw_f64=true;
+                                if (wg_v_f_pd==0LL&&(wg_v_fk_s==17LL||wg_v_fk_s==23LL)) {wg_v_saw_str=true;
                             }
-                                else if (wg_v_fk_s==15LL&&wg_v_f_pd<=1LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("f64"))) {wg_v_saw_f64=true;
+                                else if (wg_v_f_pd==0LL&&wg_v_fk_s==15LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("str"))) {wg_v_saw_str=true;
+                            }
+                                else if (wg_v_f_pd==0LL&&wg_v_fk_s==16LL&&wg_str_contains(wg_v_ft_s,WG_S("."))) {wg_v_saw_f64=true;
+                            }
+                                else if (wg_v_f_pd==0LL&&wg_v_fk_s==15LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("f64"))) {wg_v_saw_f64=true;
                             }
                             wg_v_sc_f=wg_v_sc_f+1LL;
                         }
                             if (wg_v_saw_cmp) {wg_v_vty=WG_S("bool");
+                        }
+                            else if (wg_v_saw_str) {wg_v_vty=WG_S("str");
                         }
                             else if (wg_v_saw_f64) {wg_v_vty=WG_S("f64");
                         }
@@ -4750,7 +4760,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("fs_append"))||wg_str_eq(wg_v_ct, WG_S("fs_read_lines"))||wg_str_eq(wg_v_ct, WG_S("fs_write_lines"))||wg_str_eq(wg_v_ct, WG_S("fs_count_lines"))) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
-                                if (wg_str_eq(wg_v_ct, WG_S("path_join"))||wg_str_eq(wg_v_ct, WG_S("path_dir"))||wg_str_eq(wg_v_ct, WG_S("path_base"))||wg_str_eq(wg_v_ct, WG_S("path_ext"))||wg_str_eq(wg_v_ct, WG_S("fs_cwd"))||wg_str_eq(wg_v_ct, WG_S("fs_size"))||wg_str_eq(wg_v_ct, WG_S("fs_mtime"))||wg_str_eq(wg_v_ct, WG_S("fs_is_dir"))||wg_str_eq(wg_v_ct, WG_S("fs_mkdir"))||wg_str_eq(wg_v_ct, WG_S("fs_remove_all"))||wg_str_eq(wg_v_ct, WG_S("fs_list_dir"))||wg_str_eq(wg_v_ct, WG_S("env_get"))||wg_str_eq(wg_v_ct, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_ct, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_ct, WG_S("term_width"))||wg_str_eq(wg_v_ct, WG_S("fs_find_files"))||wg_str_eq(wg_v_ct, WG_S("time_ms"))||wg_str_eq(wg_v_ct, WG_S("time_now_ts"))||wg_str_eq(wg_v_ct, WG_S("time_today"))||wg_str_eq(wg_v_ct, WG_S("time_yesterday"))||wg_str_eq(wg_v_ct, WG_S("sort_str"))||wg_str_eq(wg_v_ct, WG_S("sort_i64"))) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                                if (wg_str_eq(wg_v_ct, WG_S("path_join"))||wg_str_eq(wg_v_ct, WG_S("path_dir"))||wg_str_eq(wg_v_ct, WG_S("path_base"))||wg_str_eq(wg_v_ct, WG_S("path_ext"))||wg_str_eq(wg_v_ct, WG_S("fs_cwd"))||wg_str_eq(wg_v_ct, WG_S("fs_size"))||wg_str_eq(wg_v_ct, WG_S("fs_mtime"))||wg_str_eq(wg_v_ct, WG_S("fs_is_dir"))||wg_str_eq(wg_v_ct, WG_S("fs_mkdir"))||wg_str_eq(wg_v_ct, WG_S("fs_remove_all"))||wg_str_eq(wg_v_ct, WG_S("fs_list_dir"))||wg_str_eq(wg_v_ct, WG_S("env_get"))||wg_str_eq(wg_v_ct, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_ct, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_ct, WG_S("term_width"))||wg_str_eq(wg_v_ct, WG_S("fs_find_files"))||wg_str_eq(wg_v_ct, WG_S("time_ms"))||wg_str_eq(wg_v_ct, WG_S("time_us"))||wg_str_eq(wg_v_ct, WG_S("time_now_ts"))||wg_str_eq(wg_v_ct, WG_S("time_today"))||wg_str_eq(wg_v_ct, WG_S("time_yesterday"))||wg_str_eq(wg_v_ct, WG_S("sort_str"))||wg_str_eq(wg_v_ct, WG_S("sort_i64"))) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
                                 if (wg_str_eq(wg_v_ct, WG_S("wgrep_file"))||wg_str_eq(wg_v_ct, WG_S("wgrep_dir"))||wg_str_eq(wg_v_ct, WG_S("wgrep_auto"))) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                             }
@@ -5089,7 +5099,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             if (wg_v_ppq<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_ppq], WG_S(")"))) {
                             WgStr wg_v_pc=wg_v_tk_text.data[wg_v_p+2LL];
                             WgStr wg_v_pcty=WG_S("str");
-                                if (wg_str_eq(wg_v_pc, WG_S("len"))||wg_str_eq(wg_v_pc, WG_S("str_len"))||wg_str_eq(wg_v_pc, WG_S("str_byte"))||wg_str_eq(wg_v_pc, WG_S("str_index_of"))||wg_str_eq(wg_v_pc, WG_S("str_to_i64"))||wg_str_eq(wg_v_pc, WG_S("time_ms"))||wg_str_eq(wg_v_pc, WG_S("map_get_i64"))||wg_str_eq(wg_v_pc, WG_S("map_len"))||wg_str_eq(wg_v_pc, WG_S("fs_size"))||wg_str_eq(wg_v_pc, WG_S("fs_mtime"))||wg_str_eq(wg_v_pc, WG_S("fs_count_lines"))) {wg_v_pcty=WG_S("i64");
+                                if (wg_str_eq(wg_v_pc, WG_S("len"))||wg_str_eq(wg_v_pc, WG_S("str_len"))||wg_str_eq(wg_v_pc, WG_S("str_byte"))||wg_str_eq(wg_v_pc, WG_S("str_index_of"))||wg_str_eq(wg_v_pc, WG_S("str_to_i64"))||wg_str_eq(wg_v_pc, WG_S("time_ms"))||wg_str_eq(wg_v_pc, WG_S("time_us"))||wg_str_eq(wg_v_pc, WG_S("map_get_i64"))||wg_str_eq(wg_v_pc, WG_S("map_len"))||wg_str_eq(wg_v_pc, WG_S("fs_size"))||wg_str_eq(wg_v_pc, WG_S("fs_mtime"))||wg_str_eq(wg_v_pc, WG_S("fs_count_lines"))) {wg_v_pcty=WG_S("i64");
                             }
                                 else if (wg_str_eq(wg_v_pc, WG_S("str_to_f64"))||wg_str_eq(wg_v_pc, WG_S("i64_to_f64"))) {wg_v_pcty=WG_S("f64");
                             }
@@ -5146,7 +5156,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("fs_append"))||wg_str_eq(wg_v_tt, WG_S("fs_read_lines"))||wg_str_eq(wg_v_tt, WG_S("fs_write_lines"))||wg_str_eq(wg_v_tt, WG_S("fs_count_lines"))) {wg_v_u_fs=true;wg_v_u_fs_lines=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
-                    if (wg_str_eq(wg_v_tt, WG_S("path_join"))||wg_str_eq(wg_v_tt, WG_S("path_dir"))||wg_str_eq(wg_v_tt, WG_S("path_base"))||wg_str_eq(wg_v_tt, WG_S("path_ext"))||wg_str_eq(wg_v_tt, WG_S("fs_cwd"))||wg_str_eq(wg_v_tt, WG_S("fs_size"))||wg_str_eq(wg_v_tt, WG_S("fs_mtime"))||wg_str_eq(wg_v_tt, WG_S("fs_is_dir"))||wg_str_eq(wg_v_tt, WG_S("fs_mkdir"))||wg_str_eq(wg_v_tt, WG_S("fs_remove_all"))||wg_str_eq(wg_v_tt, WG_S("fs_list_dir"))||wg_str_eq(wg_v_tt, WG_S("env_get"))||wg_str_eq(wg_v_tt, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_tt, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_tt, WG_S("term_width"))||wg_str_eq(wg_v_tt, WG_S("fs_find_files"))||wg_str_eq(wg_v_tt, WG_S("time_ms"))||wg_str_eq(wg_v_tt, WG_S("time_now_ts"))||wg_str_eq(wg_v_tt, WG_S("time_today"))||wg_str_eq(wg_v_tt, WG_S("time_yesterday"))||wg_str_eq(wg_v_tt, WG_S("sort_str"))||wg_str_eq(wg_v_tt, WG_S("sort_i64"))) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
+                    if (wg_str_eq(wg_v_tt, WG_S("path_join"))||wg_str_eq(wg_v_tt, WG_S("path_dir"))||wg_str_eq(wg_v_tt, WG_S("path_base"))||wg_str_eq(wg_v_tt, WG_S("path_ext"))||wg_str_eq(wg_v_tt, WG_S("fs_cwd"))||wg_str_eq(wg_v_tt, WG_S("fs_size"))||wg_str_eq(wg_v_tt, WG_S("fs_mtime"))||wg_str_eq(wg_v_tt, WG_S("fs_is_dir"))||wg_str_eq(wg_v_tt, WG_S("fs_mkdir"))||wg_str_eq(wg_v_tt, WG_S("fs_remove_all"))||wg_str_eq(wg_v_tt, WG_S("fs_list_dir"))||wg_str_eq(wg_v_tt, WG_S("env_get"))||wg_str_eq(wg_v_tt, WG_S("is_tty_stdout"))||wg_str_eq(wg_v_tt, WG_S("is_tty_stdin"))||wg_str_eq(wg_v_tt, WG_S("term_width"))||wg_str_eq(wg_v_tt, WG_S("fs_find_files"))||wg_str_eq(wg_v_tt, WG_S("time_ms"))||wg_str_eq(wg_v_tt, WG_S("time_us"))||wg_str_eq(wg_v_tt, WG_S("time_now_ts"))||wg_str_eq(wg_v_tt, WG_S("time_today"))||wg_str_eq(wg_v_tt, WG_S("time_yesterday"))||wg_str_eq(wg_v_tt, WG_S("sort_str"))||wg_str_eq(wg_v_tt, WG_S("sort_i64"))) {wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
                     if (wg_str_eq(wg_v_tt, WG_S("wgrep_file"))||wg_str_eq(wg_v_tt, WG_S("wgrep_dir"))||wg_str_eq(wg_v_tt, WG_S("wgrep_auto"))) {wg_v_u_grep=true;wg_v_u_sys=true;wg_v_u_vec_str=true;wg_v_u_vec_i64=true;
                 }
@@ -6227,6 +6237,7 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("static WgVecStr wg_fs_find_files(WgStr dir) { WgVecStr v = {0}; const char *d = wg_cstr(dir); wg_ff_rec(d && *d ? d : \".\", &v); return v; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static WgVecStr wg_fs_list_dir(WgStr dir) { WgVecStr v = {0}; const char *dp = wg_cstr(dir); if (!dp || !*dp) dp = \".\"; DIR *d = opendir(dp); if (!d) return v; struct dirent *e; while ((e = readdir(d))) { const char *nm = e->d_name; if (nm[0] == '.' && (nm[1] == '\\0' || (nm[1] == '.' && nm[2] == '\\0'))) continue; wg_vec_str_push(&v, wg_from_cstr(nm)); } closedir(d); return v; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static long long wg_time_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000); }"));
+        wg_vec_str_push(&wg_v_out,WG_S("static long long wg_time_us(void) { struct timeval tv; gettimeofday(&tv, NULL); return (long long)tv.tv_sec * 1000000LL + (long long)tv.tv_usec; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_time_fmt(int day_off, const char *fmt) { time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); if (day_off != 0) { tm.tm_mday += day_off; mktime(&tm); } char buf[64]; size_t n = strftime(buf, sizeof(buf), fmt, &tm); char *o = (char *)wg_alloc(n + 1); memcpy(o, buf, n + 1); return o; }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_time_now_ts(void) { return wg_time_fmt(0, \"%Y-%m-%d %H:%M\"); }"));
         wg_vec_str_push(&wg_v_out,WG_S("static const char *wg_time_today(void) { return wg_time_fmt(0, \"%Y-%m-%d\"); }"));
@@ -6878,7 +6889,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.218 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.219 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

@@ -581,6 +581,7 @@ fn ir_map_rt(name: str) -> str {
         return "__rt_fs_cat"
     }
     if name == "time_ms" { return "__rt_time_ms" }
+    if name == "time_us" { return "__rt_time_us" }
     if name == "env_get" { return "__rt_env_get" }
     if name == "net_tcp_connect" { return "__rt_net_tcp_connect" }
     if name == "net_tcp_listen" { return "__rt_net_tcp_listen" }
