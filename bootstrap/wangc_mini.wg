@@ -3093,8 +3093,8 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                             if f_pd == 0 && fk_s == 18 && (ft_s == "==" || ft_s == "!=" || ft_s == "<" || ft_s == ">" || ft_s == "<=" || ft_s == ">=" || ft_s == "&&" || ft_s == "||") { saw_cmp = true }
                             if f_pd == 0 && (fk_s == 17 || fk_s == 23) { saw_str = true }
                             else if f_pd == 0 && fk_s == 15 && lookup_str_map(sym_names, sym_tys, ft_s, "") == "str" { saw_str = true }
-                            else if f_pd == 0 && fk_s == 16 && str_contains(ft_s, ".") { saw_f64 = true }
-                            else if f_pd == 0 && fk_s == 15 && lookup_str_map(sym_names, sym_tys, ft_s, "") == "f64" { saw_f64 = true }
+                            if fk_s == 16 && str_contains(ft_s, ".") { saw_f64 = true }
+                            else if fk_s == 15 && f_pd <= 1 && lookup_str_map(sym_names, sym_tys, ft_s, "") == "f64" { saw_f64 = true }
                             sc_f = sc_f + 1
                         }
                         if saw_cmp { vty = "bool" }
@@ -5683,7 +5683,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.219 (pure-Wang self-hosted)")
+        print("wangc 0.1.220 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

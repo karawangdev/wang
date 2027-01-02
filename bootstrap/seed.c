@@ -4093,9 +4093,9 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                             }
                                 else if (wg_v_f_pd==0LL&&wg_v_fk_s==15LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("str"))) {wg_v_saw_str=true;
                             }
-                                else if (wg_v_f_pd==0LL&&wg_v_fk_s==16LL&&wg_str_contains(wg_v_ft_s,WG_S("."))) {wg_v_saw_f64=true;
+                                if (wg_v_fk_s==16LL&&wg_str_contains(wg_v_ft_s,WG_S("."))) {wg_v_saw_f64=true;
                             }
-                                else if (wg_v_f_pd==0LL&&wg_v_fk_s==15LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("f64"))) {wg_v_saw_f64=true;
+                                else if (wg_v_fk_s==15LL&&wg_v_f_pd<=1LL&&wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_ft_s,WG_S("")), WG_S("f64"))) {wg_v_saw_f64=true;
                             }
                             wg_v_sc_f=wg_v_sc_f+1LL;
                         }
@@ -6889,7 +6889,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.219 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.220 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();
