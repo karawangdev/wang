@@ -699,6 +699,18 @@ fn json_as_i64(doc: i64, id: i64) -> i64 {
     return str_to_i64(sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id)))
 }
 
+fn json_as_f64(doc: i64, id: i64) -> f64 {
+    if id < 0 { return 0.0 }
+    let meta = buf_get(doc, 4)
+    if id >= buf_len(meta) { return 0.0 }
+    let m = buf_get(meta, id)
+    if (m & 15) != 3 { return 0.0 }
+    if ((m >> 4) & 15) == 1 {
+        return i64_to_f64(buf_get(buf_get(doc, 5), id))
+    }
+    return str_to_f64(sbuf_get(buf_get(doc, 6), buf_get(buf_get(doc, 5), id)))
+}
+
 fn json_len(doc: i64, id: i64) -> i64 {
     if id < 0 { return 0 }
     let meta = buf_get(doc, 4)

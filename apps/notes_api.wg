@@ -141,7 +141,7 @@ fn main() -> i64 {
     let dev_mode = arg_has("--dev")
     let do_log = arg_has("--log")
     let pos = args_pos()
-    var port: i64 = 8080
+    var port: i64 = 9264
     var db_path = ":memory:"
     var rl_max: i64 = 120
     if len(pos) >= 1 { port = str_to_i64(pos[0]) }

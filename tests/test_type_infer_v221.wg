@@ -1,0 +1,72 @@
+// tests/test_type_infer_v221.wg — Regression test for v0.1.219–v0.1.221 fixes:
+//   1. str-cat with f64-arg helper function inferred as str (not double)
+//   2. parenthesized f64 expression inferred as f64 (not i64)
+//   3. time_us() monotonic microsecond clock
+//   4. fs_write_bytes() / fs_read_bytes() binary roundtrip
+//   5. std/json.wg json_as_f64() on int, float, negative, and scientific notation
+
+import "../std/json.wg"
+
+fn _fmt_two_dec(x: f64) -> str {
+    let scaled = f64_to_i64(x * 100.0 + 0.5)
+    let w = scaled / 100
+    let fr = scaled % 100
+    var fs = i64_to_str(fr)
+    if fr < 10 { fs = "0" + fs }
+    return i64_to_str(w) + "." + fs
+}
+
+fn _abs_f64(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x }
+    return x
+}
+
+fn main() -> i64 {
+    // 1. str + f64-arg helper must infer as str
+    let thr = 0.41
+    var row_s = "mlp" + " | thr=" + _fmt_two_dec(thr)
+    assert(row_s == "mlp | thr=0.41", "str-cat with f64 helper")
+
+    // 2. parenthesized f64 expression must infer as f64
+    let dt: i64 = 4
+    let n_pred: i64 = 10000
+    let us_per = (i64_to_f64(dt) * 1000.0) / i64_to_f64(n_pred)
+    assert(_abs_f64(us_per - 0.40) < 0.0001, "paren f64 division")
+
+    let ratio = (i64_to_f64(5758) / 10000.0)
+    assert(_abs_f64(ratio - 0.5758) < 0.0001, "paren f64 ratio")
+
+    // 3. time_us() exists and is non-decreasing
+    let t0 = time_us()
+    var acc: i64 = 0
+    var i: i64 = 0
+    while i < 10000 {
+        acc = acc + i
+        i = i + 1
+    }
+    let t1 = time_us()
+    assert(t0 > 0 && t1 >= t0 && acc > 0, "time_us monotonic")
+
+    // 4. fs_write_bytes / fs_read_bytes binary roundtrip
+    let tmp = fs_temp_path("wg_v221_bin")
+    let out_bytes: [i64] = [0, 1, 42, 127, 128, 255]
+    let wrote = fs_write_bytes(tmp, out_bytes)
+    assert(wrote, "fs_write_bytes ok")
+    let in_bytes = fs_read_bytes(tmp)
+    let _rm = fs_remove(tmp)
+    assert(len(in_bytes) == 6, "fs_read_bytes len")
+    assert(in_bytes[0] == 0 && in_bytes[2] == 42 && in_bytes[4] == 128 && in_bytes[5] == 255, "fs_read_bytes content")
+
+    // 5. std/json.wg json_as_f64()
+    let doc = json_parse("{\"i\":42,\"neg\":-3.25,\"f\":0.4156,\"sci\":1.5e-2,\"s\":\"x\"}")
+    assert(json_ok(doc), "json ok")
+    let r = json_root(doc)
+    assert(_abs_f64(json_as_f64(doc, json_get_node(doc, r, "i")) - 42.0) < 0.000001, "json_as_f64 int")
+    assert(_abs_f64(json_as_f64(doc, json_get_node(doc, r, "neg")) + 3.25) < 0.000001, "json_as_f64 neg")
+    assert(_abs_f64(json_as_f64(doc, json_get_node(doc, r, "f")) - 0.4156) < 0.000001, "json_as_f64 float")
+    assert(_abs_f64(json_as_f64(doc, json_get_node(doc, r, "sci")) - 0.015) < 0.000001, "json_as_f64 sci")
+    assert(_abs_f64(json_as_f64(doc, json_get_node(doc, r, "s"))) < 0.000001, "json_as_f64 non-num")
+
+    print("V221_REGRESSION_PASS")
+    return 0
+}

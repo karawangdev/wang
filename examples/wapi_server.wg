@@ -1,9 +1,9 @@
 // wapi_server.wg — Pure-Wang JSON REST API server example (zero external deps).
-// Usage: wapi_server [port]   (default: 8080; terminates cleanly on SIGINT/Ctrl+C)
+// Usage: wapi_server [port]   (default: 9264; terminates cleanly on SIGINT/Ctrl+C)
 import "../std/http_server.wg"
 
 fn main() -> i64 {
-    var port: i64 = 8080
+    var port: i64 = 9264
     if args_count() >= 2 {
         port = str_to_i64(arg(1))
     }

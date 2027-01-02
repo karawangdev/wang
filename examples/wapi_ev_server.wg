@@ -1,5 +1,5 @@
 // wapi_ev_server.wg — O(ready) kqueue (macOS) / epoll (Linux) HTTP/1.1 keep-alive server.
-// Usage: wapi_ev_server [port]   (default: 8080)
+// Usage: wapi_ev_server [port]   (default: 9264)
 import "../std/http_server.wg"
 
 fn _ev_handle(cfd: i64) -> bool {
@@ -24,7 +24,7 @@ fn _ev_handle(cfd: i64) -> bool {
 }
 
 fn main() -> i64 {
-    var port: i64 = 8080
+    var port: i64 = 9264
     if args_count() >= 2 { port = str_to_i64(arg(1)) }
     let sfd = net_tcp_listen("127.0.0.1", port)
     if sfd < 0 {
