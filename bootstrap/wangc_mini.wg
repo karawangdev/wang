@@ -3786,9 +3786,15 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 continue
             }
 
-            // Empty array literal [] -> {0}
+            // Empty array literal [] -> typed compound literal on return, {0} on decl
             if tt == "[" && p + 1 < nt && tk_text[p + 1] == "]" {
-                push(buf, "{0}")
+                if p > 0 && tk_text[p - 1] == "return" {
+                    if rty == "[f64]" { u_vec_f64 = true; push(buf, "(WgVecF64){0}") }
+                    else if rty == "[str]" { u_vec_str = true; push(buf, "(WgVecStr){0}") }
+                    else { u_vec_i64 = true; push(buf, "(WgVecI64){0}") }
+                } else {
+                    push(buf, "{0}")
+                }
                 push(buf_ty, "n")
                 p = p + 2
                 continue
@@ -3878,9 +3884,11 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
 
             // Inline array literal [e1, e2, ...] in call argument or return
             if tt == "[" && p > 0 && (tk_text[p - 1] == "(" || tk_text[p - 1] == "," || tk_text[p - 1] == "return") {
+                let ia_is_ret = tk_text[p - 1] == "return"
                 p = p + 1
                 var ia_elems: [str] = []
-                var ia_is_str = false
+                var ia_is_str = ia_is_ret && rty == "[str]"
+                var ia_is_f64 = ia_is_ret && rty == "[f64]"
                 var ia_buf: [str] = []
                 var ia_ty: [str] = []
                 var ia_pd: i64 = 0
@@ -3911,11 +3919,15 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                     var itag = "n"
                     if ik == 15 && p + 1 < nt && tk_text[p + 1] == "(" {
                         if is_str_builtin(it) { itag = "s"; ia_is_str = true }
+                        else if lookup_str_map(fn_names, fn_rets, it, "") == "f64" { ia_is_f64 = true }
                         push(ia_buf, c_fn_name(it))
                     } else if ik == 15 {
-                        if lookup_str_map(sym_names, sym_tys, it, "") == "str" { itag = "s"; ia_is_str = true }
+                        let ity = lookup_str_map(sym_names, sym_tys, it, "")
+                        if ity == "str" { itag = "s"; ia_is_str = true }
+                        else if ity == "f64" { ia_is_f64 = true }
                         push(ia_buf, "wg_v_" + it)
                     } else if ik == 16 {
+                        if str_contains(it, ".") { ia_is_f64 = true }
                         push(ia_buf, c_num_lit(it))
                     } else if ik == 17 {
                         itag = "s"
@@ -3930,10 +3942,13 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
                 let ia_cnt = i64_to_str(len(ia_elems))
                 if ia_is_str {
                     u_vec_str = true
-                    push(buf, "(WgVecStr){ (WgStr[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ", " + ia_cnt + " }")
+                    push(buf, "wg_vec_str_lit((WgStr[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ")")
+                } else if ia_is_f64 {
+                    u_vec_f64 = true
+                    push(buf, "wg_vec_f64_lit((double[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ")")
                 } else {
                     u_vec_i64 = true
-                    push(buf, "(WgVecI64){ (long long[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ", " + ia_cnt + " }")
+                    push(buf, "wg_vec_i64_lit((long long[]){ " + str_join(ia_elems, ", ") + " }, " + ia_cnt + ")")
                 }
                 push(buf_ty, "n")
                 need_semi = true
@@ -4554,18 +4569,21 @@ fn run_compiler(src_p: str, cmd: str, json_mode: bool, out_p: str) -> void {
         push(out, "WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecI64 wg_vec_i64_slice(WgVecI64 v, long long s, long long e) { WgVecI64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_i64_push(&o, v.data[i]); return o; }")
         push(out, "WG_INLINE long long wg_vec_i64_pop(WgVecI64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0; }")
+        push(out, "WG_INLINE WgVecI64 wg_vec_i64_lit(const long long *src, long long n) { if (n <= 0) return (WgVecI64){0}; long long *d = (long long *)wg_alloc((size_t)n * sizeof(long long)); memcpy(d, src, (size_t)n * sizeof(long long)); return (WgVecI64){ d, n, n }; }")
     }
     if u_vec_f64 {
         push(out, "typedef struct { double *data; long long len; long long cap; } WgVecF64;")
         push(out, "WG_INLINE void wg_vec_f64_push(WgVecF64 *v, double x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; double *nd = (double *)wg_alloc((size_t)nc * sizeof(double)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(double)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecF64 wg_vec_f64_slice(WgVecF64 v, long long s, long long e) { WgVecF64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_f64_push(&o, v.data[i]); return o; }")
         push(out, "WG_INLINE double wg_vec_f64_pop(WgVecF64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0.0; }")
+        push(out, "WG_INLINE WgVecF64 wg_vec_f64_lit(const double *src, long long n) { if (n <= 0) return (WgVecF64){0}; double *d = (double *)wg_alloc((size_t)n * sizeof(double)); memcpy(d, src, (size_t)n * sizeof(double)); return (WgVecF64){ d, n, n }; }")
     }
     if u_vec_str {
         push(out, "typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;")
         push(out, "WG_INLINE void wg_vec_str_push(WgVecStr *v, WgStr x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 64; WgStr *nd = (WgStr *)wg_alloc((size_t)nc * sizeof(WgStr)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(WgStr)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }")
         push(out, "WG_INLINE WgVecStr wg_vec_str_slice(WgVecStr v, long long s, long long e) { WgVecStr o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_str_push(&o, v.data[i]); return o; }")
         push(out, "WG_INLINE WgStr wg_vec_str_pop(WgVecStr *v) { return (v && v->len > 0) ? v->data[--v->len] : WG_EMPTY; }")
+        push(out, "WG_INLINE WgVecStr wg_vec_str_lit(const WgStr *src, long long n) { if (n <= 0) return (WgVecStr){0}; WgStr *d = (WgStr *)wg_alloc((size_t)n * sizeof(WgStr)); memcpy(d, src, (size_t)n * sizeof(WgStr)); return (WgVecStr){ d, n, n }; }")
     }
     if u_str_sub {
         push(out, "WG_INLINE WgStr wg_str_sub(WgStr s, long long st, long long en) { if (WG_UNLIKELY(!s.ptr)) return WG_EMPTY; if (st < 0) st = 0; if (en > s.len) en = s.len; if (en <= st) return WG_EMPTY; return (WgStr){ s.ptr + st, en - st }; }")
@@ -5659,7 +5677,7 @@ fn cmd_explain(code: str) -> void {
 
 fn main() {
     if arg_has("--version") {
-        print("wangc 0.1.217 (pure-Wang self-hosted)")
+        print("wangc 0.1.218 (pure-Wang self-hosted)")
         return
     }
     let pos = args_pos()

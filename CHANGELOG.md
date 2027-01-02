@@ -7,6 +7,11 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and existing projects (`krwg-tap`, `karawang-mcp`, `social-scheduler`).
 
+## [0.1.218] - 2027-01-02
+### Safe `return [...]` Array Literals & macOS CI Headroom
+- **Heap-backed array literals (`bootstrap/wangc_mini.wg`)**: added `wg_vec_{i64,f64,str}_lit()` helpers using `wg_alloc` so `return [a, b]`, `return [1.0, 2.0]`, and inline `[f64]`/`[str]`/`[i64]` call args never return dangling stack-local compound literals. Empty `return []` now emits typed `(WgVec{I64,F64,Str}){0}` based on function return type.
+- **CI timeout headroom (`.github/workflows/ci.yml`)**: raised `test` matrix `timeout-minutes` from `15` → `25` after `macos-latest` cancelled right at `15m3s` on `v0.1.217` (both Ubuntu jobs already passed).
+
 ## [0.1.217] - 2027-01-02
 ### LSP `.wang/deps/` Resolution, 75-File `wang_fmt` Gate & Docs Sync
 - **`tools/wang_lsp.wg`**: `_lsp_collect_imports()` now resolves `.wang/deps/<rel>` so go-to-definition, hover, and references work across installed Silo packages (`silo-ml`, `silo-cv`, etc.).

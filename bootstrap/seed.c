@@ -67,10 +67,12 @@ typedef struct { long long *data; long long len; long long cap; } WgVecI64;
 WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }
 WG_INLINE WgVecI64 wg_vec_i64_slice(WgVecI64 v, long long s, long long e) { WgVecI64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_i64_push(&o, v.data[i]); return o; }
 WG_INLINE long long wg_vec_i64_pop(WgVecI64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0; }
+WG_INLINE WgVecI64 wg_vec_i64_lit(const long long *src, long long n) { if (n <= 0) return (WgVecI64){0}; long long *d = (long long *)wg_alloc((size_t)n * sizeof(long long)); memcpy(d, src, (size_t)n * sizeof(long long)); return (WgVecI64){ d, n, n }; }
 typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;
 WG_INLINE void wg_vec_str_push(WgVecStr *v, WgStr x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 64; WgStr *nd = (WgStr *)wg_alloc((size_t)nc * sizeof(WgStr)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(WgStr)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }
 WG_INLINE WgVecStr wg_vec_str_slice(WgVecStr v, long long s, long long e) { WgVecStr o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_str_push(&o, v.data[i]); return o; }
 WG_INLINE WgStr wg_vec_str_pop(WgVecStr *v) { return (v && v->len > 0) ? v->data[--v->len] : WG_EMPTY; }
+WG_INLINE WgVecStr wg_vec_str_lit(const WgStr *src, long long n) { if (n <= 0) return (WgVecStr){0}; WgStr *d = (WgStr *)wg_alloc((size_t)n * sizeof(WgStr)); memcpy(d, src, (size_t)n * sizeof(WgStr)); return (WgVecStr){ d, n, n }; }
 WG_INLINE WgStr wg_str_sub(WgStr s, long long st, long long en) { if (WG_UNLIKELY(!s.ptr)) return WG_EMPTY; if (st < 0) st = 0; if (en > s.len) en = s.len; if (en <= st) return WG_EMPTY; return (WgStr){ s.ptr + st, en - st }; }
 static WgStr wg_str_join(WgVecStr v, WgStr sep) { if (v.len == 0) return WG_EMPTY; size_t sl = (size_t)sep.len, tot = 0; for (long long i = 0; i < v.len; i++) { tot += (size_t)v.data[i].len; if (i + 1 < v.len) tot += sl; } char *o = (char *)wg_alloc(tot + 1), *q = o; for (long long i = 0; i < v.len; i++) { if (i > 0 && sl) { memcpy(q, sep.ptr, sl); q += sl; } WgStr s = v.data[i]; if (s.ptr && s.len > 0) { memcpy(q, s.ptr, (size_t)s.len); q += s.len; } } *q = '\0'; return (WgStr){ o, (long long)tot }; }
 WG_INLINE WgStr wg_i64_to_str(long long v) { static const char d[201] = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"; char tmp[24]; char *q = tmp + 23; *q = '\0'; bool neg = v < 0; unsigned long long uv = neg ? (0ULL - (unsigned long long)v) : (unsigned long long)v; while (uv >= 100) { unsigned long long r = uv % 100; uv /= 100; q -= 2; q[0] = d[r * 2]; q[1] = d[r * 2 + 1]; } if (uv >= 10) { q -= 2; q[0] = d[uv * 2]; q[1] = d[uv * 2 + 1]; } else { *--q = (char)('0' + uv); } if (neg) *--q = '-'; size_t sl = (size_t)((tmp + 23) - q); char *b = (char *)wg_alloc(sl + 1); memcpy(b, q, sl + 1); return (WgStr){ b, (long long)sl }; }
@@ -4865,7 +4867,16 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 continue;
             }
                 if (wg_str_eq(wg_v_tt, WG_S("["))&&wg_v_p+1LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p+1LL], WG_S("]"))) {
-                wg_vec_str_push(&wg_v_buf,WG_S("{0}"));
+                    if (wg_v_p>0LL&&wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S("return"))) {
+                        if (wg_str_eq(wg_v_rty, WG_S("[f64]"))) {wg_v_u_vec_f64=true;wg_vec_str_push(&wg_v_buf,WG_S("(WgVecF64){0}"));
+                    }
+                        else if (wg_str_eq(wg_v_rty, WG_S("[str]"))) {wg_v_u_vec_str=true;wg_vec_str_push(&wg_v_buf,WG_S("(WgVecStr){0}"));
+                    }
+                        else  {wg_v_u_vec_i64=true;wg_vec_str_push(&wg_v_buf,WG_S("(WgVecI64){0}"));
+                    }
+                    }else  {
+                    wg_vec_str_push(&wg_v_buf,WG_S("{0}"));
+                }
                 wg_vec_str_push(&wg_v_buf_ty,WG_S("n"));
                 wg_v_p=wg_v_p+2LL;
                 continue;
@@ -4965,9 +4976,11 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 continue;
             }
                 if (wg_str_eq(wg_v_tt, WG_S("["))&&wg_v_p>0LL&&(wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S("("))||wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S(","))||wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S("return")))) {
+                bool wg_v_ia_is_ret=wg_str_eq(wg_v_tk_text.data[wg_v_p-1LL], WG_S("return"));
                 wg_v_p=wg_v_p+1LL;
                 WgVecStr wg_v_ia_elems={0};
-                bool wg_v_ia_is_str=false;
+                bool wg_v_ia_is_str=wg_v_ia_is_ret&&wg_str_eq(wg_v_rty, WG_S("[str]"));
+                bool wg_v_ia_is_f64=wg_v_ia_is_ret&&wg_str_eq(wg_v_rty, WG_S("[f64]"));
                 WgVecStr wg_v_ia_buf={0};
                 WgVecStr wg_v_ia_ty={0};
                 long long wg_v_ia_pd=0LL;
@@ -5003,12 +5016,19 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                         if (wg_v_ik==15LL&&wg_v_p+1LL<wg_v_nt&&wg_str_eq(wg_v_tk_text.data[wg_v_p+1LL], WG_S("("))) {
                             if (wg_fn_is_str_builtin(wg_v_it)) {wg_v_itag=WG_S("s");wg_v_ia_is_str=true;
                         }
+                            else if (wg_str_eq(wg_fn_lookup_str_map(wg_v_fn_names,wg_v_fn_rets,wg_v_it,WG_S("")), WG_S("f64"))) {wg_v_ia_is_f64=true;
+                        }
                         wg_vec_str_push(&wg_v_ia_buf,wg_fn_c_fn_name(wg_v_it));
                         }else if (wg_v_ik==15LL) {
-                            if (wg_str_eq(wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_it,WG_S("")), WG_S("str"))) {wg_v_itag=WG_S("s");wg_v_ia_is_str=true;
+                        WgStr wg_v_ity=wg_fn_lookup_str_map(wg_v_sym_names,wg_v_sym_tys,wg_v_it,WG_S(""));
+                            if (wg_str_eq(wg_v_ity, WG_S("str"))) {wg_v_itag=WG_S("s");wg_v_ia_is_str=true;
+                        }
+                            else if (wg_str_eq(wg_v_ity, WG_S("f64"))) {wg_v_ia_is_f64=true;
                         }
                         wg_vec_str_push(&wg_v_ia_buf,wg_str_cat(WG_S("wg_v_"), wg_v_it));
                         }else if (wg_v_ik==16LL) {
+                            if (wg_str_contains(wg_v_it,WG_S("."))) {wg_v_ia_is_f64=true;
+                        }
                         wg_vec_str_push(&wg_v_ia_buf,wg_fn_c_num_lit(wg_v_it));
                         }else if (wg_v_ik==17LL) {
                         wg_v_itag=WG_S("s");
@@ -5023,10 +5043,13 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
                 WgStr wg_v_ia_cnt=wg_i64_to_str(wg_v_ia_elems.len);
                     if (wg_v_ia_is_str) {
                     wg_v_u_vec_str=true;
-                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("(WgVecStr){ (WgStr[]){ "), wg_str_join(wg_v_ia_elems,WG_S(", "))), WG_S(" }, ")), wg_v_ia_cnt), WG_S(", ")), wg_v_ia_cnt), WG_S(" }")));
+                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wg_vec_str_lit((WgStr[]){ "), wg_str_join(wg_v_ia_elems,WG_S(", "))), WG_S(" }, ")), wg_v_ia_cnt), WG_S(")")));
+                    }else if (wg_v_ia_is_f64) {
+                    wg_v_u_vec_f64=true;
+                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wg_vec_f64_lit((double[]){ "), wg_str_join(wg_v_ia_elems,WG_S(", "))), WG_S(" }, ")), wg_v_ia_cnt), WG_S(")")));
                     }else  {
                     wg_v_u_vec_i64=true;
-                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("(WgVecI64){ (long long[]){ "), wg_str_join(wg_v_ia_elems,WG_S(", "))), WG_S(" }, ")), wg_v_ia_cnt), WG_S(", ")), wg_v_ia_cnt), WG_S(" }")));
+                    wg_vec_str_push(&wg_v_buf,wg_str_cat(wg_str_cat(wg_str_cat(wg_str_cat(WG_S("wg_vec_i64_lit((long long[]){ "), wg_str_join(wg_v_ia_elems,WG_S(", "))), WG_S(" }, ")), wg_v_ia_cnt), WG_S(")")));
                 }
                 wg_vec_str_push(&wg_v_buf_ty,WG_S("n"));
                 wg_v_need_semi=true;
@@ -5717,18 +5740,21 @@ static void wg_fn_run_compiler(WgStr wg_v_src_p, WgStr wg_v_cmd, bool wg_v_json_
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_vec_i64_push(WgVecI64 *v, long long x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; long long *nd = (long long *)wg_alloc((size_t)nc * sizeof(long long)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(long long)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecI64 wg_vec_i64_slice(WgVecI64 v, long long s, long long e) { WgVecI64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_i64_push(&o, v.data[i]); return o; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE long long wg_vec_i64_pop(WgVecI64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecI64 wg_vec_i64_lit(const long long *src, long long n) { if (n <= 0) return (WgVecI64){0}; long long *d = (long long *)wg_alloc((size_t)n * sizeof(long long)); memcpy(d, src, (size_t)n * sizeof(long long)); return (WgVecI64){ d, n, n }; }"));
     }
         if (wg_v_u_vec_f64) {
         wg_vec_str_push(&wg_v_out,WG_S("typedef struct { double *data; long long len; long long cap; } WgVecF64;"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_vec_f64_push(WgVecF64 *v, double x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 32; double *nd = (double *)wg_alloc((size_t)nc * sizeof(double)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(double)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecF64 wg_vec_f64_slice(WgVecF64 v, long long s, long long e) { WgVecF64 o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_f64_push(&o, v.data[i]); return o; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE double wg_vec_f64_pop(WgVecF64 *v) { return (v && v->len > 0) ? v->data[--v->len] : 0.0; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecF64 wg_vec_f64_lit(const double *src, long long n) { if (n <= 0) return (WgVecF64){0}; double *d = (double *)wg_alloc((size_t)n * sizeof(double)); memcpy(d, src, (size_t)n * sizeof(double)); return (WgVecF64){ d, n, n }; }"));
     }
         if (wg_v_u_vec_str) {
         wg_vec_str_push(&wg_v_out,WG_S("typedef struct { WgStr *data; long long len; long long cap; } WgVecStr;"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE void wg_vec_str_push(WgVecStr *v, WgStr x) { if (WG_UNLIKELY(v->len == v->cap)) { long long nc = v->cap ? v->cap * 2 : 64; WgStr *nd = (WgStr *)wg_alloc((size_t)nc * sizeof(WgStr)); if (v->len > 0) memcpy(nd, v->data, (size_t)v->len * sizeof(WgStr)); v->data = nd; v->cap = nc; } v->data[v->len++] = x; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecStr wg_vec_str_slice(WgVecStr v, long long s, long long e) { WgVecStr o = {0}; if (s < 0) s = 0; if (s > v.len) s = v.len; if (e < 0) e = 0; if (e > v.len) e = v.len; for (long long i = s; i < e; i++) wg_vec_str_push(&o, v.data[i]); return o; }"));
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wg_vec_str_pop(WgVecStr *v) { return (v && v->len > 0) ? v->data[--v->len] : WG_EMPTY; }"));
+        wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgVecStr wg_vec_str_lit(const WgStr *src, long long n) { if (n <= 0) return (WgVecStr){0}; WgStr *d = (WgStr *)wg_alloc((size_t)n * sizeof(WgStr)); memcpy(d, src, (size_t)n * sizeof(WgStr)); return (WgVecStr){ d, n, n }; }"));
     }
         if (wg_v_u_str_sub) {
         wg_vec_str_push(&wg_v_out,WG_S("WG_INLINE WgStr wg_str_sub(WgStr s, long long st, long long en) { if (WG_UNLIKELY(!s.ptr)) return WG_EMPTY; if (st < 0) st = 0; if (en > s.len) en = s.len; if (en <= st) return WG_EMPTY; return (WgStr){ s.ptr + st, en - st }; }"));
@@ -6852,7 +6878,7 @@ static void wg_fn_cmd_explain(WgStr wg_v_code) {
 int main(int argc, char **argv) {
     wg_argc = argc; wg_argv = argv;
         if (wgs_arg_has(WG_S("--version"))) {
-        wg_print_str(WG_S("wangc 0.1.217 (pure-Wang self-hosted)"));
+        wg_print_str(WG_S("wangc 0.1.218 (pure-Wang self-hosted)"));
         return 0;
     }
     WgVecStr wg_v_pos=wg_args_pos();

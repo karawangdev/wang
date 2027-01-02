@@ -1,6 +1,6 @@
 # Wang Architecture
 
-This document maps the actual repository layout as of `v0.1.217`.
+This document maps the actual repository layout as of `v0.1.218`.
 
 ## Directory Overview
 
