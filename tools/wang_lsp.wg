@@ -396,6 +396,12 @@ fn _lsp_collect_imports(path: str, text: str) -> [str] {
                     } else if !str_starts_with(rel, "/") {
                         full = path_join(dir, rel)
                     }
+                    if !fs_exists(full) && !str_starts_with(rel, "/") {
+                        let dep_p = path_join(dir, ".wang/deps/" + rel)
+                        if fs_exists(dep_p) {
+                            full = dep_p
+                        }
+                    }
                     if !fs_exists(full) && str_starts_with(rel, "std/") {
                         let sub = str_sub(rel, 4, str_len(rel))
                         let env_std = str_trim(env_get("WANG_STD_DIR"))
@@ -1013,7 +1019,7 @@ fn main() -> i64 {
 
         if method == "initialize" {
             let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
-            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.216\"}}}")
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.217\"}}}")
         } else if method == "shutdown" {
             shutting_down = true
             _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")

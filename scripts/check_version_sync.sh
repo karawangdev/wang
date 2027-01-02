@@ -23,5 +23,6 @@ check_has llms.txt "v$VER"
 check_has SKILL.md "v$VER"
 check_has docs/stability.md "v$VER"
 check_has docs/support-matrix.md "v$VER"
+check_has docs/architecture.md "v$VER"
 
 echo "VERSION_SYNC_OK ($VER)"

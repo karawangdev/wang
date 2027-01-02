@@ -1,12 +1,12 @@
 # Wang Architecture
 
-This document maps the actual repository layout as of `v0.1.213`.
+This document maps the actual repository layout as of `v0.1.217`.
 
 ## Directory Overview
 
 | Path | Responsibility |
 | :--- | :--- |
-| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**23 focused modules**, incl. `lower.wg`, `arm64_rt.wg`, `x64_elf.wg`, `x64_pe.wg`). |
+| `compiler/` | Modular pure-Wang Linear IR compiler pipeline (**25 files**, incl. `ast.wg`, `typeck.wg`, `lower.wg`, `arm64_rt.wg`, `x64_elf.wg`, `x64_pe.wg`, `backend_c99.wg`). |
 | `tools/` | Thin CLI entrypoints: `wang.wg` (unified CLI), `wang_ir.wg`, `wang_lsp.wg`, `wang_pkg.wg`, `wang_fmt.wg`, `wang_test.wg`. |
 | `bootstrap/` | Reproducible self-hosted C99 bootstrap compiler (`wangc_mini.wg` + `seed.c` + `verify.sh`). |
 | `std/` | 43 pure-Wang standard library modules (`41/41` offline & ARM64, `30/30` WASM). |
@@ -41,7 +41,7 @@ This document maps the actual repository layout as of `v0.1.213`.
 | x86_64 | `x64_ra.wg` | x86_64 linear-scan register allocator |
 | x86_64 | `x64_rt.wg` | x86_64 runtime helper emitter |
 | x86_64 | `x64_elf.wg`, `x64_pe.wg` | Split Linux ELF64 & Windows PE32+ (`.exe`) emitters |
-| C99 | `backend_c99.wg` | Portable C99 backend emitted from Linear IR |
+| C99 | `backend_c99.wg` | Portable C99 backend emitted from Linear IR (**117 runtime helpers**, `scripts/check_c99_parity.sh`) |
 
 ## Verification Gates
 
@@ -51,4 +51,6 @@ This document maps the actual repository layout as of `v0.1.213`.
 - `make test-std-all` — `41/41` offline stdlib suites.
 - `make test-arm64` — `41/41` zero-`cc` ARM64 tests.
 - `make test-ir` — `85/85` multi-backend parity tests.
+- `make test-tools` — `wang_fmt` idempotency across `std/`, `compiler/`, `tools/`, `apps/` (75 files), `wang_test --list`/`--bail`, zero-shell `wang_pkg` (`audit`, `outdated`, lockfile tamper checks).
+- `sh scripts/check_c99_parity.sh` — verifies `backend_c99.wg` implements all portable `__rt_*` helpers used by `parser.wg`/`lower.wg`.
 - `make test-apps` — `tap_lint`, `wang_site`, `19/19` `w*` CLIs, implicit return + `-Werror=return-type`, `sqlite_test`, `notes_api` 5k soak + 200 WAL cycles + `PRAGMA integrity_check`.

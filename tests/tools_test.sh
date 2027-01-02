@@ -37,8 +37,9 @@ EOF
 grep -q '^    let x = 1$' "$TMPD/dirty.wg"
 grep -q '^        print(x)$' "$TMPD/dirty.wg"
 printf 'fn s() {\nlet a = 1\n}\n' | "$FMT" --stdin | grep -q '^    let a = 1$'
-# Idempotency check across all std/*.wg
-for sf in std/*.wg; do
+# Idempotency check across all std/, compiler/, tools/, and apps/ .wg files
+for sf in std/*.wg compiler/*.wg tools/*.wg apps/*.wg; do
+    [ -f "$sf" ] || continue
     "$FMT" "$sf" > "$TMPD/f1.wg"
     "$FMT" "$TMPD/f1.wg" > "$TMPD/f2.wg"
     cmp "$TMPD/f1.wg" "$TMPD/f2.wg" || { echo "FAIL wang_fmt not idempotent: $sf" >&2; exit 1; }

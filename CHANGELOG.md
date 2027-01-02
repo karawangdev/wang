@@ -7,6 +7,12 @@ All notable changes to **Wang (`.wg`)** are documented in this file.
 ## [Unreleased] — Path to `v0.2.0`
 - Only remaining gate before `v0.2.0` freeze: **7-day real-world dogfooding** using `wang` unified CLI, daily `w*` CLIs, and existing projects (`krwg-tap`, `karawang-mcp`, `social-scheduler`).
 
+## [0.1.217] - 2027-01-02
+### LSP `.wang/deps/` Resolution, 75-File `wang_fmt` Gate & Docs Sync
+- **`tools/wang_lsp.wg`**: `_lsp_collect_imports()` now resolves `.wang/deps/<rel>` so go-to-definition, hover, and references work across installed Silo packages (`silo-ml`, `silo-cv`, etc.).
+- **`tests/tools_test.sh`**: expanded `wang_fmt` idempotency gate from 43 `std/*.wg` files to **75 files** across `std/`, `compiler/`, `tools/`, and `apps/`.
+- **Docs & version lock**: refreshed `docs/architecture.md` (25 `compiler/` files, `117` C99 runtime helpers, `check_c99_parity.sh`) and locked `docs/architecture.md` in `scripts/check_version_sync.sh`.
+
 ## [0.1.216] - 2027-01-02
 ### AST `match` Arms, Zero-Shell `wang_pkg`, Smart `wang` CLI & `backend_c99.wg` Parity
 - **AST `match` statement arms (`compiler/ast.wg`)**: arm bodies without braces now route through `ast_parse_stmt()` (and bare `return,` stops before `,`), enabling `=> return ...`, `=> var = ...`, `=> break/continue` — unblocking `examples/v09_demo.wg` & `examples/v09_test.wg` (`37/37` portable examples pass `--ast-ir`). Locked in `tests/ast_test.sh`.
