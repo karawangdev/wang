@@ -136,7 +136,7 @@ fn http_body(raw: str) -> str {
     return body
 }
 
-fn http_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+fn http_request_headers(method: str, url: str, extra_headers: str, body: str, content_type: str) -> str {
     let host = http_url_host(url)
     let port = http_url_port(url)
     let path = http_url_path(url)
@@ -145,6 +145,17 @@ fn http_request_raw(method: str, url: str, body: str, content_type: str) -> str 
     var req = method + " " + path + " HTTP/1.1\r\n"
     req = req + "Host: " + host + "\r\n"
     req = req + "Connection: close\r\n"
+    if str_len(extra_headers) > 0 {
+        let hlines = str_split(extra_headers, "\n")
+        var hi: i64 = 0
+        while hi < len(hlines) {
+            let hl = str_trim(hlines[hi])
+            if str_len(hl) > 0 {
+                req = req + hl + "\r\n"
+            }
+            hi = hi + 1
+        }
+    }
     if str_len(body) > 0 || method == "POST" || method == "PUT" {
         var ct = content_type
         if str_len(ct) == 0 { ct = "text/plain" }
@@ -165,6 +176,10 @@ fn http_request_raw(method: str, url: str, body: str, content_type: str) -> str 
     }
     let _c = net_tcp_close(fd)
     return out
+}
+
+fn http_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+    return http_request_headers(method, url, "", body, content_type)
 }
 
 fn http_get_raw(url: str) -> str {

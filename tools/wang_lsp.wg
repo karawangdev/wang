@@ -396,6 +396,25 @@ fn _lsp_collect_imports(path: str, text: str) -> [str] {
                     } else if !str_starts_with(rel, "/") {
                         full = path_join(dir, rel)
                     }
+                    if !fs_exists(full) && str_starts_with(rel, "std/") {
+                        let sub = str_sub(rel, 4, str_len(rel))
+                        let env_std = str_trim(env_get("WANG_STD_DIR"))
+                        if str_len(env_std) > 0 && fs_exists(path_join(env_std, sub)) {
+                            full = path_join(env_std, sub)
+                        } else {
+                            let bin_dir = path_dir(arg(0))
+                            if str_len(bin_dir) > 0 && fs_exists(bin_dir + "/../share/wang/" + rel) {
+                                full = bin_dir + "/../share/wang/" + rel
+                            } else if str_len(bin_dir) > 0 && fs_exists(bin_dir + "/" + rel) {
+                                full = bin_dir + "/" + rel
+                            } else {
+                                let home = str_trim(env_get("HOME"))
+                                if str_len(home) > 0 && fs_exists(home + "/.local/share/wang/" + rel) {
+                                    full = home + "/.local/share/wang/" + rel
+                                }
+                            }
+                        }
+                    }
                     push(out, full)
                 }
             }
@@ -994,7 +1013,7 @@ fn main() -> i64 {
 
         if method == "initialize" {
             let caps = "{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]}}"
-            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.213\"}}}")
+            _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":{\"capabilities\":" + caps + ",\"serverInfo\":{\"name\":\"wang-lsp\",\"version\":\"0.1.214\"}}}")
         } else if method == "shutdown" {
             shutting_down = true
             _lsp_send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json + ",\"result\":null}")

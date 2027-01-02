@@ -1,4 +1,4 @@
-# Wang (`.wg`) Support Matrix (`v0.1.213`)
+# Wang (`.wg`) Support Matrix (`v0.1.214`)
 
 Evidence-backed matrix per backend target and capability. Every **pass** cell links to an executable check (local suite or GitHub Actions CI run). **unported** means the backend fails closed with a named error (`fail_msg`), never silent miscompilation.
 

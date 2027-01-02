@@ -76,7 +76,9 @@ install: wangc
 	mkdir -p $(PREFIX)
 	cp wangc $(PREFIX)/wangc
 	command -v codesign >/dev/null 2>&1 && codesign --force --sign - $(PREFIX)/wangc >/dev/null 2>&1 || true
-	@echo "Installed 100% Wang-authored wangc to $(PREFIX)"
+	mkdir -p $(PREFIX)/../share/wang/std
+	cp std/*.wg $(PREFIX)/../share/wang/std/
+	@echo "Installed 100% Wang-authored wangc to $(PREFIX) and std/ to $(PREFIX)/../share/wang/std"
 
 install-ir: wangc
 	mkdir -p $(PREFIX)

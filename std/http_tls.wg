@@ -40,7 +40,7 @@ fn https_url_path(url: str) -> str {
     return "/"
 }
 
-fn https_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+fn https_request_headers(method: str, url: str, extra_headers: str, body: str, content_type: str) -> str {
     let host = https_url_host(url)
     let port = https_url_port(url)
     let path = https_url_path(url)
@@ -49,6 +49,17 @@ fn https_request_raw(method: str, url: str, body: str, content_type: str) -> str
     var req = method + " " + path + " HTTP/1.1\r\n"
     req = req + "Host: " + host + "\r\n"
     req = req + "Connection: close\r\n"
+    if str_len(extra_headers) > 0 {
+        let hlines = str_split(extra_headers, "\n")
+        var hi: i64 = 0
+        while hi < len(hlines) {
+            let hl = str_trim(hlines[hi])
+            if str_len(hl) > 0 {
+                req = req + hl + "\r\n"
+            }
+            hi = hi + 1
+        }
+    }
     if str_len(body) > 0 || method == "POST" || method == "PUT" {
         var ct = content_type
         if str_len(ct) == 0 { ct = "text/plain" }
@@ -72,10 +83,22 @@ fn https_request_raw(method: str, url: str, body: str, content_type: str) -> str
     return out
 }
 
+fn https_request_raw(method: str, url: str, body: str, content_type: str) -> str {
+    return https_request_headers(method, url, "", body, content_type)
+}
+
 fn https_get_raw(url: str) -> str {
-    return https_request_raw("GET", url, "", "")
+    return https_request_headers("GET", url, "", "", "")
 }
 
 fn https_post_raw(url: str, body: str, content_type: str) -> str {
-    return https_request_raw("POST", url, body, content_type)
+    return https_request_headers("POST", url, "", body, content_type)
+}
+
+fn https_post_auth(url: str, bearer_token: str, body: str, content_type: str) -> str {
+    var hdrs = "Accept: application/json"
+    if str_len(bearer_token) > 0 {
+        hdrs = hdrs + "\nAuthorization: Bearer " + bearer_token
+    }
+    return https_request_headers("POST", url, hdrs, body, content_type)
 }

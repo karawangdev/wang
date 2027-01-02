@@ -357,6 +357,25 @@ fn ir_load_with_imports(entry: str) -> str {
                         } else if !str_starts_with(rel, "/") {
                             full = base_d + "/" + rel
                         }
+                        if !fs_exists(full) && str_starts_with(rel, "std/") {
+                            let sub = str_sub(rel, 4, str_len(rel))
+                            let env_std = str_trim(env_get("WANG_STD_DIR"))
+                            if str_len(env_std) > 0 && fs_exists(env_std + "/" + sub) {
+                                full = env_std + "/" + sub
+                            } else {
+                                let bin_dir = path_dir(arg(0))
+                                if str_len(bin_dir) > 0 && fs_exists(bin_dir + "/../share/wang/" + rel) {
+                                    full = bin_dir + "/../share/wang/" + rel
+                                } else if str_len(bin_dir) > 0 && fs_exists(bin_dir + "/" + rel) {
+                                    full = bin_dir + "/" + rel
+                                } else {
+                                    let home = str_trim(env_get("HOME"))
+                                    if str_len(home) > 0 && fs_exists(home + "/.local/share/wang/" + rel) {
+                                        full = home + "/.local/share/wang/" + rel
+                                    }
+                                }
+                            }
+                        }
                         if !ir_str_vec_has(seen, full) { push(queue, full) }
                         is_imp = 1
                     }
